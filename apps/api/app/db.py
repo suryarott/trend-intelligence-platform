@@ -29,3 +29,24 @@ async def set_tenant(session: AsyncSession, organization_id: str) -> None:
     """
     org_uuid = organization_id if isinstance(organization_id, uuid.UUID) else uuid.UUID(str(organization_id))
     await session.execute(text(f"SET LOCAL app.current_org = '{org_uuid}'"))
+
+
+async def set_current_identity(session: AsyncSession, external_auth_id: str) -> None:
+    """Scope this transaction to let a user look up their OWN `users` row
+    before their organization_id is known — the login/signup bootstrap
+    problem: you can't SET app.current_org to an org you don't know yet.
+
+    Paired with the second USING clause on the `users` RLS policy (see
+    migrations/versions/0002_users_self_lookup.py): a row is visible if it's
+    in your current org, OR its external_auth_id matches this value. Safe
+    specifically because external_auth_id always comes from a verified
+    token claim (Clerk JWKS or the local dev-token path) after signature
+    checking — never raw client input — so this can only ever resolve one
+    row: the caller's own. WITH CHECK on writes stays org-only, so this
+    can't be used to write into another tenant's rows either.
+    """
+    # Same bind-parameter limitation as set_tenant() above — SET LOCAL can't
+    # take a protocol-level param. Defensive quote-escaping since, unlike
+    # organization_id, this isn't constrained to UUID shape.
+    safe_id = external_auth_id.replace("'", "''")
+    await session.execute(text(f"SET LOCAL app.current_external_auth_id = '{safe_id}'"))

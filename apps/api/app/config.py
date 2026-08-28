@@ -11,6 +11,16 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     anthropic_api_key: str = ""
     clerk_secret_key: str = ""
+    # Clerk Frontend API URL (e.g. https://your-app.clerk.accounts.dev) — used
+    # to build the JWKS endpoint for verifying real Clerk session tokens.
+    # Unset until a Clerk application exists; verify_clerk_token() fails
+    # loudly (503) rather than silently accepting anything when it's empty.
+    clerk_issuer: str = ""
+    # Signs our own short-lived app session token (org_id + role claims),
+    # issued after a Clerk/dev identity is verified — see app/auth/session.py.
+    # Local-dev value only; a real deployment gets this from Secrets Manager.
+    app_jwt_secret: str = "local-dev-app-jwt-secret-change-me"
+    app_jwt_ttl_seconds: int = 86400
     environment: str = "local"
 
 

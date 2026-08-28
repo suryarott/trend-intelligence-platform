@@ -63,12 +63,57 @@ It creates two organizations, confirms org A's connection can only read its
 own `users` row, and confirms a cross-org `INSERT` under org A's context is
 rejected by the `WITH CHECK` clause — not just filtered from a `SELECT`.
 
+### Auth
+
+Real Clerk verification (`app/auth/identity.py::verify_clerk_token`) is
+written but not yet exercised end-to-end — there's no live Clerk
+application, so `CLERK_ISSUER` is unset and that path returns 503 rather
+than silently accepting anything. Set `CLERK_ISSUER` to your Clerk Frontend
+API URL once an app exists to switch it on; nothing else in the auth layer
+needs to change.
+
+Until then, `environment == "local"` accepts a **dev identity token**
+instead — a stand-in for Clerk's hosted sign-in, hard-gated to local (every
+function that issues or accepts one 404s outside it):
+
+```
+curl -X POST http://localhost:8000/auth/dev-login -H "Content-Type: application/json" -d "{\"email\":\"you@example.com\"}"
+# -> {"identity_token": "..."}
+
+curl -X POST http://localhost:8000/auth/signup -H "Authorization: Bearer <identity_token>" -H "Content-Type: application/json" -d "{\"organization_name\":\"Test Co\"}"
+# -> {"access_token": "...", "organization_id": "...", "role": "client_admin"}
+
+curl http://localhost:8000/auth/me -H "Authorization: Bearer <access_token>"
+```
+
+The `access_token` returned by signup/login is our own short-lived session
+JWT (`app/auth/session.py`) — it carries `org_id` + `role` directly
+(§25.6), separate from whatever proved the caller's identity. Every other
+endpoint depends on `get_current_user` (`app/auth/dependencies.py`), which
+decodes that token and calls `set_tenant()` before the route handler runs.
+
+Login has to find a user's row *before* it knows their org — RLS as
+originally written would make that impossible (see
+`migrations/versions/0002_users_self_lookup.py`), so `users` carries a
+narrow second policy clause: a row is visible if it's in your current org,
+**or** if its `external_auth_id` matches your own verified identity. That
+second clause can only ever resolve one row — the caller's own — since
+`external_auth_id` is set server-side from a checked token claim, never
+client input.
+
+Prove the whole chain end to end:
+
+```
+docker compose exec api python -m scripts.auth_smoke_test
+```
+
 ## Status
 
 **Sprint 0 (Foundations) — complete.** Monorepo, docker-compose, DB schema
-v0 (`organizations`, `users`, `roles`, `business_profiles`), Alembic
-migrations, and RLS proven via the smoke test above. Auth is Clerk
-(`CLERK_SECRET_KEY`) — token verification and the `set_tenant()` call per
-request (see `app/db.py`) land in Sprint 1–2 alongside the onboarding flow.
+v0, Alembic migrations (0001–0004), RLS (including the login self-lookup
+case), and the auth scaffold (dev identity + Clerk stub + app session
+tokens) are all in place and verified via the two smoke tests above.
+Remaining Sprint 0 items per the plan: OpenAPI draft, `LLMClient` stub,
+Terraform skeleton — none of those block Sprint 1–2.
 
 See `../sprint-plan.md` for the full sprint-by-sprint plan and exit criteria.
