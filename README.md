@@ -107,13 +107,33 @@ Prove the whole chain end to end:
 docker compose exec api python -m scripts.auth_smoke_test
 ```
 
+### LLM layer
+
+`app/llm.py` defines the provider-abstracted `LLMClient` interface (§25.4)
+— embeddings, classification, attribute extraction, explanation
+generation — with `AnthropicLLMClient` as the concrete implementation.
+Construction fails loudly without `ANTHROPIC_API_KEY` (same pattern as the
+Clerk stub); every method is a deliberate `NotImplementedError` pointing at
+the sprint that wires it for real. One thing worth flagging: Anthropic has
+no native text-embeddings endpoint as of this writing, despite the source
+document assuming Anthropic covers the whole AI/LLM layer — Anthropic's own
+docs point to Voyage AI for that piece. Confirm the actual embedding
+provider before Sprint 3–6 wires `embed()`; see the module docstring.
+
+Regenerate the OpenAPI spec after any route change:
+
+```
+docker compose exec api python -m scripts.export_openapi
+```
+
 ## Status
 
 **Sprint 0 (Foundations) — complete.** Monorepo, docker-compose, DB schema
 v0, Alembic migrations (0001–0004), RLS (including the login self-lookup
-case), and the auth scaffold (dev identity + Clerk stub + app session
-tokens) are all in place and verified via the two smoke tests above.
-Remaining Sprint 0 items per the plan: OpenAPI draft, `LLMClient` stub,
-Terraform skeleton — none of those block Sprint 1–2.
+case), the auth scaffold (dev identity + Clerk stub + app session tokens),
+the `LLMClient` interface, and `openapi.yaml` are all in place — verified
+via the two smoke tests above, not just declared done. Terraform (VPC, RDS,
+Secrets Manager, S3) is the one item left unstarted; it only matters once
+there's somewhere to deploy to, so it doesn't block Sprint 1–2.
 
 See `../sprint-plan.md` for the full sprint-by-sprint plan and exit criteria.

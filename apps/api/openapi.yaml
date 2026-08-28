@@ -1,0 +1,201 @@
+openapi: 3.1.0
+info:
+  title: Trend Intelligence API
+  version: 0.1.0
+paths:
+  /auth/dev-login:
+    post:
+      tags:
+      - auth
+      summary: Dev Login
+      description: "Stands in for Clerk's hosted sign-in UI so the rest of this scaffold\n\
+        is testable without a live Clerk application. 404s outside\nenvironment ==\
+        \ \"local\" \u2014 see app/auth/identity.py::issue_dev_identity_token."
+      operationId: dev_login_auth_dev_login_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DevLoginRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DevLoginResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /auth/signup:
+    post:
+      tags:
+      - auth
+      summary: Signup
+      operationId: signup_auth_signup_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignupRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+  /auth/login:
+    post:
+      tags:
+      - auth
+      summary: Login
+      operationId: login_auth_login_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+      security:
+      - HTTPBearer: []
+  /auth/me:
+    get:
+      tags:
+      - auth
+      summary: Me
+      operationId: me_auth_me_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+      security:
+      - HTTPBearer: []
+  /health:
+    get:
+      summary: Health
+      operationId: health_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+components:
+  schemas:
+    DevLoginRequest:
+      properties:
+        email:
+          type: string
+          format: email
+          title: Email
+      type: object
+      required:
+      - email
+      title: DevLoginRequest
+    DevLoginResponse:
+      properties:
+        identity_token:
+          type: string
+          title: Identity Token
+      type: object
+      required:
+      - identity_token
+      title: DevLoginResponse
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    MeResponse:
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          title: User Id
+        organization_id:
+          type: string
+          format: uuid
+          title: Organization Id
+        role:
+          type: string
+          title: Role
+      type: object
+      required:
+      - user_id
+      - organization_id
+      - role
+      title: MeResponse
+    SessionResponse:
+      properties:
+        access_token:
+          type: string
+          title: Access Token
+        organization_id:
+          type: string
+          format: uuid
+          title: Organization Id
+        role:
+          type: string
+          title: Role
+      type: object
+      required:
+      - access_token
+      - organization_id
+      - role
+      title: SessionResponse
+    SignupRequest:
+      properties:
+        organization_name:
+          type: string
+          title: Organization Name
+      type: object
+      required:
+      - organization_name
+      title: SignupRequest
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+  securitySchemes:
+    HTTPBearer:
+      type: http
+      scheme: bearer
