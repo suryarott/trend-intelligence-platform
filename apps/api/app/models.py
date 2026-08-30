@@ -81,7 +81,10 @@ class BusinessProfile(Base):
         UUID(as_uuid=True), ForeignKey("organizations.id"), primary_key=True
     )
     audience_description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    audience_embedding: Mapped[list[float] | None] = mapped_column(Vector(1536), nullable=True)
+    # 384 = BAAI/bge-small-en-v1.5's output dim (app/llm.py EmbeddingClient), not the
+    # 1536 an OpenAI/Voyage-class model would produce — pgvector enforces this exactly,
+    # so this must track whatever get_embedding_client() actually returns.
+    audience_embedding: Mapped[list[float] | None] = mapped_column(Vector(384), nullable=True)
     geography: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
     price_position: Mapped[str | None] = mapped_column(String, nullable=True)
     brand_constraints: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
