@@ -4,6 +4,7 @@ node_modules/
 out/
 .env
 .env.local
+*.tsbuildinfo
 
 # Python
 __pycache__/

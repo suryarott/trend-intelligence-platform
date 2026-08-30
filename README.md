@@ -139,9 +139,38 @@ docker compose exec api python -m scripts.export_openapi
 **Sprint 0 (Foundations) — complete.** Monorepo, docker-compose, DB schema
 v0, Alembic migrations (0001–0004), RLS (including the login self-lookup
 case), the auth scaffold (dev identity + Clerk stub + app session tokens),
-the `LLMClient` interface, and `openapi.yaml` are all in place — verified
-via the two smoke tests above, not just declared done. Terraform (VPC, RDS,
-Secrets Manager, S3) is the one item left unstarted; it only matters once
-there's somewhere to deploy to, so it doesn't block Sprint 1–2.
+the `LLMClient`/`EmbeddingClient` split, and `openapi.yaml` are all in
+place — verified via smoke tests, not just declared done. Terraform (VPC,
+RDS, Secrets Manager, S3) is the one item left unstarted; it only matters
+once there's somewhere to deploy to, so it doesn't block Sprint 1–2.
+
+**Sprint 1–2 (Onboarding & Catalog) — complete.**
+`/organizations/me`, `/business-profiles/{org_id}`, and full `/products`
+CRUD are wired and RLS-protected (migration 0006). CSV catalog upload
+dispatches to a Celery task with row-level error handling ("Row 4: missing
+description") — a bad row is rejected and recorded, the rest of the file
+still processes. `extract_attributes()` now makes a real Anthropic call
+(category + tags; the fuller §17 attribute set is Sprint 3-4+). The
+Shopify connector is a feature-flagged stub
+(`shopify_connector_enabled=False`) — blocked on a Shopify Partner account
++ Admin API access not yet obtained; see
+`app/connectors/shopify.py`'s module docstring. Verified end-to-end via
+`scripts/onboarding_catalog_smoke_test.py` and a real click-through in the
+browser (`apps/web`) — Signup → Org Setup → Business Profile → Catalog
+Upload → Catalog Management, all six screens live under `apps/web/app`.
+Auth screens use a dev-login stand-in (`lib/session.ts`) until Clerk is
+wired for real, same as the backend's own `/auth/dev-login`.
+
+Two more real bugs surfaced only by that browser run, past what
+`onboarding_catalog_smoke_test.py`'s single-upload-per-container-lifetime
+run ever exercised — both fixed in `app/tasks/catalog.py`: the Celery
+task's second-ever invocation in a worker process raised "Future attached
+to a different loop" (it was reusing `app/db.py`'s module-level asyncpg
+engine, which binds to whichever event loop first touches it, across
+`asyncio.run()` calls that each spin up a fresh loop — fixed by giving
+every task invocation its own engine, disposed at the end); and a nav-bar
+component kept showing "Login/Signup" right after a successful sign-in,
+since client-side navigation doesn't remount it and its session check only
+ran once on mount — fixed by re-checking on every route change.
 
 See `../sprint-plan.md` for the full sprint-by-sprint plan and exit criteria.
