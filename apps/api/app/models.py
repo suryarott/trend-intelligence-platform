@@ -9,8 +9,8 @@ import uuid
 from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import ARRAY, TIMESTAMP, ForeignKey, String, Text, func
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import ARRAY, TIMESTAMP, ForeignKey, Integer, String, Text, func
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -49,6 +49,7 @@ class Organization(Base):
     business_profile: Mapped["BusinessProfile"] = relationship(
         back_populates="organization", uselist=False
     )
+    products: Mapped[list["Product"]] = relationship(back_populates="organization")
 
 
 class User(Base):
@@ -94,3 +95,63 @@ class BusinessProfile(Base):
     )
 
     organization: Mapped["Organization"] = relationship(back_populates="business_profile")
+
+
+class Product(Base):
+    """Catalog entry — §9/§10 Client Onboarding, feeds Product Understanding
+    (§17 step 1) once `attributes` is populated by LLMClient.extract_attributes().
+    Tenant-scoped — RLS-protected (BR-009).
+    """
+
+    __tablename__ = "products"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # LLM-assigned (§14/§17), populated by extract_attributes() — category/tags now,
+    # the fuller use_case/material/occasion set is Sprint 3-4+ scope (see llm.py).
+    category: Mapped[str | None] = mapped_column(String, nullable=True)
+    tags: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
+    attributes: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # 'manual' | 'csv_upload' | 'shopify' — provenance, not a permission gate.
+    source: Mapped[str] = mapped_column(String, nullable=False, server_default="manual")
+    # Shopify product id once synced via the connector (§9) — null for manual/CSV rows.
+    external_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    organization: Mapped["Organization"] = relationship(back_populates="products")
+
+
+class CatalogUpload(Base):
+    """One CSV catalog-upload attempt, tracked for row-level error reporting
+    ("Row 12: missing description" — Sprint 1-2 exit criteria). Tenant-scoped
+    — RLS-protected (BR-009).
+    """
+
+    __tablename__ = "catalog_uploads"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    filename: Mapped[str] = mapped_column(String, nullable=False)
+    # 'pending' | 'processing' | 'completed' | 'failed'
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="pending")
+    total_rows: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    success_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    error_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    # [{"row": 12, "message": "missing description"}, ...]
+    errors: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)

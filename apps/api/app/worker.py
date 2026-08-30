@@ -22,3 +22,10 @@ celery_app.conf.update(
 def ping() -> str:
     """Smoke-test task — confirms the worker can pick up and execute a job."""
     return "pong"
+
+
+# Imported last, not at the top: app.tasks.catalog does `from app.worker import
+# celery_app` to register its task against this same instance. celery_app
+# already exists in this module by the time that import runs, so it isn't a
+# real cycle — but importing catalog before celery_app is defined would be.
+from app.tasks import catalog  # noqa: E402,F401 — import registers parse_catalog_csv

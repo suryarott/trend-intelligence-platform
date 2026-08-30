@@ -30,12 +30,15 @@ cost/latency/determinism profiles:
   (not one embed() with a bool flag) specifically so call sites can't
   forget which one they need.
 
-Nothing calls AnthropicLLMClient's methods for real yet — each is a
-deliberate NotImplementedError pointing at the sprint that wires it,
+Sprint 1-2 wires the first AnthropicLLMClient method for real:
+extract_attributes(), scoped to category + tags only (see
+PRODUCT_CATEGORY_TAXONOMY below) — the fuller §17 use_case/material/
+occasion set is Sprint 3-4+ scope. classify() and generate_explanation()
+are still deliberate NotImplementedError stubs pointing at their sprints,
 same "fail loudly with a pointer, never fake success" pattern used for
-Clerk in app/auth/identity.py. LocalEmbeddingClient is the one exception:
-it's real now, since there's no external credential/validation gate
-blocking it the way there is for Clerk and Anthropic.
+Clerk in app/auth/identity.py. LocalEmbeddingClient has been real since
+the embeddings split, for the same reason: no external credential/
+validation gate blocks it the way there is for Clerk and Anthropic.
 """
 
 from __future__ import annotations
@@ -48,6 +51,18 @@ from sentence_transformers import SentenceTransformer
 from app.config import settings
 
 _BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
+
+# Sprint 1-2 scope only: catalog-level category, aligned to the Product
+# Development Document's target-audience product fit (§ market research).
+# §17's fuller use_case/material/occasion attribute set is Sprint 3-4+.
+PRODUCT_CATEGORY_TAXONOMY = [
+    "apparel_gear",
+    "wellness",
+    "home",
+    "beauty_personal_care",
+    "food_beverage",
+    "accessories",
+]
 
 
 class LLMClient(abc.ABC):
@@ -109,7 +124,56 @@ class AnthropicLLMClient(LLMClient):
         raise NotImplementedError("Wired in Sprint 3-4 alongside trend classification (§14).")
 
     async def extract_attributes(self, text: str) -> dict[str, list[str]]:
-        raise NotImplementedError("Wired in Sprint 1-2 alongside product catalog ingestion (§17 step 1).")
+        """Sprint 1-2 scope: category + tags only, wired for real. Uses
+        tool-use to force structured output — a malformed free-text JSON
+        parse here would corrupt catalog data silently, which is worse
+        than the extraction just failing loudly.
+        """
+        tool = {
+            "name": "product_attributes",
+            "description": "Structured category + tags for a catalog product listing.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "category": {
+                        "type": "string",
+                        "enum": PRODUCT_CATEGORY_TAXONOMY,
+                        "description": "Single best-fit category from the fixed taxonomy.",
+                    },
+                    "tags": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": 5,
+                        "description": (
+                            "Up to 5 short, lowercase descriptive tags (use case, "
+                            "material, style) — free text, not from a fixed list."
+                        ),
+                    },
+                },
+                "required": ["category", "tags"],
+            },
+        }
+        response = await self._client.messages.create(
+            model=settings.anthropic_model,
+            max_tokens=256,
+            tools=[tool],
+            tool_choice={"type": "tool", "name": "product_attributes"},
+            messages=[
+                {
+                    "role": "user",
+                    "content": (
+                        "Extract catalog attributes for this product listing. Only use "
+                        "information present in the text — never invent specifics that "
+                        "aren't stated.\n\n" + text
+                    ),
+                }
+            ],
+        )
+        for block in response.content:
+            if block.type == "tool_use" and block.name == "product_attributes":
+                result = block.input
+                return {"category": [result["category"]], "tags": list(result.get("tags", []))}
+        raise RuntimeError("Anthropic response did not include the expected tool_use block")
 
     async def generate_explanation(self, evidence: dict) -> str:
         raise NotImplementedError("Wired in Sprint 7 alongside the recommendation engine (§22-23).")
