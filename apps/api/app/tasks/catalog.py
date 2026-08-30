@@ -20,10 +20,7 @@ import io
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
-from app.config import settings
-from app.db import set_tenant
+from app.db import fresh_worker_session, set_tenant
 from app.llm import get_llm_client
 from app.models import CatalogUpload, Product
 from app.worker import celery_app
@@ -41,28 +38,13 @@ def parse_catalog_csv(upload_id: str, organization_id: str, csv_content: str) ->
 
 
 async def _parse_catalog_csv(upload_id: str, organization_id: str, csv_content: str) -> dict:
-    # Deliberately NOT app.db's shared AsyncSessionLocal/engine: that engine
-    # is a module-level singleton created once at import time, and asyncpg's
-    # connection pool binds to whichever event loop first uses it. Every
-    # call to this function runs inside a brand-new loop (asyncio.run() in
-    # parse_catalog_csv above), so a second task in the same long-lived
-    # worker process hits "Future attached to a different loop" the moment
-    # it touches a connection the first task's now-closed loop already
-    # claimed. A fresh engine per invocation, disposed at the end, sidesteps
-    # this — the extra pool spin-up per task doesn't matter at catalog-
-    # upload volumes. (This bit the very first browser click-through of
-    # this flow — the docker-exec smoke test only ever ran one upload per
-    # container lifetime, so it never exercised a second task.)
-    engine = create_async_engine(settings.database_url, echo=False)
-    session_factory = async_sessionmaker(engine, expire_on_commit=False)
-    try:
-        return await _run(upload_id, organization_id, csv_content, session_factory)
-    finally:
-        await engine.dispose()
-
-
-async def _run(upload_id: str, organization_id: str, csv_content: str, session_factory) -> dict:
-    async with session_factory() as db:
+    # fresh_worker_session(), not app.db's shared AsyncSessionLocal — see
+    # its docstring for why reusing that singleton across Celery task
+    # invocations raises "Future attached to a different loop" (hit for
+    # real the first time this flow got two uploads through one worker
+    # process; the docker-exec smoke test never caught it since it only
+    # ever ran one upload per container lifetime).
+    async with fresh_worker_session() as db:
         await set_tenant(db, organization_id)
 
         upload = await db.get(CatalogUpload, uuid.UUID(upload_id))

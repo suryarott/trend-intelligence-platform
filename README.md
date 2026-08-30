@@ -173,4 +173,47 @@ component kept showing "Login/Signup" right after a successful sign-in,
 since client-side navigation doesn't remount it and its session check only
 ran once on mount — fixed by re-checking on every route change.
 
+**Sprint 3–4 (Ingestion & Detection) — complete.** Pre-sprint gate
+resolved: Google Trends (no official API — pytrends carries ToS risk) and
+Reddit (plan explicitly gates it on a licensing check) are both
+feature-flagged stubs (`app/connectors/google_trends.py`,
+`app/connectors/reddit.py`), same "fail loudly, no fake data" pattern as
+Shopify. The curated seed list (`app/ingestion/seed_list.py`) is the one
+live source — split into two named feeds so ">=2 sources" is provable now
+rather than deferred; documented as a deliberate scope reading, not a
+shortcut taken quietly.
+
+New: `raw_signals` and `trends` (migration 0007) are deliberately NOT
+tenant-scoped/RLS — trends are detected once across the whole corpus and
+matched to every org's catalog later (Sprint 5-6), so they're platform
+data, not any one org's (see `app/models.py`'s module docstring).
+`detect_trends` clusters via cosine similarity (two-phase: attach to an
+existing trend first, then greedily cluster whatever's left) and promotes
+a cluster to a Trend once it clears both `trend_min_sources` (2) and
+`trend_min_signals` (5). `classify_trends` wires `LLMClient.classify()`
+for real (trend_type + category, same taxonomy products use).
+`dedup_trends` auto-merges at >=0.90 similarity + overlapping category
+(BR-002), unioning evidence rather than discarding either trend's
+signals; anything short of that lands in `trend_merge_queue` for Sprint
+9's admin review screen, tagged with why (below the similarity bar,
+category mismatch, or awaiting classification).
+
+One real calibration finding worth flagging: the 0.80 clustering
+threshold guessed at design time promoted **zero** trends the first time
+this ran against real embeddings — genuinely different sentences sharing
+a topic (not paraphrases) landed at 0.65-0.82 cosine similarity with
+`bge-small-en-v1.5`, not the near-0.98 a paraphrase check earlier had
+suggested. Recalibrated to 0.65 against the actual observed data (noise
+topped out at 0.58) — see `trend_cluster_similarity_threshold`'s comment
+in `app/config.py`. Verified end-to-end via
+`scripts/ingestion_detection_smoke_test.py`: the real pipeline against
+real seed data (exactly one trend promoted, source_count=2,
+signal_count=6, unrelated signals correctly excluded), plus
+`dedup_trends`' four branches against synthetically-constructed
+exact-similarity inputs (auto-merge, below-threshold, category-mismatch,
+awaiting-classification) — precise threshold behavior isn't reliably
+testable through hand-picked natural language, so that half uses
+constructed vectors instead. Also re-ran every earlier sprint's smoke
+test as a regression check — all still pass.
+
 See `../sprint-plan.md` for the full sprint-by-sprint plan and exit criteria.

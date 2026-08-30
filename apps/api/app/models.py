@@ -1,8 +1,17 @@
-"""Sprint 0 schema — organizations, roles, users, business_profiles.
+"""DB schema, grown sprint by sprint (§30.2 for the Sprint 0 tenant tables).
 
-Mirrors §30.2 of the Product Development Document, adapted for async
-SQLAlchemy 2.0 and Clerk-issued auth (external_auth_id replaces
+Sprint 0: organizations, roles, users, business_profiles — adapted for
+async SQLAlchemy 2.0 and Clerk-issued auth (external_auth_id replaces
 password_hash — Clerk owns credentials, we only store the mapping).
+
+Sprint 1-2: products, catalog_uploads — tenant-scoped like the above.
+
+Sprint 3-4: raw_signals, trends, trend_merge_queue — deliberately NOT
+tenant-scoped. Trends are detected once across the whole signal corpus,
+platform-wide, then matched to each org's catalog later (Sprint 5-6's
+trend_product_mapping) — they aren't any one org's data, so none of these
+three carry an organization_id or an RLS policy. Every other table in this
+file is tenant data (BR-009); these three are shared platform data.
 """
 
 import uuid
@@ -155,3 +164,105 @@ class CatalogUpload(Base):
     errors: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
     completed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
+class RawSignal(Base):
+    """One ingested mention of a concept, from any source adapter (§12).
+    Platform-wide — see module docstring. `trend_id` is null until
+    detect_trends (app/tasks/detection.py) clusters it into a Trend; it
+    never moves back to null once set (dedup_trends re-points it at a
+    surviving trend on merge instead).
+    """
+
+    __tablename__ = "raw_signals"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    # 'seed_list_editorial' | 'seed_list_industry_newsletter' | 'google_trends' | 'reddit'
+    # — see app/ingestion/seed_list.py's module docstring for why the curated
+    # seed list is split into two named sources rather than one.
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    # Source's own id for this item, where it has one — lets re-ingesting the
+    # same seed list (or a future scheduled scrape) skip items already seen,
+    # via the partial unique index below.
+    external_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    raw_text: Mapped[str] = mapped_column(Text, nullable=False)
+    language: Mapped[str | None] = mapped_column(String, nullable=True)
+    is_spam: Mapped[bool] = mapped_column(nullable=False, server_default="false")
+    # 384 = BAAI/bge-small-en-v1.5 (app/llm.py) — null until the ingestion
+    # pipeline's embedding step runs; detect_trends only considers rows
+    # where this is set.
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(384), nullable=True)
+    trend_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("trends.id"), nullable=True
+    )
+    ingested_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+    trend: Mapped["Trend | None"] = relationship(back_populates="signals", foreign_keys=[trend_id])
+
+
+class Trend(Base):
+    """A detected, promoted concept (§12-14) — created once >=MIN_SOURCES
+    distinct sources report >=MIN_SIGNALS signals clustering together
+    (settings.trend_min_sources / trend_min_signals). Platform-wide — see
+    module docstring.
+    """
+
+    __tablename__ = "trends"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    # Representative text — the member signal closest to the centroid at
+    # promotion time. Cosmetic (shown in the UI, §26); never used for matching.
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    # 'active' | 'merged' | 'pending_review' (BR-002 — see dedup_trends)
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
+    merged_into_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("trends.id"), nullable=True
+    )
+    # §14 classification — both null until classify_trends runs (this sprint
+    # wires LLMClient.classify() for real; see app/llm.py).
+    trend_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    category: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
+    # Mean of member signals' embeddings — what dedup_trends compares between
+    # trends, and what a new signal is compared against before joining one.
+    centroid_embedding: Mapped[list[float] | None] = mapped_column(Vector(384), nullable=True)
+    # Denormalized off raw_signals for cheap reads (Sprint 8's dashboard cards
+    # show these directly) — recomputed by detect_trends/dedup_trends on
+    # every membership change, never hand-edited.
+    source_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    signal_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    signals: Mapped[list["RawSignal"]] = relationship(
+        back_populates="trend", foreign_keys="RawSignal.trend_id"
+    )
+
+
+class TrendMergeQueue(Base):
+    """A dedup_trends candidate that didn't clear the auto-merge bar (BR-002:
+    >=0.90 centroid similarity AND matching category) — either the
+    similarity was borderline or the categories disagreed. Surfaced to
+    Sprint 9's admin Trend Mgmt review queue; this sprint only populates it.
+    """
+
+    __tablename__ = "trend_merge_queue"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    trend_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("trends.id"), nullable=False)
+    candidate_trend_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("trends.id"), nullable=False
+    )
+    similarity: Mapped[float] = mapped_column(nullable=False)
+    # 'below_auto_merge_threshold' | 'category_mismatch' | 'awaiting_classification'
+    reason: Mapped[str] = mapped_column(String, nullable=False)
+    # 'pending' | 'approved' | 'rejected' — set by the (future) admin screen.
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="pending")
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())

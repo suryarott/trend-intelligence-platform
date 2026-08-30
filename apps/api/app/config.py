@@ -36,5 +36,37 @@ class Settings(BaseSettings):
     shopify_access_token: str = ""
     shopify_shop_domain: str = ""
 
+    # Google Trends / Reddit connectors (§12) — feature-flagged off, same
+    # "no fake success" pattern as Shopify above. Google Trends has no
+    # official public API — the common approach (pytrends) is an unofficial
+    # scraper against Google's own web UI, which carries real ToS risk;
+    # flip this on only after deciding pytrends vs. a licensed provider
+    # (e.g. SerpApi's Trends endpoint). Reddit is explicitly gated on a
+    # licensing check per the sprint plan ("Reddit only if licensing gate
+    # cleared") that hasn't happened yet. See app/connectors/google_trends.py
+    # and app/connectors/reddit.py.
+    google_trends_connector_enabled: bool = False
+    reddit_connector_enabled: bool = False
+    reddit_client_id: str = ""
+    reddit_client_secret: str = ""
+
+    # Trend detection thresholds (§12-13, BR-001/BR-002). Named settings
+    # rather than a versioned scoring_rules table — that table (Sprint 5-6)
+    # is specifically for TrendStrength/ClientRelevance's scoring formulas;
+    # these are structural detection/merge thresholds, a different concern.
+    trend_min_sources: int = 2  # BR-001: promote a cluster only once >= this many distinct sources report it
+    trend_min_signals: int = 5  # BR-001: ...and only once >= this many total signals are in the cluster
+    # 0.65, not a rounder-looking 0.80 — empirically calibrated against
+    # bge-small-en-v1.5 (app/llm.py), not guessed. Genuinely different
+    # sentences about the same real-world topic (not paraphrases of each
+    # other) landed at 0.65-0.82 pairwise cosine similarity in
+    # scripts/ingestion_detection_smoke_test.py's seed data, while unrelated
+    # topics topped out at 0.58 — a guessed 0.80 clustering threshold
+    # promoted zero trends from clearly-related signals the first time this
+    # ran for real. 0.65 sits just above that noise ceiling with margin.
+    trend_cluster_similarity_threshold: float = 0.65
+    trend_auto_merge_similarity_threshold: float = 0.90  # BR-002: >= this + matching category auto-merges
+    trend_merge_review_similarity_threshold: float = 0.75  # below this, don't even queue for review
+
 
 settings = Settings()

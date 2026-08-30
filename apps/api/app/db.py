@@ -1,4 +1,5 @@
 import uuid
+from contextlib import asynccontextmanager
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -12,6 +13,32 @@ AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 async def get_db():
     async with AsyncSessionLocal() as session:
         yield session
+
+
+@asynccontextmanager
+async def fresh_worker_session():
+    """A DB session backed by its own engine — never the module-level
+    `engine`/`AsyncSessionLocal` above. Use this inside every Celery task
+    body, not get_db()/AsyncSessionLocal.
+
+    Why: asyncpg's connection pool binds to whichever event loop first
+    touches it, but a Celery task's sync entrypoint wraps its async body in
+    `asyncio.run()`, which spins up a brand-new loop on every single
+    invocation. Reuse the shared engine across two invocations in the same
+    long-lived worker process and the second one raises "Future attached
+    to a different loop" — hit for real the first time this flow got two
+    uploads through one worker process (see git history on
+    app/tasks/catalog.py). A fresh engine per invocation, disposed at the
+    end, sidesteps this entirely; the extra pool spin-up per task doesn't
+    matter at the volumes these jobs run at.
+    """
+    task_engine = create_async_engine(settings.database_url, echo=False)
+    session_factory = async_sessionmaker(task_engine, expire_on_commit=False)
+    try:
+        async with session_factory() as session:
+            yield session
+    finally:
+        await task_engine.dispose()
 
 
 async def set_tenant(session: AsyncSession, organization_id: str) -> None:

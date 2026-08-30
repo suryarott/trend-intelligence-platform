@@ -30,15 +30,19 @@ cost/latency/determinism profiles:
   (not one embed() with a bool flag) specifically so call sites can't
   forget which one they need.
 
-Sprint 1-2 wires the first AnthropicLLMClient method for real:
+Sprint 1-2 wired the first AnthropicLLMClient method for real:
 extract_attributes(), scoped to category + tags only (see
-PRODUCT_CATEGORY_TAXONOMY below) — the fuller §17 use_case/material/
-occasion set is Sprint 3-4+ scope. classify() and generate_explanation()
-are still deliberate NotImplementedError stubs pointing at their sprints,
-same "fail loudly with a pointer, never fake success" pattern used for
-Clerk in app/auth/identity.py. LocalEmbeddingClient has been real since
-the embeddings split, for the same reason: no external credential/
-validation gate blocks it the way there is for Clerk and Anthropic.
+CATEGORY_TAXONOMY below) — the fuller §17 use_case/material/occasion set
+is still deferred. Sprint 3-4 wires the second: classify() (§14), used for
+both a trend's trend_type (single-label, TREND_TYPE_TAXONOMY) and its
+category (multi-label, the same CATEGORY_TAXONOMY products use — matters
+for Sprint 5-6's trend_product_mapping, which relates a trend to a product
+partly by category). generate_explanation() is still a deliberate
+NotImplementedError stub pointing at Sprint 7, same "fail loudly with a
+pointer, never fake success" pattern used for Clerk in
+app/auth/identity.py. LocalEmbeddingClient has been real since the
+embeddings split, for the same reason: no external credential/validation
+gate blocks it the way there is for Clerk and Anthropic.
 """
 
 from __future__ import annotations
@@ -52,16 +56,31 @@ from app.config import settings
 
 _BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 
-# Sprint 1-2 scope only: catalog-level category, aligned to the Product
-# Development Document's target-audience product fit (§ market research).
-# §17's fuller use_case/material/occasion attribute set is Sprint 3-4+.
-PRODUCT_CATEGORY_TAXONOMY = [
+# Shared by products (extract_attributes) and trends (classify) so the two
+# can be compared directly in Sprint 5-6's trend_product_mapping — aligned
+# to the Product Development Document's target-audience product fit (§
+# market research). §17's fuller use_case/material/occasion attribute set
+# for products is still deferred.
+CATEGORY_TAXONOMY = [
     "apparel_gear",
     "wellness",
     "home",
     "beauty_personal_care",
     "food_beverage",
     "accessories",
+]
+
+# §14 trend_type taxonomy — the "multi-domain coverage" the source doc's
+# positioning calls out explicitly (not limited to social/Gen-Z trends):
+# consumer, product, social, cultural, search, commerce, industry signals.
+TREND_TYPE_TAXONOMY = [
+    "consumer",
+    "product",
+    "social",
+    "cultural",
+    "search",
+    "commerce",
+    "industry_category",
 ]
 
 
@@ -121,7 +140,49 @@ class AnthropicLLMClient(LLMClient):
     async def classify(
         self, text: str, taxonomy: list[str], *, multi_label: bool = True, max_labels: int | None = None
     ) -> list[str]:
-        raise NotImplementedError("Wired in Sprint 3-4 alongside trend classification (§14).")
+        """§14 — used for both trend_type (multi_label=False) and category
+        (multi_label=True). Same tool-use pattern as extract_attributes():
+        an `enum` on each array item makes an out-of-taxonomy label a
+        request-level validation error from Anthropic's side, not a value
+        this code has to notice and reject after the fact.
+        """
+        max_items = max_labels if max_labels is not None else (1 if not multi_label else 3)
+        tool = {
+            "name": "classification",
+            "description": "Best-fit label(s) for this text, drawn only from the given taxonomy.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "labels": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": taxonomy},
+                        "minItems": 1,
+                        "maxItems": max_items,
+                        "description": "Most relevant label(s) first.",
+                    },
+                },
+                "required": ["labels"],
+            },
+        }
+        response = await self._client.messages.create(
+            model=settings.anthropic_model,
+            max_tokens=128,
+            tools=[tool],
+            tool_choice={"type": "tool", "name": "classification"},
+            messages=[
+                {
+                    "role": "user",
+                    "content": (
+                        f"Classify this text against the given taxonomy — choose only from: "
+                        f"{', '.join(taxonomy)}.\n\n{text}"
+                    ),
+                }
+            ],
+        )
+        for block in response.content:
+            if block.type == "tool_use" and block.name == "classification":
+                return list(block.input.get("labels", []))[:max_items]
+        raise RuntimeError("Anthropic response did not include the expected tool_use block")
 
     async def extract_attributes(self, text: str) -> dict[str, list[str]]:
         """Sprint 1-2 scope: category + tags only, wired for real. Uses
@@ -137,7 +198,7 @@ class AnthropicLLMClient(LLMClient):
                 "properties": {
                     "category": {
                         "type": "string",
-                        "enum": PRODUCT_CATEGORY_TAXONOMY,
+                        "enum": CATEGORY_TAXONOMY,
                         "description": "Single best-fit category from the fixed taxonomy.",
                     },
                     "tags": {

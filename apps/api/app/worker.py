@@ -24,8 +24,9 @@ def ping() -> str:
     return "pong"
 
 
-# Imported last, not at the top: app.tasks.catalog does `from app.worker import
-# celery_app` to register its task against this same instance. celery_app
-# already exists in this module by the time that import runs, so it isn't a
-# real cycle — but importing catalog before celery_app is defined would be.
-from app.tasks import catalog  # noqa: E402,F401 — import registers parse_catalog_csv
+# Imported last, not at the top: these modules do `from app.worker import
+# celery_app` to register their tasks against this same instance. celery_app
+# already exists in this module by the time these imports run, so it isn't a
+# real cycle — but importing them before celery_app is defined would be.
+from app.tasks import catalog  # noqa: E402,F401 — registers parse_catalog_csv
+from app.tasks import detection  # noqa: E402,F401 — registers the ingestion/detection pipeline
