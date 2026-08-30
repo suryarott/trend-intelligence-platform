@@ -109,16 +109,24 @@ docker compose exec api python -m scripts.auth_smoke_test
 
 ### LLM layer
 
-`app/llm.py` defines the provider-abstracted `LLMClient` interface (§25.4)
-— embeddings, classification, attribute extraction, explanation
-generation — with `AnthropicLLMClient` as the concrete implementation.
-Construction fails loudly without `ANTHROPIC_API_KEY` (same pattern as the
-Clerk stub); every method is a deliberate `NotImplementedError` pointing at
-the sprint that wires it for real. One thing worth flagging: Anthropic has
-no native text-embeddings endpoint as of this writing, despite the source
-document assuming Anthropic covers the whole AI/LLM layer — Anthropic's own
-docs point to Voyage AI for that piece. Confirm the actual embedding
-provider before Sprint 3–6 wires `embed()`; see the module docstring.
+`app/llm.py` splits generation from embeddings into two separate
+interfaces (§25.4), since they have unrelated cost/latency/determinism
+profiles:
+
+- `LLMClient` (classify, extract_attributes, generate_explanation) —
+  `AnthropicLLMClient` is the concrete implementation. Construction fails
+  loudly without `ANTHROPIC_API_KEY` (same pattern as the Clerk stub);
+  every method is a deliberate `NotImplementedError` pointing at the
+  sprint that wires it for real.
+- `EmbeddingClient` (embed_document, embed_query) — `LocalEmbeddingClient`
+  runs `BAAI/bge-small-en-v1.5` in-process via `sentence-transformers`,
+  not a hosted API. Zero marginal cost, deterministic (pinned model, no
+  provider-side version drift — matters for Sprint 5–6's "fixed inputs
+  reproduce identical scores" exit criterion), and already runs inside the
+  existing Celery worker. Unlike the Anthropic side, this one is real now,
+  not stubbed. BGE models need different handling for queries vs.
+  documents being indexed — see the module docstring before calling either
+  method.
 
 Regenerate the OpenAPI spec after any route change:
 

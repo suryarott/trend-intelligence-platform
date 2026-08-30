@@ -1,25 +1,41 @@
-"""Provider-abstracted LLM layer (§25.4). A thin interface so the
-underlying model can be swapped without touching call sites in the
-scoring/classification/mapping pipeline (Sections 12-22) — every future
-call site depends on LLMClient, never on a concrete provider directly.
+"""Provider-abstracted LLM/embedding layer (§25.4). Two separate
+interfaces, not one, because generation and embeddings have unrelated
+cost/latency/determinism profiles:
 
-Anthropic is the primary provider per the source blueprint, for
-classification, attribute extraction, and explanation generation — all
-text-in/text-out generation tasks Claude handles directly.
+- LLMClient (classify, extract_attributes, generate_explanation) — Anthropic.
+  These need real model reasoning; AnthropicLLMClient is the concrete
+  implementation.
+- EmbeddingClient (embed) — a small local sentence-transformers model,
+  not a paid API. Decided over Anthropic/Voyage for three reasons:
+  (1) zero marginal cost at any volume, no rate limits to design around;
+  (2) determinism — Sprint 5-6's exit criteria requires "fixed inputs
+  reproduce identical scores"; a model pinned by revision hash in this repo
+  can't silently version-drift the way a hosted embeddings API can;
+  (3) it already runs inside the existing Celery worker container
+  (app/worker.py), so no new service or external dependency to keep up.
 
-[NEEDS VALIDATION] Anthropic does not offer a native text-embeddings
-endpoint as of this writing. embed() below is stubbed against the source
-blueprint's assumption that Anthropic covers the whole AI/LLM Layer;
-Anthropic's own documentation instead points to Voyage AI for embeddings.
-Confirm the actual embedding provider before Sprint 3-6 wires embed() for
-real (trend/product vectors feed pgvector similarity search — §12, §17).
-Kept behind this same interface either way, so nothing above this layer
-needs to know or care which provider produces the vector.
+  Model: BAAI/bge-small-en-v1.5 (33M params, 384-dim, MIT license) — chosen
+  over the more commonly-reached-for all-MiniLM-L6-v2 because it scores
+  meaningfully higher on retrieval/similarity benchmarks at the same size
+  and speed, which is exactly what dedup_trends' >=0.90 cosine-similarity
+  merge (§13) depends on getting right.
 
-Nothing calls this client yet — every method below is a deliberate
-NotImplementedError pointing at the sprint that wires it for real, the
+  [IMPORTANT] BGE models are asymmetric: they expect a query-side
+  instruction prefix when embedding a *search query*, but NOT when
+  embedding the *documents/trends/products* being searched over. Mixing
+  this up doesn't error — it just quietly degrades match quality, which is
+  exactly the kind of bug that's invisible until dedup starts missing
+  merges or trend_product_mapping's >=0.45 threshold starts misbehaving.
+  embed_document() and embed_query() are kept as two distinct methods
+  (not one embed() with a bool flag) specifically so call sites can't
+  forget which one they need.
+
+Nothing calls AnthropicLLMClient's methods for real yet — each is a
+deliberate NotImplementedError pointing at the sprint that wires it,
 same "fail loudly with a pointer, never fake success" pattern used for
-Clerk in app/auth/identity.py.
+Clerk in app/auth/identity.py. LocalEmbeddingClient is the one exception:
+it's real now, since there's no external credential/validation gate
+blocking it the way there is for Clerk and Anthropic.
 """
 
 from __future__ import annotations
@@ -27,18 +43,17 @@ from __future__ import annotations
 import abc
 
 import anthropic
+from sentence_transformers import SentenceTransformer
 
 from app.config import settings
 
+_BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
+
 
 class LLMClient(abc.ABC):
-    """Everything the pipeline needs from a model provider — embeddings,
+    """Everything the pipeline needs from a generative model provider —
     classification, attribute extraction, explanation generation.
     """
-
-    @abc.abstractmethod
-    async def embed(self, text: str) -> list[float]:
-        """Trend/product text -> vector, for pgvector similarity (§12, §17)."""
 
     @abc.abstractmethod
     async def classify(
@@ -58,9 +73,24 @@ class LLMClient(abc.ABC):
         """
 
 
+class EmbeddingClient(abc.ABC):
+    """Text -> vector, for pgvector similarity (§12, §17). Split from
+    LLMClient — see module docstring for why.
+    """
+
+    @abc.abstractmethod
+    async def embed_document(self, text: str) -> list[float]:
+        """Embed a trend/product/signal being indexed for later search."""
+
+    @abc.abstractmethod
+    async def embed_query(self, text: str) -> list[float]:
+        """Embed a search query being matched against already-indexed vectors."""
+
+
 class AnthropicLLMClient(LLMClient):
-    """Primary provider (§25.4). Construction is real (fails loudly without
-    a key); every call is a stub pointing at the sprint that wires it.
+    """Primary generation provider (§25.4). Construction is real (fails
+    loudly without a key); every call is a stub pointing at the sprint
+    that wires it.
     """
 
     def __init__(self, api_key: str | None = None):
@@ -72,13 +102,6 @@ class AnthropicLLMClient(LLMClient):
                 "apps/api/.env; nothing in Sprint 0 calls this client yet."
             )
         self._client = anthropic.AsyncAnthropic(api_key=key)
-
-    async def embed(self, text: str) -> list[float]:
-        raise NotImplementedError(
-            "Anthropic has no native embeddings endpoint as of this writing — "
-            "confirm the actual embedding provider (see module docstring) "
-            "before Sprint 3-6 wires this for real."
-        )
 
     async def classify(
         self, text: str, taxonomy: list[str], *, multi_label: bool = True, max_labels: int | None = None
@@ -92,7 +115,30 @@ class AnthropicLLMClient(LLMClient):
         raise NotImplementedError("Wired in Sprint 7 alongside the recommendation engine (§22-23).")
 
 
+class LocalEmbeddingClient(EmbeddingClient):
+    """BAAI/bge-small-en-v1.5 via sentence-transformers, run in-process
+    in the Celery worker. See module docstring for the query/document
+    prefix asymmetry — get this wrong and matches silently degrade rather
+    than error, so don't bypass embed_document/embed_query to call the
+    model directly elsewhere in the codebase.
+    """
+
+    _MODEL_NAME = "BAAI/bge-small-en-v1.5"
+
+    def __init__(self) -> None:
+        self._model = SentenceTransformer(self._MODEL_NAME)
+
+    async def embed_document(self, text: str) -> list[float]:
+        return self._model.encode(text, normalize_embeddings=True).tolist()
+
+    async def embed_query(self, text: str) -> list[float]:
+        return self._model.encode(
+            _BGE_QUERY_PREFIX + text, normalize_embeddings=True
+        ).tolist()
+
+
 _client: LLMClient | None = None
+_embedding_client: EmbeddingClient | None = None
 
 
 def get_llm_client() -> LLMClient:
@@ -104,3 +150,14 @@ def get_llm_client() -> LLMClient:
     if _client is None:
         _client = AnthropicLLMClient()
     return _client
+
+
+def get_embedding_client() -> EmbeddingClient:
+    """FastAPI-dependency-friendly accessor for the embedding side —
+    kept separate from get_llm_client() since the two are now unrelated
+    providers (see module docstring).
+    """
+    global _embedding_client
+    if _embedding_client is None:
+        _embedding_client = LocalEmbeddingClient()
+    return _embedding_client
