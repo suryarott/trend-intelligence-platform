@@ -31,6 +31,7 @@ Run inside the compose stack:
 """
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 from sqlalchemy import select
@@ -38,7 +39,7 @@ from sqlalchemy import select
 from app.db import fresh_worker_session
 from app.ingestion.seed_list import ingest_seed_signals
 from app.llm import get_embedding_client
-from app.models import RawSignal, Trend, TrendMergeQueue
+from app.models import RawSignal, Trend, TrendAlias, TrendMergeQueue
 from app.tasks.detection import _classify_trends, _dedup_trends, _detect_trends
 
 SYNTHETIC_TREND_NAME_PREFIX = "SMOKE TEST SYNTHETIC:"
@@ -62,7 +63,14 @@ def _vector_at_similarity(base: list[float], target_similarity: float, seed: int
 
 
 async def _make_synthetic_trend(
-    db, *, name: str, embedding: list[float], source: str, category: list[str] | None, trend_type: str | None
+    db,
+    *,
+    name: str,
+    embedding: list[float],
+    source: str,
+    category: list[str] | None,
+    trend_type: list[str] | None,
+    created_at=None,
 ) -> Trend:
     trend = Trend(
         name=f"{SYNTHETIC_TREND_NAME_PREFIX} {name}",
@@ -72,6 +80,12 @@ async def _make_synthetic_trend(
         category=category,
         trend_type=trend_type,
     )
+    if created_at is not None:
+        # Postgres's now()/func.now() is frozen for the whole transaction —
+        # both trends in a case are created in the same transaction here, so
+        # they'd otherwise get an *identical* created_at, making "keep older
+        # as canonical" untestable by accident rather than by design.
+        trend.created_at = created_at
     db.add(trend)
     await db.flush()
     db.add(
@@ -100,13 +114,25 @@ async def main() -> None:
     print("PASS: re-ingesting the same seed list is a no-op (idempotent)")
 
     detect_result = await _detect_trends()
-    assert detect_result["promoted"] >= 1, f"FAIL: expected >=1 trend promoted, got {detect_result}"
-    print(f"PASS: detect_trends promoted {detect_result['promoted']} trend(s) — {detect_result}")
+    # Not asserting promoted >= 1 here: on a re-run against a database that
+    # already has the recovery-sandals trend from a prior run (this script
+    # deliberately never deletes its own real pipeline output — see the
+    # cleanup section's comment), the 6 member signals already carry a
+    # trend_id and correctly get skipped rather than re-promoted. The
+    # invariant that actually matters — exactly one qualifying trend exists
+    # — is checked below regardless of whether this specific run created it.
+    print(f"detect_trends result — {detect_result}")
 
     async with fresh_worker_session() as db:
         promoted_trends = (
-            (await db.execute(select(Trend).where(Trend.status == "active", Trend.name.like("Recovery%")
-                                                    | Trend.name.like("%recovery%") | Trend.name.like("%Recovery%"))))
+            (
+                await db.execute(
+                    select(Trend).where(
+                        Trend.status != "merged",
+                        Trend.name.like("Recovery%") | Trend.name.like("%recovery%") | Trend.name.like("%Recovery%"),
+                    )
+                )
+            )
             .scalars()
             .all()
         )
@@ -114,7 +140,7 @@ async def main() -> None:
         # worded member — fall back to any promoted trend with >=2 sources.
         if not promoted_trends:
             promoted_trends = (
-                (await db.execute(select(Trend).where(Trend.status == "active", Trend.source_count >= 2)))
+                (await db.execute(select(Trend).where(Trend.status != "merged", Trend.source_count >= 2)))
                 .scalars()
                 .all()
             )
@@ -123,12 +149,32 @@ async def main() -> None:
             f"found {len(promoted_trends)}"
         )
         trend = promoted_trends[0]
+        assert trend.status == "unvalidated", f"FAIL: expected a newly promoted trend to be 'unvalidated', got {trend.status}"
         assert trend.source_count >= 2, f"FAIL: expected >=2 sources, got {trend.source_count}"
         assert trend.signal_count >= 5, f"FAIL: expected >=5 signals, got {trend.signal_count}"
         print(
-            f"PASS: exactly one Trend created — '{trend.name}' "
+            f"PASS: exactly one Trend created, status='unvalidated' — '{trend.name}' "
             f"(source_count={trend.source_count}, signal_count={trend.signal_count})"
         )
+
+        member_signals = (await db.execute(select(RawSignal).where(RawSignal.trend_id == trend.id))).scalars().all()
+        expected_engagement = sum(s.engagement or 0 for s in member_signals)
+        assert trend.total_engagement == expected_engagement, (
+            f"FAIL: total_engagement={trend.total_engagement} doesn't match the sum of member "
+            f"signals' engagement ({expected_engagement}) — §13's 'sum, don't average' rule"
+        )
+        print(f"PASS: total_engagement is the sum of member signals' engagement ({trend.total_engagement})")
+
+        aliases = (await db.execute(select(TrendAlias).where(TrendAlias.trend_id == trend.id))).scalars().all()
+        # signal_count - 1 if canonicalize() fell back to the raw
+        # representative text (no ANTHROPIC_API_KEY here, so this is the
+        # expected branch); signal_count if it produced a genuinely new
+        # title, in which case even the representative's own raw text
+        # becomes an alias too.
+        assert len(aliases) in (trend.signal_count - 1, trend.signal_count), (
+            f"FAIL: expected {trend.signal_count - 1} or {trend.signal_count} aliases, got {len(aliases)}"
+        )
+        print(f"PASS: every other phrasing in the cluster was recorded as a TrendAlias ({len(aliases)})")
 
         noise_signals = (
             (await db.execute(select(RawSignal).where(RawSignal.raw_text.like("%espresso%")
@@ -148,7 +194,13 @@ async def main() -> None:
             assert refreshed.trend_type is not None and refreshed.category, (
                 f"FAIL: classify_trends reported success but left fields empty: {refreshed.trend_type}, {refreshed.category}"
             )
-        print(f"PASS: classify_trends populated trend_type/category for real — {classify_result}")
+            assert refreshed.classification_confidence is not None, (
+                "FAIL: classify_trends reported success but left classification_confidence unset"
+            )
+        print(
+            f"PASS: classify_trends populated trend_type={refreshed.trend_type} (multi-label), "
+            f"category={refreshed.category}, confidence={refreshed.classification_confidence:.2f} — {classify_result}"
+        )
     else:
         print(
             f"PASS: classify_trends ran without crashing the pipeline "
@@ -164,35 +216,40 @@ async def main() -> None:
 
     async with fresh_worker_session() as db:
         # Case A: >=0.90 similarity + matching category -> auto-merge.
+        # Explicit, distinct created_at (see _make_synthetic_trend) so
+        # "keep older as canonical" is actually exercised: trend_a1 is
+        # unambiguously older, and must be the one that survives.
+        now = datetime.now(timezone.utc)
         trend_a1 = await _make_synthetic_trend(
             db, name="auto-merge A", embedding=base_embedding, source="synthetic_source_1",
-            category=["wellness"], trend_type="product",
+            category=["fitness_wellness"], trend_type=["product"], created_at=now - timedelta(days=1),
         )
         trend_a2 = await _make_synthetic_trend(
             db, name="auto-merge B", embedding=_vector_at_similarity(base_embedding, 0.95, seed=1),
-            source="synthetic_source_2", category=["wellness", "apparel_gear"], trend_type="product",
+            source="synthetic_source_2", category=["fitness_wellness", "apparel"], trend_type=["product", "consumer"],
+            created_at=now,
         )
 
         # Case B: similarity between the review and auto-merge thresholds,
         # matching category -> queued, not auto-merged.
         trend_b1 = await _make_synthetic_trend(
             db, name="review-only A", embedding=base_embedding, source="synthetic_source_3",
-            category=["home"], trend_type="product",
+            category=["home"], trend_type=["product"],
         )
         trend_b2 = await _make_synthetic_trend(
             db, name="review-only B", embedding=_vector_at_similarity(base_embedding, 0.82, seed=2),
-            source="synthetic_source_4", category=["home"], trend_type="product",
+            source="synthetic_source_4", category=["home"], trend_type=["product"],
         )
 
         # Case C: >=0.90 similarity but categories don't overlap -> queued
         # as a category mismatch, not auto-merged despite the high similarity.
         trend_c1 = await _make_synthetic_trend(
             db, name="category-mismatch A", embedding=base_embedding, source="synthetic_source_5",
-            category=["beauty_personal_care"], trend_type="product",
+            category=["beauty_personal_care"], trend_type=["product"],
         )
         trend_c2 = await _make_synthetic_trend(
             db, name="category-mismatch B", embedding=_vector_at_similarity(base_embedding, 0.95, seed=3),
-            source="synthetic_source_6", category=["food_beverage"], trend_type="product",
+            source="synthetic_source_6", category=["food_beverage"], trend_type=["product"],
         )
 
         # Case D: >=0.90 similarity, matching category, but NOT YET
@@ -215,8 +272,12 @@ async def main() -> None:
         a1 = await db.get(Trend, trend_a1.id)
         a2 = await db.get(Trend, trend_a2.id)
         merged, survivor = (a1, a2) if a1.status == "merged" else (a2, a1)
-        assert merged.status == "merged" and survivor.status == "active", (
+        assert merged.status == "merged" and survivor.status != "merged", (
             f"FAIL: case A did not auto-merge — a1.status={a1.status}, a2.status={a2.status}"
+        )
+        assert survivor.id == trend_a1.id, (
+            "FAIL: survivor should be the OLDER trend ('keep older as canonical', §13) — "
+            f"trend_a1 was created first but trend_a2 survived"
         )
         assert merged.merged_into_id == survivor.id, "FAIL: merged trend's merged_into_id doesn't point at the survivor"
         assert survivor.signal_count == 2, f"FAIL: expected unioned signal_count=2, got {survivor.signal_count}"
@@ -232,7 +293,7 @@ async def main() -> None:
 
         # --- Case B: below auto-merge threshold -> queued -------------------
         b1, b2 = await db.get(Trend, trend_b1.id), await db.get(Trend, trend_b2.id)
-        assert b1.status == "active" and b2.status == "active", "FAIL: case B should not have auto-merged"
+        assert b1.status != "merged" and b2.status != "merged", "FAIL: case B should not have auto-merged"
         queue_entry_b = await db.scalar(
             select(TrendMergeQueue).where(
                 TrendMergeQueue.trend_id.in_([trend_b1.id, trend_b2.id]),
@@ -245,7 +306,7 @@ async def main() -> None:
 
         # --- Case C: category mismatch despite high similarity --------------
         c1, c2 = await db.get(Trend, trend_c1.id), await db.get(Trend, trend_c2.id)
-        assert c1.status == "active" and c2.status == "active", "FAIL: case C should not have auto-merged"
+        assert c1.status != "merged" and c2.status != "merged", "FAIL: case C should not have auto-merged"
         queue_entry_c = await db.scalar(
             select(TrendMergeQueue).where(
                 TrendMergeQueue.trend_id.in_([trend_c1.id, trend_c2.id]),
@@ -258,7 +319,7 @@ async def main() -> None:
 
         # --- Case D: awaiting classification --------------------------------
         d1, d2 = await db.get(Trend, trend_d1.id), await db.get(Trend, trend_d2.id)
-        assert d1.status == "active" and d2.status == "active", "FAIL: case D should not have auto-merged"
+        assert d1.status != "merged" and d2.status != "merged", "FAIL: case D should not have auto-merged"
         queue_entry_d = await db.scalar(
             select(TrendMergeQueue).where(
                 TrendMergeQueue.trend_id.in_([trend_d1.id, trend_d2.id]),
@@ -283,6 +344,9 @@ async def main() -> None:
         ]
         await db.execute(
             RawSignal.__table__.delete().where(RawSignal.trend_id.in_(synthetic_trend_ids))
+        )
+        await db.execute(
+            TrendAlias.__table__.delete().where(TrendAlias.trend_id.in_(synthetic_trend_ids))
         )
         await db.execute(
             TrendMergeQueue.__table__.delete().where(

@@ -16,6 +16,20 @@ fresh_worker_session() (never app.db's shared engine — see its docstring)
 and get_llm_client() looked up inside each item's own try/except, not once
 outside the loop, so a missing ANTHROPIC_API_KEY degrades one item rather
 than crashing the whole job.
+
+Retrofitted against a side-by-side read of §12-14 as actually written
+(migration 0008), not just the sprint plan's bullet summary: new trends
+promote to status='unvalidated' (not 'active' — every status filter here
+checks `!= "merged"` rather than `== "active"`, so both today's
+'unvalidated' and a possible future 'validated' remain eligible without
+another retrofit); detect_trends canonicalizes each promoted cluster's
+name and records every other phrasing as a TrendAlias (§13 steps 1-2);
+signal engagement is ingested and summed — never averaged — into
+Trend.total_engagement on every membership change (§13's explicit merge
+rule); classify_trends treats both trend_type and category as multi-label
+and flags low self-reported confidence for review (§14); dedup_trends
+keeps the OLDER trend as canonical on merge, not whichever side happens
+to have more signals ("keep older as canonical" is the spec's own words).
 """
 
 from __future__ import annotations
@@ -29,8 +43,12 @@ from app.config import settings
 from app.db import fresh_worker_session
 from app.ingestion.seed_list import ingest_seed_signals
 from app.llm import CATEGORY_TAXONOMY, TREND_TYPE_TAXONOMY, get_llm_client
-from app.models import RawSignal, Trend, TrendMergeQueue
+from app.models import RawSignal, Trend, TrendAlias, TrendMergeQueue
 from app.worker import celery_app
+
+# trend_type has no spec'd cap (only category is capped at 3) — 2 is an
+# inferred, documented default, not a number pulled from §14.
+_TREND_TYPE_MAX_LABELS = 2
 
 
 def _cosine(a, b) -> float:
@@ -103,7 +121,11 @@ async def _detect_trends() -> dict:
             .all()
         )
         active_trends = (
-            (await db.execute(select(Trend).where(Trend.status == "active", Trend.centroid_embedding.is_not(None))))
+            (
+                await db.execute(
+                    select(Trend).where(Trend.status != "merged", Trend.centroid_embedding.is_not(None))
+                )
+            )
             .scalars()
             .all()
         )
@@ -152,18 +174,38 @@ async def _detect_trends() -> dict:
                 continue
             centroid = _mean_embedding([s.embedding for s in cluster])
             # Representative name: whichever member sits closest to the
-            # cluster's own centroid — cosmetic only (app/models.py).
+            # cluster's own centroid.
             representative = max(cluster, key=lambda s: _cosine(s.embedding, centroid))
+
+            # §13 step 1 — canonicalize before this becomes the trend's
+            # name, rather than using the raw representative text verbatim.
+            # Best-effort: a missing/failing LLM call falls back to the raw
+            # text, same "degrade one item, don't crash the job" pattern as
+            # classify_trends below — a trend with an uncanonicalized name
+            # is still correct, just less polished.
+            try:
+                name = await get_llm_client().canonicalize(representative.raw_text)
+            except Exception:  # noqa: BLE001
+                name = representative.raw_text[:200]
+
             trend = Trend(
-                name=representative.raw_text[:200],
+                name=name,
                 centroid_embedding=centroid,
                 source_count=len(distinct_sources),
                 signal_count=len(cluster),
+                total_engagement=sum(s.engagement or 0 for s in cluster),
             )
             db.add(trend)
             await db.flush()  # assigns trend.id
             for s in cluster:
                 s.trend_id = trend.id
+
+            # §13 step 2 — every distinct phrasing in the cluster that
+            # isn't literally the canonical name becomes an alias, not just
+            # the one representative signal that seeded the name.
+            for alias_text in {s.raw_text for s in cluster} - {name}:
+                db.add(TrendAlias(trend_id=trend.id, alias_text=alias_text))
+
             promoted += 1
             promoted_signal_count += len(cluster)
 
@@ -185,6 +227,9 @@ async def _recompute_trend_stats(db, trend: Trend) -> None:
     trend.signal_count = len(members)
     trend.source_count = len({m.source for m in members})
     trend.centroid_embedding = _mean_embedding([m.embedding for m in members])
+    # §13's explicit merge rule: sum, don't average — averaging a viral
+    # cluster into a quiet one dilutes the true velocity signal.
+    trend.total_engagement = sum(m.engagement or 0 for m in members)
 
 
 # --- classify_trends ---------------------------------------------------------
@@ -196,26 +241,37 @@ def classify_trends_task() -> dict:
 
 
 async def _classify_trends() -> dict:
-    """§14 — trend_type (single label) and category (multi-label, same
-    taxonomy products use — see app/llm.py). Only touches trends that
-    haven't been classified yet, so re-running this is a no-op for
-    anything already labeled.
+    """§14 — trend_type and category, BOTH multi-label per spec ("not
+    exclusive of Gen Z but not limited to it" = multi-select, same as
+    category). Only touches trends that haven't been classified yet, so
+    re-running this is a no-op for anything already labeled.
+
+    Confidence is the lower of the two axes' self-reported scores — if
+    either the type or the category call is unsure, the whole
+    classification is conservatively flagged, not just the unsure half
+    (app/models.py has no per-axis confidence column, only one for the
+    trend as a whole).
     """
     async with fresh_worker_session() as db:
         trends = (
-            (await db.execute(select(Trend).where(Trend.status == "active", Trend.trend_type.is_(None))))
+            (await db.execute(select(Trend).where(Trend.status != "merged", Trend.trend_type.is_(None))))
             .scalars()
             .all()
         )
         classified, failed = 0, 0
         for trend in trends:
             try:
-                trend_types = await get_llm_client().classify(
-                    trend.name, TREND_TYPE_TAXONOMY, multi_label=False, max_labels=1
+                trend_type_result = await get_llm_client().classify(
+                    trend.name, TREND_TYPE_TAXONOMY, multi_label=True, max_labels=_TREND_TYPE_MAX_LABELS
                 )
-                categories = await get_llm_client().classify(trend.name, CATEGORY_TAXONOMY, multi_label=True)
-                trend.trend_type = trend_types[0] if trend_types else None
-                trend.category = categories or None
+                category_result = await get_llm_client().classify(trend.name, CATEGORY_TAXONOMY, multi_label=True)
+                trend.trend_type = trend_type_result.labels or None
+                trend.category = category_result.labels or None
+                confidence = min(trend_type_result.confidence, category_result.confidence)
+                trend.classification_confidence = confidence
+                trend.classification_needs_review = (
+                    confidence < settings.trend_classification_confidence_review_threshold
+                )
                 classified += 1
             except Exception:  # noqa: BLE001 — a missing/failing LLM call leaves this trend
                 # unclassified, not the whole job broken; see module docstring.
@@ -255,17 +311,21 @@ async def _dedup_trends() -> dict:
     """
     async with fresh_worker_session() as db:
         trends = (
-            (await db.execute(select(Trend).where(Trend.status == "active", Trend.centroid_embedding.is_not(None))))
+            (
+                await db.execute(
+                    select(Trend).where(Trend.status != "merged", Trend.centroid_embedding.is_not(None))
+                )
+            )
             .scalars()
             .all()
         )
 
         auto_merged, queued = 0, 0
         for i, trend_a in enumerate(trends):
-            if trend_a.status != "active":
+            if trend_a.status == "merged":
                 continue  # merged away earlier in this same pass
             for trend_b in trends[i + 1 :]:
-                if trend_b.status != "active":
+                if trend_b.status == "merged":
                     continue
 
                 similarity = _cosine(trend_a.centroid_embedding, trend_b.centroid_embedding)
@@ -277,8 +337,12 @@ async def _dedup_trends() -> dict:
                 meets_similarity_bar = similarity >= settings.trend_auto_merge_similarity_threshold
 
                 if meets_similarity_bar and both_classified and categories_overlap:
+                    # §13's explicit merge rule: "keep older as canonical"
+                    # — first_detected_at isn't its own column (created_at
+                    # serves the same purpose, since it's never touched
+                    # after insert), not whichever side has more signals.
                     survivor, absorbed = (
-                        (trend_a, trend_b) if trend_a.signal_count >= trend_b.signal_count else (trend_b, trend_a)
+                        (trend_a, trend_b) if trend_a.created_at <= trend_b.created_at else (trend_b, trend_a)
                     )
                     await _merge_trends(db, survivor=survivor, absorbed=absorbed)
                     auto_merged += 1
@@ -308,8 +372,30 @@ async def _merge_trends(db, survivor: Trend, absorbed: Trend) -> None:
     owned now belongs to the survivor — nothing is discarded, only
     re-pointed. `absorbed` keeps its row (status='merged',
     merged_into_id=survivor.id) as an audit trail rather than being deleted.
+
+    The absorbed trend's own name and every alias it had accumulated move
+    to the survivor's aliases too (§13 step 2) — a merge shouldn't lose the
+    wording history either, only the row's independent existence.
+    total_engagement is picked up by _recompute_trend_stats() below, which
+    sums it from the (now fully re-pointed) member signals rather than
+    naively adding survivor.total_engagement + absorbed.total_engagement —
+    the latter would double-count anything phase A had already attached to
+    the survivor from a shared source.
     """
     await db.execute(update(RawSignal).where(RawSignal.trend_id == absorbed.id).values(trend_id=survivor.id))
+
+    absorbed_aliases = (
+        (await db.execute(select(TrendAlias).where(TrendAlias.trend_id == absorbed.id))).scalars().all()
+    )
+    existing_alias_texts = {
+        a.alias_text
+        for a in (await db.execute(select(TrendAlias).where(TrendAlias.trend_id == survivor.id))).scalars().all()
+    }
+    for alias_text in {absorbed.name, *(a.alias_text for a in absorbed_aliases)} - existing_alias_texts - {
+        survivor.name
+    }:
+        db.add(TrendAlias(trend_id=survivor.id, alias_text=alias_text))
+
     absorbed.status = "merged"
     absorbed.merged_into_id = survivor.id
     await db.flush()

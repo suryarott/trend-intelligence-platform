@@ -6,12 +6,13 @@ password_hash — Clerk owns credentials, we only store the mapping).
 
 Sprint 1-2: products, catalog_uploads — tenant-scoped like the above.
 
-Sprint 3-4: raw_signals, trends, trend_merge_queue — deliberately NOT
-tenant-scoped. Trends are detected once across the whole signal corpus,
-platform-wide, then matched to each org's catalog later (Sprint 5-6's
-trend_product_mapping) — they aren't any one org's data, so none of these
-three carry an organization_id or an RLS policy. Every other table in this
-file is tenant data (BR-009); these three are shared platform data.
+Sprint 3-4: raw_signals, trends, trend_aliases, trend_merge_queue —
+deliberately NOT tenant-scoped. Trends are detected once across the whole
+signal corpus, platform-wide, then matched to each org's catalog later
+(Sprint 5-6's trend_product_mapping) — they aren't any one org's data, so
+none of these four carry an organization_id or an RLS policy. Every other
+table in this file is tenant data (BR-009); these four are shared platform
+data.
 """
 
 import uuid
@@ -194,6 +195,13 @@ class RawSignal(Base):
     # pipeline's embedding step runs; detect_trends only considers rows
     # where this is set.
     embedding: Mapped[list[float] | None] = mapped_column(Vector(384), nullable=True)
+    # views/likes/searches/mentions — whatever the source's own volume metric
+    # is (§12's signal_engagement). Null where a source has no such number
+    # (e.g. a curated editorial note); dedup_trends sums this across merged
+    # trends' members rather than averaging, per §13's explicit merge rule
+    # ("sums engagement metrics, not averages, to avoid diluting true
+    # velocity").
+    engagement: Mapped[int | None] = mapped_column(Integer, nullable=True)
     trend_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("trends.id"), nullable=True
     )
@@ -214,18 +222,35 @@ class Trend(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
     )
-    # Representative text — the member signal closest to the centroid at
-    # promotion time. Cosmetic (shown in the UI, §26); never used for matching.
+    # LLM-canonicalized title (§13 step 1 — "run clubs"/"running clubs" ->
+    # "Run Club Culture"), not just the raw representative signal text.
+    # Falls back to the raw representative text if canonicalization fails
+    # (no ANTHROPIC_API_KEY, rate limit, etc.) — see detect_trends; every
+    # other phrasing that fed this trend lives in `aliases` instead of
+    # being lost.
     name: Mapped[str] = mapped_column(String, nullable=False)
-    # 'active' | 'merged' | 'pending_review' (BR-002 — see dedup_trends)
-    status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
+    # 'unvalidated' (§12: new clusters promote to status=UNVALIDATED, not
+    # straight to active — there's no validation-transition trigger defined
+    # yet, that's Sprint 5-6+ territory once lifecycle scoring exists) |
+    # 'merged'.
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="unvalidated")
     merged_into_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("trends.id"), nullable=True
     )
-    # §14 classification — both null until classify_trends runs (this sprint
-    # wires LLMClient.classify() for real; see app/llm.py).
-    trend_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    # §14 classification — both null until classify_trends runs. trend_type
+    # is multi-select per spec ("not exclusive of Gen Z but not limited to
+    # it"), same as category — neither is single-label.
+    trend_type: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
     category: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
+    # §14: "confidence_of_classification = softmax_top_score; if < 0.55,
+    # route_to_admin_review_queue". Anthropic's tool-use API doesn't expose
+    # token-level probabilities for structured output the way a traditional
+    # softmax classifier would — self-reported confidence (the model states
+    # its own confidence in the same tool call) is the pragmatic substitute;
+    # see LLMClient.classify()'s docstring. classification_needs_review is
+    # the review-queue flag itself; Sprint 9 gets the actual admin screen.
+    classification_confidence: Mapped[float | None] = mapped_column(nullable=True)
+    classification_needs_review: Mapped[bool] = mapped_column(nullable=False, server_default="false")
     # Mean of member signals' embeddings — what dedup_trends compares between
     # trends, and what a new signal is compared against before joining one.
     centroid_embedding: Mapped[list[float] | None] = mapped_column(Vector(384), nullable=True)
@@ -234,6 +259,10 @@ class Trend(Base):
     # every membership change, never hand-edited.
     source_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     signal_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    # Summed (not averaged) across member signals' engagement — §13's
+    # explicit merge rule, so a merge can't dilute a trend's true velocity
+    # by averaging a viral cluster with a quiet one.
+    total_engagement: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -242,6 +271,28 @@ class Trend(Base):
     signals: Mapped[list["RawSignal"]] = relationship(
         back_populates="trend", foreign_keys="RawSignal.trend_id"
     )
+    aliases: Mapped[list["TrendAlias"]] = relationship(back_populates="trend")
+
+
+class TrendAlias(Base):
+    """§13 step 2 — every non-canonical phrasing that fed a trend, distinct
+    from its canonical `name`. Populated at promotion time (the raw
+    representative text, if canonicalization changed it) and on merge (the
+    absorbed trend's name and its own prior aliases all move here) — so
+    "unioned evidence" includes the *wording* history, not just the signal
+    rows.
+    """
+
+    __tablename__ = "trend_aliases"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    trend_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("trends.id"), nullable=False)
+    alias_text: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+    trend: Mapped["Trend"] = relationship(back_populates="aliases")
 
 
 class TrendMergeQueue(Base):

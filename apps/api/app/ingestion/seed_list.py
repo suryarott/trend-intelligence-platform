@@ -30,61 +30,71 @@ from app.models import RawSignal
 SOURCE_EDITORIAL = "seed_list_editorial"
 SOURCE_INDUSTRY_NEWSLETTER = "seed_list_industry_newsletter"
 
-# (source, external_id, raw_text). external_id is a stable per-item key so
-# re-running ingestion is idempotent (ON CONFLICT DO NOTHING below) rather
-# than duplicating rows every time this runs.
+# (source, external_id, raw_text, engagement). external_id is a stable
+# per-item key so re-running ingestion is idempotent (ON CONFLICT DO
+# NOTHING below) rather than duplicating rows every time this runs.
+# engagement is an illustrative mention/reach count (§12's signal_engagement)
+# — plausible, not scraped from anywhere real, same as the text itself.
 #
 # Items 1-6 are deliberately different phrasings of one real consumer trend
 # (recovery sandals) spanning both feeds, to exercise detect_trends'
 # MIN_SOURCES/MIN_SIGNALS promotion end-to-end. Items 7-8 are unrelated
 # noise, included specifically to confirm clustering doesn't just lump
 # every signal into one trend.
-SEED_SIGNALS: list[tuple[str, str, str]] = [
+SEED_SIGNALS: list[tuple[str, str, str, int]] = [
     (
         SOURCE_EDITORIAL,
         "editorial-001",
         "Recovery sandals are having a moment — shoppers are snapping up cushioned, "
         "orthotic-style slides for post-workout wear.",
+        1200,
     ),
     (
         SOURCE_EDITORIAL,
         "editorial-002",
         "Foot-recovery footwear, once a niche wellness category, is now showing up "
         "in mainstream fashion editorials.",
+        850,
     ),
     (
         SOURCE_EDITORIAL,
         "editorial-003",
         "Athletic recovery slides with thick EVA foam soles are trending across "
         "footwear retailers this season.",
+        640,
     ),
     (
         SOURCE_INDUSTRY_NEWSLETTER,
         "newsletter-001",
         "Search interest in recovery sandals and cushioned slides has climbed "
         "steadily among wellness-focused consumers.",
+        2100,
     ),
     (
         SOURCE_INDUSTRY_NEWSLETTER,
         "newsletter-002",
         "Retailers report a spike in orders for orthopedic-style recovery slides, "
         "a category once limited to physical therapy clinics.",
+        980,
     ),
     (
         SOURCE_INDUSTRY_NEWSLETTER,
         "newsletter-003",
         "Consumers are pairing loungewear with recovery slide sandals for both "
         "comfort and a deliberate 'off-duty athlete' look.",
+        430,
     ),
     (
         SOURCE_EDITORIAL,
         "editorial-004",
         "Matcha-flavored snacks are appearing on more grocery shelves this quarter.",
+        300,
     ),
     (
         SOURCE_INDUSTRY_NEWSLETTER,
         "newsletter-004",
         "Compact espresso machines designed for small kitchens are seeing renewed interest.",
+        410,
     ),
 ]
 
@@ -123,7 +133,7 @@ async def ingest_seed_signals(db: AsyncSession) -> dict:
     filtered_spam = 0
     filtered_language = 0
 
-    for source, external_id, raw_text in SEED_SIGNALS:
+    for source, external_id, raw_text, engagement in SEED_SIGNALS:
         existing = await db.scalar(
             select(RawSignal.id).where(RawSignal.source == source, RawSignal.external_id == external_id)
         )
@@ -158,6 +168,7 @@ async def ingest_seed_signals(db: AsyncSession) -> dict:
                 language=language,
                 is_spam=is_spam,
                 embedding=embedding,
+                engagement=engagement,
             )
             # index_where must mirror the migration's partial unique index
             # exactly (WHERE external_id IS NOT NULL) — Postgres won't match

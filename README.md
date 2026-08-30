@@ -216,4 +216,57 @@ testable through hand-picked natural language, so that half uses
 constructed vectors instead. Also re-ran every earlier sprint's smoke
 test as a regression check — all still pass.
 
+**Sprint 3-4 retrofit (migration 0008) — complete.** Prompted by a direct
+question ("are we adding all open-source ingestion points?") that led to
+re-reading §11-14 side-by-side with what had shipped, rather than trusting
+the sprint plan's bullet summary. §11 confirms the narrow-source design
+was correct (explicit rule: never scrape a platform whose ToS forbids it;
+everything beyond Google Trends/Reddit/the seed list is Phase 2, paid/
+licensed) — but §12-14's actual pseudocode surfaced six real gaps against
+what shipped, not just calibration choices:
+
+- New trends now promote to `status='unvalidated'` (spec's exact word),
+  not `'active'` — every status filter checks `!= "merged"` instead of
+  `== "active"`, so a possible future `'validated'` state won't need
+  another retrofit.
+- `detect_trends` canonicalizes each promoted cluster's name
+  (`LLMClient.canonicalize()`, new) and records every other phrasing as a
+  `TrendAlias` (§13 steps 1-2) — "run clubs"/"running clubs" now become
+  one canonical title with the variants preserved, not silently dropped.
+- `raw_signals.engagement` is ingested and summed — never averaged — into
+  `Trend.total_engagement` on every membership change, matching §13's
+  explicit merge rule ("sums engagement metrics, not averages, to avoid
+  diluting true velocity").
+- `classify_trends` treats `trend_type` as multi-label (spec: "not
+  exclusive of Gen Z but not limited to it"), not the single-label it
+  shipped with; `CATEGORY_TAXONOMY` now matches §14's own 10-category
+  assumption instead of a 6-category list improvised earlier.
+- Self-reported classification confidence (`classification_confidence`)
+  gates a `classification_needs_review` flag below 0.55 — §14's exact
+  threshold. Anthropic's tool-use API has no token-level softmax the way a
+  traditional classifier would; self-reported confidence is a documented
+  pragmatic substitute, not the same measurement (see `LLMClient.classify()`).
+- `dedup_trends` now keeps the **older** trend as canonical on merge
+  (§13's literal words), not whichever side has more signals.
+
+Also carried forward from Sprint 3-4's own build: the 0.80 clustering
+threshold guessed at design time promoted **zero** trends the first time
+it ran against real embeddings — genuinely different sentences sharing a
+topic (not paraphrases) landed at 0.65-0.82 cosine similarity with
+`bge-small-en-v1.5`, not the near-0.98 a paraphrase check had suggested.
+Recalibrated to 0.65 against the actual observed data — see
+`trend_cluster_similarity_threshold`'s comment in `app/config.py`.
+
+Verified end-to-end via `scripts/ingestion_detection_smoke_test.py`
+against a real embedding model and real seed data (exactly one trend
+promoted, `total_engagement` correctly summed from real per-signal
+values, every other phrasing recorded as a `TrendAlias`), plus
+`dedup_trends`' four branches against synthetically-constructed
+exact-similarity vectors, including an explicit "older trend survives a
+merge" check with deliberately distinct `created_at` timestamps (two rows
+inserted in the same transaction share Postgres's frozen
+`now()`/`transaction_timestamp()`, so this needed forcing to be
+meaningful rather than accidentally passing). Re-ran every earlier
+sprint's smoke test as a regression check — all still pass.
+
 See `../sprint-plan.md` for the full sprint-by-sprint plan and exit criteria.

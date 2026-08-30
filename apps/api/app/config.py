@@ -67,6 +67,11 @@ class Settings(BaseSettings):
     trend_cluster_similarity_threshold: float = 0.65
     trend_auto_merge_similarity_threshold: float = 0.90  # BR-002: >= this + matching category auto-merges
     trend_merge_review_similarity_threshold: float = 0.75  # below this, don't even queue for review
+    # §14's exact number: below this self-reported confidence (see
+    # LLMClient.classify()'s docstring on why it's self-reported, not a true
+    # softmax score), a trend's classification is flagged for admin review
+    # rather than trusted outright.
+    trend_classification_confidence_review_threshold: float = 0.55
 
 
 settings = Settings()

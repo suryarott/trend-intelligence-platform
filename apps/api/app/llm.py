@@ -33,21 +33,36 @@ cost/latency/determinism profiles:
 Sprint 1-2 wired the first AnthropicLLMClient method for real:
 extract_attributes(), scoped to category + tags only (see
 CATEGORY_TAXONOMY below) — the fuller §17 use_case/material/occasion set
-is still deferred. Sprint 3-4 wires the second: classify() (§14), used for
-both a trend's trend_type (single-label, TREND_TYPE_TAXONOMY) and its
-category (multi-label, the same CATEGORY_TAXONOMY products use — matters
-for Sprint 5-6's trend_product_mapping, which relates a trend to a product
-partly by category). generate_explanation() is still a deliberate
-NotImplementedError stub pointing at Sprint 7, same "fail loudly with a
-pointer, never fake success" pattern used for Clerk in
-app/auth/identity.py. LocalEmbeddingClient has been real since the
-embeddings split, for the same reason: no external credential/validation
-gate blocks it the way there is for Clerk and Anthropic.
+is still deferred. Sprint 3-4 wires the second and third: classify() (§14)
+— multi-label for BOTH a trend's trend_type and its category (spec is
+explicit: trend_type is "not exclusive of Gen Z but not limited to it",
+i.e. multi-select, same as category) — and canonicalize() (§13 step 1),
+which normalizes a cluster's representative text into a clean title
+("run clubs"/"running clubs" -> "Run Club Culture") before it becomes a
+Trend's name.
+
+classify() returns a ClassificationResult (labels + confidence), not a
+bare list — §14 calls for "confidence_of_classification = softmax_top_score;
+if < 0.55, route_to_admin_review_queue". Anthropic's tool-use API doesn't
+expose token-level probabilities for structured output the way a
+traditional softmax classifier would, so confidence here is
+self-reported: the model states its own confidence as a field in the same
+tool call. A pragmatic substitute for the spec'd number, not the same
+measurement — documented as such wherever it's consumed
+(app/tasks/detection.py).
+
+generate_explanation() is still a deliberate NotImplementedError stub
+pointing at Sprint 7, same "fail loudly with a pointer, never fake
+success" pattern used for Clerk in app/auth/identity.py.
+LocalEmbeddingClient has been real since the embeddings split, for the
+same reason: no external credential/validation gate blocks it the way
+there is for Clerk and Anthropic.
 """
 
 from __future__ import annotations
 
 import abc
+from typing import NamedTuple
 
 import anthropic
 from sentence_transformers import SentenceTransformer
@@ -57,18 +72,26 @@ from app.config import settings
 _BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 
 # Shared by products (extract_attributes) and trends (classify) so the two
-# can be compared directly in Sprint 5-6's trend_product_mapping — aligned
-# to the Product Development Document's target-audience product fit (§
-# market research). §17's fuller use_case/material/occasion attribute set
-# for products is still deferred.
+# can be compared directly in Sprint 5-6's trend_product_mapping — the
+# exact list §14 assumes ("[ASSUMPTION] initial taxonomy"), not something
+# guessed independently.
 CATEGORY_TAXONOMY = [
-    "apparel_gear",
-    "wellness",
-    "home",
+    "apparel",
+    "footwear",
+    "fitness_wellness",
     "beauty_personal_care",
+    "home",
     "food_beverage",
     "accessories",
+    "outdoor",
+    "tech_accessories",
+    "other",
 ]
+
+
+class ClassificationResult(NamedTuple):
+    labels: list[str]
+    confidence: float
 
 # §14 trend_type taxonomy — the "multi-domain coverage" the source doc's
 # positioning calls out explicitly (not limited to social/Gen-Z trends):
@@ -92,8 +115,17 @@ class LLMClient(abc.ABC):
     @abc.abstractmethod
     async def classify(
         self, text: str, taxonomy: list[str], *, multi_label: bool = True, max_labels: int | None = None
-    ) -> list[str]:
+    ) -> ClassificationResult:
         """Trend type / category classification against a fixed taxonomy (§14)."""
+
+    @abc.abstractmethod
+    async def canonicalize(self, text: str) -> str:
+        """Normalize a trend's representative text into a clean canonical
+        title (§13 step 1) — e.g. "run clubs"/"running clubs"/"run club
+        culture" -> "Run Club Culture". The caller (detect_trends) is
+        responsible for recording the pre-canonicalization text as a
+        TrendAlias; this method only produces the title.
+        """
 
     @abc.abstractmethod
     async def extract_attributes(self, text: str) -> dict[str, list[str]]:
@@ -139,12 +171,17 @@ class AnthropicLLMClient(LLMClient):
 
     async def classify(
         self, text: str, taxonomy: list[str], *, multi_label: bool = True, max_labels: int | None = None
-    ) -> list[str]:
-        """§14 — used for both trend_type (multi_label=False) and category
-        (multi_label=True). Same tool-use pattern as extract_attributes():
-        an `enum` on each array item makes an out-of-taxonomy label a
-        request-level validation error from Anthropic's side, not a value
-        this code has to notice and reject after the fact.
+    ) -> ClassificationResult:
+        """§14 — used for both trend_type and category, both multi-label
+        per spec. Same tool-use pattern as extract_attributes(): an `enum`
+        on each array item makes an out-of-taxonomy label a request-level
+        validation error from Anthropic's side, not a value this code has
+        to notice and reject after the fact.
+
+        `confidence` is self-reported (see module docstring on why this
+        isn't a true softmax score) — asked for in the same tool call so
+        the model commits to it alongside the labels, not as an
+        afterthought in a separate call.
         """
         max_items = max_labels if max_labels is not None else (1 if not multi_label else 3)
         tool = {
@@ -160,8 +197,14 @@ class AnthropicLLMClient(LLMClient):
                         "maxItems": max_items,
                         "description": "Most relevant label(s) first.",
                     },
+                    "confidence": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Your confidence that these are the correct label(s), 0-1.",
+                    },
                 },
-                "required": ["labels"],
+                "required": ["labels", "confidence"],
             },
         }
         response = await self._client.messages.create(
@@ -181,7 +224,52 @@ class AnthropicLLMClient(LLMClient):
         )
         for block in response.content:
             if block.type == "tool_use" and block.name == "classification":
-                return list(block.input.get("labels", []))[:max_items]
+                labels = list(block.input.get("labels", []))[:max_items]
+                confidence = float(block.input.get("confidence", 0.0))
+                return ClassificationResult(labels=labels, confidence=confidence)
+        raise RuntimeError("Anthropic response did not include the expected tool_use block")
+
+    async def canonicalize(self, text: str) -> str:
+        """§13 step 1. Tool-use with a single required string field, same
+        "structured output, not free text" reasoning as everywhere else in
+        this file — a bare text completion here risks the model adding
+        commentary around the title instead of just the title.
+        """
+        tool = {
+            "name": "canonical_title",
+            "description": "A clean, canonical title for this trend concept.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "title": {
+                        "type": "string",
+                        "description": (
+                            "Title Case, concise (under ~6 words), naming the underlying "
+                            "concept rather than repeating the input verbatim — e.g. "
+                            "'run clubs' / 'running clubs' -> 'Run Club Culture'."
+                        ),
+                    },
+                },
+                "required": ["title"],
+            },
+        }
+        response = await self._client.messages.create(
+            model=settings.anthropic_model,
+            max_tokens=64,
+            tools=[tool],
+            tool_choice={"type": "tool", "name": "canonical_title"},
+            messages=[
+                {
+                    "role": "user",
+                    "content": f"Give this trend a clean canonical title:\n\n{text}",
+                }
+            ],
+        )
+        for block in response.content:
+            if block.type == "tool_use" and block.name == "canonical_title":
+                title = block.input.get("title")
+                if title:
+                    return title
         raise RuntimeError("Anthropic response did not include the expected tool_use block")
 
     async def extract_attributes(self, text: str) -> dict[str, list[str]]:
