@@ -25,6 +25,7 @@ import uuid
 from sqlalchemy import select, update
 
 from app.db import fresh_worker_session, set_tenant
+from app.jobs import track_job
 from app.llm import get_embedding_client
 from app.models import BusinessProfile, ClientGraphVersion, Organization, Product
 from app.worker import celery_app
@@ -44,6 +45,7 @@ def rebuild_all_client_graphs_task() -> dict:
     return asyncio.run(_rebuild_all())
 
 
+@track_job("build_client_graph")
 async def _rebuild_all() -> dict:
     async with fresh_worker_session() as db:
         org_ids = [str(o) for o in (await db.execute(select(Organization.id))).scalars().all()]

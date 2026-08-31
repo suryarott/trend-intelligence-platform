@@ -43,3 +43,26 @@ async def get_current_user(
     )
     await set_tenant(db, user.organization_id)
     return user
+
+
+def require_role(*allowed_roles: str):
+    """§34 Roles and Permissions — a route-level gate, not the full matrix.
+
+    Sprint 9 applies this only to the new /admin/* routes (all
+    super_admin/platform_admin-only, matching §34's "Manage all
+    organizations"/"Manage scoring rules"/"Manage data sources"/"View
+    admin monitoring"/"Review/merge trends (global)" rows, which are ✅ for
+    exactly those two roles and ❌ for every client role). Retrofitting
+    §34's finer client_admin/client_manager/viewer distinctions onto every
+    Sprint 1-8 endpoint is deliberately NOT done here — that's a much
+    larger, orthogonal change the sprint plan itself defers to Sprint 10's
+    "full sweep of every §40 acceptance-criteria row", not this sprint's
+    Reports/Admin App scope.
+    """
+
+    async def _check(current_user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+        if current_user.role not in allowed_roles:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient role for this endpoint")
+        return current_user
+
+    return _check

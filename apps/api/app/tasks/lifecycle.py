@@ -41,6 +41,7 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app.db import fresh_worker_session
+from app.jobs import track_job
 from app.models import RawSignal, Trend, TrendLifecycleEvent, TrendMetric
 from app.worker import celery_app
 
@@ -56,6 +57,7 @@ def compute_lifecycle_task() -> dict:
     return asyncio.run(_compute_lifecycle())
 
 
+@track_job("compute_lifecycle")
 async def _compute_lifecycle() -> dict:
     today = datetime.now(timezone.utc).date()
     async with fresh_worker_session() as db:

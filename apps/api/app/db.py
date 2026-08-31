@@ -15,6 +15,29 @@ async def get_db():
         yield session
 
 
+# Sprint 9 — a separate engine bound to the app_admin role (NOSUPERUSER,
+# BYPASSRLS, SELECT-only — migration 0013), used ONLY by the handful of
+# admin routes that need a genuinely cross-tenant read (see
+# app/models.py's module docstring). Never import this into a route that
+# hasn't already gated itself with require_role("super_admin",
+# "platform_admin") — get_admin_db() itself does no role checking, same as
+# get_db() doesn't; the route's own dependency order is what makes this safe.
+admin_engine = create_async_engine(settings.database_url_platform_admin, echo=False)
+# autoflush=False, belt-and-suspenders alongside the DB-level SELECT-only
+# grant: some read helper this session gets passed into (e.g.
+# app/tasks/relevance.py's _audience_overlap_input, which opportunistically
+# caches an inferred embedding onto the Trend object it's given) could mark
+# an ORM object dirty; without autoflush, that dirty state is simply
+# discarded when the session closes rather than triggering an UPDATE that
+# app_admin has no privilege to run.
+AsyncAdminSessionLocal = async_sessionmaker(admin_engine, expire_on_commit=False, autoflush=False)
+
+
+async def get_admin_db():
+    async with AsyncAdminSessionLocal() as session:
+        yield session
+
+
 @asynccontextmanager
 async def fresh_worker_session():
     """A DB session backed by its own engine — never the module-level

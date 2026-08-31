@@ -8,6 +8,15 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://app_user:app_user_local_pw@localhost:5432/trend_intel"
     # Migration-only connection — elevated privileges (CREATE EXTENSION/ROLE, RLS setup).
     database_url_admin: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/trend_intel"
+    # Sprint 9: a THIRD, narrowly-scoped connection for the small number of
+    # genuinely cross-tenant admin reads (e.g. every org's product count for
+    # Admin Client Management) — see app/models.py's module docstring and
+    # migration 0013 for why this can't just be app_user (RLS-bound, one org
+    # per request by design) or database_url_admin (superuser — running app
+    # code as it would silently bypass RLS everywhere, not just here, the
+    # exact thing Sprint 0's two-role split exists to prevent). app_admin is
+    # NOSUPERUSER, BYPASSRLS, SELECT-only — see app/db.py::get_admin_db().
+    database_url_platform_admin: str = "postgresql+asyncpg://app_admin:app_admin_local_pw@localhost:5432/trend_intel"
     redis_url: str = "redis://localhost:6379/0"
     anthropic_api_key: str = ""
     # Rolling alias rather than a dated snapshot — fine for a cheap, fast
@@ -96,6 +105,12 @@ class Settings(BaseSettings):
     # weeks of trend_metrics, clamped to [0,1] — the spec names the input
     # but not this specific normalization.
     trend_strength_volatility_window_weeks: int = 8
+
+    # §32's source_health_check: "auto-disable source after N consecutive
+    # failures". Only meaningfully exercised by the seed-list sources this
+    # sprint (see TrendSource's docstring on why google_trends/reddit stay
+    # env-flag-gated regardless) — a documented default, not a spec'd number.
+    trend_source_max_consecutive_failures: int = 3
 
 
 settings = Settings()

@@ -35,6 +35,7 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.db import fresh_worker_session, set_tenant
+from app.jobs import track_job
 from app.llm import (
     GEOGRAPHY_TAXONOMY,
     PRICE_BAND_TAXONOMY,
@@ -72,6 +73,7 @@ def score_trend_relevance_task() -> dict:
     return asyncio.run(_score_all_orgs())
 
 
+@track_job("score_trend_relevance")
 async def _score_all_orgs() -> dict:
     async with fresh_worker_session() as db:
         org_ids = [str(o) for o in (await db.execute(select(Organization.id))).scalars().all()]

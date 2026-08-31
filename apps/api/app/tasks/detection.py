@@ -42,6 +42,7 @@ from sqlalchemy import select, update
 from app.config import settings
 from app.db import fresh_worker_session
 from app.ingestion.seed_list import ingest_seed_signals
+from app.jobs import track_job
 from app.llm import CATEGORY_TAXONOMY, TREND_TYPE_TAXONOMY, get_llm_client
 from app.models import RawSignal, Trend, TrendAlias, TrendMergeQueue
 from app.worker import celery_app
@@ -76,6 +77,7 @@ def ingest_seed_signals_task() -> dict:
     return asyncio.run(_ingest())
 
 
+@track_job("ingest_signals")
 async def _ingest() -> dict:
     async with fresh_worker_session() as db:
         return await ingest_seed_signals(db)
@@ -89,6 +91,7 @@ def detect_trends_task() -> dict:
     return asyncio.run(_detect_trends())
 
 
+@track_job("detect_trends")
 async def _detect_trends() -> dict:
     """Clustering + promotion (§12-13, BR-001). Two phases, in this order,
     so re-running this job is idempotent and incremental rather than
@@ -240,6 +243,7 @@ def classify_trends_task() -> dict:
     return asyncio.run(_classify_trends())
 
 
+@track_job("classify_trends")
 async def _classify_trends() -> dict:
     """§14 — trend_type and category, BOTH multi-label per spec ("not
     exclusive of Gen Z but not limited to it" = multi-select, same as
@@ -288,6 +292,7 @@ def dedup_trends_task() -> dict:
     return asyncio.run(_dedup_trends())
 
 
+@track_job("dedup_trends")
 async def _dedup_trends() -> dict:
     """Canonicalization + merge/review queue (§13, BR-002).
 

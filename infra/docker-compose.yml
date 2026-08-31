@@ -30,6 +30,10 @@ services:
       DATABASE_URL: postgresql+asyncpg://app_user:app_user_local_pw@postgres:5432/trend_intel
       # Migration-only role — creates extensions/roles/RLS policies on boot.
       DATABASE_URL_ADMIN: postgresql+asyncpg://postgres:postgres@postgres:5432/trend_intel
+      # Sprint 9 — app_admin (BYPASSRLS, SELECT-only, migration 0013). Only
+      # the API service needs this (get_admin_db(), used by
+      # admin_organizations.py); the worker never touches it.
+      DATABASE_URL_PLATFORM_ADMIN: postgresql+asyncpg://app_admin:app_admin_local_pw@postgres:5432/trend_intel
       REDIS_URL: redis://redis:6379/0
     ports:
       - "8000:8000"

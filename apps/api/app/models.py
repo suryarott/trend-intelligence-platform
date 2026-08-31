@@ -44,6 +44,36 @@ notifications) as genuinely different resources, and a table literally
 named "alerts" holding rule definitions while dispatched notifications
 live somewhere unnamed reads as confusing rather than faithful. Renamed
 for clarity; behavior matches §26/§27/BR-008 exactly either way.
+
+Sprint 9: trend_sources, job_runs — platform-wide, same "shared platform
+data" reasoning as the Sprint 3-4 trend tables (a source's health or a
+job's run history isn't any one org's data). scheduled_reports,
+generated_reports ARE tenant-scoped — a client's own report cadence and
+the digests generated for them are that org's data.
+
+Sprint 9 also introduces the first *platform-scope* users (roles
+'super_admin'/'platform_admin', seeded migration 0001, §34) — every user
+row still requires an organization_id (no schema change to `users`
+itself), so platform-scope users belong to one reserved pseudo-org
+(`organizations.status = 'platform'`, seeded migration 0013) that no
+real client ever belongs to or has any products/business_profile/etc.
+under. This keeps every existing RLS policy, the JWT shape, and
+get_current_user() completely unchanged — a platform admin's session
+just happens to carry that pseudo-org's id, which is meaningless for
+RLS purposes since nothing real is ever stored under it.
+
+That still leaves genuinely cross-tenant reads platform admins need
+(e.g. every org's product count for Admin Client Management) unreachable
+under the ordinary `app_user` role's RLS — no per-request `app.current_org`
+value could ever be "every org" at once. Migration 0013 adds a second,
+narrowly-scoped Postgres role for exactly this, `app_admin`
+(NOSUPERUSER, BYPASSRLS, SELECT-only on the handful of tables admin
+screens actually need cross-org reads on) — extending the "two roles, on
+purpose" pattern from migration 0001 to three, not weakening it: `app_user`
+still can't bypass RLS, `app_admin` can only SELECT (never INSERT/UPDATE/
+DELETE) and is reachable only from the small number of routes gated by
+require_role("super_admin", "platform_admin") BEFORE that connection is
+ever touched — see app/db.py::get_admin_db() and app/auth/dependencies.py.
 """
 
 import uuid
@@ -520,6 +550,10 @@ class ScoringRule(Base):
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     published_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    # §30.2's own column, added migration 0013 — nullable since v1/v2
+    # (Sprint 5-6/7) predate the Admin Rules/Scoring Management screen
+    # that's the first thing to ever populate it (§27.22's "+ New Version").
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
 
 
 class TrendRelevanceScore(Base):
@@ -707,3 +741,123 @@ class AlertHistory(Base):
     # Alert history" for the exit criteria's purposes.
     status: Mapped[str] = mapped_column(String, nullable=False)
     dispatched_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class TrendSource(Base):
+    """§30.2's `trend_sources` table + §32's `source_health_check` job
+    target (every 10 min: ping, update status/error_rate, auto-disable
+    after N consecutive failures). Platform-wide — a source's health
+    isn't any one org's concern (see module docstring).
+
+    `enabled` is the admin on/off switch (§27.21's [Disable]/[Retry]) —
+    but it's only wired to actually gate ingestion for the two seed-list
+    feeds (app/ingestion/seed_list.py), which are genuinely live and safe
+    to toggle. google_trends/reddit stay gated by their own
+    settings.*_connector_enabled env flags regardless of this column's
+    value — that gate exists because of a real ToS/licensing question,
+    not administrator preference, so a UI switch deliberately can't
+    override it; ADMIN_TOGGLEABLE below is what the admin router checks
+    before honoring a PUT to `enabled` for a source name, and `legal_basis`
+    is shown in the UI explaining why the other two are read-only.
+    """
+
+    __tablename__ = "trend_sources"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    name: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    category: Mapped[str] = mapped_column(String, nullable=False)  # 'curated' | 'search' | 'social'
+    # 'UP' | 'DEGRADED' | 'DOWN' | 'DISABLED' | 'STUB' — 'STUB' (not 'UP')
+    # for a source that's real code but feature-flagged off, so the admin
+    # screen never reports a connector as healthy when it isn't actually
+    # running — see source_health_check's honesty note in app/tasks/sources.py.
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="STUB")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    last_success_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    error_rate: Mapped[float | None] = mapped_column(nullable=True)
+    consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    # §32's own column — why this source is gated the way it is (ToS,
+    # licensing, or "no restriction, live"), shown directly in the admin UI
+    # rather than only living in a code comment.
+    legal_basis: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class JobRun(Base):
+    """Backs §27.23 Admin Monitoring — one row per Celery task invocation,
+    written by app/jobs.py::track_job(), wrapped around every scheduled
+    task's entrypoint. Platform-wide (a job run isn't any one org's data).
+    """
+
+    __tablename__ = "job_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    job_name: Mapped[str] = mapped_column(String, nullable=False)
+    started_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    # 'running' | 'ok' | 'failed'
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="running")
+    duration_seconds: Mapped[float | None] = mapped_column(nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Whatever dict the task itself returned (every task in this codebase
+    # already returns a small summary dict) — free debugging value, not
+    # required by any screen, so it's fine that older rows (before this
+    # column existed) simply have it null.
+    result_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+
+
+class ScheduledReport(Base):
+    """§27.14 Reports — "Weekly Digest - Mondays 8am - [Edit][Pause]".
+    Only 'weekly' cadence is meaningfully acted on by send_scheduled_reports
+    this sprint (the column allows for more later without another
+    migration). Tenant-scoped — RLS-protected (BR-009).
+    """
+
+    __tablename__ = "scheduled_reports"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    cadence: Mapped[str] = mapped_column(String, nullable=False, server_default="weekly")
+    day_of_week: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")  # 0=Monday
+    hour: Mapped[int] = mapped_column(Integer, nullable=False, server_default="8")
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    last_sent_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class GeneratedReport(Base):
+    """§27.14's "Past reports: [Aug 18 Report.pdf] [Aug 11...]" — one row
+    per digest actually rendered, kept even after the schedule that
+    produced it changes or is paused. `format` is honestly 'html', not
+    'pdf': no PDF-rendering library is wired (same "no fake output"
+    pattern as every other stubbed integration in this codebase) —
+    [NOT YET IMPLEMENTED] a real PDF export. Tenant-scoped — RLS-protected
+    (BR-009).
+    """
+
+    __tablename__ = "generated_reports"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    scheduled_report_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("scheduled_reports.id"), nullable=True
+    )
+    period_start: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+    period_end: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+    format: Mapped[str] = mapped_column(String, nullable=False, server_default="html")
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    # 'sent' | 'failed' — email delivery, same honest-stub pattern as
+    # app/tasks/alerts.py's email channel (no SMTP integration wired yet).
+    email_status: Mapped[str] = mapped_column(String, nullable=False)
+    generated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())

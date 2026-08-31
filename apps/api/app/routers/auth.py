@@ -110,6 +110,67 @@ async def signup(
     return SessionResponse(access_token=token, organization_id=org.id, role=role.name)
 
 
+class AdminSignupRequest(BaseModel):
+    # Only these two are ever platform-scope (§34) — client_admin/manager/
+    # viewer go through the ordinary /auth/signup instead.
+    role: str = "platform_admin"
+
+
+@router.post(
+    "/dev-admin-signup",
+    response_model=SessionResponse,
+    include_in_schema=(settings.environment == "local"),
+)
+async def dev_admin_signup(
+    payload: AdminSignupRequest,
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    db: AsyncSession = Depends(get_db),
+) -> SessionResponse:
+    """Local-only bootstrap for a platform-scope identity (super_admin/
+    platform_admin) — mirrors /auth/signup, but there's no "create your
+    organization" step for an admin (§9 onboarding is a client concept).
+    Real Clerk deployments would gate this behind an invite-only flow or a
+    one-time seed script, not a public endpoint — 404s outside
+    environment == "local", same as /auth/dev-login.
+
+    Creates (idempotently — a second call for the same identity just logs
+    in) a `users` row under the reserved platform pseudo-org
+    (`organizations.status = 'platform'`, seeded migration 0013) rather
+    than any real client org — see app/models.py's module docstring.
+    """
+    if payload.role not in ("super_admin", "platform_admin"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="role must be super_admin or platform_admin")
+
+    identity = await _resolve_identity(credentials)
+
+    await set_current_identity(db, identity.external_auth_id)
+    existing = await db.scalar(select(User).where(User.external_auth_id == identity.external_auth_id))
+    if existing is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Account already exists — use /auth/login")
+
+    role = await db.scalar(select(Role).where(Role.name == payload.role))
+    if role is None:
+        raise HTTPException(status_code=500, detail=f"{payload.role} role not seeded — check migrations")
+
+    platform_org = await db.scalar(select(Organization).where(Organization.status == "platform"))
+    if platform_org is None:
+        raise HTTPException(status_code=500, detail="platform pseudo-org not seeded — check migration 0013")
+
+    await set_tenant(db, platform_org.id)
+    user = User(
+        organization_id=platform_org.id,
+        email=identity.email or f"{identity.external_auth_id}@unknown.local",
+        external_auth_id=identity.external_auth_id,
+        role_id=role.id,
+    )
+    db.add(user)
+    await db.flush()
+    await db.commit()
+
+    token = issue_app_token(user.id, platform_org.id, role.name)
+    return SessionResponse(access_token=token, organization_id=platform_org.id, role=role.name)
+
+
 @router.post("/login", response_model=SessionResponse)
 async def login(
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),

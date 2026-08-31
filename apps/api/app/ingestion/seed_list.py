@@ -25,7 +25,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.llm import get_embedding_client
-from app.models import RawSignal
+from app.models import RawSignal, TrendSource
 
 SOURCE_EDITORIAL = "seed_list_editorial"
 SOURCE_INDUSTRY_NEWSLETTER = "seed_list_industry_newsletter"
@@ -132,8 +132,31 @@ async def ingest_seed_signals(db: AsyncSession) -> dict:
     skipped_existing = 0
     filtered_spam = 0
     filtered_language = 0
+    skipped_disabled = 0
+
+    # §27.21's admin [Disable] action, real not cosmetic: a source with
+    # trend_sources.enabled = False is skipped here entirely, not just
+    # hidden in the admin UI. Sources with no row at all (shouldn't happen
+    # post-migration-0013, but fails open rather than silently dropping
+    # every item if it ever does) are treated as enabled.
+    disabled_sources = set(
+        (
+            await db.execute(
+                select(TrendSource.name).where(
+                    TrendSource.name.in_({SOURCE_EDITORIAL, SOURCE_INDUSTRY_NEWSLETTER}),
+                    TrendSource.enabled.is_(False),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
 
     for source, external_id, raw_text, engagement in SEED_SIGNALS:
+        if source in disabled_sources:
+            skipped_disabled += 1
+            continue
+
         existing = await db.scalar(
             select(RawSignal.id).where(RawSignal.source == source, RawSignal.external_id == external_id)
         )
@@ -190,4 +213,5 @@ async def ingest_seed_signals(db: AsyncSession) -> dict:
         "skipped_existing": skipped_existing,
         "filtered_spam": filtered_spam,
         "filtered_language": filtered_language,
+        "skipped_disabled": skipped_disabled,
     }

@@ -36,6 +36,7 @@ from sqlalchemy import func, select
 
 from app.config import settings
 from app.db import fresh_worker_session, set_tenant
+from app.jobs import track_job
 from app.llm import BRAND_LAUNCH_TAXONOMY, ExplanationText, get_llm_client
 from app.models import (
     BusinessProfile,
@@ -61,6 +62,7 @@ def score_opportunities_task() -> dict:
     return asyncio.run(_score_all_orgs())
 
 
+@track_job("score_opportunities")
 async def _score_all_orgs() -> dict:
     async with fresh_worker_session() as db:
         org_ids = [str(o) for o in (await db.execute(select(Organization.id))).scalars().all()]

@@ -2,7 +2,22 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.routers import alerts, auth, business_profiles, opportunities, organizations, products, trends
+from app.routers import (
+    admin_dashboard,
+    admin_monitoring,
+    admin_organizations,
+    admin_scoring_rules,
+    admin_sources,
+    admin_trends,
+    alerts,
+    auth,
+    business_profiles,
+    opportunities,
+    organizations,
+    products,
+    reports,
+    trends,
+)
 
 app = FastAPI(title="Trend Intelligence API", version="0.1.0")
 
@@ -21,6 +36,13 @@ app.include_router(products.router)
 app.include_router(trends.router)
 app.include_router(opportunities.router)
 app.include_router(alerts.router)
+app.include_router(reports.router)
+app.include_router(admin_dashboard.router)
+app.include_router(admin_organizations.router)
+app.include_router(admin_trends.router)
+app.include_router(admin_sources.router)
+app.include_router(admin_scoring_rules.router)
+app.include_router(admin_monitoring.router)
 
 
 @app.get("/health")

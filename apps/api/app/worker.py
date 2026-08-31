@@ -40,3 +40,5 @@ from app.tasks import lifecycle  # noqa: E402,F401 — registers compute_lifecyc
 from app.tasks import mapping  # noqa: E402,F401 — registers map_products_to_trends_task
 from app.tasks import opportunity  # noqa: E402,F401 — registers score_opportunities_task
 from app.tasks import relevance  # noqa: E402,F401 — registers score_trend_relevance_task
+from app.tasks import reports  # noqa: E402,F401 — registers send_scheduled_reports_task
+from app.tasks import sources  # noqa: E402,F401 — registers source_health_check_task

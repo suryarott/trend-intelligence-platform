@@ -453,4 +453,121 @@ this sprint (it deliberately never deletes its own platform-wide trend
 output, so a re-run finds a trend an earlier run's own `dedup_trends`
 pass already validated).
 
+**Sprint 9 (Reports & Admin App) — complete.** Built against a direct read
+of §26's Admin Application screen inventory, §27.18-27.23's wireframes,
+§32's job table, §34's Roles and Permissions matrix, and §40's
+"Data Isolation"/"Admin Rules" acceptance criteria — not the sprint-plan
+summary.
+
+The first real architectural decision this sprint: platform-scope users
+(`super_admin`/`platform_admin`, seeded roles since migration 0001, never
+used until now) still need an `organization_id` — every `users` row does,
+and rewriting that would touch the JWT shape, every RLS policy, and
+`get_current_user()` itself. Instead they belong to one reserved pseudo-org
+(`organizations.status = 'platform'`, seeded migration 0013) that no real
+client ever touches — zero schema/auth-flow changes elsewhere. That still
+leaves genuinely cross-tenant reads unreachable under ordinary `app_user`
+RLS (no single request's `app.current_org` can ever be "every org" at
+once) for the one screen that needs them — Admin Client Management's
+per-org product counts. Migration 0013 extends Sprint 0's "two roles, on
+purpose" to three: `app_admin` (NOSUPERUSER, BYPASSRLS, SELECT-only,
+narrowly granted per table as each admin feature actually needed it —
+migration 0014 widened it again for the scoring-rules simulator) — used
+only by `get_admin_db()`, only from routes already gated by
+`require_role("super_admin", "platform_admin")`. Every other admin
+router reads tables that were never RLS'd in the first place
+(`trends`, `trend_merge_queue`, `scoring_rules`, the new `trend_sources`/
+`job_runs`) and needs no bypass at all.
+
+- `require_role()` (`app/auth/dependencies.py`) gates all six new
+  `/admin/*` routers — deliberately not a retrofit of §34's finer
+  client_admin/manager/viewer distinctions onto every Sprint 1-8
+  endpoint; the sprint plan itself defers that "full sweep of every §40
+  acceptance-criteria row" to Sprint 10.
+- Admin Trend Management (`admin_trends.py`) is mostly free: the Sprint
+  3-4 retrofit already built `trend_merge_queue` "surfaced to Sprint 9's
+  admin review queue; this sprint only populates it" — `[Merge]` reuses
+  `_merge_trends()` verbatim (the exact function `dedup_trends` uses for
+  an auto-merge), so a human-approved merge and an automatic one behave
+  identically, not two parallel implementations.
+- Admin Rules/Scoring Management (`admin_scoring_rules.py`) — draft ->
+  simulate -> publish -> rollback. `[Simulate]` is real, not decorative:
+  it re-runs the actual `_compute_trend_strength`/`_compute_client_relevance`
+  formulas against a sample of already-scored (trend, org) pairs under the
+  draft's weights, read-only (nothing written — every input those
+  formulas read is already cached, the same property that makes
+  score_trend_relevance's own re-runs deterministic). `[Rollback to vX]`
+  and `[Publish]` are the same backend action (flip which row is
+  `active`) — the frontend picks the honest label based on whether the
+  target was ever published before. The §40 "Admin Rules" acceptance
+  criterion — "prior opportunities retain their original version
+  reference (no retroactive score mutation)" — holds structurally, not by
+  a check added here: publish/rollback never touch an existing
+  `trend_relevance_scores` row's `scoring_rules_version` string, only the
+  `active` flag on `scoring_rules` rows.
+- Admin Data Source Management (`admin_sources.py`) — new `trend_sources`
+  table, seeded with the two real seed-list feeds plus google_trends/
+  reddit. `[Disable]`/`[Retry]` genuinely gate `app/ingestion/seed_list.py`
+  now (a disabled source's items are skipped, not just hidden in the UI)
+  — but only for those two: google_trends/reddit stay gated by their own
+  `settings.*_connector_enabled` flags regardless of this column, since
+  that gate is a real ToS/licensing question, not administrator
+  preference, and a UI switch deliberately can't override it (`legal_basis`
+  explains why, shown directly in the admin screen). `source_health_check`
+  (`app/tasks/sources.py`) reports honestly — `UP` for the two real,
+  deterministic feeds, `STUB` for the two env-flag-gated ones, never a
+  fabricated uptime number.
+- Admin Monitoring (`admin_monitoring.py`) — new `job_runs` table,
+  written by `app/jobs.py::track_job()`, wrapped around the top-level
+  orchestration function for every named job in §32's table (not every
+  helper, and not the per-org event-driven variants that fire far more
+  often than the wireframe's "detect_trends · 10m ago · OK · 4m" rows are
+  meant to reflect). `[Retry]` re-dispatches the real Celery task.
+- Reports (`reports.py` + `app/tasks/reports.py`'s
+  `send_scheduled_reports`) — `format` is honestly `'html'`, not `'pdf'`:
+  no PDF-rendering library is wired, so the job table's own "PDF/HTML
+  report" is read as "HTML this sprint," not faked. Email delivery is the
+  same honest-stub pattern as Sprint 8's alerts (genuinely rendered and
+  stored either way; only "sent" is unwired).
+- `/auth/dev-admin-signup` — local-only bootstrap for a platform-scope
+  identity, mirroring `/auth/dev-login` + `/auth/signup`'s pattern; a
+  second call for the same identity logs in via the existing
+  `/auth/login` unchanged, since nothing about that endpoint assumes a
+  client role.
+
+One real bug found by the browser click-through that no smoke test would
+have caught (server-side logic was correct; the UI's decision of *which*
+button to show was wrong): the weight editor's `[Rollback to vX]` button
+was gated on "some other published version exists," then rolled back to
+whichever version was currently *selected* — for a brand-new, never-
+published draft, that meant offering a "Rollback" button that would only
+ever hit the backend's own (correct) 400 rejection. Fixed to gate
+Publish-vs-Rollback purely on whether the *selected* version itself has
+ever been published, removing the need for that separate list entirely.
+A second, smaller one: re-enabling a disabled seed-list source didn't
+reset its `status` badge off `'DISABLED'` until the next
+`source_health_check` tick — fixed to report `'UP'` immediately, since
+both toggleable sources are real and deterministic, not something that
+needs a health check to confirm.
+
+Frontend: Admin Dashboard, Admin Client Management, Admin Trend
+Management, Admin Data Source Management, Admin Rules/Scoring Management
+(the weight editor renders nested lookup-table weights like
+`opportunity.timing_multiplier` — keyed by lifecycle stage, not a flat
+number like every other weight — as their own sub-grid rather than
+assuming every group is one level deep), Admin Monitoring — all under
+`apps/web/app/admin`, gated client-side by the same role check the
+backend enforces, plus `/admin/login` (local-only bootstrap) and a
+distinct `AdminNav`/admin-mode `NavBar`, matching §27's "separate Admin
+sidebar" description. Client-facing Reports screen at `/reports`.
+
+Verified via `scripts/admin_smoke_test.py` (every admin router, plus an
+explicit BR-018 check: capture a `trend_relevance_scores` row's version
+string, publish a brand-new version, re-read the same row, assert it's
+untouched) and a real browser click-through of every admin screen plus
+Reports (create/edit/pause a schedule, generate and view a real rendered
+digest, toggle a source, the full draft/simulate/publish/rollback cycle)
+— both bugs above were caught and fixed during that click-through, not
+guessed at. Full regression suite re-run clean.
+
 See `../sprint-plan.md` for the full sprint-by-sprint plan and exit criteria.

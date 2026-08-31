@@ -357,3 +357,210 @@ export interface AlertHistoryItem {
 export function listAlertHistory(token: string) {
   return request<AlertHistoryItem[]>("/alerts/history", { token });
 }
+
+// --- reports (§27.14) ---------------------------------------------------------
+
+export interface ReportSchedule {
+  id: string;
+  cadence: string;
+  day_of_week: number;
+  hour: number;
+  active: boolean;
+  last_sent_at: string | null;
+}
+
+export interface GeneratedReportSummary {
+  id: string;
+  period_start: string;
+  period_end: string;
+  format: string;
+  email_status: string;
+  generated_at: string;
+}
+
+export interface GeneratedReportDetail extends GeneratedReportSummary {
+  content: string;
+}
+
+export interface ReportsOverview {
+  schedule: ReportSchedule | null;
+  past_reports: GeneratedReportSummary[];
+}
+
+export function getReportsOverview(token: string) {
+  return request<ReportsOverview>("/reports", { token });
+}
+
+export function scheduleReport(token: string, payload: { day_of_week: number; hour: number }) {
+  return request<ReportSchedule>("/reports/schedule", { method: "POST", token, json: payload });
+}
+
+export function updateReportSchedule(token: string, scheduleId: string, active: boolean) {
+  return request<ReportSchedule>(`/reports/schedule/${scheduleId}${query({ active })}`, { method: "PUT", token });
+}
+
+export function generateReportNow(token: string) {
+  return request<GeneratedReportDetail>("/reports/generate", { method: "POST", token });
+}
+
+export function getReport(token: string, reportId: string) {
+  return request<GeneratedReportDetail>(`/reports/${reportId}`, { token });
+}
+
+// --- admin (§26/§27.18-27.23) --------------------------------------------------
+
+export interface AdminOverview {
+  active_clients: number;
+  trends_tracked: number;
+  jobs_failing: number;
+  avg_score_latency_seconds: number | null;
+  signal_volume_last_7d: { day: string; count: number }[];
+}
+
+export function getAdminOverview(token: string) {
+  return request<AdminOverview>("/admin/overview", { token });
+}
+
+export interface AdminOrganization {
+  id: string;
+  name: string;
+  status: string;
+  product_count: number;
+  onboarded: boolean;
+  health: string;
+  created_at: string;
+}
+
+export function listAdminOrganizations(token: string) {
+  return request<AdminOrganization[]>("/admin/organizations", { token });
+}
+
+export function updateAdminOrganization(token: string, orgId: string, orgStatus: string) {
+  return request<AdminOrganization>(`/admin/organizations/${orgId}`, { method: "PUT", token, json: { status: orgStatus } });
+}
+
+export interface ReviewQueueItem {
+  id: string;
+  trend_id: string;
+  trend_name: string;
+  candidate_trend_id: string;
+  candidate_trend_name: string;
+  similarity: number;
+  reason: string;
+  status: string;
+  created_at: string;
+}
+
+export function getReviewQueue(token: string) {
+  return request<ReviewQueueItem[]>("/admin/trends/review-queue", { token });
+}
+
+export function mergeReviewItem(token: string, itemId: string) {
+  return request<ReviewQueueItem>(`/admin/trends/review-queue/${itemId}/merge`, { method: "POST", token });
+}
+
+export function keepSeparateReviewItem(token: string, itemId: string) {
+  return request<ReviewQueueItem>(`/admin/trends/review-queue/${itemId}/keep-separate`, { method: "POST", token });
+}
+
+export interface AdminSource {
+  id: string;
+  name: string;
+  category: string;
+  status: string;
+  enabled: boolean;
+  last_success_at: string | null;
+  error_rate: number | null;
+  consecutive_failures: number;
+  legal_basis: string | null;
+  toggleable: boolean;
+}
+
+export function listAdminSources(token: string) {
+  return request<AdminSource[]>("/admin/sources", { token });
+}
+
+export function updateAdminSource(token: string, sourceId: string, enabled: boolean) {
+  return request<AdminSource>(`/admin/sources/${sourceId}`, { method: "PUT", token, json: { enabled } });
+}
+
+export function retryAdminSource(token: string, sourceId: string) {
+  return request<AdminSource>(`/admin/sources/${sourceId}/retry`, { method: "POST", token });
+}
+
+export interface AdminScoringRule {
+  id: string;
+  version: string;
+  // Two levels deep in practice — some groups' values are themselves
+  // {sub_key: number} lookup tables (e.g. opportunity.timing_multiplier),
+  // not a flat number like every other weight.
+  params_json: Record<string, Record<string, number | Record<string, number>>>;
+  active: boolean;
+  published_at: string | null;
+  created_at: string;
+  created_by: string | null;
+}
+
+export function listScoringRules(token: string) {
+  return request<AdminScoringRule[]>("/admin/scoring-rules", { token });
+}
+
+export function createScoringRuleDraft(token: string, payload: { version: string; params_json: Record<string, unknown> }) {
+  return request<AdminScoringRule>("/admin/scoring-rules", { method: "POST", token, json: payload });
+}
+
+export interface SimulateRow {
+  trend_id: string;
+  trend_name: string;
+  organization_id: string;
+  current_trend_strength: number;
+  simulated_trend_strength: number;
+  current_client_relevance: number;
+  simulated_client_relevance: number;
+}
+
+export function simulateScoringRule(token: string, version: string) {
+  return request<SimulateRow[]>(`/admin/scoring-rules/${encodeURIComponent(version)}/simulate`, { method: "POST", token });
+}
+
+export function publishScoringRule(token: string, version: string) {
+  return request<AdminScoringRule>(`/admin/scoring-rules/${encodeURIComponent(version)}/publish`, { method: "POST", token });
+}
+
+export function rollbackScoringRule(token: string, version: string) {
+  return request<AdminScoringRule>("/admin/scoring-rules/rollback", { method: "POST", token, json: { version } });
+}
+
+export interface AdminJobStatus {
+  job_name: string;
+  last_run_id: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  status: string | null;
+  duration_seconds: number | null;
+}
+
+export function listAdminJobs(token: string) {
+  return request<AdminJobStatus[]>("/admin/jobs", { token });
+}
+
+export interface AdminLogEntry {
+  id: string;
+  job_name: string;
+  started_at: string;
+  error_message: string | null;
+}
+
+export function listAdminLogs(token: string) {
+  return request<AdminLogEntry[]>("/admin/jobs/logs", { token });
+}
+
+export function retryAdminJob(token: string, jobName: string) {
+  return request<{ dispatched: string }>(`/admin/jobs/${jobName}/retry`, { method: "POST", token });
+}
+
+// --- admin auth (local-only bootstrap) ------------------------------------------
+
+export function devAdminSignup(identityToken: string, role: "super_admin" | "platform_admin" = "platform_admin") {
+  return request<AuthSession>("/auth/dev-admin-signup", { method: "POST", token: identityToken, json: { role } });
+}

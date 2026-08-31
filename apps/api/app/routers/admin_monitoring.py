@@ -1,0 +1,133 @@
+"""§27.23 Admin Monitoring — "Job | Last Run | Status | Duration |
+Actions", "[Retry][Logs]", "ERROR panel: stack trace excerpt". Reads
+job_runs (platform-wide, app/models.py's module docstring — written by
+app/jobs.py::track_job(), wrapped around each task in app/tasks/*.py).
+"""
+
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.dependencies import CurrentUser, require_role
+from app.db import get_db
+from app.models import JobRun
+from app.tasks.alerts import evaluate_alerts_task
+from app.tasks.client_graph import rebuild_all_client_graphs_task
+from app.tasks.detection import (
+    classify_trends_task,
+    dedup_trends_task,
+    detect_trends_task,
+    ingest_seed_signals_task,
+)
+from app.tasks.lifecycle import compute_lifecycle_task
+from app.tasks.mapping import map_products_to_trends_task
+from app.tasks.opportunity import score_opportunities_task
+from app.tasks.relevance import score_trend_relevance_task
+from app.tasks.reports import send_scheduled_reports_task
+from app.tasks.sources import source_health_check_task
+
+router = APIRouter(prefix="/admin/jobs", tags=["admin"])
+_ADMIN_ROLES = ("super_admin", "platform_admin")
+
+# One entrypoint per job_name track_job() actually records — see each
+# task module's @track_job(...) call for the canonical list.
+_RETRY_DISPATCH = {
+    "ingest_signals": ingest_seed_signals_task,
+    "detect_trends": detect_trends_task,
+    "classify_trends": classify_trends_task,
+    "dedup_trends": dedup_trends_task,
+    "compute_lifecycle": compute_lifecycle_task,
+    "build_client_graph": rebuild_all_client_graphs_task,
+    "map_products_to_trends": map_products_to_trends_task,
+    "score_trend_relevance": score_trend_relevance_task,
+    "score_opportunities": score_opportunities_task,
+    "evaluate_alerts": evaluate_alerts_task,
+    "send_scheduled_reports": send_scheduled_reports_task,
+    "source_health_check": source_health_check_task,
+}
+
+
+class JobStatusResponse(BaseModel):
+    job_name: str
+    last_run_id: uuid.UUID | None
+    started_at: str | None
+    finished_at: str | None
+    status: str | None
+    duration_seconds: float | None
+
+
+class LogEntryResponse(BaseModel):
+    id: uuid.UUID
+    job_name: str
+    started_at: str
+    error_message: str | None
+
+
+@router.get("", response_model=list[JobStatusResponse])
+async def list_job_statuses(
+    current_user: CurrentUser = Depends(require_role(*_ADMIN_ROLES)),
+    db: AsyncSession = Depends(get_db),
+) -> list[JobStatusResponse]:
+    """One row per job_name track_job() has ever recorded, showing its
+    MOST RECENT run — jobs that have never run at all (e.g. right after a
+    fresh deploy, before Celery beat's first tick) simply don't appear,
+    rather than showing a fake 'never run' placeholder row.
+    """
+    latest_per_job = (
+        select(JobRun.job_name, func.max(JobRun.started_at).label("latest")).group_by(JobRun.job_name).subquery()
+    )
+    rows = (
+        await db.execute(
+            select(JobRun).join(
+                latest_per_job,
+                (JobRun.job_name == latest_per_job.c.job_name) & (JobRun.started_at == latest_per_job.c.latest),
+            )
+        )
+    ).scalars().all()
+    return [
+        JobStatusResponse(
+            job_name=r.job_name,
+            last_run_id=r.id,
+            started_at=r.started_at.isoformat(),
+            finished_at=r.finished_at.isoformat() if r.finished_at else None,
+            status=r.status,
+            duration_seconds=r.duration_seconds,
+        )
+        for r in rows
+    ]
+
+
+@router.get("/logs", response_model=list[LogEntryResponse])
+async def list_error_logs(
+    limit: int = 20,
+    current_user: CurrentUser = Depends(require_role(*_ADMIN_ROLES)),
+    db: AsyncSession = Depends(get_db),
+) -> list[LogEntryResponse]:
+    rows = (
+        (
+            await db.execute(
+                select(JobRun).where(JobRun.status == "failed").order_by(JobRun.started_at.desc()).limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        LogEntryResponse(id=r.id, job_name=r.job_name, started_at=r.started_at.isoformat(), error_message=r.error_message)
+        for r in rows
+    ]
+
+
+@router.post("/{job_name}/retry", status_code=status.HTTP_202_ACCEPTED)
+async def retry_job(
+    job_name: str,
+    current_user: CurrentUser = Depends(require_role(*_ADMIN_ROLES)),
+) -> dict:
+    task = _RETRY_DISPATCH.get(job_name)
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown job '{job_name}'")
+    task.delay()
+    return {"dispatched": job_name}

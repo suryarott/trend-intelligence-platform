@@ -33,6 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.db import fresh_worker_session, set_tenant
+from app.jobs import track_job
 from app.models import AlertHistory, AlertRule, Opportunity, Organization, Trend, TrendRelevanceScore
 from app.worker import celery_app
 
@@ -42,6 +43,7 @@ def evaluate_alerts_task() -> dict:
     return asyncio.run(_evaluate_all_orgs())
 
 
+@track_job("evaluate_alerts")
 async def _evaluate_all_orgs() -> dict:
     async with fresh_worker_session() as db:
         org_ids = [str(o) for o in (await db.execute(select(Organization.id))).scalars().all()]
