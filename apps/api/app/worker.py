@@ -37,4 +37,5 @@ from app.tasks import client_graph  # noqa: E402,F401 — registers build_client
 from app.tasks import detection  # noqa: E402,F401 — registers the ingestion/detection pipeline
 from app.tasks import lifecycle  # noqa: E402,F401 — registers compute_lifecycle_task
 from app.tasks import mapping  # noqa: E402,F401 — registers map_products_to_trends_task
+from app.tasks import opportunity  # noqa: E402,F401 — registers score_opportunities_task
 from app.tasks import relevance  # noqa: E402,F401 — registers score_trend_relevance_task

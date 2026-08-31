@@ -329,4 +329,54 @@ pair maps at 0.632 (above BR-005's 0.45) and is visible on both
 `scoring_rules` version. Re-ran every earlier sprint's smoke test as a
 regression check — all still pass.
 
+**Sprint 7 (Opportunity, Confidence & the BRE) — complete.** Built
+against a direct read of §20-23, BR-004/006/007/018, and §24's fully
+worked "MoveWell" client example — again per the retrofit lesson, not
+the sprint-plan summary.
+
+- `score_opportunities` (`app/tasks/opportunity.py`) — §20's exact
+  formula (`base × timing_multiplier × (1+0.1·commercial_potential) ×
+  (1-0.2·saturation_penalty)`), writing onto the same
+  `trend_relevance_scores` row Sprint 5-6 created (completing one
+  scoring cycle, not starting a new one). `saturation_penalty` — named
+  as `[ASSUMPTION] proxy: source density of "brand launch" language" —
+  got the same real-infrastructure treatment as Sprint 5-6's gaps: a new
+  per-signal LLM classification (`RawSignal.mentions_brand_launch`),
+  not a placeholder constant.
+- §21's Confidence formula — `classification_confidence` and
+  `source_confirmation` reuse existing columns directly;
+  `historical_accuracy` defaults to the spec's own literal cold-start
+  value (0.5) since there's no `outcomes` table yet — that one genuinely
+  is out of scope, not a shortcut standing in for missing
+  infrastructure the way Sprint 5-6's gaps were.
+- `generate_recommendations` (§22) — the decision table applied exactly
+  as pseudocode order (BR-004's confidence gate first), and
+  `LLMClient.generate_explanation()` wired for real: it returns an
+  `ExplanationText` (why_matched/risks/suggested_next_step), not a bare
+  string — only a third of §22's mandatory explanation object is
+  actually LLM-authored prose, the rest (evidence_links,
+  affected_products, lifecycle, confidence) is structured data the code
+  already has and assembles around it.
+- BR-018 proven, not just implemented: `scoring_rules` v1 (Sprint 5-6)
+  is now inactive and **v2** (migration 0011) is active, carrying v1's
+  weights forward unchanged plus the new Opportunity/Confidence weights
+  and §22's decision thresholds — an in-place edit was available and
+  deliberately not taken.
+- Closed a real Sprint 3-4 gap found while reading §24's worked example:
+  trends now transition `unvalidated → validated` in `dedup_trends` once
+  they clear a dedup pass without being merged away (the status only
+  ever had two real values before this).
+
+Verified via `scripts/opportunity_smoke_test.py` two ways: the decision
+function checked directly against §24's own worked numbers, including
+the one case the source document itself flags as a **correction** — a
+naive "PEAK lifecycle always → MARKET" reading is wrong once Opportunity
+drops below 55 (Pilates: Opportunity=38.2 → MONITOR, not MARKET) — and
+the full pipeline end-to-end (BR-004's confidence gate, BR-006's
+mapping-gated opportunity creation, and the mandatory explanation
+carrying evidence links, affected products, lifecycle, confidence, and
+at least one risk statement). Re-ran every earlier sprint's smoke test
+as a regression check, including confirming v2's carried-over weights
+reproduce Sprint 5-6's exact scores — all still pass.
+
 See `../sprint-plan.md` for the full sprint-by-sprint plan and exit criteria.

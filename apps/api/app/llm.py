@@ -51,11 +51,13 @@ tool call. A pragmatic substitute for the spec'd number, not the same
 measurement — documented as such wherever it's consumed
 (app/tasks/detection.py).
 
-generate_explanation() is still a deliberate NotImplementedError stub
-pointing at Sprint 7, same "fail loudly with a pointer, never fake
-success" pattern used for Clerk in app/auth/identity.py.
-LocalEmbeddingClient has been real since the embeddings split, for the
-same reason: no external credential/validation gate blocks it the way
+Sprint 7 wires the last two methods: generate_explanation() (§22/§25.4) —
+returns an ExplanationText, not a bare string, since only a third of
+§22's mandatory explanation object is actually LLM-authored prose (see
+its own docstring) — and infer_audience_description()/score_novelty()
+were already wired in Sprint 5-6. LocalEmbeddingClient has been real
+since the embeddings split, for the same reason every other real method
+here is real: no external credential/validation gate blocks it the way
 there is for Clerk and Anthropic.
 """
 
@@ -123,6 +125,16 @@ GEOGRAPHY_TAXONOMY = ["US"]
 # (see app/tasks/relevance.py) since it never changes for a given signal.
 PURCHASE_INTENT_TAXONOMY = ["purchase_intent", "informational"]
 
+# §20's saturation_penalty proxy — same per-signal cached pattern as
+# PURCHASE_INTENT_TAXONOMY above, classified by app/tasks/opportunity.py.
+BRAND_LAUNCH_TAXONOMY = ["brand_launch", "not_brand_launch"]
+
+
+class ExplanationText(NamedTuple):
+    why_matched: str
+    risks: list[str]
+    suggested_next_step: str
+
 
 class LLMClient(abc.ABC):
     """Everything the pipeline needs from a generative model provider —
@@ -169,10 +181,16 @@ class LLMClient(abc.ABC):
         """
 
     @abc.abstractmethod
-    async def generate_explanation(self, evidence: dict) -> str:
-        """"Why this matched" text, constrained to the structured evidence
-        already computed — never an independently asserted new fact (§25.4
-        guardrail: reduces hallucination risk, no unexplained claim in the UI).
+    async def generate_explanation(self, evidence: dict) -> ExplanationText:
+        """§22's mandatory explanation object — but only the LLM-authored
+        third of it. why_matched/risks/suggested_next_step are prose;
+        evidence_links, affected_products, lifecycle, and confidence are
+        structured data the caller (app/tasks/opportunity.py) already
+        computed and assembles around this result, not something this
+        method invents. Constrained to the structured evidence dict
+        passed in — never an independently asserted new fact (§25.4
+        guardrail: reduces hallucination risk, no unexplained claim in
+        the UI).
         """
 
 
@@ -489,8 +507,69 @@ class AnthropicLLMClient(LLMClient):
                 return float(block.input.get("novelty", 0.0))
         raise RuntimeError("Anthropic response did not include the expected tool_use block")
 
-    async def generate_explanation(self, evidence: dict) -> str:
-        raise NotImplementedError("Wired in Sprint 7 alongside the recommendation engine (§22-23).")
+    async def generate_explanation(self, evidence: dict) -> ExplanationText:
+        """§22/§25.4 — evidence-constrained by construction, not just by
+        instruction: the prompt below serializes `evidence` as the ONLY
+        source of fact the model is given, and explicitly tells it not to
+        introduce anything beyond it. `evidence` is expected to carry
+        exactly what's needed to explain the match: trend name/category,
+        the action decided, the affected product(s), and a handful of
+        representative signal excerpts — never raw internals like
+        embeddings or every signal in the cluster.
+        """
+        tool = {
+            "name": "explanation",
+            "description": "Why this trend matched this client, constrained strictly to the given evidence.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "why_matched": {
+                        "type": "string",
+                        "description": (
+                            "1-2 sentences on why this trend is relevant, citing only the given evidence "
+                            "(e.g. which signals/sources, which product it fits)."
+                        ),
+                    },
+                    "risks": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "minItems": 1,
+                        "maxItems": 3,
+                        "description": "Concrete caveats a reader should weigh before acting, grounded in the evidence.",
+                    },
+                    "suggested_next_step": {
+                        "type": "string",
+                        "description": "One concrete, actionable next step appropriate to the decided action.",
+                    },
+                },
+                "required": ["why_matched", "risks", "suggested_next_step"],
+            },
+        }
+        response = await self._client.messages.create(
+            model=settings.anthropic_model,
+            max_tokens=384,
+            tools=[tool],
+            tool_choice={"type": "tool", "name": "explanation"},
+            messages=[
+                {
+                    "role": "user",
+                    "content": (
+                        "Explain this trend recommendation using ONLY the facts in the evidence below — "
+                        "never state a fact, statistic, or claim that isn't directly supported by it.\n\n"
+                        f"Evidence:\n{evidence}"
+                    ),
+                }
+            ],
+        )
+        for block in response.content:
+            if block.type == "tool_use" and block.name == "explanation":
+                result = block.input
+                return ExplanationText(
+                    why_matched=result.get("why_matched", ""),
+                    risks=list(result.get("risks", [])),
+                    suggested_next_step=result.get("suggested_next_step", ""),
+                )
+        raise RuntimeError("Anthropic response did not include the expected tool_use block")
 
 
 class LocalEmbeddingClient(EmbeddingClient):

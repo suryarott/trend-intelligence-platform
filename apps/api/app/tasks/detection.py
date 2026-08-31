@@ -363,8 +363,23 @@ async def _dedup_trends() -> dict:
                     )
                     queued += 1
 
+        # §24's worked example, Step 3: trends that clear a dedup pass
+        # without being merged away move UNVALIDATED -> VALIDATED — a gap
+        # from the original Sprint 3-4 build (status only ever had
+        # 'unvalidated'/'merged'), closed here since dedup_trends is
+        # exactly the job that does this checking. A trend queued for
+        # review (borderline duplicate) still validates: being flagged
+        # for a human to double-check isn't the same as being wrong,
+        # same relationship as classification_needs_review to the trend's
+        # own type/category labels elsewhere in this file.
+        validated = 0
+        for trend in trends:
+            if trend.status == "unvalidated":
+                trend.status = "validated"
+                validated += 1
+
         await db.commit()
-        return {"auto_merged": auto_merged, "queued_for_review": queued}
+        return {"auto_merged": auto_merged, "queued_for_review": queued, "validated": validated}
 
 
 async def _merge_trends(db, survivor: Trend, absorbed: Trend) -> None:

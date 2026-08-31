@@ -28,6 +28,13 @@ pattern in this codebase), not a join-time check as the only protection.
 scoring_rules is platform-wide (the formulas apply globally; BR-018 —
 immutable once published, a new version for any change, never an inline
 edit).
+
+Sprint 7: opportunities, recommendations — tenant-scoped, same
+denormalized-organization_id-for-RLS reasoning as trend_product_mapping
+above (§30.2's own schema reaches opportunities.organization_id
+directly, so no denormalization needed there; recommendations only has
+opportunity_id in the source schema, so its organization_id here IS
+denormalized, for the same RLS reason).
 """
 
 import uuid
@@ -230,6 +237,11 @@ class RawSignal(Base):
     # computes commercial_intent as the share of a trend's signals where
     # this is true. Null until first scored, not the same as False.
     has_purchase_intent: Mapped[bool | None] = mapped_column(nullable=True)
+    # §20's saturation_penalty input — "[ASSUMPTION] proxy: source density
+    # of 'brand launch' language in signals". Same lazy/cached/per-signal
+    # pattern as has_purchase_intent above, classified against
+    # BRAND_LAUNCH_TAXONOMY (app/llm.py) by app/tasks/opportunity.py.
+    mentions_brand_launch: Mapped[bool | None] = mapped_column(nullable=True)
     trend_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("trends.id"), nullable=True
     )
@@ -257,10 +269,10 @@ class Trend(Base):
     # other phrasing that fed this trend lives in `aliases` instead of
     # being lost.
     name: Mapped[str] = mapped_column(String, nullable=False)
-    # 'unvalidated' (§12: new clusters promote to status=UNVALIDATED, not
-    # straight to active — there's no validation-transition trigger defined
-    # yet, that's Sprint 5-6+ territory once lifecycle scoring exists) |
-    # 'merged'.
+    # 'unvalidated' (§12: new clusters promote here, not straight to
+    # active/validated) -> 'validated' (§24 worked example, Step 3 — set
+    # by dedup_trends once a trend clears a dedup pass without being
+    # merged away; Sprint 7 addition, closing a Sprint 3-4 gap) | 'merged'.
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="unvalidated")
     merged_into_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("trends.id"), nullable=True
@@ -536,8 +548,82 @@ class TrendRelevanceScore(Base):
     )
     trend_strength: Mapped[float] = mapped_column(nullable=False)
     client_relevance: Mapped[float] = mapped_column(nullable=False)
-    opportunity: Mapped[float | None] = mapped_column(nullable=True)  # Sprint 7 (§20)
-    confidence: Mapped[float | None] = mapped_column(nullable=True)  # Sprint 7 (§21)
+    # Populated by app/tasks/opportunity.py (§20/§21), which UPDATEs this
+    # same row in place rather than inserting a new one — Sprint 7 is
+    # completing the same scoring cycle Sprint 5-6 started, not a separate
+    # event, so computed_at (part of the uniqueness key) shouldn't drift
+    # into a second row for what's conceptually one scoring pass.
+    opportunity: Mapped[float | None] = mapped_column(nullable=True)  # §20
+    confidence: Mapped[float | None] = mapped_column(nullable=True)  # §21
     lifecycle_stage: Mapped[str | None] = mapped_column(String, nullable=True)
     scoring_rules_version: Mapped[str] = mapped_column(String, nullable=False)
     computed_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class Opportunity(Base):
+    """§20/§22 — one row per (trend, org) pair that cleared BR-006's gate:
+    at least one active trend_product_mapping. Pairs with zero mapping
+    never get a row at all here (not stored-and-hidden) — "no mapping ->
+    no opportunity, effectively IGNORE without cluttering the pipeline."
+    A pair WITH a mapping still gets a row even when the computed action
+    is IGNORE/MONITOR — those are real, visible (if de-emphasized, BR-017)
+    recommendations, not silently dropped.
+
+    Tenant-scoped — RLS-protected (BR-009); organization_id here matches
+    §30.2's own schema directly (no denormalization needed, unlike
+    trend_product_mapping/recommendations — see module docstring).
+    """
+
+    __tablename__ = "opportunities"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    trend_relevance_score_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("trend_relevance_scores.id"), nullable=False
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    trend_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("trends.id"), nullable=False)
+    # ACT_NOW | MARKET | TEST | MONITOR | IGNORE — §22's decision table,
+    # applied literally (see the Pilates worked example in §24: a naive
+    # "PEAK always -> MARKET" reading is wrong below Opportunity 55; the
+    # BRE, not narrative intuition, is authoritative).
+    action: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class Recommendation(Base):
+    """§22's mandatory explanation object, one per Opportunity — "no
+    unexplained score is ever shown alone in the UI." explanation_json
+    holds the full {why_matched, evidence_links, affected_products,
+    lifecycle, confidence, risks, suggested_next_step} shape from §22;
+    evidence_refs/risks are ALSO top-level columns (matching §30.2's
+    literal schema) so they're queryable/indexable without unpacking the
+    JSONB, even though their content overlaps with explanation_json's.
+
+    why_matched/risks/suggested_next_step are LLM-generated
+    (LLMClient.generate_explanation(), app/llm.py) but evidence-
+    constrained — never asserting a fact the evidence dict didn't already
+    contain (§25.4 guardrail). Everything else in explanation_json
+    (evidence_links, affected_products, lifecycle, confidence) is
+    structured data the code already computed, not model output.
+    """
+
+    __tablename__ = "recommendations"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    opportunity_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("opportunities.id"), nullable=False
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    explanation_json: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    evidence_refs: Mapped[list[uuid.UUID] | None] = mapped_column(ARRAY(UUID(as_uuid=True)), nullable=True)
+    risks: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
+    generated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
