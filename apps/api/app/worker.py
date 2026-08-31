@@ -28,5 +28,13 @@ def ping() -> str:
 # celery_app` to register their tasks against this same instance. celery_app
 # already exists in this module by the time these imports run, so it isn't a
 # real cycle — but importing them before celery_app is defined would be.
+# client_graph is also pulled in transitively by catalog (products.py's
+# CSV-upload flow triggers a graph rebuild after rows land) — listed
+# explicitly anyway so this registration list stays a complete, auditable
+# picture of every task module rather than relying on import side effects.
 from app.tasks import catalog  # noqa: E402,F401 — registers parse_catalog_csv
+from app.tasks import client_graph  # noqa: E402,F401 — registers build_client_graph_task
 from app.tasks import detection  # noqa: E402,F401 — registers the ingestion/detection pipeline
+from app.tasks import lifecycle  # noqa: E402,F401 — registers compute_lifecycle_task
+from app.tasks import mapping  # noqa: E402,F401 — registers map_products_to_trends_task
+from app.tasks import relevance  # noqa: E402,F401 — registers score_trend_relevance_task

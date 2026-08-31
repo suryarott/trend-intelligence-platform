@@ -13,13 +13,28 @@ signal corpus, platform-wide, then matched to each org's catalog later
 none of these four carry an organization_id or an RLS policy. Every other
 table in this file is tenant data (BR-009); these four are shared platform
 data.
+
+Sprint 5-6: trend_metrics, trend_lifecycle_events — platform-wide, same
+reasoning as the Sprint 3-4 trend tables (a trend's velocity/lifecycle is
+a property of the trend itself, not of any one org). client_graph_versions,
+trend_product_mapping, trend_relevance_scores ARE tenant-scoped — a
+client's graph, a trend's fit against one org's catalog, and a relevance
+score computed for one org are all that org's data, even though the trend
+side of each relationship is platform-wide. trend_product_mapping's
+organization_id is denormalized from product.organization_id — the source
+document's own §30.2 schema for this table omits it, but RLS here needs
+an organization_id column directly on the row (BR-009's established
+pattern in this codebase), not a join-time check as the only protection.
+scoring_rules is platform-wide (the formulas apply globally; BR-018 —
+immutable once published, a new version for any change, never an inline
+edit).
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import ARRAY, TIMESTAMP, ForeignKey, Integer, String, Text, func
+from sqlalchemy import ARRAY, TIMESTAMP, Boolean, Date, ForeignKey, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -123,11 +138,18 @@ class Product(Base):
     )
     name: Mapped[str] = mapped_column(String, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # LLM-assigned (§14/§17), populated by extract_attributes() — category/tags now,
-    # the fuller use_case/material/occasion set is Sprint 3-4+ scope (see llm.py).
+    # LLM-assigned (§14/§17), populated by extract_attributes(): category
+    # (this column) + freeform display tags (below) + the structured §17
+    # step 1 set — use_case[]/material[]/occasion[]/target_activity[]/
+    # style_tags[] — in `attributes`. attributes["use_case"] is what
+    # trend_product_mapping's attribute_overlap (§17 step 2) reads.
     category: Mapped[str | None] = mapped_column(String, nullable=True)
     tags: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
     attributes: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # §17 step 2's semantic_sim input — embedded lazily by
+    # app/tasks/mapping.py on first need (not at create/update time), so
+    # this stays null until a product is actually considered for mapping.
+    description_embedding: Mapped[list[float] | None] = mapped_column(Vector(384), nullable=True)
     # 'manual' | 'csv_upload' | 'shopify' — provenance, not a permission gate.
     source: Mapped[str] = mapped_column(String, nullable=False, server_default="manual")
     # Shopify product id once synced via the connector (§9) — null for manual/CSV rows.
@@ -202,6 +224,12 @@ class RawSignal(Base):
     # ("sums engagement metrics, not averages, to avoid diluting true
     # velocity").
     engagement: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # §18's commercial_intent input — classified once per signal (LLMClient.
+    # classify() against PURCHASE_INTENT_TAXONOMY, app/llm.py) and cached
+    # here, since a signal's own text never changes; app/tasks/relevance.py
+    # computes commercial_intent as the share of a trend's signals where
+    # this is true. Null until first scored, not the same as False.
+    has_purchase_intent: Mapped[bool | None] = mapped_column(nullable=True)
     trend_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("trends.id"), nullable=True
     )
@@ -251,6 +279,34 @@ class Trend(Base):
     # the review-queue flag itself; Sprint 9 gets the actual admin screen.
     classification_confidence: Mapped[float | None] = mapped_column(nullable=True)
     classification_needs_review: Mapped[bool] = mapped_column(nullable=False, server_default="false")
+    # §15 — EMERGING | ACCELERATING | PEAK | DECLINING | DORMANT. Null until
+    # compute_lifecycle (app/tasks/lifecycle.py) has enough history to say
+    # anything; denormalized here (like source_count/signal_count) for cheap
+    # reads, with the actual stage-change history in trend_lifecycle_events.
+    lifecycle_stage: Mapped[str | None] = mapped_column(String, nullable=True)
+    # §15 edge case: a trend re-emerging annually (e.g. holiday gifting)
+    # shouldn't re-trigger a false "new EMERGING" — set after 2+ observed
+    # cycles. [NOT YET IMPLEMENTED] — compute_lifecycle doesn't have
+    # multi-year history to detect this from yet; the column exists now so
+    # wiring the detection later doesn't need another migration, but nothing
+    # sets this to true yet. Documented here rather than silently absent.
+    is_seasonal: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    # §17 step 1's extraction (LLMClient.extract_attributes()), run against
+    # this trend's own name/evidence — same shape as Product.attributes.
+    # trend.inferred_use_cases (the attribute_overlap input) reads
+    # attributes["use_case"] from here; material/occasion/etc. don't apply
+    # to a trend and are simply ignored if the model returns them anyway.
+    attributes: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # §19 inputs, all lazily populated by app/tasks/relevance.py on first
+    # need (same pattern as `attributes` above) — audience_embedding backs
+    # audience_overlap, geography backs geography_fit, price_band backs
+    # price_position_fit. Real infrastructure, not proxies: LLMClient.
+    # infer_audience_description() + embed_document() for the first,
+    # classify() against GEOGRAPHY_TAXONOMY/PRICE_BAND_TAXONOMY for the
+    # other two (see app/llm.py).
+    audience_embedding: Mapped[list[float] | None] = mapped_column(Vector(384), nullable=True)
+    geography: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
+    price_band: Mapped[str | None] = mapped_column(String, nullable=True)
     # Mean of member signals' embeddings — what dedup_trends compares between
     # trends, and what a new signal is compared against before joining one.
     centroid_embedding: Mapped[list[float] | None] = mapped_column(Vector(384), nullable=True)
@@ -317,3 +373,171 @@ class TrendMergeQueue(Base):
     # 'pending' | 'approved' | 'rejected' — set by the (future) admin screen.
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="pending")
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class TrendMetric(Base):
+    """§15's input time series — one row per (trend, day). compute_lifecycle
+    reads t, t-7, t-14 rows to derive velocity/acceleration; nothing else
+    writes to this table. Platform-wide, like every other trend table.
+    """
+
+    __tablename__ = "trend_metrics"
+    __table_args__ = (UniqueConstraint("trend_id", "period_date", name="uq_trend_metrics_trend_period"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    trend_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("trends.id"), nullable=False)
+    period_date: Mapped[date] = mapped_column(Date, nullable=False)
+    signal_volume: Mapped[int] = mapped_column(Integer, nullable=False)
+    velocity: Mapped[float | None] = mapped_column(nullable=True)
+    acceleration: Mapped[float | None] = mapped_column(nullable=True)
+    source_breadth: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class TrendLifecycleEvent(Base):
+    """§15 stage-change history — one row per transition, not one per day.
+    Trend.lifecycle_stage (denormalized) always mirrors the most recent row
+    here for a given trend; this table is what the DORMANT rule's "21
+    consecutive days DECLINING" check and any future stage-timeline UI read.
+    """
+
+    __tablename__ = "trend_lifecycle_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    trend_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("trends.id"), nullable=False)
+    stage: Mapped[str] = mapped_column(String, nullable=False)
+    changed_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class ClientGraphVersion(Base):
+    """§16 — a versioned snapshot of one org's ClientGraph, rebuilt whenever
+    catalog or business-profile changes (build_client_graph). Stored as a
+    JSONB snapshot rather than a relational node/edge model: the spec's own
+    construction pseudocode describes ClientGraph as one nested structure
+    (categories -> products -> attributes), not a graph that needs
+    traversal queries — a snapshot is the faithful, non-overengineered
+    reading of "versioned so relevance scores can be traced to the graph
+    state that produced them."
+
+    Tenant-scoped — RLS-protected (BR-009): a client's own graph is
+    unambiguously that org's data.
+    """
+
+    __tablename__ = "client_graph_versions"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    audience_embedding: Mapped[list[float] | None] = mapped_column(Vector(384), nullable=True)
+    geography: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
+    price_position: Mapped[str | None] = mapped_column(String, nullable=True)
+    brand_constraints: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
+    # [{"category": "apparel", "products": [{"product_id": ..., "name": ...,
+    #   "attributes": {...}}, ...]}, ...] — the constructed graph itself.
+    categories_snapshot: Mapped[list[dict]] = mapped_column(JSONB, nullable=False)
+    # Only one version per org is "current" — scoring jobs read this one;
+    # older versions stay for the auditability §16 asks for, never deleted.
+    is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class TrendProductMapping(Base):
+    """§17 step 2 — one row per (trend, product) pair whose match score
+    clears BR-005's >=0.45 threshold; pairs below that never get a row at
+    all (not stored-and-hidden, genuinely absent). organization_id is
+    denormalized from product.organization_id — see this module's
+    docstring on why, given the source schema (§30.2) omits it.
+
+    Tenant-scoped — RLS-protected (BR-009), via the denormalized org id.
+    """
+
+    __tablename__ = "trend_product_mapping"
+    __table_args__ = (UniqueConstraint("trend_id", "product_id", name="uq_trend_product_mapping"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    trend_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("trends.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    match_score: Mapped[float] = mapped_column(nullable=False)
+    semantic_sim: Mapped[float] = mapped_column(nullable=False)
+    attribute_overlap: Mapped[float] = mapped_column(nullable=False)
+    category_match: Mapped[float] = mapped_column(nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class ScoringRule(Base):
+    """§18/§19's formula weights, versioned (BR-018): a published version is
+    immutable once active — any change to weights creates a NEW version
+    row rather than editing this one, preserving full audit trail and
+    letting a past score be reproduced exactly from the version tag it was
+    computed under. Platform-wide (the formulas apply globally, not per
+    org), like the Sprint 3-4 trend tables.
+    """
+
+    __tablename__ = "scoring_rules"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    version: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    # {"trend_strength": {"velocity": 0.30, "persistence": 0.20, ...},
+    #  "client_relevance": {"product_semantic_fit": 0.35, ...}} — §18/§19's
+    # exact weights, not hardcoded in app/tasks/relevance.py.
+    params_json: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    published_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class TrendRelevanceScore(Base):
+    """§18/§19 output — TrendStrength and ClientRelevance for one
+    (trend, org) pair, tagged with the scoring_rules version that produced
+    it (exit criteria: "fixed inputs reproduce identical scores, tagged
+    with the scoring_rules_version used"). Append-only history, not an
+    upsert-in-place row: computed_at is part of the uniqueness key, so
+    re-scoring a pair adds a new row rather than overwriting the last one
+    — callers wanting the "current" score order by computed_at DESC and
+    take the first row.
+
+    opportunity/confidence columns exist now (matching §30.2's table shape)
+    but stay null until Sprint 7 wires §20/§21 — adding them later would
+    mean an ALTER TABLE touching every existing row's meaning; better to
+    have the honest final shape now with two columns nothing writes to yet.
+
+    Tenant-scoped — RLS-protected (BR-009): a relevance score computed for
+    one org is that org's data, even though the trend side is platform-wide.
+    """
+
+    __tablename__ = "trend_relevance_scores"
+    __table_args__ = (
+        UniqueConstraint(
+            "trend_id", "organization_id", "computed_at", name="uq_trend_relevance_scores_trend_org_time"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    trend_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("trends.id"), nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    trend_strength: Mapped[float] = mapped_column(nullable=False)
+    client_relevance: Mapped[float] = mapped_column(nullable=False)
+    opportunity: Mapped[float | None] = mapped_column(nullable=True)  # Sprint 7 (§20)
+    confidence: Mapped[float | None] = mapped_column(nullable=True)  # Sprint 7 (§21)
+    lifecycle_stage: Mapped[str | None] = mapped_column(String, nullable=True)
+    scoring_rules_version: Mapped[str] = mapped_column(String, nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())

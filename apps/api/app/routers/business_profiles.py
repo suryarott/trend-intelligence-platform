@@ -77,6 +77,15 @@ async def update_business_profile(
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(profile, field, value)
     await db.commit()
+    # §16 "Update triggers: ... business profile edit" — event-driven graph
+    # rebuild, not waiting for a scheduled job to notice. Imported here, not
+    # at module level: app.tasks.client_graph -> app.worker -> (via
+    # app.tasks.catalog, transitively) back to this dependency chain is a
+    # genuine circular import, not just an ordering issue (hit for real the
+    # first time app.main tried to load).
+    from app.tasks.client_graph import build_client_graph_task
+
+    build_client_graph_task.delay(str(org_id))
     # No db.refresh() here: SET LOCAL app.current_org is transaction-scoped
     # (app/db.py::set_tenant), so a post-commit refresh() would open a new
     # transaction with no tenant context and get blocked by this table's RLS

@@ -151,4 +151,17 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
     upload.completed_at = datetime.now(timezone.utc)
     await db.commit()
 
+    if upload.success_count > 0:
+        # §16 "Update triggers: catalog upload" — fired here, after rows
+        # actually landed, not from the upload endpoint (which only knows
+        # the upload was *accepted*, before the worker has run at all).
+        # Imported here, not at module level: app.tasks.client_graph itself
+        # imports app.worker, which imports THIS module — a module-level
+        # import here would be a genuine circular dependency (hit for real
+        # the first time app.main tried to load), not just an ordering
+        # issue to fix by reshuffling worker.py's import list.
+        from app.tasks.client_graph import build_client_graph_task
+
+        build_client_graph_task.delay(organization_id)
+
     return {"success_count": upload.success_count, "error_count": row_errors}

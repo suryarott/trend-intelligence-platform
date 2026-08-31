@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import CurrentUser, get_current_user
 from app.db import get_db
 from app.llm import get_llm_client
-from app.models import CatalogUpload, Product
+from app.models import CatalogUpload, Product, Trend, TrendProductMapping
 from app.tasks.catalog import parse_catalog_csv
 
 router = APIRouter(prefix="/products", tags=["products"])
@@ -62,6 +62,19 @@ class CatalogUploadResponse(BaseModel):
         from_attributes = True
 
 
+def _trigger_client_graph_rebuild(organization_id) -> None:
+    """§16 "Update triggers: product added/removed/re-categorized".
+    Imported here, not at module level: app.tasks.client_graph imports
+    app.worker, which (via app.tasks.catalog) imports this router's own
+    dependency chain back — a module-level import here is a genuine
+    circular dependency, not just an ordering issue (hit for real the
+    first time app.main tried to load).
+    """
+    from app.tasks.client_graph import build_client_graph_task
+
+    build_client_graph_task.delay(str(organization_id))
+
+
 async def _extract_attributes_best_effort(product: Product, text: str) -> None:
     try:
         attrs = await get_llm_client().extract_attributes(text)
@@ -100,6 +113,8 @@ async def create_product(
         await _extract_attributes_best_effort(product, f"{payload.name}\n\n{payload.description}")
     db.add(product)
     await db.commit()
+    # §16 "Update triggers: ... product added" — event-driven graph rebuild.
+    _trigger_client_graph_rebuild(current_user.organization_id)
     # No db.refresh(): would open a new, tenant-context-free transaction and
     # get blocked by this table's RLS policy (SET LOCAL is transaction-scoped
     # — see app/db.py::set_tenant). expire_on_commit=False plus SQLAlchemy's
@@ -163,6 +178,38 @@ async def get_product(
     return ProductResponse.model_validate(product)
 
 
+class MappedTrendResponse(BaseModel):
+    trend_id: uuid.UUID
+    trend_name: str
+    match_score: float
+
+
+@router.get("/{product_id}/trend-mappings", response_model=list[MappedTrendResponse])
+async def get_product_trend_mappings(
+    product_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[MappedTrendResponse]:
+    """§17 exit criteria's other half — the same mapping data
+    GET /trends/{id} shows, from the product's side. RLS on
+    trend_product_mapping already scopes this to the caller's own org.
+    """
+    product = await db.get(Product, product_id)
+    if product is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+    mappings = (
+        await db.execute(
+            select(TrendProductMapping, Trend.name)
+            .join(Trend, Trend.id == TrendProductMapping.trend_id)
+            .where(TrendProductMapping.product_id == product_id)
+        )
+    ).all()
+    return [
+        MappedTrendResponse(trend_id=m.trend_id, trend_name=name, match_score=m.match_score)
+        for m, name in mappings
+    ]
+
+
 @router.patch("/{product_id}", response_model=ProductResponse)
 async def update_product(
     product_id: uuid.UUID,
@@ -176,6 +223,10 @@ async def update_product(
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(product, field, value)
     await db.commit()
+    # §16 "Update triggers: ... product re-categorized" — category is the
+    # field the graph groups by, but any edit is cheap enough to just
+    # always rebuild rather than diffing which field actually changed.
+    _trigger_client_graph_rebuild(current_user.organization_id)
     # No db.refresh() — see create_product() above.
     return ProductResponse.model_validate(product)
 
@@ -191,3 +242,5 @@ async def delete_product(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
     await db.delete(product)
     await db.commit()
+    # §16 "Update triggers: ... product removed".
+    _trigger_client_graph_rebuild(current_user.organization_id)

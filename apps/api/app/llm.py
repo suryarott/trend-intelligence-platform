@@ -106,6 +106,23 @@ TREND_TYPE_TAXONOMY = [
     "industry_category",
 ]
 
+# §19's price_position_fit / §16's ClientGraph price_position — same
+# vocabulary the Org Setup screen already uses (apps/web), reused here
+# rather than inventing a second one.
+PRICE_BAND_TAXONOMY = ["budget", "mid", "premium", "luxury"]
+
+# §19's geography_fit needs a trend-side geography to compare against the
+# client's. Single-item taxonomy on purpose: the product doc's own MVP
+# assumption is US-only, geography=US (§12 edge cases) — this is real
+# infrastructure ready for multi-market expansion, not a workaround, but
+# with only one possible label it will always resolve to ["US"] until
+# that assumption changes.
+GEOGRAPHY_TAXONOMY = ["US"]
+
+# §18's commercial_intent — classified per raw_signal, cached on the row
+# (see app/tasks/relevance.py) since it never changes for a given signal.
+PURCHASE_INTENT_TAXONOMY = ["purchase_intent", "informational"]
+
 
 class LLMClient(abc.ABC):
     """Everything the pipeline needs from a generative model provider —
@@ -130,6 +147,26 @@ class LLMClient(abc.ABC):
     @abc.abstractmethod
     async def extract_attributes(self, text: str) -> dict[str, list[str]]:
         """Product understanding: use_case/material/occasion/etc. (§17 step 1)."""
+
+    @abc.abstractmethod
+    async def infer_audience_description(self, text: str) -> str:
+        """§19's audience_overlap needs a trend-side audience to compare
+        against the client's (business_profiles.audience_description) —
+        this generates that description in the same voice/shape as a
+        business profile's own field, so the two embeddings are actually
+        comparable, not describing different kinds of things. The caller
+        (app/tasks/relevance.py) embeds the result; this method only
+        produces the text.
+        """
+
+    @abc.abstractmethod
+    async def score_novelty(self, text: str) -> float:
+        """§18's novelty input — 0 (a mature, long-established market norm)
+        to 1 (genuinely new). Self-reported, same reasoning as
+        classify()'s confidence field: there's no ground truth "concept
+        age" oracle to compute this from, so this asks the model directly
+        rather than leaving the input unimplemented.
+        """
 
     @abc.abstractmethod
     async def generate_explanation(self, evidence: dict) -> str:
@@ -273,14 +310,25 @@ class AnthropicLLMClient(LLMClient):
         raise RuntimeError("Anthropic response did not include the expected tool_use block")
 
     async def extract_attributes(self, text: str) -> dict[str, list[str]]:
-        """Sprint 1-2 scope: category + tags only, wired for real. Uses
-        tool-use to force structured output — a malformed free-text JSON
+        """Sprint 1-2 wired category + tags; Sprint 5-6 adds §17 step 1's
+        full structured set — use_case[]/material[]/occasion[]/
+        target_activity[]/style_tags[] — needed for real now that
+        trend_product_mapping's attribute_overlap (§17 step 2) reads
+        result["use_case"] on both sides of the comparison. `tags` is kept
+        alongside these, not replaced by them: it's the freeform display
+        field the Sprint 1-2 catalog UI already renders, while the five
+        structured lists are what backend matching logic reads. Called
+        against trend text too (app/tasks/relevance.py) — material/
+        occasion/etc. just come back empty for a trend, which is fine;
+        only use_case is read on that side.
+
+        Tool-use to force structured output — a malformed free-text JSON
         parse here would corrupt catalog data silently, which is worse
         than the extraction just failing loudly.
         """
         tool = {
             "name": "product_attributes",
-            "description": "Structured category + tags for a catalog product listing.",
+            "description": "Structured attributes for a catalog product listing or trend description.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -294,26 +342,57 @@ class AnthropicLLMClient(LLMClient):
                         "items": {"type": "string"},
                         "maxItems": 5,
                         "description": (
-                            "Up to 5 short, lowercase descriptive tags (use case, "
-                            "material, style) — free text, not from a fixed list."
+                            "Up to 5 short, lowercase descriptive tags, freeform — "
+                            "not from a fixed list, for display only."
                         ),
                     },
+                    "use_case": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": 5,
+                        "description": "What this is used for/during, e.g. 'post-workout recovery'.",
+                    },
+                    "material": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": 5,
+                        "description": "Materials mentioned or clearly implied, e.g. 'EVA foam'. Empty if none.",
+                    },
+                    "occasion": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": 5,
+                        "description": "Occasions/contexts this fits, e.g. 'loungewear'. Empty if none.",
+                    },
+                    "target_activity": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": 5,
+                        "description": "Activities this is aimed at, e.g. 'running'. Empty if none.",
+                    },
+                    "style_tags": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": 5,
+                        "description": "Style/aesthetic descriptors, e.g. 'athletic', 'minimalist'. Empty if none.",
+                    },
                 },
-                "required": ["category", "tags"],
+                "required": ["category", "tags", "use_case", "material", "occasion", "target_activity", "style_tags"],
             },
         }
         response = await self._client.messages.create(
             model=settings.anthropic_model,
-            max_tokens=256,
+            max_tokens=512,
             tools=[tool],
             tool_choice={"type": "tool", "name": "product_attributes"},
             messages=[
                 {
                     "role": "user",
                     "content": (
-                        "Extract catalog attributes for this product listing. Only use "
-                        "information present in the text — never invent specifics that "
-                        "aren't stated.\n\n" + text
+                        "Extract structured attributes for this product or trend description. Only "
+                        "use information present in the text — never invent specifics that aren't "
+                        "stated; leave a field as an empty array if the text doesn't support it.\n\n"
+                        + text
                     ),
                 }
             ],
@@ -321,7 +400,93 @@ class AnthropicLLMClient(LLMClient):
         for block in response.content:
             if block.type == "tool_use" and block.name == "product_attributes":
                 result = block.input
-                return {"category": [result["category"]], "tags": list(result.get("tags", []))}
+                return {
+                    "category": [result["category"]],
+                    "tags": list(result.get("tags", [])),
+                    "use_case": list(result.get("use_case", [])),
+                    "material": list(result.get("material", [])),
+                    "occasion": list(result.get("occasion", [])),
+                    "target_activity": list(result.get("target_activity", [])),
+                    "style_tags": list(result.get("style_tags", [])),
+                }
+        raise RuntimeError("Anthropic response did not include the expected tool_use block")
+
+    async def infer_audience_description(self, text: str) -> str:
+        """§19 — a short audience description for a trend, written in the
+        same shape as business_profiles.audience_description (e.g.
+        "Active-lifestyle consumers, 25-40, US") so the two are actually
+        comparable once embedded, not just both "some text about people."
+        """
+        tool = {
+            "name": "audience_description",
+            "description": "A short description of who is engaging with this trend.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "description": {
+                        "type": "string",
+                        "description": (
+                            "One sentence, e.g. 'Active-lifestyle consumers, 25-40, US' — "
+                            "demographic/psychographic terms, not a restatement of the trend itself."
+                        ),
+                    },
+                },
+                "required": ["description"],
+            },
+        }
+        response = await self._client.messages.create(
+            model=settings.anthropic_model,
+            max_tokens=128,
+            tools=[tool],
+            tool_choice={"type": "tool", "name": "audience_description"},
+            messages=[
+                {
+                    "role": "user",
+                    "content": f"Who is the likely audience engaging with this trend?\n\n{text}",
+                }
+            ],
+        )
+        for block in response.content:
+            if block.type == "tool_use" and block.name == "audience_description":
+                description = block.input.get("description")
+                if description:
+                    return description
+        raise RuntimeError("Anthropic response did not include the expected tool_use block")
+
+    async def score_novelty(self, text: str) -> float:
+        """§18 — see the abstract method's docstring on why this is
+        self-reported rather than computed from any ground truth.
+        """
+        tool = {
+            "name": "novelty_score",
+            "description": "How novel this concept is as a market trend, not as a lifelong existing norm.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "novelty": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": (
+                            "0 = this describes a long-established, mature market category or behavior "
+                            "(e.g. 'jeans', 'coffee'). 1 = a genuinely new concept that didn't exist as a "
+                            "distinct trend a year or two ago."
+                        ),
+                    },
+                },
+                "required": ["novelty"],
+            },
+        }
+        response = await self._client.messages.create(
+            model=settings.anthropic_model,
+            max_tokens=64,
+            tools=[tool],
+            tool_choice={"type": "tool", "name": "novelty_score"},
+            messages=[{"role": "user", "content": f"Rate how novel this trend concept is:\n\n{text}"}],
+        )
+        for block in response.content:
+            if block.type == "tool_use" and block.name == "novelty_score":
+                return float(block.input.get("novelty", 0.0))
         raise RuntimeError("Anthropic response did not include the expected tool_use block")
 
     async def generate_explanation(self, evidence: dict) -> str:

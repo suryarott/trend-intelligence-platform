@@ -73,5 +73,29 @@ class Settings(BaseSettings):
     # rather than trusted outright.
     trend_classification_confidence_review_threshold: float = 0.55
 
+    # §17/BR-005: a trend_product_mapping row is created only once
+    # product_trend_match_score >= this. The 0.5/0.3/0.2 weights that
+    # compute match_score itself aren't listed here — unlike this
+    # threshold and §18/§19's scoring weights, the source document never
+    # flags them "[ASSUMPTION, configurable]", so they stay fixed
+    # constants in app/tasks/mapping.py rather than another setting.
+    trend_product_mapping_threshold: float = 0.45
+    # §18's source_confirmation input: distinct sources / max_expected,
+    # capped at 1. The spec names this input but never gives a value for
+    # max_expected_sources — chosen here as a documented assumption, not
+    # given by the source document.
+    trend_strength_max_expected_sources: int = 5
+    # §18's velocity input is spec'd as "0-1 normalized" but the source
+    # document gives no normalization formula — velocity_7d itself is a
+    # signals/day rate with no natural ceiling. Chosen reference scale:
+    # trend_min_signals per day counts as "fully strong" velocity (1.0);
+    # a documented assumption, not a given.
+    trend_strength_velocity_reference: float = 5.0
+    # §18's volatility_penalty: variance of week-over-week volume. Computed
+    # as a coefficient of variation (std/mean) over this many trailing
+    # weeks of trend_metrics, clamped to [0,1] — the spec names the input
+    # but not this specific normalization.
+    trend_strength_volatility_window_weeks: int = 8
+
 
 settings = Settings()

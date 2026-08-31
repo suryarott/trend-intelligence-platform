@@ -269,4 +269,64 @@ inserted in the same transaction share Postgres's frozen
 meaningful rather than accidentally passing). Re-ran every earlier
 sprint's smoke test as a regression check — all still pass.
 
+**Sprint 5-6 (Client Graph & Strength/Relevance) — complete.** Built
+against a direct read of §15-19 (not the sprint-plan summary), per the
+retrofit lesson from Sprint 3-4. Where the source document named an input
+with no data source and no infrastructure to compute it — trend audience
+embeddings, trend geography/price-band, per-signal commercial intent —
+the real infrastructure was built rather than proxied: new `LLMClient`
+methods (`infer_audience_description()`, `score_novelty()`), two new
+taxonomies (`PRICE_BAND_TAXONOMY`, `GEOGRAPHY_TAXONOMY`), and
+`RawSignal.has_purchase_intent`, all lazily computed once and cached —
+which is also what makes the exit criteria's "fixed inputs reproduce
+identical scores" hold: a re-run touches zero LLM calls once everything's
+cached, so it's pure deterministic arithmetic.
+
+- `compute_lifecycle` (`app/tasks/lifecycle.py`) — EMERGING →
+  ACCELERATING → PEAK → DECLINING → DORMANT from a real daily
+  `trend_metrics` time series, not the cumulative `signal_count` (a
+  monotonically-increasing total can never trigger "declining," so this
+  had to be a genuine per-day snapshot). Two pseudocode gaps resolved and
+  documented rather than guessed silently: "~0 within ±10%" read as
+  relative to the trend's own rolling-max scale, and the one stage
+  combination the four rules don't cover (positive but decelerating
+  growth past the EMERGING window) retains the previous stage rather than
+  inventing a fifth rule.
+- `build_client_graph` (`app/tasks/client_graph.py`) — a versioned JSONB
+  snapshot per org, event-driven on catalog/profile changes (wired into
+  the product CRUD and business-profile endpoints), not just a scheduled
+  job.
+- `map_products_to_trends` (`app/tasks/mapping.py`) — §17's exact formula
+  (`0.5·semantic_sim + 0.3·attribute_overlap + 0.2·category_match`),
+  BR-005's ≥0.45 threshold; a pair that later drops below the bar gets its
+  mapping row deleted, not stored-and-hidden.
+- `score_trend_relevance` (`app/tasks/relevance.py`) — §18/§19's TrendStrength
+  and ClientRelevance formulas, weights read live from the versioned
+  `scoring_rules` table (BR-018: immutable once published) and every
+  score tagged with the version that produced it.
+
+Two real bugs found by actually running this, not by review: a "keep
+declining since" calculation used the trend's own creation date as a
+fallback when no prior lifecycle event existed, which classified a
+30-day-old trend as DORMANT on its very first-ever DECLINING
+classification instead of DECLINING (zero evidence it was ever declining
+before that exact moment, no matter how old the trend is) — fixed to
+only measure duration once the most recent recorded event is itself
+DECLINING. And a smoke-test cleanup block that deleted RLS-protected rows
+without calling `set_tenant()` first, silently deleting zero rows on
+every one of them, which then surfaced as a foreign-key violation that
+rolled back the entire cleanup transaction, undoing even the deletes that
+had worked.
+
+Verified end-to-end via `scripts/relevance_smoke_test.py`: a synthetic
+trend with a hand-constructed declining `trend_metrics` history flips to
+DECLINING within one `compute_lifecycle` run; editing a product over real
+HTTP triggers an event-driven graph-version bump; a real product/trend
+pair maps at 0.632 (above BR-005's 0.45) and is visible on both
+`GET /trends/{id}` and `GET /products/{id}/trend-mappings`; and
+`score_trend_relevance` run twice in a row reproduces bit-identical
+`trend_strength`/`client_relevance`, tagged with the active
+`scoring_rules` version. Re-ran every earlier sprint's smoke test as a
+regression check — all still pass.
+
 See `../sprint-plan.md` for the full sprint-by-sprint plan and exit criteria.
