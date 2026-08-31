@@ -32,6 +32,7 @@ def ping() -> str:
 # CSV-upload flow triggers a graph rebuild after rows land) — listed
 # explicitly anyway so this registration list stays a complete, auditable
 # picture of every task module rather than relying on import side effects.
+from app.tasks import alerts  # noqa: E402,F401 — registers evaluate_alerts_task
 from app.tasks import catalog  # noqa: E402,F401 — registers parse_catalog_csv
 from app.tasks import client_graph  # noqa: E402,F401 — registers build_client_graph_task
 from app.tasks import detection  # noqa: E402,F401 — registers the ingestion/detection pipeline

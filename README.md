@@ -379,4 +379,78 @@ at least one risk statement). Re-ran every earlier sprint's smoke test
 as a regression check, including confirming v2's carried-over weights
 reproduce Sprint 5-6's exact scores — all still pass.
 
+**Sprint 8 (Client Dashboard Surface) — complete.** Built against a direct
+read of §26 (the full 23-screen inventory) and §27.7-27.13's wireframes,
+not the sprint-plan summary. First frontend-heavy sprint since Sprint 1-2.
+
+Backend additions:
+
+- `alert_rules`/`alert_history` (migration 0012) — named apart from
+  §30.2's literal "alerts" table since rules and history are genuinely
+  different resources with different lifecycles (see `app/models.py`'s
+  module docstring). `Opportunity.status` gained `'acted'`/`'dismissed'`
+  alongside the Sprint 7 default `'active'`, set via the new
+  `POST /opportunities/{id}/act|dismiss` (§27.10/27.11's action buttons).
+- `evaluate_alerts` (`app/tasks/alerts.py`) — BR-008 checked as two
+  explicit halves, not one combined condition: a threshold crossing AND
+  the opportunity not already dismissed. Idempotent per (rule,
+  opportunity) pair via `alert_history`'s own `UNIQUE` constraint (not
+  just an in-memory check a retry could race past); webhook delivery is a
+  real `httpx` POST, email is honestly recorded `'failed'` with "not yet
+  wired" (no SMTP integration exists — same category of gap as
+  Shopify/Google Trends, not faked as sent).
+- Three new read endpoints the dashboard screens needed and didn't have:
+  `GET /trends/relevant` (§27.9 — trend-shaped, not opportunity-shaped,
+  so a card can link straight to Trend Detail), `GET /trends` gained
+  Type/Category/Lifecycle/Search filters plus a `relevant` flag and this
+  org's own `trend_strength` (§27.8's "Relevant?" and "Strength"
+  columns — TrendStrength is per-org, not platform-wide, even on this
+  platform-wide-trend screen), and `GET /products/{id}/trends` (§27.12,
+  carrying `opportunity`/`action` alongside `match_score`, unlike the
+  existing `/trend-mappings` which only has the latter).
+- New alerts CRUD router (`GET/POST /alerts`, `PUT/DELETE /alerts/{id}`,
+  `GET /alerts/history`) — distinct from `app/tasks/alerts.py`, same
+  resource, different layer, no import collision.
+- `ProductResponse` gained `attributes` (§27.12's "Attributes:
+  use_case[hydration,fitness], material[steel]" was never exposed over
+  HTTP before — only `category`/`tags` were).
+
+Frontend: Dashboard (`/`), All Trends Explorer (`/trends`), Relevant
+Trends (`/trends/relevant`), Trend Detail (`/trends/[id]`, extended with
+Scores/Recommended Action beyond Sprint 3-4's read-only version),
+Opportunity Detail (`/opportunities/[id]`), Product Detail
+(`/products/[id]`, new — linked from Catalog Management's new "View"
+button), and Alerts (`/alerts`) — all under `apps/web/app`, using the
+Sprint 1-2 session/styles conventions. Each has the wireframe's own empty
+state (`"No opportunities yet — check back after your first detection
+cycle"`, `"No relevant trends match your filters"`,
+`"No alert rules yet"`, etc.) and Trend Detail keeps an explicit
+`"Evidence failed to load" [Retry]` error state per §27.10.
+
+One documented simplification: §27.11's bar chart is literally
+"Strength/Relevance/Timing", but §20's `timing_multiplier` is a
+transient factor inside `score_opportunities` — baked into the final
+Opportunity number, never persisted as its own column. Shown instead:
+Strength/Relevance/Opportunity as real bars, with lifecycle stage
+labeled alongside as the qualitative stand-in for "timing" — documented
+in `OpportunityDetailPage`'s own module comment rather than silently
+swapped.
+
+Verified two ways: `scripts/alerts_smoke_test.py` exercises BR-008 as
+three separate cases (a fresh rule fires once and is idempotent on
+re-evaluation; a second, brand-new rule against the same still-active
+opportunity also fires — proving idempotency is per-(rule, opportunity),
+not a blanket per-opportunity suppression; a third, never-fired rule does
+NOT fire once the opportunity is dismissed), plus the three new read
+endpoints and alert rule CRUD; and a real click-through in the browser
+(`apps/web`) — Signup → Dashboard → All Trends → Trend Detail → Relevant
+Trends → Catalog → Product Detail → Alerts (create/deactivate/delete a
+rule) — with zero console errors at every step. Re-ran every earlier
+sprint's smoke test as a regression check — all still pass, except
+`ingestion_detection_smoke_test.py`'s status assertion, which fails on a
+re-run for a pre-existing, documented-in-the-script reason unrelated to
+this sprint (it deliberately never deletes its own platform-wide trend
+output, so a re-run finds a trend an earlier run's own `dedup_trends`
+pass already validated).
+
 See `../sprint-plan.md` for the full sprint-by-sprint plan and exit criteria.

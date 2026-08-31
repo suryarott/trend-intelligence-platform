@@ -1,24 +1,26 @@
-"""§12-14 Trends — read-only for now. No Screens bullet in Sprint 3-4's
-plan (the Trend Explorer/Detail UI is Sprint 8); these two endpoints exist
-so the detection pipeline can be verified over HTTP and so Sprint 8 has
-something to build against later.
+"""§12-14 Trends, plus §26/§27.8-27.9's All Trends Explorer and Relevant
+Trends screens (Sprint 8).
 
-Trends are platform-wide, not tenant data (app/models.py's module
-docstring) — any authenticated user from any org can read any trend.
-get_current_user() is still required (no anonymous access), even though
-its set_tenant() call is a no-op for tables with no RLS policy.
+Trends themselves are platform-wide, not tenant data (app/models.py's
+module docstring) — any authenticated user from any org can read any
+trend, and get_current_user() is required only to gate anonymous access
+(its set_tenant() call is a no-op for the `trends` table's own queries).
+But list_trends()'s `relevant` flag and get_relevant_trends() both read
+TrendRelevanceScore/Opportunity, which ARE RLS-protected — those queries
+are correctly scoped to the caller's own org by RLS, not by an explicit
+WHERE organization_id here.
 """
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CurrentUser, get_current_user
 from app.db import get_db
-from app.models import Product, RawSignal, Trend, TrendAlias, TrendProductMapping
+from app.models import Opportunity, Product, RawSignal, Trend, TrendAlias, TrendProductMapping, TrendRelevanceScore
 
 router = APIRouter(prefix="/trends", tags=["trends"])
 
@@ -36,6 +38,18 @@ class TrendResponse(BaseModel):
     signal_count: int
     total_engagement: int
     merged_into_id: uuid.UUID | None
+    # §27.8's "Relevant?" column — whether score_trend_relevance_task has
+    # produced ANY row for this trend under the caller's own org. Null
+    # (not False) when the caller isn't authenticated against an org
+    # context at all; in practice CurrentUser always has one, so this is
+    # always a real bool in responses from this router.
+    relevant: bool = False
+    # §27.8's "Strength" column — this org's most recently computed
+    # TrendStrength (§18) for the trend, null until score_trend_relevance
+    # has run for this (trend, org) pair. TrendStrength is per-org, not a
+    # platform-wide number, even on this platform-wide-trend screen — see
+    # list_trends() for how the latest value per trend is picked.
+    trend_strength: float | None = None
 
     class Config:
         from_attributes = True
@@ -68,13 +82,127 @@ class TrendDetailResponse(TrendResponse):
     mapped_products: list[MappedProductResponse]
 
 
+class RelevantTrendResponse(BaseModel):
+    """§27.9 Relevant Trends — one card per trend the caller's org has an
+    Opportunity row for (BR-006: at least one active product mapping).
+    Trend-shaped rather than Opportunity-shaped so the frontend can link
+    a card straight to Trend Detail, matching the wireframe's own layout
+    (trend name + Opp score + action, not a product pairing).
+    """
+
+    trend_id: uuid.UUID
+    trend_name: str
+    trend_type: list[str] | None
+    lifecycle_stage: str | None
+    trend_strength: float
+    client_relevance: float
+    opportunity: float | None
+    confidence: float | None
+    action: str
+    opportunity_status: str
+    # Opportunity's own primary key — Trend Detail (§27.10) needs this to
+    # call POST /opportunities/{id}/act|dismiss; trend_id alone isn't
+    # enough since that's a foreign key here, not the row's own id.
+    opportunity_id: uuid.UUID
+
+    class Config:
+        from_attributes = True
+
+
 @router.get("", response_model=list[TrendResponse])
 async def list_trends(
+    trend_type: str | None = Query(None, description="§27.8 Filters: Type[v] — matches any element"),
+    category: str | None = Query(None, description="§27.8 Filters: Category[v] — matches any element"),
+    lifecycle_stage: str | None = Query(None, description="§27.8 Filters: Lifecycle[v]"),
+    search: str | None = Query(None, description="§27.8 Filters: Search — case-insensitive name match"),
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[TrendResponse]:
-    result = await db.execute(select(Trend).order_by(Trend.signal_count.desc()))
-    return [TrendResponse.model_validate(t) for t in result.scalars().all()]
+    query = select(Trend)
+    if trend_type:
+        query = query.where(Trend.trend_type.any(trend_type))
+    if category:
+        query = query.where(Trend.category.any(category))
+    if lifecycle_stage:
+        query = query.where(Trend.lifecycle_stage == lifecycle_stage)
+    if search:
+        query = query.where(Trend.name.ilike(f"%{search}%"))
+    trends = (await db.execute(query.order_by(Trend.signal_count.desc()))).scalars().all()
+
+    # TrendRelevanceScore is RLS-protected (unlike `trends`) — this
+    # naturally scopes to the caller's own org, no explicit WHERE needed.
+    # Ordered oldest-first so the dict-build below ends up holding each
+    # trend's MOST RECENT strength (dedup_trends/score_trend_relevance can
+    # leave more than one historical row per trend — see that table's
+    # docstring on why it's append-only, not upsert-in-place).
+    score_rows = (
+        await db.execute(select(TrendRelevanceScore.trend_id, TrendRelevanceScore.trend_strength).order_by(TrendRelevanceScore.computed_at))
+    ).all()
+    strength_by_trend = {trend_id: strength for trend_id, strength in score_rows}
+
+    return [
+        TrendResponse(
+            **TrendResponse.model_validate(t).model_dump(exclude={"relevant", "trend_strength"}),
+            relevant=t.id in strength_by_trend,
+            trend_strength=strength_by_trend.get(t.id),
+        )
+        for t in trends
+    ]
+
+
+@router.get("/relevant", response_model=list[RelevantTrendResponse])
+async def get_relevant_trends(
+    action: str | None = Query(None, description="§27.9 Filters: Action[v]"),
+    lifecycle_stage: str | None = Query(None, description="§27.9 Filters: Lifecycle[v]"),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[RelevantTrendResponse]:
+    """§27.9 — sorted by Opportunity desc per the wireframe's default
+    "Sort: Opportunity". Excludes only `status == 'dismissed'`: a
+    dismissed opportunity is "no longer relevant to act on" (BR-008 treats
+    it the same way for alerting) and should disappear from this screen
+    too, but an already-`acted` one still belongs here — the client is
+    mid-execution on it, not done with it.
+    """
+    query = (
+        select(
+            Opportunity.trend_id,
+            Trend.name,
+            Trend.trend_type,
+            TrendRelevanceScore.lifecycle_stage,
+            TrendRelevanceScore.trend_strength,
+            TrendRelevanceScore.client_relevance,
+            TrendRelevanceScore.opportunity,
+            TrendRelevanceScore.confidence,
+            Opportunity.action,
+            Opportunity.status,
+            Opportunity.id,
+        )
+        .join(Trend, Trend.id == Opportunity.trend_id)
+        .join(TrendRelevanceScore, TrendRelevanceScore.id == Opportunity.trend_relevance_score_id)
+        .where(Opportunity.status != "dismissed")
+    )
+    if action:
+        query = query.where(Opportunity.action == action)
+    if lifecycle_stage:
+        query = query.where(TrendRelevanceScore.lifecycle_stage == lifecycle_stage)
+    rows = (await db.execute(query.order_by(TrendRelevanceScore.opportunity.desc()))).all()
+    return [
+        RelevantTrendResponse(
+            trend_id=r[0],
+            trend_name=r[1],
+            trend_type=r[2],
+            lifecycle_stage=r[3],
+            trend_strength=r[4],
+            client_relevance=r[5],
+            opportunity=r[6],
+            confidence=r[7],
+            action=r[8],
+            opportunity_status=r[9],
+            opportunity_id=r[10],
+        )
+        for r in rows
+    ]
 
 
 @router.get("/{trend_id}", response_model=TrendDetailResponse)

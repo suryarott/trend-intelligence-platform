@@ -7,10 +7,14 @@ import { useEffect, useState } from "react";
 import { clearSession, getSession } from "@/lib/session";
 
 const LINKS = [
+  { href: "/", label: "Dashboard" },
+  { href: "/trends", label: "All Trends" },
+  { href: "/trends/relevant", label: "Relevant" },
+  { href: "/catalog", label: "Products" },
+  { href: "/alerts", label: "Alerts" },
   { href: "/onboarding/org", label: "Org Setup" },
   { href: "/onboarding/profile", label: "Business Profile" },
   { href: "/catalog/upload", label: "Catalog Upload" },
-  { href: "/catalog", label: "Catalog Management" },
 ];
 
 export function NavBar() {

@@ -35,6 +35,15 @@ above (§30.2's own schema reaches opportunities.organization_id
 directly, so no denormalization needed there; recommendations only has
 opportunity_id in the source schema, so its organization_id here IS
 denormalized, for the same RLS reason).
+
+Sprint 8: alert_rules, alert_history — tenant-scoped. Named differently
+from §30.2's own literal schema, which calls the RULES table "alerts"
+and doesn't name a separate history table at all — but the API list
+(§26) has both `/alerts` (rules) and `/alerts/history` (dispatched
+notifications) as genuinely different resources, and a table literally
+named "alerts" holding rule definitions while dispatched notifications
+live somewhere unnamed reads as confusing rather than faithful. Renamed
+for clarity; behavior matches §26/§27/BR-008 exactly either way.
 """
 
 import uuid
@@ -591,6 +600,10 @@ class Opportunity(Base):
     # "PEAK always -> MARKET" reading is wrong below Opportunity 55; the
     # BRE, not narrative intuition, is authoritative).
     action: Mapped[str] = mapped_column(String, nullable=False)
+    # 'active' | 'acted' | 'dismissed' — set via POST /opportunities/{id}/act
+    # or /dismiss (Sprint 8's Trend/Opportunity Detail action buttons, §27.10-11).
+    # BR-008 reads this directly: an alert never fires for an opportunity
+    # the client has already dismissed, checked in app/tasks/alerts.py.
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
@@ -627,3 +640,70 @@ class Recommendation(Base):
     evidence_refs: Mapped[list[uuid.UUID] | None] = mapped_column(ARRAY(UUID(as_uuid=True)), nullable=True)
     risks: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
     generated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class AlertRule(Base):
+    """§26/§27.13 Alerts screen, §30.2's `alerts` table (renamed here —
+    see module docstring). One client-defined threshold or condition;
+    app/tasks/alerts.py's evaluate_alerts checks every active rule
+    against every org's current opportunities each run.
+
+    rule_json shapes (kept minimal — two condition types, matching
+    §27.13's own two example rules):
+      {"metric": "opportunity", "operator": ">", "threshold": 80}
+      {"metric": "action", "equals": "ACT_NOW"}
+
+    Tenant-scoped — RLS-protected (BR-009).
+    """
+
+    __tablename__ = "alert_rules"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    rule_json: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    # 'email' | 'webhook'. Email has no real SMTP integration wired yet
+    # (no credential/validation gate exists for it, same category of gap
+    # as Shopify/Google Trends — see app/tasks/alerts.py); webhook
+    # delivers for real via a plain HTTP POST to webhook_url when set.
+    channel: Mapped[str] = mapped_column(String, nullable=False)
+    webhook_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class AlertHistory(Base):
+    """One row per notification the exit criteria's "appears in Alert
+    history" refers to — written the moment evaluate_alerts decides a
+    rule's threshold is crossed, regardless of whether the channel
+    delivery itself (email, unwired; webhook, real but best-effort)
+    actually succeeded. `status` records that outcome separately so
+    "was this recorded" and "was this delivered" are never conflated.
+
+    Tenant-scoped — RLS-protected (BR-009).
+    """
+
+    __tablename__ = "alert_history"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    alert_rule_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("alert_rules.id"), nullable=False
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    opportunity_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("opportunities.id"), nullable=False
+    )
+    message: Mapped[str] = mapped_column(String, nullable=False)
+    channel: Mapped[str] = mapped_column(String, nullable=False)
+    # 'sent' | 'failed' — see class docstring; both still mean "appears in
+    # Alert history" for the exit criteria's purposes.
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    dispatched_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())

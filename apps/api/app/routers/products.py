@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import CurrentUser, get_current_user
 from app.db import get_db
 from app.llm import get_llm_client
-from app.models import CatalogUpload, Product, Trend, TrendProductMapping
+from app.models import CatalogUpload, Opportunity, Product, Trend, TrendProductMapping, TrendRelevanceScore
 from app.tasks.catalog import parse_catalog_csv
 
 router = APIRouter(prefix="/products", tags=["products"])
@@ -29,6 +29,10 @@ class ProductResponse(BaseModel):
     description: str | None
     category: str | None
     tags: list[str] | None
+    # §27.12 Product Detail: "Attributes: use_case[hydration,fitness],
+    # material[steel]" — the §17 step 1 set extract_attributes() writes,
+    # not previously exposed over HTTP (only category/tags were).
+    attributes: dict | None
     source: str
     status: str
 
@@ -206,6 +210,61 @@ async def get_product_trend_mappings(
     ).all()
     return [
         MappedTrendResponse(trend_id=m.trend_id, trend_name=name, match_score=m.match_score)
+        for m, name in mappings
+    ]
+
+
+class ProductTrendResponse(MappedTrendResponse):
+    # §27.12 Product Detail shows "Match 0.87  Opp 81" per mapped trend,
+    # not just match_score — both are null when relevance/opportunity
+    # scoring hasn't run for this (trend, org) pair yet (e.g. right after
+    # a fresh product-trend mapping, before the next scoring cycle).
+    opportunity: float | None
+    action: str | None
+
+
+@router.get("/{product_id}/trends", response_model=list[ProductTrendResponse])
+async def get_product_trends(
+    product_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[ProductTrendResponse]:
+    """§26/§27.12's literal path — same data as /trend-mappings plus the
+    Opportunity score/action §27.12's wireframe also shows.
+    /trend-mappings stays as-is for the existing smoke test.
+    """
+    product = await db.get(Product, product_id)
+    if product is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+    mappings = (
+        await db.execute(
+            select(TrendProductMapping, Trend.name)
+            .join(Trend, Trend.id == TrendProductMapping.trend_id)
+            .where(TrendProductMapping.product_id == product_id)
+        )
+    ).all()
+    # Opportunity is per (trend, org), not per (trend, product) — looked up
+    # separately per trend_id rather than joined into the query above,
+    # since a trend can appear in `mappings` without ever clearing BR-006's
+    # gate for an Opportunity row (mapping alone doesn't guarantee one).
+    opp_by_trend = {
+        row.trend_id: row
+        for row in (
+            await db.execute(
+                select(Opportunity.trend_id, TrendRelevanceScore.opportunity, Opportunity.action)
+                .join(TrendRelevanceScore, TrendRelevanceScore.id == Opportunity.trend_relevance_score_id)
+                .where(Opportunity.trend_id.in_([m.trend_id for m, _ in mappings]))
+            )
+        ).all()
+    }
+    return [
+        ProductTrendResponse(
+            trend_id=m.trend_id,
+            trend_name=name,
+            match_score=m.match_score,
+            opportunity=opp_by_trend[m.trend_id].opportunity if m.trend_id in opp_by_trend else None,
+            action=opp_by_trend[m.trend_id].action if m.trend_id in opp_by_trend else None,
+        )
         for m, name in mappings
     ]
 

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -181,6 +182,9 @@ export default function CatalogManagementPage() {
                   )}
                 </div>
                 <div className="flex shrink-0 gap-2">
+                  <Link href={`/products/${product.id}`} className={buttonSecondary}>
+                    View
+                  </Link>
                   <button className={buttonSecondary} onClick={() => startEdit(product)}>
                     Edit
                   </button>
