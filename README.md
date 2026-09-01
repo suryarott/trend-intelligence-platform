@@ -570,4 +570,150 @@ digest, toggle a source, the full draft/simulate/publish/rollback cycle)
 — both bugs above were caught and fixed during that click-through, not
 guessed at. Full regression suite re-run clean.
 
+**Sprint 10 (Hardening & Pilot Prep) — complete.** Built against a direct
+read of §37 (Non-Functional Requirements), the full §40 acceptance-criteria
+table, and §39/§41 (Development Plan / Final Product Blueprint's pilot
+strategy) — not the sprint-plan summary.
+
+- **RLS audit** (`scripts/rls_audit.py`) — not a hand-maintained checklist:
+  it introspects `pg_class`/`pg_policy` directly and classifies every table
+  SQLAlchemy knows about as tenant-scoped (has `organization_id`) or
+  platform-wide, so a future table that should have RLS but doesn't would
+  fail the audit automatically rather than needing someone to remember to
+  update a list. It found a real classification gap on its very first run
+  after `audit_logs` landed later this same sprint (see Audit logging
+  below) — a table with `organization_id` the script assumed needed RLS,
+  when that column is nullable there specifically because not every
+  admin action is org-scoped; fixed with an explicit, documented
+  exception rather than silently loosening the check. Clean pass across
+  all 25 tables (13 tenant, 12 platform-wide) spanning every sprint since
+  Sprint 0.
+- **Cross-tenant test suite** (`scripts/cross_tenant_isolation_smoke_test.py`)
+  widened from Sprint 9's products/opportunities coverage to every other
+  tenant-scoped router: business profiles (a route-path-based 403 check,
+  a genuinely different enforcement mechanism than the row-id + RLS
+  pattern everything else uses — worth proving on its own), alert rules,
+  and reports/scheduled reports.
+- **§34 client role matrix retrofit** — Sprint 9 deliberately deferred
+  this ("a much larger, orthogonal change"); Sprint 10 does it.
+  `require_role()` (already built for the admin routes) now also gates
+  the client-scope distinctions from §34's matrix:
+  `CLIENT_ADMIN_ONLY` on org settings, `CLIENT_EDITOR_ROLES`
+  (client_admin + client_manager) on business profile edits, catalog
+  CRUD, opportunity act/dismiss, and alerts/reports configuration —
+  viewer stays read-only everywhere, matching §34's ✅/✅/❌ pattern
+  exactly. No Team Management screen exists to invite a client_manager
+  or viewer through the app yet (§26 screen 17 was never built), so
+  `scripts/client_role_matrix_smoke_test.py` creates them directly via
+  the DB — the exact row shape a future invite flow would insert — then
+  logs each in for real through `/auth/login` and drives every gated
+  endpoint over real HTTP. Two §34 rows still have no endpoint to gate at
+  all: "Invite/remove team members" and "Submit feedback/outcomes" (the
+  `feedback` table was never built — see the Feedback Loop note below).
+- **Audit logging** (§37 NFR: "All write operations to client data and
+  all admin actions logged immutably") — new `audit_logs` table
+  (migration `0015_audit_logs`, matching §30.2's schema exactly),
+  written via `app/audit.py::write_audit_log()` from every admin
+  router's mutating endpoint, read back via the new
+  `GET /admin/audit-logs` (a new section on the Admin Monitoring
+  screen). "Immutably" is enforced with an explicit `REVOKE UPDATE,
+  DELETE ... FROM app_user` — a real bug caught while building this, not
+  a documentation-only claim: migration 0001's own
+  `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ... UPDATE, DELETE ...
+  TO app_user` silently hands every *new* table those grants the moment
+  it's created, so the narrower `GRANT SELECT, INSERT` migration 0015
+  first tried did nothing to take them back away — caught by literally
+  attempting an `UPDATE` as `app_user` against the live table and
+  watching it succeed, not by reading the GRANT line and assuming it was
+  sufficient. Fixed, and now a permanent regression check in
+  `scripts/admin_smoke_test.py` (attempts both, asserts
+  `InsufficientPrivilegeError`).
+- **NFR load test** (`scripts/nfr_load_test.py`) — a real load test
+  against real data at real scale, not a projection from a smaller
+  sample: 5,000 platform-wide `Trend` rows and 500 `Organization` rows
+  actually inserted (seeded via the admin/superuser DSN directly — a
+  bulk insert spanning 500 different tenants' rows has no single org to
+  `SET LOCAL app.current_org` to, and looping 500 individual RLS-scoped
+  inserts just to seed load-test data would defeat the point of a load
+  test), each org given a real product mapped to ~25 trends (a
+  plausible relevant-subset size — no real client's catalog matches
+  every tracked trend either), then the actual `score_trend_relevance`/
+  `score_opportunities` pipeline run across the whole thing, timed
+  end-to-end, plus real HTTP p95 latency measurements against the live
+  API. Results:
+
+  - **Scoring batch** (`score_trend_relevance` + `score_opportunities`,
+    500 orgs × 5,000 trends, 12,500 mappings, 12,500 opportunities
+    actually written): **794.3s total — PASS**, ~9× under the 2h/7200s
+    budget with real margin to spare, not a near-miss. `score_trend_relevance`
+    averaged 491.7ms/org, `score_opportunities` 1096.9ms/org (the
+    heavier of the two — confidence scoring, saturation-penalty
+    classification, and recommendation/explanation generation all run
+    per opportunity).
+  - **`GET /opportunities`** (org-scoped, the size a real dashboard load
+    actually is): **p95=31ms — PASS**, comfortably under the 500ms budget.
+  - **`GET /trends`** (the full 5,000-row platform-wide corpus, unpaginated):
+    **p95=1776ms — OVER BUDGET.** A real, honest finding, not smoothed
+    over: `list_trends()` (`app/routers/trends.py`) has no `?page=`/
+    `page_size` support — every sprint that touched this endpoint added
+    filters, never pagination. At 5,000 rows it's serializing the whole
+    corpus every call. [NOT YET IMPLEMENTED]: pagination on
+    `GET /trends` — tracked in `docs/PILOT_RUNBOOK.md`'s Known Gaps, real
+    scope for the next sprint that touches this screen, not a
+    correctness bug (the data returned is still right, just slow at this
+    scale). `GET /trends/relevant` and `GET /opportunities` — the
+    screens a client actually lands on day to day — are both org-scoped
+    and stayed fast throughout.
+
+- **§40 full sweep** and **§37 NFR compliance** — see the tables below.
+  Every module either has a passing automated check or an explicit,
+  reasoned waiver; nothing is silently unaddressed.
+- **Pilot onboarding runbook** — `docs/PILOT_RUNBOOK.md`. Pre-onboarding
+  checklist, the step-by-step for bringing on one design-partner brand
+  with what's actually built (including the Team Management gap's
+  workaround), a symptom → where-to-look troubleshooting table, §41's
+  pilot success metrics mapped to what's measurable today vs. not yet
+  built, and the bug-bash regression sweep to run before each new brand.
+  Doubles as this sprint's "bug bash" output: a `[NOT YET IMPLEMENTED]`/
+  `[ASSUMPTION]`/`[SCOPE NOTE]`/`[NEEDS VALIDATION]` grep sweep across
+  the whole codebase, compiled into one Known Gaps list rather than left
+  scattered across docstrings.
+
+### §37 NFR compliance
+
+| NFR | Status | Detail |
+|---|---|---|
+| API p95 latency < 500ms (read endpoints) | ⚠️ Partially met | `GET /opportunities` (org-scoped, what a client actually loads): p95=31ms, well within budget. `GET /trends` (the full unpaginated 5,000-row platform-wide corpus): p95=1776ms, over budget — a real, named gap (missing pagination), not glossed over. See load test results above. |
+| Scoring batch, 500 orgs × 5,000 trends, within 2h | ✅ Met, real margin | 794.3s actual vs. 7200s budget (~9× under). See load test results above. |
+| Scalability (stateless API, per-org parallel scoring) | ✅ Met | FastAPI is already stateless (no in-process session state — the JWT carries everything); scoring is already per-org isolated (`_score_all_orgs()` loops per org, one org's failure doesn't block another — §12's job table). True horizontal *parallelism* (multiple worker processes) is a deployment-config choice (Celery concurrency/replica count), not a code change. |
+| Multi-tenancy — RLS on every tenant table, no cross-tenant leakage | ✅ Met | `scripts/rls_audit.py` + `scripts/cross_tenant_isolation_smoke_test.py`, both passing. |
+| Audit logging | ✅ Met | See above. |
+| TLS everywhere, secrets in managed vault, dependency scanning, pen testing | **Waived** | No deployment target has ever existed for this codebase (Sprint 0's own README note carried forward) — there is nothing to put TLS in front of or a vault behind yet. Revisit before the pilot's real deployment, not before. |
+| Availability — 99.5% uptime target | **Waived** | Same reason — an uptime target needs something actually running in production to measure against. |
+| Data retention (raw signals 12mo then archived) | **Waived** | No retention/archival job has been built; the pilot's data volume and duration don't yet make this the highest-value next thing to build. Flagged, not forgotten. |
+| Rate limiting (per-org, per-source) | **Waived** | No production traffic exists yet to protect against; a real, Redis-backed limiter (Redis is already provisioned) is a contained, well-scoped follow-up once there's traffic worth limiting. |
+| Caching (Redis, dashboard/read-heavy endpoints) | **Waived** | Same reasoning — premature against a pilot-scale user count; the read-latency numbers above are what would actually justify it. |
+| Disaster recovery (daily backups, PITR) | **Waived** | Needs a real managed Postgres instance to configure against; local `docker compose`'s `pgdata` volume has no backup story today. |
+
+### §40 acceptance criteria — full sweep
+
+| Module | Proven by |
+|---|---|
+| Onboarding | `scripts/onboarding_catalog_smoke_test.py` |
+| Trend Detection | `scripts/ingestion_detection_smoke_test.py` |
+| Deduplication | `scripts/ingestion_detection_smoke_test.py` (Part 2) |
+| Lifecycle | `scripts/relevance_smoke_test.py` (DECLINING transition) |
+| Product Mapping | `scripts/relevance_smoke_test.py` |
+| Scoring | `scripts/relevance_smoke_test.py` (reproducibility) + `scripts/opportunity_smoke_test.py` |
+| Recommendation | `scripts/opportunity_smoke_test.py` (BR-004 confidence gate) |
+| Explainability | `scripts/opportunity_smoke_test.py` (§22 mandatory shape) |
+| Alerts | `scripts/alerts_smoke_test.py` (BR-008, three cases) |
+| Data Isolation | `scripts/rls_audit.py` + `scripts/cross_tenant_isolation_smoke_test.py` |
+| Admin Rules | `scripts/admin_smoke_test.py` (explicit BR-018 mutation check) |
+| Feedback Loop | **Not built** — no `feedback`/`outcomes` tables or endpoints exist (out of scope since Sprint 9's own text; carried forward, not silently dropped — see `docs/PILOT_RUNBOOK.md`'s Known Gaps). `historical_accuracy` stays the spec's own literal cold-start default (0.5) with no path to recalibrate it yet. |
+
+Every row but one has a passing automated proof; the one that doesn't
+(Feedback Loop) is a named, reasoned scope decision carried across three
+sprints now, not an oversight.
+
 See `../sprint-plan.md` for the full sprint-by-sprint plan and exit criteria.

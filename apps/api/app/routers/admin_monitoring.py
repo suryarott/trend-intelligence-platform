@@ -11,9 +11,10 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit import write_audit_log
 from app.auth.dependencies import CurrentUser, require_role
 from app.db import get_db
-from app.models import JobRun
+from app.models import AuditLog, JobRun
 from app.tasks.alerts import evaluate_alerts_task
 from app.tasks.client_graph import rebuild_all_client_graphs_task
 from app.tasks.detection import (
@@ -125,9 +126,56 @@ async def list_error_logs(
 async def retry_job(
     job_name: str,
     current_user: CurrentUser = Depends(require_role(*_ADMIN_ROLES)),
+    db: AsyncSession = Depends(get_db),
 ) -> dict:
     task = _RETRY_DISPATCH.get(job_name)
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown job '{job_name}'")
+    await write_audit_log(db, current_user.user_id, action="job.retry", entity_type="job_runs", details={"job_name": job_name})
+    await db.commit()
     task.delay()
     return {"dispatched": job_name}
+
+
+class AuditLogResponse(BaseModel):
+    id: uuid.UUID
+    actor_user_id: uuid.UUID | None
+    organization_id: uuid.UUID | None
+    action: str
+    entity_type: str
+    entity_id: uuid.UUID | None
+    details_json: dict | None
+    created_at: str
+
+
+# A separate router, not another path under this file's /admin/jobs
+# prefix — audit_logs isn't job-monitoring data, it just happens to live
+# in the same file since both are "admin observability" surfaces and
+# there's no dedicated wireframe screen (or router) for it yet.
+audit_router = APIRouter(prefix="/admin/audit-logs", tags=["admin"])
+
+
+@audit_router.get("", response_model=list[AuditLogResponse])
+async def list_audit_logs(
+    limit: int = 50,
+    current_user: CurrentUser = Depends(require_role(*_ADMIN_ROLES)),
+    db: AsyncSession = Depends(get_db),
+) -> list[AuditLogResponse]:
+    """§37 NFR "Audit logging" — every admin action, immutable (migration
+    0015 grants app_user no UPDATE/DELETE on this table)."""
+    rows = (
+        (await db.execute(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(limit))).scalars().all()
+    )
+    return [
+        AuditLogResponse(
+            id=r.id,
+            actor_user_id=r.actor_user_id,
+            organization_id=r.organization_id,
+            action=r.action,
+            entity_type=r.entity_type,
+            entity_id=r.entity_id,
+            details_json=r.details_json,
+            created_at=r.created_at.isoformat(),
+        )
+        for r in rows
+    ]

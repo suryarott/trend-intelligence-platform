@@ -25,6 +25,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit import write_audit_log
 from app.auth.dependencies import CurrentUser, require_role
 from app.db import get_admin_db, get_db
 from app.models import BusinessProfile, Organization, Product
@@ -128,7 +129,12 @@ async def update_organization_status(
     org = await db.get(Organization, organization_id)
     if org is None or org.status == "platform":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
+    previous_status = org.status
     org.status = payload.status
+    await write_audit_log(
+        db, current_user.user_id, action=f"organization.{payload.status}", entity_type="organization",
+        entity_id=org.id, organization_id=org.id, details={"previous_status": previous_status},
+    )
     await db.commit()
 
     product_count = await db.scalar(

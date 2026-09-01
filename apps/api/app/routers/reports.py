@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.dependencies import CurrentUser, get_current_user
+from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.db import get_db
 from app.models import GeneratedReport, ScheduledReport
 from app.tasks.reports import generate_report_now
@@ -100,7 +100,8 @@ async def get_reports_overview(
 @router.post("/schedule", response_model=ScheduleResponse, status_code=status.HTTP_201_CREATED)
 async def create_or_update_schedule(
     payload: ScheduleRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    # §34: "Configure alerts/reports" is client_admin + client_manager, not viewer.
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
     db: AsyncSession = Depends(get_db),
 ) -> ScheduleResponse:
     """§27.14 shows one schedule row per client ("Weekly Digest - Mondays
@@ -132,7 +133,8 @@ async def create_or_update_schedule(
 async def update_schedule(
     schedule_id: uuid.UUID,
     active: bool,
-    current_user: CurrentUser = Depends(get_current_user),
+    # §34: "Configure alerts/reports" is client_admin + client_manager, not viewer.
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
     db: AsyncSession = Depends(get_db),
 ) -> ScheduleResponse:
     """§27.14's [Pause] — the only per-row action the wireframe shows
@@ -147,7 +149,8 @@ async def update_schedule(
 
 @router.post("/generate", response_model=GeneratedReportDetail, status_code=status.HTTP_201_CREATED)
 async def generate_now(
-    current_user: CurrentUser = Depends(get_current_user),
+    # §34: "Configure alerts/reports" is client_admin + client_manager, not viewer.
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
     db: AsyncSession = Depends(get_db),
 ) -> GeneratedReportDetail:
     """On-demand generation, same rendering send_scheduled_reports uses —

@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit import write_audit_log
 from app.auth.dependencies import CurrentUser, require_role
 from app.db import get_db
 from app.ingestion.seed_list import SOURCE_EDITORIAL, SOURCE_INDUSTRY_NEWSLETTER
@@ -88,6 +89,10 @@ async def update_source(
     # immediately rather than showing a stale 'DISABLED' badge until the
     # next source_health_check tick.
     source.status = "DISABLED" if not payload.enabled else "UP"
+    await write_audit_log(
+        db, current_user.user_id, action=f"source.{'enable' if payload.enabled else 'disable'}",
+        entity_type="trend_source", entity_id=source.id, details={"name": source.name},
+    )
     await db.commit()
     return _to_response(source)
 
@@ -113,5 +118,9 @@ async def retry_source(
     source.enabled = True
     source.consecutive_failures = 0
     source.status = "UP"
+    await write_audit_log(
+        db, current_user.user_id, action="source.retry", entity_type="trend_source", entity_id=source.id,
+        details={"name": source.name},
+    )
     await db.commit()
     return _to_response(source)

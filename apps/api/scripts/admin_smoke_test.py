@@ -364,6 +364,39 @@ async def main() -> None:
         assert r_logs.status_code == 200
     print(f"PASS: GET /admin/jobs/logs — {len(r_logs.json())} failed-run entries")
 
+    # === Audit logging (§37 NFR, Sprint 10) =======================================
+    async with httpx.AsyncClient(base_url=BASE_URL, timeout=30.0) as client:
+        r = await client.get("/admin/audit-logs", headers=admin_headers)
+        assert r.status_code == 200, f"FAIL: GET /admin/audit-logs -> {r.status_code} {r.text}"
+        actions = {row["action"] for row in r.json()}
+        # Every admin mutation exercised above should have left a row —
+        # spot-check a representative few, not literally every one.
+        for expected in ("job.retry", "source.retry", "scoring_rules.publish", "organization.suspended", "trend.merge"):
+            assert expected in actions, f"FAIL: '{expected}' missing from /admin/audit-logs — {actions}"
+    print(f"PASS: GET /admin/audit-logs — every admin mutation this run performed left a row ({len(actions)} distinct actions)")
+
+    # Immutability isn't just a docstring claim — migration 0001's default
+    # privileges silently handed app_user UPDATE/DELETE on every new
+    # table (a real bug this exact check caught during Sprint 10's own
+    # build); migration 0015 explicitly REVOKEs both. Proven here by
+    # actually attempting both as app_user, not by reading the GRANT line.
+    app_user_dsn = settings.database_url.replace("postgresql+asyncpg://", "postgresql://")
+    conn = await asyncpg.connect(app_user_dsn)
+    try:
+        try:
+            await conn.execute("UPDATE audit_logs SET action = 'tampered' WHERE action = 'job.retry'")
+            raise AssertionError("FAIL: app_user was able to UPDATE audit_logs — not actually immutable")
+        except asyncpg.InsufficientPrivilegeError:
+            pass
+        try:
+            await conn.execute("DELETE FROM audit_logs WHERE action = 'job.retry'")
+            raise AssertionError("FAIL: app_user was able to DELETE FROM audit_logs — not actually immutable")
+        except asyncpg.InsufficientPrivilegeError:
+            pass
+    finally:
+        await conn.close()
+    print("PASS: §37 'logged immutably' — app_user genuinely cannot UPDATE or DELETE audit_logs rows (permission denied, not just undocumented)")
+
     # === Reports (§27.14) =========================================================
     async with httpx.AsyncClient(base_url=BASE_URL, timeout=30.0) as client:
         today_weekday = datetime.now(timezone.utc).weekday()

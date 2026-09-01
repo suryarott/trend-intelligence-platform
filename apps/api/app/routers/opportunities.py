@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.dependencies import CurrentUser, get_current_user
+from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.db import get_db, set_tenant
 from app.models import Opportunity, Recommendation, Trend, TrendRelevanceScore
 
@@ -122,7 +122,8 @@ async def _get_own_opportunity(opportunity_id: uuid.UUID, db: AsyncSession) -> O
 @router.post("/{opportunity_id}/act", response_model=OpportunityResponse)
 async def act_on_opportunity(
     opportunity_id: uuid.UUID,
-    current_user: CurrentUser = Depends(get_current_user),
+    # §34: "Mark acting on / dismiss opportunity" is client_admin + client_manager, not viewer.
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
     db: AsyncSession = Depends(get_db),
 ) -> OpportunityResponse:
     """§27.10/§27.11 "Mark as acted" / "Mark Acting On This"."""
@@ -149,7 +150,8 @@ async def act_on_opportunity(
 @router.post("/{opportunity_id}/dismiss", response_model=OpportunityResponse)
 async def dismiss_opportunity(
     opportunity_id: uuid.UUID,
-    current_user: CurrentUser = Depends(get_current_user),
+    # §34: "Mark acting on / dismiss opportunity" is client_admin + client_manager, not viewer.
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
     db: AsyncSession = Depends(get_db),
 ) -> OpportunityResponse:
     """§27.10/§27.11 "Dismiss" / "Not Relevant" — BR-008: evaluate_alerts

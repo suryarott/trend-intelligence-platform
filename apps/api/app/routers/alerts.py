@@ -13,7 +13,7 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.dependencies import CurrentUser, get_current_user
+from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.db import get_db
 from app.models import AlertHistory, AlertRule
 
@@ -106,7 +106,8 @@ async def list_alert_rules(
 @router.post("", response_model=AlertRuleResponse, status_code=status.HTTP_201_CREATED)
 async def create_alert_rule(
     payload: AlertRuleCreateRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    # §34: "Configure alerts/reports" is client_admin + client_manager, not viewer.
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
     db: AsyncSession = Depends(get_db),
 ) -> AlertRuleResponse:
     """§27.13 "+ New Alert Rule". webhook channel without a webhook_url is
@@ -141,7 +142,8 @@ async def _get_own_rule(rule_id: uuid.UUID, db: AsyncSession) -> AlertRule:
 async def update_alert_rule(
     rule_id: uuid.UUID,
     payload: AlertRuleUpdateRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    # §34: "Configure alerts/reports" is client_admin + client_manager, not viewer.
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
     db: AsyncSession = Depends(get_db),
 ) -> AlertRuleResponse:
     """§27.13 "[Edit]" — also how a rule gets toggled active/inactive
@@ -156,7 +158,8 @@ async def update_alert_rule(
 @router.delete("/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_alert_rule(
     rule_id: uuid.UUID,
-    current_user: CurrentUser = Depends(get_current_user),
+    # §34: "Configure alerts/reports" is client_admin + client_manager, not viewer.
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """§27.13 "[Del]". alert_history rows for this rule are left in place

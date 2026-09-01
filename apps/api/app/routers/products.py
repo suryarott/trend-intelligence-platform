@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.dependencies import CurrentUser, get_current_user
+from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.db import get_db
 from app.llm import get_llm_client
 from app.models import CatalogUpload, Opportunity, Product, Trend, TrendProductMapping, TrendRelevanceScore
@@ -104,7 +104,8 @@ async def list_products(
 @router.post("", response_model=ProductResponse, status_code=status.HTTP_201_CREATED)
 async def create_product(
     payload: ProductCreateRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    # §34: "Upload/edit product catalog" is client_admin + client_manager, not viewer.
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
     db: AsyncSession = Depends(get_db),
 ) -> ProductResponse:
     product = Product(
@@ -141,7 +142,8 @@ async def get_catalog_upload(
 @router.post("/catalog/upload", response_model=CatalogUploadResponse, status_code=status.HTTP_202_ACCEPTED)
 async def upload_catalog(
     file: UploadFile = File(...),
-    current_user: CurrentUser = Depends(get_current_user),
+    # §34: "Upload/edit product catalog" is client_admin + client_manager, not viewer.
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
     db: AsyncSession = Depends(get_db),
 ) -> CatalogUploadResponse:
     filename = file.filename or ""
@@ -273,7 +275,8 @@ async def get_product_trends(
 async def update_product(
     product_id: uuid.UUID,
     payload: ProductUpdateRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    # §34: "Upload/edit product catalog" is client_admin + client_manager, not viewer.
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
     db: AsyncSession = Depends(get_db),
 ) -> ProductResponse:
     product = await db.get(Product, product_id)
@@ -293,7 +296,8 @@ async def update_product(
 @router.delete("/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_product(
     product_id: uuid.UUID,
-    current_user: CurrentUser = Depends(get_current_user),
+    # §34: "Upload/edit product catalog" is client_admin + client_manager, not viewer.
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     product = await db.get(Product, product_id)

@@ -10,8 +10,13 @@ API a browser would use — which is what the acceptance criterion
 literally asks for ("via any endpoint"), not a DB-level check restated.
 
 No `feedback` table/endpoint exists yet (out of this sprint's scope — see
-README's Sprint 9 section), so that third resource isn't checked here;
-products and opportunities are.
+README's Sprint 9 section), so that third resource isn't checked here.
+Sprint 10 widens coverage from products/opportunities (Sprint 9) to every
+other tenant-scoped router this codebase has grown since: business
+profiles (route-path-based 403, not just RLS-backed 404 — a distinct
+enforcement pattern worth its own check), alert rules, and reports/
+scheduled reports — sweeping every remaining §40 "any endpoint" surface,
+per Sprint 10's own "RLS audit across every tenant table" builds item.
 
 Run inside the compose stack:
 
@@ -26,7 +31,16 @@ import httpx
 
 from app.config import settings
 from app.db import fresh_worker_session, set_tenant
-from app.models import BusinessProfile, ClientGraphVersion, Product, User
+from app.models import (
+    AlertHistory,
+    AlertRule,
+    BusinessProfile,
+    ClientGraphVersion,
+    GeneratedReport,
+    Product,
+    ScheduledReport,
+    User,
+)
 
 BASE_URL = "http://localhost:8000"
 
@@ -89,6 +103,72 @@ async def main() -> None:
         assert r.status_code == 404, f"FAIL: expected 404 for a nonexistent/foreign opportunity id, got {r.status_code}"
     print("PASS: org A's /opportunities calls never surface another org's rows (RLS-scoped to empty, not leaked)")
 
+    # === business profiles: route-path-based 403, not RLS-backed 404 ==========
+    # business_profiles.py checks org_id-in-path against the caller's own
+    # org BEFORE ever touching the DB (_ensure_own_org) — a different
+    # enforcement mechanism than the row-id + RLS pattern every other
+    # router here uses, worth its own explicit proof.
+    async with httpx.AsyncClient(base_url=BASE_URL, timeout=30.0) as client:
+        r = await client.put(
+            f"/business-profiles/{org_b_id}", json={"audience_description": "Org B's real audience"}, headers=headers_b
+        )
+        assert r.status_code == 200, f"FAIL: org B updating its own profile -> {r.status_code} {r.text}"
+
+        r = await client.get(f"/business-profiles/{org_b_id}", headers=headers_a)
+        assert r.status_code == 403, f"FAIL: org A read org B's business profile — got {r.status_code}: {r.text}"
+
+        r = await client.put(
+            f"/business-profiles/{org_b_id}", json={"audience_description": "Hijacked"}, headers=headers_a
+        )
+        assert r.status_code == 403, f"FAIL: org A wrote org B's business profile — got {r.status_code}: {r.text}"
+
+        r = await client.get(f"/business-profiles/{org_b_id}", headers=headers_b)
+        assert r.json()["audience_description"] == "Org B's real audience", "FAIL: org B's profile was actually overwritten by org A's request"
+    print("PASS: org A gets 403 (not org B's data) on GET/PUT /business-profiles/{org_b_id} — path-based check, not just RLS")
+
+    # === alert rules: row-id + RLS pattern again, on a newer router ============
+    async with httpx.AsyncClient(base_url=BASE_URL, timeout=30.0) as client:
+        r = await client.post(
+            "/alerts",
+            json={"name": "Org B's rule", "rule_json": {"metric": "opportunity", "operator": ">", "threshold": 50}, "channel": "email"},
+            headers=headers_b,
+        )
+        assert r.status_code == 201, f"FAIL: create alert rule -> {r.status_code} {r.text}"
+        rule_b_id = r.json()["id"]
+
+        r = await client.get("/alerts", headers=headers_a)
+        assert all(rule["id"] != rule_b_id for rule in r.json()), "FAIL: org A's alert rule list leaked org B's rule"
+
+        r = await client.put(f"/alerts/{rule_b_id}", json={"active": False}, headers=headers_a)
+        assert r.status_code == 404, f"FAIL: org A disabled org B's alert rule — got {r.status_code}: {r.text}"
+
+        r = await client.delete(f"/alerts/{rule_b_id}", headers=headers_a)
+        assert r.status_code == 404, f"FAIL: org A deleted org B's alert rule — got {r.status_code}: {r.text}"
+
+        r = await client.get("/alerts", headers=headers_b)
+        assert any(rule["id"] == rule_b_id and rule["active"] for rule in r.json()), "FAIL: org B's rule was altered/removed by org A's requests"
+    print("PASS: org A can never list, edit, or delete org B's alert rule via /alerts")
+
+    # === reports: schedule + a generated report, both row-id + RLS ============
+    async with httpx.AsyncClient(base_url=BASE_URL, timeout=30.0) as client:
+        r = await client.post("/reports/schedule", json={"day_of_week": 0, "hour": 8}, headers=headers_b)
+        assert r.status_code == 201, f"FAIL: create schedule -> {r.status_code} {r.text}"
+        schedule_b_id = r.json()["id"]
+
+        r = await client.post("/reports/generate", headers=headers_b)
+        assert r.status_code == 201, f"FAIL: generate report -> {r.status_code} {r.text}"
+        report_b_id = r.json()["id"]
+
+        r = await client.put(f"/reports/schedule/{schedule_b_id}", params={"active": "false"}, headers=headers_a)
+        assert r.status_code == 404, f"FAIL: org A paused org B's report schedule — got {r.status_code}: {r.text}"
+
+        r = await client.get(f"/reports/{report_b_id}", headers=headers_a)
+        assert r.status_code == 404, f"FAIL: org A read org B's generated report — got {r.status_code}: {r.text}"
+
+        r = await client.get("/reports", headers=headers_a)
+        assert r.json()["schedule"] is None and r.json()["past_reports"] == [], "FAIL: org A's /reports overview leaked org B's data"
+    print("PASS: org A can never read org B's generated report or edit org B's report schedule via /reports")
+
     # === admin-role gate: a plain client token can never reach /admin/* ========
     async with httpx.AsyncClient(base_url=BASE_URL, timeout=30.0) as client:
         r = await client.get("/admin/organizations", headers=headers_a)
@@ -102,6 +182,10 @@ async def main() -> None:
         org_uuid = uuid.UUID(org_id)
         async with fresh_worker_session() as db:
             await set_tenant(db, org_id)
+            await db.execute(AlertHistory.__table__.delete().where(AlertHistory.organization_id == org_uuid))
+            await db.execute(AlertRule.__table__.delete().where(AlertRule.organization_id == org_uuid))
+            await db.execute(GeneratedReport.__table__.delete().where(GeneratedReport.organization_id == org_uuid))
+            await db.execute(ScheduledReport.__table__.delete().where(ScheduledReport.organization_id == org_uuid))
             await db.execute(ClientGraphVersion.__table__.delete().where(ClientGraphVersion.organization_id == org_uuid))
             await db.execute(Product.__table__.delete().where(Product.organization_id == org_uuid))
             await db.execute(User.__table__.delete().where(User.organization_id == org_uuid))

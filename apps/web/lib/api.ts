@@ -559,6 +559,24 @@ export function retryAdminJob(token: string, jobName: string) {
   return request<{ dispatched: string }>(`/admin/jobs/${jobName}/retry`, { method: "POST", token });
 }
 
+// Sprint 10 — §37 NFR "Audit logging". Immutable (migration 0015 revokes
+// UPDATE/DELETE from app_user on this table) — there's no edit/delete
+// action here for that reason, this is read-only by design.
+export interface AdminAuditLog {
+  id: string;
+  actor_user_id: string | null;
+  organization_id: string | null;
+  action: string;
+  entity_type: string;
+  entity_id: string | null;
+  details_json: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export function listAuditLogs(token: string) {
+  return request<AdminAuditLog[]>("/admin/audit-logs", { token });
+}
+
 // --- admin auth (local-only bootstrap) ------------------------------------------
 
 export function devAdminSignup(identityToken: string, role: "super_admin" | "platform_admin" = "platform_admin") {

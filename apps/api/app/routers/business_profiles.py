@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.dependencies import CurrentUser, get_current_user
+from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.db import get_db
 from app.models import BusinessProfile
 
@@ -67,7 +67,8 @@ async def get_business_profile(
 async def update_business_profile(
     org_id: uuid.UUID,
     payload: BusinessProfileUpdateRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    # §34: "Edit business profile" is client_admin + client_manager, not viewer.
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
     db: AsyncSession = Depends(get_db),
 ) -> BusinessProfileResponse:
     _ensure_own_org(org_id, current_user)

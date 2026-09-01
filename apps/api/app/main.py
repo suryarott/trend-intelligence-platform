@@ -43,6 +43,7 @@ app.include_router(admin_trends.router)
 app.include_router(admin_sources.router)
 app.include_router(admin_scoring_rules.router)
 app.include_router(admin_monitoring.router)
+app.include_router(admin_monitoring.audit_router)
 
 
 @app.get("/health")

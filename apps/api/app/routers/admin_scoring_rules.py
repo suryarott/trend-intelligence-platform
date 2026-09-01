@@ -33,6 +33,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit import write_audit_log
 from app.auth.dependencies import CurrentUser, require_role
 from app.db import get_admin_db, get_db
 from app.models import BusinessProfile, Product, ScoringRule, Trend, TrendRelevanceScore
@@ -105,6 +106,11 @@ async def create_draft_version(
         created_by=current_user.user_id,
     )
     db.add(rule)
+    await db.flush()  # assigns rule.id, needed for the audit row's entity_id below
+    await write_audit_log(
+        db, current_user.user_id, action="scoring_rules.create_draft", entity_type="scoring_rules", entity_id=rule.id,
+        details={"version": rule.version},
+    )
     await db.commit()
     return _to_response(rule)
 
@@ -211,6 +217,10 @@ async def publish_version(
     target.published_at = target.published_at or now
     if target.created_by is None:
         target.created_by = current_user.user_id
+    await write_audit_log(
+        db, current_user.user_id, action="scoring_rules.publish", entity_type="scoring_rules", entity_id=target.id,
+        details={"version": target.version},
+    )
     await db.commit()
     return _to_response(target)
 
@@ -240,5 +250,9 @@ async def rollback_version(
 
     await db.execute(ScoringRule.__table__.update().where(ScoringRule.active.is_(True)).values(active=False))
     target.active = True
+    await write_audit_log(
+        db, current_user.user_id, action="scoring_rules.rollback", entity_type="scoring_rules", entity_id=target.id,
+        details={"version": target.version},
+    )
     await db.commit()
     return _to_response(target)

@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { AdminNav } from "@/components/AdminNav";
-import { AdminJobStatus, AdminLogEntry, listAdminJobs, listAdminLogs, retryAdminJob } from "@/lib/api";
+import { AdminAuditLog, AdminJobStatus, AdminLogEntry, listAdminJobs, listAdminLogs, listAuditLogs, retryAdminJob } from "@/lib/api";
 import { getSession, Session } from "@/lib/session";
 import { buttonSecondary, card } from "@/lib/styles";
 
@@ -22,14 +22,16 @@ export default function AdminMonitoringPage() {
   const [session, setSessionState] = useState<Session | null>(null);
   const [jobs, setJobs] = useState<AdminJobStatus[]>([]);
   const [logs, setLogs] = useState<AdminLogEntry[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pendingJob, setPendingJob] = useState<string | null>(null);
 
   async function refresh(token: string) {
-    const [jobRows, logRows] = await Promise.all([listAdminJobs(token), listAdminLogs(token)]);
+    const [jobRows, logRows, auditRows] = await Promise.all([listAdminJobs(token), listAdminLogs(token), listAuditLogs(token)]);
     setJobs(jobRows);
     setLogs(logRows);
+    setAuditLogs(auditRows);
   }
 
   useEffect(() => {
@@ -140,6 +142,31 @@ export default function AdminMonitoringPage() {
                   <pre className="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap rounded bg-neutral-50 p-2 text-neutral-600">
                     {l.error_message ?? "(no error message recorded)"}
                   </pre>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className={`${card} mt-6`}>
+          <p className="text-sm font-medium text-neutral-700">Audit log</p>
+          <p className="mt-0.5 text-xs text-neutral-400">
+            §37 &quot;logged immutably&quot; — read-only here on purpose; no edit/delete action exists for this table.
+          </p>
+          {auditLogs.length === 0 ? (
+            <p className="mt-2 text-sm text-neutral-500">No admin actions recorded yet.</p>
+          ) : (
+            <ul className="mt-2 space-y-1.5">
+              {auditLogs.map((a) => (
+                <li key={a.id} className="flex items-center justify-between text-xs">
+                  <span>
+                    <span className="font-medium text-neutral-700">{a.action}</span>
+                    <span className="text-neutral-400"> — {a.entity_type}</span>
+                    {a.details_json && (
+                      <span className="text-neutral-400"> ({Object.entries(a.details_json).map(([k, v]) => `${k}=${v}`).join(", ")})</span>
+                    )}
+                  </span>
+                  <span className="shrink-0 text-neutral-400">{new Date(a.created_at).toLocaleString()}</span>
                 </li>
               ))}
             </ul>

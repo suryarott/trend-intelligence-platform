@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.dependencies import CurrentUser, get_current_user
+from app.auth.dependencies import CLIENT_ADMIN_ONLY, CurrentUser, get_current_user, require_role
 from app.db import get_db
 from app.models import Organization
 
@@ -52,7 +52,9 @@ async def get_my_organization(
 @router.patch("/me", response_model=OrganizationResponse)
 async def update_my_organization(
     payload: OrganizationUpdateRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    # §34: "Manage own org settings" is client_admin-only (❌ for
+    # client_manager and viewer).
+    current_user: CurrentUser = Depends(require_role(*CLIENT_ADMIN_ONLY)),
     db: AsyncSession = Depends(get_db),
 ) -> OrganizationResponse:
     org = await db.get(Organization, current_user.organization_id)

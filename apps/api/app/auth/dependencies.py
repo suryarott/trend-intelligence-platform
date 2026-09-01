@@ -46,18 +46,19 @@ async def get_current_user(
 
 
 def require_role(*allowed_roles: str):
-    """§34 Roles and Permissions — a route-level gate, not the full matrix.
+    """§34 Roles and Permissions — a generic route-level gate.
 
-    Sprint 9 applies this only to the new /admin/* routes (all
-    super_admin/platform_admin-only, matching §34's "Manage all
-    organizations"/"Manage scoring rules"/"Manage data sources"/"View
-    admin monitoring"/"Review/merge trends (global)" rows, which are ✅ for
-    exactly those two roles and ❌ for every client role). Retrofitting
-    §34's finer client_admin/client_manager/viewer distinctions onto every
-    Sprint 1-8 endpoint is deliberately NOT done here — that's a much
-    larger, orthogonal change the sprint plan itself defers to Sprint 10's
-    "full sweep of every §40 acceptance-criteria row", not this sprint's
-    Reports/Admin App scope.
+    Sprint 9 applied this only to the new /admin/* routes (all
+    super_admin/platform_admin-only). Sprint 10 retrofits §34's finer
+    client_admin/client_manager/viewer distinctions onto the existing
+    client-scope routers using this exact same dependency — see
+    CLIENT_EDITOR_ROLES/CLIENT_ADMIN_ONLY below and each router's own
+    call sites. Two rows of §34's matrix have no endpoint to gate at all
+    yet and stay undone for that reason, not an oversight: "Invite/remove
+    team members" (no Team Management screen/endpoint has ever been
+    built — §26 screen 17) and "Submit feedback/outcomes" (no `feedback`
+    table/endpoint — deferred since Sprint 9, see README's Sprint 9
+    section on the `outcomes`/`feedback` tables' scope).
     """
 
     async def _check(current_user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
@@ -66,3 +67,15 @@ def require_role(*allowed_roles: str):
         return current_user
 
     return _check
+
+
+# §34's matrix, the client-scope columns: client_admin can do everything
+# below; client_manager can do everything except "Manage own org
+# settings"; viewer can do neither (view-only endpoints need no gate at
+# all — every authenticated org member passes them, matching §34's ✅ for
+# all three roles on "View dashboard/trends/opportunities"/"Export
+# reports"). CLIENT_ADMIN_ONLY is its own tuple (not "one role" inlined
+# at each call site) so every org-settings call site reads the same way
+# and stays in sync if this ever needs a super_admin override later.
+CLIENT_EDITOR_ROLES = ("client_admin", "client_manager")
+CLIENT_ADMIN_ONLY = ("client_admin",)

@@ -861,3 +861,33 @@ class GeneratedReport(Base):
     # app/tasks/alerts.py's email channel (no SMTP integration wired yet).
     email_status: Mapped[str] = mapped_column(String, nullable=False)
     generated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class AuditLog(Base):
+    """§30.2 / §37 NFR "Audit logging": "All write operations to client
+    data and all admin actions logged immutably." Written via
+    app/audit.py::write_audit_log() — every admin router's mutating
+    endpoint calls it (suspend/reactivate an org, merge/keep-separate a
+    trend, publish/rollback scoring rules, enable/disable/retry a source,
+    retry a job). `organization_id` is nullable because not every admin
+    action is scoped to one org (e.g. publishing a scoring_rules version
+    is platform-wide).
+
+    Immutable by construction, not just convention: migration 0015 grants
+    `app_user` only SELECT/INSERT on this table — no UPDATE, no DELETE.
+    No RLS — read only via the admin-only GET /admin/audit-logs, not
+    exposed to any client-facing screen (see that migration's docstring).
+    """
+
+    __tablename__ = "audit_logs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    action: Mapped[str] = mapped_column(String, nullable=False)
+    entity_type: Mapped[str] = mapped_column(String, nullable=False)
+    entity_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    details_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())

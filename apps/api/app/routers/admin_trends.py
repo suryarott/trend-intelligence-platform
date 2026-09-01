@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit import write_audit_log
 from app.auth.dependencies import CurrentUser, require_role
 from app.db import get_db
 from app.models import Trend, TrendMergeQueue
@@ -96,6 +97,10 @@ async def approve_merge(
     survivor, absorbed = (trend_a, trend_b) if trend_a.created_at <= trend_b.created_at else (trend_b, trend_a)
     await _merge_trends(db, survivor=survivor, absorbed=absorbed)
     item.status = "approved"
+    await write_audit_log(
+        db, current_user.user_id, action="trend.merge", entity_type="trend_merge_queue", entity_id=item.id,
+        details={"survivor_id": str(survivor.id), "absorbed_id": str(absorbed.id), "similarity": item.similarity},
+    )
     await db.commit()
 
     return ReviewQueueItemResponse(
@@ -122,6 +127,10 @@ async def keep_separate(
     this only touches this one queue row, not the trends themselves."""
     item = await _get_pending_item(item_id, db)
     item.status = "rejected"
+    await write_audit_log(
+        db, current_user.user_id, action="trend.keep_separate", entity_type="trend_merge_queue", entity_id=item.id,
+        details={"trend_id": str(item.trend_id), "candidate_trend_id": str(item.candidate_trend_id)},
+    )
     await db.commit()
 
     trend_a = await db.get(Trend, item.trend_id)
