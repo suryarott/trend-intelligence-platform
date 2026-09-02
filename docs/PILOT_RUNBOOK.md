@@ -32,12 +32,17 @@ about *running* the built system, not describing it again.
   Spending Heavily", item 2). Don't hand-tune them per-brand before the
   first pilot cohort's data exists to justify it.
 - [ ] Confirm the ingestion sources you intend to run are what you think
-  they are: `GET /admin/sources`. At MVP that's the two curated seed-list
-  feeds only (`seed_list_editorial`, `seed_list_industry_newsletter`) —
-  Google Trends and Reddit stay `STUB` until a real ToS/licensing decision
-  is made (see each connector's own docstring under `apps/api/app/connectors/`).
-  A pilot brand's trend coverage is only as good as this source list; set
-  expectations with the design partner accordingly.
+  they are: `GET /admin/sources`. Google Trends and Reddit both have real
+  connector code now (post-Sprint-10 ingestion-unstubbing pass — see
+  README) but stay `STUB` until the operator makes the actual ToS/
+  credential decision: `GOOGLE_TRENDS_CONNECTOR_ENABLED=true` (no account
+  needed) and/or `REDDIT_CONNECTOR_ENABLED=true` + a free Reddit app's
+  credentials. A pilot brand's trend coverage is only as good as this
+  source list; set expectations with the design partner accordingly.
+- [ ] Confirm the scheduler is actually running: `docker compose ps` should
+  show a `beat` service alongside `worker`. Without it, nothing —
+  including the seed list — ingests or scores on its own; every job needs
+  a manual `[Retry]` from Admin Monitoring instead.
 
 ## 2. Onboarding one design-partner brand
 
@@ -82,7 +87,7 @@ about *running* the built system, not describing it again.
 | A trend seems duplicated | `GET /admin/trends/review-queue` — dedup_trends queues anything under the auto-merge bar (0.90 similarity + matching category) for human review; check there before assuming it's a bug. |
 | A recommendation seems off | Open the Opportunity Detail screen — every recommendation carries evidence links, affected products, lifecycle, confidence, and risks by construction (§22, verified by `scripts/opportunity_smoke_test.py`). If confidence is low, that's the system saying so, not withholding information. |
 | Suspected cross-tenant leak | This should be structurally impossible — `scripts/rls_audit.py` and `scripts/cross_tenant_isolation_smoke_test.py` both prove it at the DB and HTTP layers respectively. Run both against the real environment if you ever doubt it; don't just eyeball a screen. |
-| A source looks unhealthy | `GET /admin/sources` — `[Retry]`/`[Disable]` are real actions for the two seed-list feeds; `STUB` status for Google Trends/Reddit is expected, not a bug (see §1's ingestion-sources note above). |
+| A source looks unhealthy | `GET /admin/sources` — `[Retry]`/`[Disable]` are real actions for all four sources now. `STUB` status for Google Trends/Reddit means the operator hasn't set the credential/ToS-acceptance env flag yet — expected, not a bug, until §1's checklist item is done. `DOWN` after that means a real run actually failed (network, rate-limit, credentials). |
 | "Who did this?" | `GET /admin/audit-logs` — every admin mutation is recorded immutably (migration `0015_audit_logs`, `app_user` has no UPDATE/DELETE grant on that table — proven, not just documented, in `scripts/admin_smoke_test.py`). |
 
 ## 4. Known gaps — what a real pilot still needs
@@ -118,13 +123,17 @@ touched because there's been nowhere to deploy to yet:
   weights correlate with client-judged relevance?) — there's currently no
   mechanism to capture that judgment at all.
 - **Real PDF reports** — HTML only today (§2 step 6 above).
-- **Real-time/manual job triggers for clients** — a client can't force a
-  re-score after editing their catalog; they wait for the next scheduled
-  cycle (or an admin retries the job for them).
-- **Google Trends / Reddit** — both feature-flagged stubs pending a ToS/
-  licensing decision that's outside engineering's control (§41's "What
-  Must Be Validated" item 1). Trend coverage during the pilot is limited
-  to the two curated seed-list feeds only.
+- **Real-time/manual job triggers for clients** — a client still can't
+  force a re-score after editing their catalog; they wait for the next
+  scheduled cycle (now a real, running schedule — see README's
+  ingestion-unstubbing section — or an admin retries the job for them).
+- **Google Trends / Reddit** — both have real connector code now (see
+  README); still off by default. Turning either on is a real ToS/
+  licensing decision outside engineering's control (§41's "What Must Be
+  Validated" item 1) — Google Trends needs no account, just accepting
+  the risk; Reddit needs a free app registration and a look at current
+  API terms. Until at least one is turned on, trend coverage during the
+  pilot is limited to the two curated seed-list feeds.
 - **Shopify/WooCommerce connector** — written but disabled
   (`shopify_connector_enabled=False`), pending a Partner account +
   API access that hasn't been obtained. Catalog onboarding during the

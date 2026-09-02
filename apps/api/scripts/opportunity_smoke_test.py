@@ -39,6 +39,7 @@ from app.db import fresh_worker_session, set_tenant
 from app.llm import get_embedding_client
 from app.models import (
     BusinessProfile,
+    ClientGraphVersion,
     Opportunity,
     Organization,
     Product,
@@ -263,6 +264,11 @@ async def main_part2() -> None:
         await db.execute(Opportunity.__table__.delete().where(Opportunity.organization_id == org_uuid))
         await db.execute(TrendRelevanceScore.__table__.delete().where(TrendRelevanceScore.organization_id == org_uuid))
         await db.execute(TrendProductMapping.__table__.delete().where(TrendProductMapping.organization_id == org_uuid))
+        # Sprint 5-6 added client_graph_versions (FK to organizations) after
+        # this cleanup section was written — deleting the org without this
+        # first trips a FK violation now that build_client_graph runs as
+        # part of onboarding/product-edit, not just on-demand.
+        await db.execute(ClientGraphVersion.__table__.delete().where(ClientGraphVersion.organization_id == org_uuid))
         await db.execute(RawSignal.__table__.delete().where(RawSignal.trend_id == trend_id))
         await db.execute(Trend.__table__.delete().where(Trend.id == trend_id))
         await db.execute(Product.__table__.delete().where(Product.organization_id == org_uuid))

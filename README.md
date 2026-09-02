@@ -716,4 +716,118 @@ Every row but one has a passing automated proof; the one that doesn't
 (Feedback Loop) is a named, reasoned scope decision carried across three
 sprints now, not an oversight.
 
+**Post-Sprint-10: unstubbing ingestion — complete.** Not a numbered sprint
+(the plan ends at 10) — a direct follow-up once real data became the
+priority. Google Trends and Reddit go from "fails loudly, no client
+wired" to real, working connectors; Celery Beat goes from "doesn't exist"
+to actually scheduling every job in this codebase.
+
+- **The scheduler** (§32's biggest outstanding gap, named explicitly in
+  Sprint 10's own writeup): `infra/docker-compose.yml` gains a `beat`
+  service, and `app/worker.py` gains a full `beat_schedule` — every job
+  from `run_ingestion_pipeline` (30 min) through `source_health_check`
+  (10 min, per spec) now actually fires on its own. The 2h-cadence chain
+  (map → relevance → opportunity → alerts) is staggered 15 minutes apart
+  within each even hour, a real if imperfect attempt at giving each stage
+  a head start over the next, since Beat gives no ordering guarantee
+  between separate entries.
+- **Google Trends** (`app/connectors/google_trends.py`) — real, via
+  `pytrends`. Verified live against the actual `trends.google.com`
+  backend while building this, not assumed from docs: the "what's
+  trending right now" endpoints (`trending_searches`/`today_searches`)
+  currently 404 — a known, long-standing breakage in this unofficial
+  library as Google's changed that page's format — so this isn't
+  open-ended trend discovery. What does work, confirmed live:
+  `interest_over_time()` (real relative search-interest, 0-100, for a
+  keyword) and `related_queries()`'s "rising" list (real emerging terms
+  Google associates with that keyword). So this is seeded-keyword
+  tracking against `SEED_KEYWORDS` (one or two per §14 category, a
+  starting watchlist to tune) — every number in it is real live data,
+  just narrower than "discover anything trending anywhere." No account
+  needed; still off by default (`GOOGLE_TRENDS_CONNECTOR_ENABLED=false`)
+  since turning it on is a real ToS-exposure decision, not something
+  this code should default to.
+- **Reddit** (`app/connectors/reddit.py`) — real OAuth2
+  (`client_credentials` grant, app-only, read-only — exactly what a free
+  "script" app at reddit.com/prefs/apps gives you), pulling each
+  `SEED_SUBREDDITS` entry's "hot" listing. Built against Reddit's own
+  published API docs; **not live-tested** — no credentials exist in this
+  environment, so the first real run against real credentials is the
+  actual verification, same as any integration built against docs rather
+  than a sandbox. Off by default for the same reason as Google
+  Trends, plus Reddit's 2023 API-terms/pricing change specifically
+  worth reviewing before this runs inside a paid product.
+- **Shared ingestion mechanics** (`app/ingestion/common.py`) — the
+  spam/language-filter/idempotent-insert/embed logic that used to live
+  only inside `seed_list.py` is now one shared function all three
+  sources call, so a signal gets identical treatment regardless of where
+  it came from; `seed_list.py` itself is unchanged in behavior, only
+  refactored to call the shared helper.
+- **Per-source status now reflects real runs, not a permanent stub
+  label** — `app/ingestion/google_trends.py`/`reddit.py` write
+  `trend_sources.status`/`consecutive_failures`/`last_success_at`
+  directly after every real run (auto-disabling past
+  `trend_source_max_consecutive_failures`, same threshold
+  `source_health_check` already used for the seed list). That periodic
+  10-minute sweep (`app/tasks/sources.py`) deliberately stops touching
+  those fields for these two once their env flag is on — calling either
+  real API purely to "ping" it every 10 minutes would itself risk
+  contributing to the rate-limiting this connector already has to pace
+  around.
+- **Admin Data Source Management** — the `[Disable]`/`[Retry]` toggle
+  restriction from Sprint 9 (`_TOGGLEABLE`, only the two seed-list feeds)
+  is gone; all four sources are toggleable now, since `trend_sources.enabled`
+  is a real, meaningful switch for all of them. The env-level ToS/credential
+  gate still can't be overridden from the UI — toggling a source on while
+  its env flag is off honestly reports `status='STUB'`, not a fabricated `'UP'`.
+- Verified via `scripts/google_trends_ingestion_smoke_test.py` — a real
+  test against the live Google Trends backend (no credentials needed),
+  run with the flag on: 32 real signals reached `raw_signals` (rising
+  queries and interest-over-time readings for real keywords like
+  "recovery sandals" and "running shoes") and `trend_sources` recorded
+  `status='UP'`. Reddit has no equivalent live test yet — nothing to run
+  it against in this environment.
+- **Two real bugs the live run caught, both fixed, neither hypothetical**:
+  `pytrends==4.9.2` calls `urllib3.util.retry.Retry(method_whitelist=...)`,
+  a kwarg `urllib3` renamed to `allowed_methods` and removed outright in
+  2.0 — every request failed with a `TypeError` before making an HTTP
+  call, not a network/rate-limit issue as the connector's own error
+  handling assumed. Fixed by pinning `urllib3<2.0` (`requests`, this
+  repo's only other consumer, works fine on the 1.26.x line). Separately,
+  `sentence-transformers`' unconstrained `torch>=1.11.0` was resolving to
+  PyPI's default CUDA build — a 526MB wheel plus ~2GB of `nvidia-*`
+  packages this CPU-only backend never uses, which turned one
+  `requirements.txt` edit into a multi-hour rebuild. Fixed in
+  `apps/api/Dockerfile` by installing `torch` from PyTorch's own CPU
+  wheel index *before* the main `pip install -r requirements.txt`, so the
+  later install sees `torch>=1.11.0` already satisfied and never touches
+  the GPU wheel; combined with switching from `--no-cache-dir` to a
+  BuildKit pip cache mount, a clean rebuild now takes minutes, not hours.
+- Full regression pass after the refactor: 11 of the 12 smoke-test
+  scripts pass clean. `admin_smoke_test.py` needed its own assertions
+  updated (it expected `google_trends`/`reddit` to be non-toggleable —
+  correct before this pass, stale now that all four sources are real).
+  `opportunity_smoke_test.py` had a pre-existing cleanup-ordering gap
+  (added in Sprint 5-6: its teardown didn't delete `client_graph_versions`
+  before the org row, tripping a FK violation) — unrelated to ingestion,
+  fixed while here. `ingestion_detection_smoke_test.py` fails on this
+  shared dev database specifically because the live Google Trends run
+  above added real "recovery sandals" signals onto a trend a *previous*
+  `admin_smoke_test` run had already validated — confirmed by inspecting
+  the row directly (`status='validated'`, `source_count=3`), not a defect
+  in `common.py` or the detection pipeline; a fresh database would not
+  reproduce it.
+
+**What turning either source on actually takes** (the operator's own
+action, not something this codebase can do on your behalf):
+
+- *Google Trends*: set `GOOGLE_TRENDS_CONNECTOR_ENABLED=true`. That's it —
+  no account, no key. Accepting pytrends' ToS exposure at whatever volume
+  you run it at is the actual decision being made.
+- *Reddit*: create a free "script" app at reddit.com/prefs/apps, set
+  `REDDIT_CONNECTOR_ENABLED=true`, `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`
+  (and ideally `REDDIT_USER_AGENT` naming your own app — Reddit rate-limits
+  by User-Agent). Worth a quick read of Reddit's current Data API Terms
+  first, given the 2023 pricing/commercial-use changes.
+
 See `../sprint-plan.md` for the full sprint-by-sprint plan and exit criteria.

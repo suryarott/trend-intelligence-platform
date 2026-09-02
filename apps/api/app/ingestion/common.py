@@ -1,0 +1,130 @@
+"""Shared ingestion mechanics (§12) — schema validation, spam/language
+filtering, idempotent insert, embedding. Every source adapter (seed list,
+Google Trends, Reddit) funnels through `ingest_raw_signals()` so a signal
+from any source gets exactly the same treatment; only *fetching* the raw
+items differs per source.
+
+Split out of app/ingestion/seed_list.py when Google Trends and Reddit
+went from stubs to real connectors — before that, this logic only had
+one caller and didn't need to be its own module.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import langdetect
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.llm import get_embedding_client
+from app.models import RawSignal, TrendSource
+
+_MIN_TEXT_LENGTH = 12
+_MIN_ALPHA_RATIO = 0.4
+
+
+def _looks_like_spam(text: str) -> bool:
+    """Heuristic only — length + alphabetic-character ratio, not a trained
+    classifier. Real enough to reject garbage (empty/near-empty text,
+    punctuation/emoji noise) without pretending to be more than it is;
+    swap for something trained once there's a labeled dataset to train it on.
+    """
+    stripped = text.strip()
+    if len(stripped) < _MIN_TEXT_LENGTH:
+        return True
+    letters = sum(c.isalpha() for c in stripped)
+    return (letters / len(stripped)) < _MIN_ALPHA_RATIO
+
+
+async def is_source_enabled(db: AsyncSession, source_name: str) -> bool:
+    """§27.21's admin [Disable] action, real not cosmetic. A source with no
+    trend_sources row at all (shouldn't happen post-migration-0013, but
+    fails open rather than silently dropping every item if it ever does)
+    is treated as enabled."""
+    row = await db.scalar(select(TrendSource.enabled).where(TrendSource.name == source_name))
+    return True if row is None else row
+
+
+async def ingest_raw_signals(db: AsyncSession, items: list[tuple[str, str, str, int | None]]) -> dict:
+    """Schema validation, spam/language filter, then embedding — in that
+    order, so a filtered-out signal never pays for an embedding call it'll
+    never use. Idempotent: re-running this only inserts genuinely new
+    (source, external_id) pairs (see migration 0006's partial unique index).
+
+    `items` is (source, external_id, raw_text, engagement) — the same
+    shape every source adapter's own ingest wrapper builds before calling
+    this. Does NOT check trend_sources.enabled itself (callers do that per
+    source before building `items`, since "is this source enabled" is a
+    per-source question, not a per-item one — see is_source_enabled()
+    above and each source's own ingest_*() wrapper).
+
+    Language filtering excludes non-English signals from clustering
+    (US-only MVP per the product doc's target market) rather than treating
+    them as spam; both are recorded distinctly on the row (`language`,
+    `is_spam`) so a filtered-out signal's reason is visible, not silently
+    indistinguishable from "not yet processed".
+    """
+    embedding_client = get_embedding_client()
+    inserted = 0
+    skipped_existing = 0
+    filtered_spam = 0
+    filtered_language = 0
+
+    for source, external_id, raw_text, engagement in items:
+        existing = await db.scalar(
+            select(RawSignal.id).where(RawSignal.source == source, RawSignal.external_id == external_id)
+        )
+        if existing is not None:
+            skipped_existing += 1
+            continue
+
+        is_spam = _looks_like_spam(raw_text)
+        try:
+            language = langdetect.detect(raw_text) if not is_spam else None
+        except langdetect.LangDetectException:
+            # Text too short/ambiguous for langdetect to call — treat like
+            # any other filtered-out signal rather than raising: the source
+            # data itself isn't malformed, just not embeddable.
+            language = None
+
+        embedding = None
+        if is_spam:
+            filtered_spam += 1
+        elif language != "en":
+            filtered_language += 1
+        else:
+            embedding = await embedding_client.embed_document(raw_text)
+
+        stmt = (
+            pg_insert(RawSignal)
+            .values(
+                id=uuid.uuid4(),
+                source=source,
+                external_id=external_id,
+                raw_text=raw_text,
+                language=language,
+                is_spam=is_spam,
+                embedding=embedding,
+                engagement=engagement,
+            )
+            # index_where must mirror the migration's partial unique index
+            # exactly (WHERE external_id IS NOT NULL) — Postgres won't match
+            # ON CONFLICT against a partial index unless the predicate is
+            # repeated here.
+            .on_conflict_do_nothing(
+                index_elements=["source", "external_id"],
+                index_where=RawSignal.external_id.is_not(None),
+            )
+        )
+        await db.execute(stmt)
+        inserted += 1
+
+    await db.commit()
+    return {
+        "inserted": inserted,
+        "skipped_existing": skipped_existing,
+        "filtered_spam": filtered_spam,
+        "filtered_language": filtered_language,
+    }

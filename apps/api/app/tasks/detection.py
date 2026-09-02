@@ -41,6 +41,8 @@ from sqlalchemy import select, update
 
 from app.config import settings
 from app.db import fresh_worker_session
+from app.ingestion.google_trends import ingest_google_trends
+from app.ingestion.reddit import ingest_reddit
 from app.ingestion.seed_list import ingest_seed_signals
 from app.jobs import track_job
 from app.llm import CATEGORY_TAXONOMY, TREND_TYPE_TAXONOMY, get_llm_client
@@ -79,8 +81,25 @@ def ingest_seed_signals_task() -> dict:
 
 @track_job("ingest_signals")
 async def _ingest() -> dict:
+    """§32's "ingest_signals" is one job per source adapter — kept as one
+    combined task here (matching this codebase's existing convention)
+    rather than three separate Celery tasks/beat entries, since each
+    source's own ingest_*() wrapper already no-ops safely when that
+    source is disabled (see app/ingestion/common.py::is_source_enabled) —
+    calling all three unconditionally is correct and cheap even before
+    Google Trends/Reddit are turned on for real.
+    """
     async with fresh_worker_session() as db:
-        return await ingest_seed_signals(db)
+        seed_list_result = await ingest_seed_signals(db)
+    async with fresh_worker_session() as db:
+        google_trends_result = await ingest_google_trends(db)
+    async with fresh_worker_session() as db:
+        reddit_result = await ingest_reddit(db)
+    return {
+        "seed_list": seed_list_result,
+        "google_trends": google_trends_result,
+        "reddit": reddit_result,
+    }
 
 
 # --- detect_trends ---------------------------------------------------------

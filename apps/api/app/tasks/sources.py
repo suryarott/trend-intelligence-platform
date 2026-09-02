@@ -4,12 +4,19 @@ consecutive failures.
 
 Honest, not fabricated: the two seed-list feeds are real, deterministic,
 in-process data (app/ingestion/seed_list.py) — a genuine 'UP' when
-enabled, since there's nothing external to fail against. google_trends
-and reddit are still env-flag-gated stubs with no real client wired
-(app/connectors/) — this reports 'STUB', never a fabricated uptime
-number, regardless of what an admin sets `trend_sources.enabled` to for
-them (see TrendSource's docstring on why that column doesn't actually
-gate those two).
+enabled, since there's nothing external to fail against.
+
+google_trends and reddit now have real clients too (app/connectors/) —
+but this 10-minute sweep deliberately does NOT call either one just to
+check health: Google Trends' undocumented rate limit means an extra call
+every 10 minutes purely for a "ping" risks contributing to the very
+throttling this connector already has to pace around, and Reddit's OAuth
+token fetch is needless overhead for the same purpose. So for these two,
+this task only manages the STUB boundary — status/consecutive_failures/
+last_success_at while a source is genuinely live are instead the
+responsibility of app/ingestion/google_trends.py's and
+app/ingestion/reddit.py's own _record_run(), called after every real
+ingest_signals run (which already needed to make the real calls anyway).
 """
 
 from __future__ import annotations
@@ -62,17 +69,12 @@ async def _health_check() -> dict:
                     src.status = "STUB"
                     src.error_rate = None
                     continue
-                # Flag flipped on but no real client is wired yet (see
-                # app/connectors/*.py) — this branch exists for when that
-                # changes; today it always raises, which IS a real
-                # failure, counted honestly rather than skipped.
-                src.consecutive_failures += 1
-                src.error_rate = 1.0
-                if src.consecutive_failures >= settings.trend_source_max_consecutive_failures:
-                    src.status = "DISABLED"
-                    src.enabled = False
-                    disabled += 1
-                else:
-                    src.status = "DOWN"
+                # Flag is on — this source now has real run history from
+                # its own ingest_*() wrapper's _record_run(); this sweep
+                # leaves status/consecutive_failures/last_success_at alone
+                # rather than overwriting them with a synthetic check (see
+                # module docstring). error_rate is the one field this
+                # sweep still derives, cheaply, from data already on hand.
+                src.error_rate = min(src.consecutive_failures / max(settings.trend_source_max_consecutive_failures, 1), 1.0)
         await db.commit()
         return {"checked": checked, "auto_disabled": disabled}

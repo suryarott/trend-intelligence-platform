@@ -13,6 +13,11 @@ __pycache__/
 venv/
 *.egg-info/
 
+# Celery Beat's local schedule store (regenerated on start, not portable
+# across machines/containers — see infra/docker-compose.yml's `beat`
+# service, which runs it inside the container instead)
+celerybeat-schedule
+
 # OS
 .DS_Store
 Thumbs.db

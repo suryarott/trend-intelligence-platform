@@ -45,19 +45,26 @@ class Settings(BaseSettings):
     shopify_access_token: str = ""
     shopify_shop_domain: str = ""
 
-    # Google Trends / Reddit connectors (§12) — feature-flagged off, same
-    # "no fake success" pattern as Shopify above. Google Trends has no
-    # official public API — the common approach (pytrends) is an unofficial
-    # scraper against Google's own web UI, which carries real ToS risk;
-    # flip this on only after deciding pytrends vs. a licensed provider
-    # (e.g. SerpApi's Trends endpoint). Reddit is explicitly gated on a
-    # licensing check per the sprint plan ("Reddit only if licensing gate
-    # cleared") that hasn't happened yet. See app/connectors/google_trends.py
-    # and app/connectors/reddit.py.
+    # Google Trends / Reddit connectors (§12) — both have real, working
+    # fetch logic (app/connectors/google_trends.py, app/connectors/reddit.py)
+    # as of the ingestion unstubbing pass; both still default OFF because
+    # turning either on is a real decision the operator makes deliberately,
+    # not something this code should default to. Google Trends: no official
+    # public API exists — pytrends scrapes Google's own web UI, real ToS
+    # exposure at volume, but genuinely free and needs no account. Reddit:
+    # real OAuth2 (client_credentials grant, read-only, no user login) —
+    # needs a free app registered at reddit.com/prefs/apps, but Reddit's
+    # 2023 API terms changed pricing/commercial-use rules, worth reviewing
+    # before this scales inside a paid product (see reddit.py's docstring).
     google_trends_connector_enabled: bool = False
     reddit_connector_enabled: bool = False
     reddit_client_id: str = ""
     reddit_client_secret: str = ""
+    # Reddit requires a descriptive, ideally-unique User-Agent on every
+    # request — a generic/shared one risks being rate-limited alongside
+    # every other deployment using the same default. Override this with
+    # something naming your own app once you register one.
+    reddit_user_agent: str = "trend-intelligence-platform-ingestion/0.1"
 
     # Trend detection thresholds (§12-13, BR-001/BR-002). Named settings
     # rather than a versioned scoring_rules table — that table (Sprint 5-6)

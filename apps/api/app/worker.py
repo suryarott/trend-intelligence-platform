@@ -1,4 +1,5 @@
 from celery import Celery
+from celery.schedules import crontab
 
 from app.config import settings
 
@@ -16,6 +17,71 @@ celery_app.conf.update(
     enable_utc=True,
     broker_connection_retry_on_startup=True,
 )
+
+# --- periodic schedule (Celery Beat) --------------------------------------
+#
+# Nothing ran on its own before this — every job in this codebase was
+# manual-trigger-only (a smoke test calling it directly, or an admin
+# clicking [Retry]), flagged as the single biggest gap in the whole
+# ingestion pipeline. This is what closes it. Requires a `beat` process
+# actually running (`celery -A app.worker beat` — see infra/docker-compose.yml's
+# `beat` service) in addition to the worker; the worker alone does not
+# read this schedule.
+#
+# run_ingestion_pipeline bundles ingest_signals -> detect_trends ->
+# classify_trends -> dedup_trends into one call (app/tasks/detection.py) —
+# an existing Sprint 3-4 design choice, not new here — so it gets one
+# schedule entry rather than §32's separate per-stage frequencies
+# (ingest hourly, detect hourly, dedup daily); scheduled at a pragmatic
+# middle ground rather than the spec's fastest-listed cadence, since a
+# full cycle now includes real network calls to Google Trends/Reddit
+# once those are enabled, not just an in-process seed list.
+#
+# The 2h-cadence chain (map -> relevance -> opportunity -> alerts) is
+# staggered 15 minutes apart within each even hour rather than fired
+# simultaneously — Celery Beat gives no ordering guarantee between
+# separate schedule entries, so this is a real, if imperfect, attempt at
+# letting each stage finish before the next reads its output; not a
+# substitute for a real dependency-aware scheduler if this becomes a
+# problem at higher signal volume.
+celery_app.conf.beat_schedule = {
+    "run-ingestion-pipeline": {
+        "task": "app.tasks.detection.run_ingestion_pipeline",
+        "schedule": 1800.0,  # 30 min
+    },
+    "compute-lifecycle": {
+        "task": "app.tasks.lifecycle.compute_lifecycle_task",
+        "schedule": crontab(hour=3, minute=0),  # daily, off-peak
+    },
+    "map-products-to-trends": {
+        "task": "app.tasks.mapping.map_products_to_trends_task",
+        "schedule": crontab(minute=0, hour="*/2"),
+    },
+    "score-trend-relevance": {
+        "task": "app.tasks.relevance.score_trend_relevance_task",
+        "schedule": crontab(minute=15, hour="*/2"),
+    },
+    "score-opportunities": {
+        "task": "app.tasks.opportunity.score_opportunities_task",
+        "schedule": crontab(minute=30, hour="*/2"),
+    },
+    "evaluate-alerts": {
+        "task": "app.tasks.alerts.evaluate_alerts_task",
+        "schedule": crontab(minute=45, hour="*/2"),
+    },
+    "send-scheduled-reports": {
+        # The task itself decides per-org whether today/this hour matches
+        # that org's own configured day_of_week/hour (app/tasks/reports.py)
+        # — this just needs to run often enough to catch every org's slot,
+        # not "weekly" itself.
+        "schedule": crontab(minute=0),  # hourly
+        "task": "app.tasks.reports.send_scheduled_reports_task",
+    },
+    "source-health-check": {
+        "task": "app.tasks.sources.source_health_check_task",
+        "schedule": 600.0,  # 10 min, per §32
+    },
+}
 
 
 @celery_app.task(name="app.worker.ping")

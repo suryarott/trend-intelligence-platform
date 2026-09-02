@@ -65,5 +65,29 @@ services:
     volumes:
       - ../apps/api:/app
 
+  beat:
+    # The piece that was missing entirely before this: without this
+    # service, every job in app.worker.celery_app.conf.beat_schedule is
+    # defined but nothing ever fires it — the worker above only consumes
+    # tasks from the queue, it doesn't decide when to enqueue a periodic
+    # one. See app/worker.py's beat_schedule comment for the full reasoning.
+    build:
+      context: ../apps/api
+    env_file:
+      - ../apps/api/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://app_user:app_user_local_pw@postgres:5432/trend_intel
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      worker:
+        condition: service_started
+    command: celery -A app.worker beat --loglevel=info
+    volumes:
+      - ../apps/api:/app
+
 volumes:
   pgdata:

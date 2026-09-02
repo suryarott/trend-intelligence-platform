@@ -12,18 +12,45 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import write_audit_log
 from app.auth.dependencies import CurrentUser, require_role
+from app.config import settings
 from app.db import get_db
+from app.ingestion.google_trends import SOURCE_NAME as SOURCE_GOOGLE_TRENDS
+from app.ingestion.reddit import SOURCE_NAME as SOURCE_REDDIT
 from app.ingestion.seed_list import SOURCE_EDITORIAL, SOURCE_INDUSTRY_NEWSLETTER
 from app.models import TrendSource
 
 router = APIRouter(prefix="/admin/sources", tags=["admin"])
 _ADMIN_ROLES = ("super_admin", "platform_admin")
-# Only these two sources are genuinely live — toggling google_trends/reddit
-# here would be cosmetic (they stay gated by their own env flags, a real
-# ToS/licensing question, not administrator preference — see TrendSource's
-# docstring). PUT rejects a toggle attempt on either with a clear reason
-# rather than silently accepting a change that wouldn't do anything.
-_TOGGLEABLE = {SOURCE_EDITORIAL, SOURCE_INDUSTRY_NEWSLETTER}
+# All four sources now have real client code (app/connectors/) — the
+# trend_sources.enabled toggle is meaningful for all of them (it's what
+# is_source_enabled() checks — app/ingestion/common.py). Google Trends
+# and Reddit still ALSO require their own settings.*_connector_enabled
+# env flag before anything actually runs (a real ToS/licensing decision,
+# deliberately not overridable from this UI) — toggling `enabled=True`
+# here for either while that flag is off just means "the admin has
+# opted this source in; it's still waiting on real credentials," visible
+# via the source's own `status` staying 'STUB' rather than flipping to
+# 'UP'. Nothing is unconditionally toggleable-off from here.
+_TOGGLEABLE = {SOURCE_EDITORIAL, SOURCE_INDUSTRY_NEWSLETTER, SOURCE_GOOGLE_TRENDS, SOURCE_REDDIT}
+# Env-flag-gated sources — even with trend_sources.enabled=True, these
+# stay 'STUB' (not 'UP') until the operator has also set the real
+# credential/ToS-acceptance flag; see each connector's own docstring.
+_ENV_GATED = {
+    SOURCE_GOOGLE_TRENDS: lambda: settings.google_trends_connector_enabled,
+    SOURCE_REDDIT: lambda: settings.reddit_connector_enabled,
+}
+
+
+def _status_for_enable(source_name: str) -> str:
+    """What `enabled=True` should set `status` to, honestly — 'UP' only
+    for the seed-list feeds (real, deterministic, nothing else required)
+    or for an env-gated source whose credential flag is actually on;
+    'STUB' otherwise, so the admin screen never claims a source is live
+    when it's only opted-in at the database level."""
+    gate = _ENV_GATED.get(source_name)
+    if gate is None:
+        return "UP"
+    return "UP" if gate() else "STUB"
 
 
 class SourceResponse(BaseModel):
@@ -84,11 +111,11 @@ async def update_source(
             "not toggleable here — see TrendSource's module docstring",
         )
     source.enabled = payload.enabled
-    # Both toggleable sources are real, deterministic, in-process data
-    # (app/tasks/sources.py's honesty note) — re-enabling can report 'UP'
-    # immediately rather than showing a stale 'DISABLED' badge until the
-    # next source_health_check tick.
-    source.status = "DISABLED" if not payload.enabled else "UP"
+    # Re-enabling reports the real status immediately rather than a stale
+    # 'DISABLED' badge until the next tick — 'UP' for the always-real
+    # seed-list feeds, 'UP' only if the credential flag is also on for
+    # the two env-gated sources, otherwise honestly 'STUB'.
+    source.status = "DISABLED" if not payload.enabled else _status_for_enable(source.name)
     await write_audit_log(
         db, current_user.user_id, action=f"source.{'enable' if payload.enabled else 'disable'}",
         entity_type="trend_source", entity_id=source.id, details={"name": source.name},
@@ -117,7 +144,7 @@ async def retry_source(
         )
     source.enabled = True
     source.consecutive_failures = 0
-    source.status = "UP"
+    source.status = _status_for_enable(source.name)
     await write_audit_log(
         db, current_user.user_id, action="source.retry", entity_type="trend_source", entity_id=source.id,
         details={"name": source.name},

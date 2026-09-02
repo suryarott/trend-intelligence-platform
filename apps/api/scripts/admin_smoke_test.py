@@ -310,8 +310,15 @@ async def main() -> None:
     async with httpx.AsyncClient(base_url=BASE_URL, timeout=30.0) as client:
         r = await client.get("/admin/sources", headers=admin_headers)
         sources = {s["name"]: s for s in r.json()}
+        # All four sources carry real connector code as of the ingestion-
+        # unstubbing pass (app/connectors/) — trend_sources.enabled is now
+        # meaningful for all of them, so all four are toggleable here.
+        # google_trends/reddit separately require their own
+        # settings.*_connector_enabled env flag (a ToS/licensing decision,
+        # not overridable from this endpoint) before status can reach 'UP'
+        # — see admin_sources.py's _status_for_enable().
         assert sources["seed_list_editorial"]["toggleable"] is True
-        assert sources["google_trends"]["toggleable"] is False
+        assert sources["google_trends"]["toggleable"] is True
 
         r = await client.put(
             f"/admin/sources/{sources['seed_list_editorial']['id']}", json={"enabled": False}, headers=admin_headers
@@ -321,11 +328,18 @@ async def main() -> None:
         r = await client.put(
             f"/admin/sources/{sources['google_trends']['id']}", json={"enabled": True}, headers=admin_headers
         )
-        assert r.status_code == 400, f"FAIL: expected 400 toggling a non-toggleable source, got {r.status_code}"
+        # 'UP' if this container's own env has GOOGLE_TRENDS_CONNECTOR_ENABLED
+        # set, 'STUB' otherwise — either way the toggle itself must succeed.
+        assert r.status_code == 200 and r.json()["status"] in ("UP", "STUB"), f"FAIL: enable -> {r.json()}"
+
+        r = await client.put(
+            f"/admin/sources/{uuid.uuid4()}", json={"enabled": True}, headers=admin_headers
+        )
+        assert r.status_code == 404, f"FAIL: expected 404 toggling a nonexistent source, got {r.status_code}"
 
         r = await client.post(f"/admin/sources/{sources['seed_list_editorial']['id']}/retry", headers=admin_headers)
         assert r.status_code == 200 and r.json()["enabled"] is True and r.json()["status"] == "UP", f"FAIL: retry -> {r.json()}"
-    print("PASS: GET/PUT/retry /admin/sources — toggle restricted to the two real seed-list feeds, google_trends rejected")
+    print("PASS: GET/PUT/retry /admin/sources — all four sources toggleable, google_trends respects its env-gated status")
 
     # === Admin Monitoring (§27.23) ================================================
     health_result = await _health_check()
