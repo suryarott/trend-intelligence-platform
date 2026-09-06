@@ -14,9 +14,11 @@ venv/
 *.egg-info/
 
 # Celery Beat's local schedule store (regenerated on start, not portable
-# across machines/containers — see infra/docker-compose.yml's `beat`
-# service, which runs it inside the container instead)
+# across machines/containers — see infra/docker-compose.yml's `beat`/
+# `ingestion-engine-beat` services, which run it inside the container
+# instead). Some platforms append .db to the shelve file, some don't.
 celerybeat-schedule
+celerybeat-schedule.db
 
 # OS
 .DS_Store

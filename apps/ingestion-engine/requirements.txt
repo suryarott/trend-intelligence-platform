@@ -1,0 +1,15 @@
+# Playwright pinned to match the base image's bundled browser build
+# exactly (Dockerfile: mcr.microsoft.com/playwright/python:v1.47.0-jammy)
+# — that image already has Chromium/Firefox/WebKit + every OS-level
+# dependency installed, so this pin is "use the browser that's already
+# there," not "download a new one."
+playwright==1.47.0
+httpx==0.27.2
+selectolax==0.3.21
+trafilatura==1.12.2
+celery==5.4.0
+redis==5.0.8
+sqlalchemy==2.0.35
+asyncpg==0.29.0
+pydantic-settings==2.5.2
+python-dotenv==1.0.1

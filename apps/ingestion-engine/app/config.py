@@ -1,0 +1,65 @@
+import json
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class ScrapeTarget:
+    """One page this service is allowed to scrape. `parser` picks which
+    structured-product extractor to try (see app/scraping/products.py) —
+    'jsonld' works against any site that embeds schema.org Product markup
+    (common on real e-commerce sites, for their own SEO reasons); sites
+    that don't need a small parser of their own, named here explicitly
+    rather than guessed at with fragile CSS-selector heuristics."""
+
+    def __init__(self, url: str, category: str, parser: str = "jsonld", needs_js: bool = False) -> None:
+        self.url = url
+        self.category = category
+        self.parser = parser
+        self.needs_js = needs_js
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    # A distinct role (migration 0017, apps/api), and — deliberately —
+    # a distinct Redis *database index* (not just a different queue name)
+    # from apps/api's REDIS_URL, so this service's Celery app can never
+    # accidentally pick up or collide with the main app's tasks even
+    # though both point at the same Redis container.
+    database_url: str = "postgresql+asyncpg://app_ingestion:app_ingestion_local_pw@localhost:5432/trend_intel"
+    redis_url: str = "redis://localhost:6379/1"
+
+    # Google Trends / Reddit — relocated here as-is from apps/api's
+    # app/connectors/ (the ingestion-engine split). Same real connectors,
+    # same reasoning for defaulting off — see each module's own docstring.
+    google_trends_connector_enabled: bool = False
+    reddit_connector_enabled: bool = False
+    reddit_client_id: str = ""
+    reddit_client_secret: str = ""
+    reddit_user_agent: str = "trend-intelligence-platform-ingestion/0.1"
+
+    # The generic web scraper (Playwright + httpx). Off by default in the
+    # sense that matters — SCRAPE_TARGETS_JSON ships pointed at two pages
+    # on books.toscrape.com (a real site built specifically for scraping
+    # practice: no robots.txt, "We love being scraped!" on every page —
+    # see app/scraping/targets.py) so the pipeline is genuinely testable
+    # out of the box, not because scraping an arbitrary commercial site by
+    # default would ever be an appropriate thing for this code to decide
+    # for you. Every other target is the operator's own robots.txt/ToS
+    # call, added here explicitly — same pattern as GOOGLE_TRENDS_
+    # CONNECTOR_ENABLED/REDDIT_CONNECTOR_ENABLED being the operator's own
+    # switch to flip, not this code's default.
+    scrape_connector_enabled: bool = True
+    scrape_targets_json: str = json.dumps(
+        [
+            {"url": "https://books.toscrape.com/catalogue/category/books/mystery_3/index.html", "category": "Mystery", "parser": "toscrape_books"},
+            {"url": "https://books.toscrape.com/catalogue/category/books/travel_2/index.html", "category": "Travel", "parser": "toscrape_books"},
+        ]
+    )
+    scrape_request_delay_seconds: float = 2.0
+
+    def scrape_targets(self) -> list[ScrapeTarget]:
+        return [ScrapeTarget(**t) for t in json.loads(self.scrape_targets_json)]
+
+
+settings = Settings()

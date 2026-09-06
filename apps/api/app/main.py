@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.routers import (
     admin_dashboard,
+    admin_ingestion,
     admin_monitoring,
     admin_organizations,
     admin_scoring_rules,
@@ -41,6 +42,7 @@ app.include_router(admin_dashboard.router)
 app.include_router(admin_organizations.router)
 app.include_router(admin_trends.router)
 app.include_router(admin_sources.router)
+app.include_router(admin_ingestion.router)
 app.include_router(admin_scoring_rules.router)
 app.include_router(admin_monitoring.router)
 app.include_router(admin_monitoring.audit_router)

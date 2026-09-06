@@ -12,45 +12,33 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import write_audit_log
 from app.auth.dependencies import CurrentUser, require_role
-from app.config import settings
 from app.db import get_db
-from app.ingestion.google_trends import SOURCE_NAME as SOURCE_GOOGLE_TRENDS
-from app.ingestion.reddit import SOURCE_NAME as SOURCE_REDDIT
 from app.ingestion.seed_list import SOURCE_EDITORIAL, SOURCE_INDUSTRY_NEWSLETTER
+from app.ingestion.sources import ENGINE_SOURCES
 from app.models import TrendSource
 
 router = APIRouter(prefix="/admin/sources", tags=["admin"])
 _ADMIN_ROLES = ("super_admin", "platform_admin")
-# All four sources now have real client code (app/connectors/) — the
-# trend_sources.enabled toggle is meaningful for all of them (it's what
-# is_source_enabled() checks — app/ingestion/common.py). Google Trends
-# and Reddit still ALSO require their own settings.*_connector_enabled
-# env flag before anything actually runs (a real ToS/licensing decision,
-# deliberately not overridable from this UI) — toggling `enabled=True`
-# here for either while that flag is off just means "the admin has
-# opted this source in; it's still waiting on real credentials," visible
-# via the source's own `status` staying 'STUB' rather than flipping to
-# 'UP'. Nothing is unconditionally toggleable-off from here.
-_TOGGLEABLE = {SOURCE_EDITORIAL, SOURCE_INDUSTRY_NEWSLETTER, SOURCE_GOOGLE_TRENDS, SOURCE_REDDIT}
-# Env-flag-gated sources — even with trend_sources.enabled=True, these
-# stay 'STUB' (not 'UP') until the operator has also set the real
-# credential/ToS-acceptance flag; see each connector's own docstring.
-_ENV_GATED = {
-    SOURCE_GOOGLE_TRENDS: lambda: settings.google_trends_connector_enabled,
-    SOURCE_REDDIT: lambda: settings.reddit_connector_enabled,
-}
+# All five sources are toggleable — the two seed-list feeds live in this
+# app's own code; google_trends/reddit/web_scraping run in the separate
+# apps/ingestion-engine/ service (the ingestion-engine split) and this
+# app never talks to any of them directly. Toggling `enabled=True` for
+# one of the three engine sources doesn't turn anything on or off inside
+# that service (this app has no channel to reach it) — it controls
+# whether app/tasks/staged_ingestion.py *consumes* that source's staged
+# rows into raw_signals, or leaves them staged/paused. The engine keeps
+# producing regardless; disabling here only stops this app from acting
+# on what it produces.
+_TOGGLEABLE = {SOURCE_EDITORIAL, SOURCE_INDUSTRY_NEWSLETTER, *ENGINE_SOURCES}
 
 
 def _status_for_enable(source_name: str) -> str:
     """What `enabled=True` should set `status` to, honestly — 'UP' only
-    for the seed-list feeds (real, deterministic, nothing else required)
-    or for an env-gated source whose credential flag is actually on;
-    'STUB' otherwise, so the admin screen never claims a source is live
-    when it's only opted-in at the database level."""
-    gate = _ENV_GATED.get(source_name)
-    if gate is None:
-        return "UP"
-    return "UP" if gate() else "STUB"
+    for the seed-list feeds (real, deterministic, nothing else required);
+    'STUB' for the three engine sources until staged_ingestion.py has
+    actually observed a real, successful pickup, so the admin screen
+    never claims one of those is live purely because it was opted in."""
+    return "UP" if source_name in {SOURCE_EDITORIAL, SOURCE_INDUSTRY_NEWSLETTER} else "STUB"
 
 
 class SourceResponse(BaseModel):
@@ -107,8 +95,7 @@ async def update_source(
     if source.name not in _TOGGLEABLE:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"{source.name} is gated by settings.*_connector_enabled (a ToS/licensing question), "
-            "not toggleable here — see TrendSource's module docstring",
+            detail=f"{source.name} is not a recognized toggleable source — see TrendSource's module docstring",
         )
     source.enabled = payload.enabled
     # Re-enabling reports the real status immediately rather than a stale
@@ -140,7 +127,7 @@ async def retry_source(
     if source.name not in _TOGGLEABLE:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"{source.name} has no real client wired yet — retrying wouldn't do anything (see TrendSource docstring)",
+            detail=f"{source.name} is not a recognized toggleable source — see TrendSource's module docstring",
         )
     source.enabled = True
     source.consecutive_failures = 0

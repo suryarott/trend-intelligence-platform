@@ -80,7 +80,7 @@ import uuid
 from datetime import date, datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import ARRAY, TIMESTAMP, Boolean, Date, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import ARRAY, TIMESTAMP, Boolean, Date, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -248,8 +248,11 @@ class RawSignal(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
     )
-    # 'seed_list_editorial' | 'seed_list_industry_newsletter' | 'google_trends' | 'reddit'
-    # — see app/ingestion/seed_list.py's module docstring for why the curated
+    # 'seed_list_editorial' | 'seed_list_industry_newsletter' | 'google_trends' |
+    # 'reddit' | 'web_scraping' — the last three are produced by the separate
+    # ingestion-engine service and arrive via staged_raw_signals (migration
+    # 0017), not fetched directly by this app; see app/ingestion/sources.py.
+    # See app/ingestion/seed_list.py's module docstring for why the curated
     # seed list is split into two named sources rather than one.
     source: Mapped[str] = mapped_column(String, nullable=False)
     # Source's own id for this item, where it has one — lets re-ingesting the
@@ -287,6 +290,61 @@ class RawSignal(Base):
     ingested_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
     trend: Mapped["Trend | None"] = relationship(back_populates="signals", foreign_keys=[trend_id])
+
+
+class StagedRawSignal(Base):
+    """Pre-pipeline output of the separate `ingestion-engine` service
+    (migration 0017) — written through the app_ingestion role (INSERT/
+    SELECT only, nothing else in the schema), read here through app_user
+    (SELECT/UPDATE only). app/tasks/staged_ingestion.py picks up rows
+    where `processed_at IS NULL`, hands them to the same
+    app/ingestion/common.py::ingest_raw_signals() every other source
+    already goes through, then stamps `processed_at` — soft-consumed, not
+    deleted, same as job_runs/audit_logs. Platform-wide, no organization_id,
+    same reasoning as raw_signals itself (module docstring).
+    """
+
+    __tablename__ = "staged_raw_signals"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    external_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    raw_text: Mapped[str] = mapped_column(Text, nullable=False)
+    engagement: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    scraped_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    processed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
+class StagedProduct(Base):
+    """Structured product-level output of the same `ingestion-engine`
+    service — a genuinely new shape (name/price/category/url), distinct
+    from staged_raw_signals' text-only shape. Nothing in the pipeline
+    consumes this yet beyond app/tasks/staged_ingestion.py landing it
+    here and stamping `processed_at`; wiring it into an opportunity's
+    evidence is real, separate follow-up work, not done by this table's
+    existence alone. Platform-wide, same reasoning as staged_raw_signals.
+    """
+
+    __tablename__ = "staged_products"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    external_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    price: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+    currency: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Raw scraped text, not validated against app/llm.py's CATEGORY_TAXONOMY
+    # — see migration 0017's own comment on why that mapping isn't done here.
+    category: Mapped[str | None] = mapped_column(String, nullable=True)
+    product_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    image_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    scraped_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    processed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
 
 
 class Trend(Base):
@@ -749,16 +807,17 @@ class TrendSource(Base):
     after N consecutive failures). Platform-wide — a source's health
     isn't any one org's concern (see module docstring).
 
-    `enabled` is the admin on/off switch (§27.21's [Disable]/[Retry]) —
-    but it's only wired to actually gate ingestion for the two seed-list
-    feeds (app/ingestion/seed_list.py), which are genuinely live and safe
-    to toggle. google_trends/reddit stay gated by their own
-    settings.*_connector_enabled env flags regardless of this column's
-    value — that gate exists because of a real ToS/licensing question,
-    not administrator preference, so a UI switch deliberately can't
-    override it; ADMIN_TOGGLEABLE below is what the admin router checks
-    before honoring a PUT to `enabled` for a source name, and `legal_basis`
-    is shown in the UI explaining why the other two are read-only.
+    `enabled` is the admin on/off switch (§27.21's [Disable]/[Retry]),
+    real for all five sources now (app/routers/admin_sources.py's
+    _TOGGLEABLE). For the two seed-list feeds it directly gates
+    ingestion (app/ingestion/seed_list.py). For google_trends/reddit/
+    web_scraping — which run in the separate ingestion-engine service
+    (migration 0017) this app has no channel to reach — it instead gates
+    *consumption*: app/tasks/staged_ingestion.py checks this before
+    picking up that source's staged rows into raw_signals, so the engine
+    keeps producing regardless, but a disabled source's output just sits
+    staged rather than flowing further. `legal_basis` is shown in the UI
+    explaining each source's own ToS/licensing situation.
     """
 
     __tablename__ = "trend_sources"

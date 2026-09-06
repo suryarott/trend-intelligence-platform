@@ -32,17 +32,29 @@ about *running* the built system, not describing it again.
   Spending Heavily", item 2). Don't hand-tune them per-brand before the
   first pilot cohort's data exists to justify it.
 - [ ] Confirm the ingestion sources you intend to run are what you think
-  they are: `GET /admin/sources`. Google Trends and Reddit both have real
-  connector code now (post-Sprint-10 ingestion-unstubbing pass — see
-  README) but stay `STUB` until the operator makes the actual ToS/
-  credential decision: `GOOGLE_TRENDS_CONNECTOR_ENABLED=true` (no account
-  needed) and/or `REDDIT_CONNECTOR_ENABLED=true` + a free Reddit app's
-  credentials. A pilot brand's trend coverage is only as good as this
-  source list; set expectations with the design partner accordingly.
+  they are: `GET /admin/sources`. Google Trends, Reddit, and web scraping
+  all run in the separate `ingestion-engine` service now (2026-09
+  ingestion-engine split — see README and `apps/ingestion-engine/README.md`),
+  not this app — their env flags (`GOOGLE_TRENDS_CONNECTOR_ENABLED`,
+  `REDDIT_CONNECTOR_ENABLED` + credentials, `SCRAPE_CONNECTOR_ENABLED` +
+  `SCRAPE_TARGETS_JSON`) live in `apps/ingestion-engine/.env`, and each
+  source stays `STUB` here until the operator makes that actual ToS/
+  credential/target-list decision. Web scraping ships pointed at two
+  `books.toscrape.com` pages by default (a real scraping-practice site,
+  not a production target) purely so the pipeline is testable out of the
+  box — add real targets deliberately before relying on it for a pilot. A
+  pilot brand's trend coverage is only as good as this source list; set
+  expectations with the design partner accordingly. New:
+  `GET /admin/ingestion` shows what's actually been staged/picked up per
+  source, not just the on/off flag.
 - [ ] Confirm the scheduler is actually running: `docker compose ps` should
   show a `beat` service alongside `worker`. Without it, nothing —
   including the seed list — ingests or scores on its own; every job needs
   a manual `[Retry]` from Admin Monitoring instead.
+- [ ] Confirm `ingestion-engine` and `ingestion-engine-beat` are also up
+  (`docker compose ps`) — without them, `google_trends`/`reddit`/
+  `web_scraping` never produce anything to stage, regardless of what
+  their env flags say.
 
 ## 2. Onboarding one design-partner brand
 
@@ -87,7 +99,7 @@ about *running* the built system, not describing it again.
 | A trend seems duplicated | `GET /admin/trends/review-queue` — dedup_trends queues anything under the auto-merge bar (0.90 similarity + matching category) for human review; check there before assuming it's a bug. |
 | A recommendation seems off | Open the Opportunity Detail screen — every recommendation carries evidence links, affected products, lifecycle, confidence, and risks by construction (§22, verified by `scripts/opportunity_smoke_test.py`). If confidence is low, that's the system saying so, not withholding information. |
 | Suspected cross-tenant leak | This should be structurally impossible — `scripts/rls_audit.py` and `scripts/cross_tenant_isolation_smoke_test.py` both prove it at the DB and HTTP layers respectively. Run both against the real environment if you ever doubt it; don't just eyeball a screen. |
-| A source looks unhealthy | `GET /admin/sources` — `[Retry]`/`[Disable]` are real actions for all four sources now. `STUB` status for Google Trends/Reddit means the operator hasn't set the credential/ToS-acceptance env flag yet — expected, not a bug, until §1's checklist item is done. `DOWN` after that means a real run actually failed (network, rate-limit, credentials). |
+| A source looks unhealthy | `GET /admin/sources` — `[Retry]`/`[Disable]` are real actions for all five sources now. `STUB` status for Google Trends/Reddit/web scraping means either the operator hasn't set that source's credential/ToS-acceptance flag in `apps/ingestion-engine/.env` yet, or it has but `app/tasks/staged_ingestion.py` hasn't observed a successful pickup yet — check `GET /admin/ingestion` for what's actually been staged. `DOWN` after that means a real pickup actually failed. |
 | "Who did this?" | `GET /admin/audit-logs` — every admin mutation is recorded immutably (migration `0015_audit_logs`, `app_user` has no UPDATE/DELETE grant on that table — proven, not just documented, in `scripts/admin_smoke_test.py`). |
 
 ## 4. Known gaps — what a real pilot still needs
@@ -127,13 +139,16 @@ touched because there's been nowhere to deploy to yet:
   force a re-score after editing their catalog; they wait for the next
   scheduled cycle (now a real, running schedule — see README's
   ingestion-unstubbing section — or an admin retries the job for them).
-- **Google Trends / Reddit** — both have real connector code now (see
-  README); still off by default. Turning either on is a real ToS/
-  licensing decision outside engineering's control (§41's "What Must Be
-  Validated" item 1) — Google Trends needs no account, just accepting
-  the risk; Reddit needs a free app registration and a look at current
-  API terms. Until at least one is turned on, trend coverage during the
-  pilot is limited to the two curated seed-list feeds.
+- **Google Trends / Reddit / web scraping** — all three have real code
+  now, running in the separate `apps/ingestion-engine/` service (see
+  README); Google Trends and Reddit still off by default, same reasoning
+  as before (ToS/licensing decision outside engineering's control, §41's
+  "What Must Be Validated" item 1). Web scraping is on by default but
+  pointed only at a scraping-practice site (`books.toscrape.com`) — real
+  targets are the operator's own choice, not yet added. Until Google
+  Trends/Reddit are turned on and real scrape targets are added, trend
+  coverage during the pilot is limited to the two curated seed-list
+  feeds plus whatever the default scrape targets produce.
 - **Shopify/WooCommerce connector** — written but disabled
   (`shopify_connector_enabled=False`), pending a Partner account +
   API access that hasn't been obtained. Catalog onboarding during the

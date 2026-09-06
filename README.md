@@ -830,4 +830,74 @@ action, not something this codebase can do on your behalf):
   by User-Agent). Worth a quick read of Reddit's current Data API Terms
   first, given the 2023 pricing/commercial-use changes.
 
+  *(Both env flags above now live in `apps/ingestion-engine/.env`, not this
+  app's — see the next section.)*
+
+**Ingestion-engine split (2026-09): a separate service, not just new
+sources.** Google Trends, Reddit, and a new Playwright/httpx web scraper
+all moved out of this app into `apps/ingestion-engine/` — its own image,
+its own Celery worker+beat, its own Redis database index (`.../1`, vs.
+this app's `.../0` — full broker isolation, no queue-name juggling). This
+app no longer holds Reddit credentials or any connector code at all; it
+only reads what that service stages.
+
+- **Why a separate service**: Playwright needs a real headless-browser
+  runtime — Chromium plus hundreds of MB of OS-level shared libraries.
+  Bundling that into `api`/`worker`'s image would have repeated the exact
+  problem this project already hit once building the CPU-torch fix above
+  — one dependency ballooning a shared image for everyone. The new
+  service's `Dockerfile` starts from `mcr.microsoft.com/playwright/python`
+  (browsers already baked in, pinned to match) instead.
+- **The hand-off**: two new platform-wide tables, `staged_raw_signals` and
+  `staged_products` (migration `0017_ingestion_engine`), written through a
+  new `app_ingestion` role that can `INSERT`/`SELECT` on exactly those two
+  tables and nothing else in the schema — the engine never touches
+  `trend_sources`, never talks to this app over HTTP, never sees anything
+  tenant-scoped. `app/tasks/staged_ingestion.py` reads and stamps
+  `processed_at` on unprocessed rows every 30 minutes (same cadence as
+  the rest of ingestion), then runs them through the exact same
+  `app/ingestion/common.py::ingest_raw_signals()` every other source
+  already used — a scraped signal gets identical spam/language/dedup/embed
+  treatment to a Reddit post's.
+- **[Disable] changed meaning for these three sources**: this app has no
+  channel left to reach the engine, so it can't gate *fetching* anymore —
+  toggling `enabled=false` for `google_trends`/`reddit`/`web_scraping` in
+  `/admin/sources` now gates *consumption*. The engine keeps producing
+  regardless; a disabled source's staged rows just sit there, paused, and
+  flow through once re-enabled — not discarded.
+- **Web scraping, concretely**: two-tier fetch (plain `httpx` first,
+  Playwright only for a target marked `needs_js`), then either structured
+  product extraction (`app/scraping/products.py` — JSON-LD for real
+  e-commerce sites that publish it, or a small named parser for a
+  specific site's own markup) or, for anything that isn't a product
+  listing, `trafilatura`-based article-text cleaning. Ships pointed at
+  two `books.toscrape.com` category pages by default — a real site built
+  specifically for scraping practice (no `robots.txt`, "We love being
+  scraped!" on every page) — **not** a production target; every other URL
+  is the operator's own robots.txt/ToS call to add via
+  `SCRAPE_TARGETS_JSON`, the same "off by default, a deliberate decision"
+  pattern as the two flags above.
+- **Verified live, for real, not assumed**: running the scraper against
+  those two real `books.toscrape.com` pages pulled 31 real books (titles,
+  prices, cover images, category) into `staged_products` and 31
+  corresponding `staged_raw_signals` rows; the main app's pickup task then
+  ingested all 31 into `raw_signals` and flipped `web_scraping`'s
+  `trend_sources.status` to `'UP'` for real. One real bug this caught:
+  the first version of `insert_products()` didn't attach `source`/
+  `external_id` to a scraped product before writing it — a genuine
+  `NOT NULL` violation the first time this actually ran, not a
+  hypothetical; fixed in `apps/ingestion-engine/app/scraping/run.py`.
+- **New admin page**: `/admin/ingestion` — per-source status/staged-pending/
+  ingested-24h counts, plus the most recent staged signals and products,
+  so "is the engine actually producing anything" is answerable by looking,
+  not by trusting a claim. Backed by `GET /admin/ingestion`
+  (`app/routers/admin_ingestion.py`).
+- **What still isn't wired**: `staged_products`' richer fields (price,
+  category, image) don't feed anything downstream yet beyond that admin
+  page — no opportunity/trend evidence uses them. A real, separate design
+  pass, not done by this table simply existing.
+
+See `apps/ingestion-engine/README.md` for the full picture of that service
+on its own.
+
 See `../sprint-plan.md` for the full sprint-by-sprint plan and exit criteria.

@@ -1,0 +1,69 @@
+# ingestion-engine
+
+A separate service from `apps/api` — the ingestion-engine split (2026-09).
+It has one job: pull raw material from external sources and stage it for
+`apps/api` to pick up. It never talks to `apps/api` over HTTP, never
+touches anything tenant-scoped, and holds no credentials that app doesn't
+also need to know about independently.
+
+## What moved here, and why
+
+- **Google Trends** (`app/connectors/google_trends.py`) and **Reddit**
+  (`app/connectors/reddit.py`) — relocated verbatim from `apps/api`'s own
+  `app/connectors/`. Same real, working fetch logic; only the process
+  boundary and the output destination changed (staged tables here,
+  instead of a direct call into `apps/api`'s own ingestion pipeline in
+  the same process).
+- **Web scraping** (`app/scraping/`) — new. Two-tier fetch (`httpx` first,
+  Playwright only for targets that declare `needs_js`), then either a
+  structured product extraction (`app/scraping/products.py` — JSON-LD for
+  real e-commerce sites, or a named per-site parser) or, for anything
+  that isn't a product listing, `trafilatura`-based article-text cleaning.
+
+## Why a separate service at all
+
+Playwright needs a real headless-browser runtime — hundreds of MB of
+Chromium plus OS-level shared libraries. Bundling that into `apps/api`'s
+image (or `worker`'s) would repeat a real problem this codebase already
+hit once: one new dependency ballooning a shared image and multi-hour
+rebuild times for everyone (see `apps/api/Dockerfile`'s own comments on
+the torch/CUDA incident). Isolating it here means only this one image
+carries that weight.
+
+## The hand-off
+
+Writes to two tables in the same Postgres apps/api uses — `staged_raw_signals`
+and `staged_products` (migration `0017_ingestion_engine`, in `apps/api`)
+— through the `app_ingestion` role, which can `SELECT`/`INSERT` on exactly
+those two tables and nothing else in the schema. `apps/api`'s own
+`app/tasks/staged_ingestion.py` reads and clears (marks `processed_at`
+on) what's there every 30 minutes, on its existing ingestion cadence.
+
+## Running it
+
+Same Redis container as `apps/api`, but a **different database index**
+(`REDIS_URL=redis://redis:6379/1` vs. `apps/api`'s `.../0`) — full broker
+isolation with no queue-name juggling; this service's worker can never
+pick up `apps/api`'s tasks or vice versa.
+
+```bash
+docker compose up -d ingestion-engine ingestion-engine-beat
+```
+
+## Turning sources on
+
+Nothing here runs against a real external source until you say so —
+same "off by default, a deliberate operator decision" pattern as
+`apps/api` has always used for these:
+
+- **Google Trends**: `GOOGLE_TRENDS_CONNECTOR_ENABLED=true`. No account
+  needed; accepting `pytrends`' ToS exposure at whatever volume you run
+  it at is the actual decision.
+- **Reddit**: register a free "script" app at reddit.com/prefs/apps, then
+  `REDDIT_CONNECTOR_ENABLED=true`, `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`.
+- **Web scraping**: on by default (`SCRAPE_CONNECTOR_ENABLED=true`),
+  pointed at two `books.toscrape.com` category pages — a real site built
+  specifically for scraping practice (no `robots.txt`, "We love being
+  scraped!" on every page), not a production target. Add real targets via
+  `SCRAPE_TARGETS_JSON` — each URL you add is your own robots.txt/ToS
+  decision, the same way the two flags above are.

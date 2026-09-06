@@ -89,5 +89,53 @@ services:
     volumes:
       - ../apps/api:/app
 
+  ingestion-engine:
+    # The ingestion-engine split (2026-09) — a separate image specifically
+    # so Playwright's browser runtime never bloats api/worker/beat's image
+    # the way torch/CUDA once did (see apps/api/Dockerfile's own comment).
+    # Writes to staged_raw_signals/staged_products (migration 0017) via
+    # the app_ingestion role; never talks to the api service directly.
+    build:
+      context: ../apps/ingestion-engine
+    env_file:
+      - ../apps/ingestion-engine/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://app_ingestion:app_ingestion_local_pw@postgres:5432/trend_intel
+      # Same Redis container as api/worker/beat, but database index 1, not
+      # 0 — full broker isolation, see apps/ingestion-engine/README.md.
+      REDIS_URL: redis://redis:6379/1
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      api:
+        # Not a runtime dependency (this service never calls the api
+        # service) — only here so migration 0017 has already run and
+        # created staged_raw_signals/staged_products before this starts.
+        condition: service_started
+    command: celery -A app.celery_app worker --loglevel=info
+    volumes:
+      - ../apps/ingestion-engine:/app
+
+  ingestion-engine-beat:
+    build:
+      context: ../apps/ingestion-engine
+    env_file:
+      - ../apps/ingestion-engine/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://app_ingestion:app_ingestion_local_pw@postgres:5432/trend_intel
+      REDIS_URL: redis://redis:6379/1
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      ingestion-engine:
+        condition: service_started
+    command: celery -A app.celery_app beat --loglevel=info
+    volumes:
+      - ../apps/ingestion-engine:/app
+
 volumes:
   pgdata:

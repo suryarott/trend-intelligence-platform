@@ -45,26 +45,12 @@ class Settings(BaseSettings):
     shopify_access_token: str = ""
     shopify_shop_domain: str = ""
 
-    # Google Trends / Reddit connectors (§12) — both have real, working
-    # fetch logic (app/connectors/google_trends.py, app/connectors/reddit.py)
-    # as of the ingestion unstubbing pass; both still default OFF because
-    # turning either on is a real decision the operator makes deliberately,
-    # not something this code should default to. Google Trends: no official
-    # public API exists — pytrends scrapes Google's own web UI, real ToS
-    # exposure at volume, but genuinely free and needs no account. Reddit:
-    # real OAuth2 (client_credentials grant, read-only, no user login) —
-    # needs a free app registered at reddit.com/prefs/apps, but Reddit's
-    # 2023 API terms changed pricing/commercial-use rules, worth reviewing
-    # before this scales inside a paid product (see reddit.py's docstring).
-    google_trends_connector_enabled: bool = False
-    reddit_connector_enabled: bool = False
-    reddit_client_id: str = ""
-    reddit_client_secret: str = ""
-    # Reddit requires a descriptive, ideally-unique User-Agent on every
-    # request — a generic/shared one risks being rate-limited alongside
-    # every other deployment using the same default. Override this with
-    # something naming your own app once you register one.
-    reddit_user_agent: str = "trend-intelligence-platform-ingestion/0.1"
+    # Google Trends / Reddit connectors, and the Playwright/httpx web
+    # scraper, moved out of this service entirely as of the ingestion-engine
+    # split (§12) — see apps/ingestion-engine/. This service no longer holds
+    # Reddit credentials or knows how to reach any external source at all;
+    # it only reads what that service stages (staged_raw_signals/
+    # staged_products, migration 0017) via app/tasks/staged_ingestion.py.
 
     # Trend detection thresholds (§12-13, BR-001/BR-002). Named settings
     # rather than a versioned scoring_rules table — that table (Sprint 5-6)
@@ -114,9 +100,11 @@ class Settings(BaseSettings):
     trend_strength_volatility_window_weeks: int = 8
 
     # §32's source_health_check: "auto-disable source after N consecutive
-    # failures". Only meaningfully exercised by the seed-list sources this
-    # sprint (see TrendSource's docstring on why google_trends/reddit stay
-    # env-flag-gated regardless) — a documented default, not a spec'd number.
+    # failures" — also the threshold app/tasks/staged_ingestion.py uses when
+    # deciding whether an ingestion-engine source (google_trends/reddit/
+    # web_scraping) looks unhealthy, since this app now only ever observes
+    # those sources indirectly, through what shows up staged. A documented
+    # default, not a spec'd number.
     trend_source_max_consecutive_failures: int = 3
 
 

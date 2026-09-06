@@ -488,6 +488,48 @@ export function retryAdminSource(token: string, sourceId: string) {
   return request<AdminSource>(`/admin/sources/${sourceId}/retry`, { method: "POST", token });
 }
 
+// --- ingestion engine ---------------------------------------------------
+
+export interface IngestionSourceSummary {
+  name: string;
+  status: string;
+  enabled: boolean;
+  last_success_at: string | null;
+  staged_pending: number;
+  signals_ingested_24h: number;
+}
+
+export interface StagedSignalRow {
+  id: string;
+  source: string;
+  raw_text: string;
+  engagement: number | null;
+  scraped_at: string;
+  processed_at: string | null;
+}
+
+export interface StagedProductRow {
+  id: string;
+  source: string;
+  name: string;
+  price: number | null;
+  currency: string | null;
+  category: string | null;
+  product_url: string | null;
+  image_url: string | null;
+  scraped_at: string;
+}
+
+export interface IngestionOverview {
+  sources: IngestionSourceSummary[];
+  recent_staged_signals: StagedSignalRow[];
+  recent_staged_products: StagedProductRow[];
+}
+
+export function getIngestionOverview(token: string) {
+  return request<IngestionOverview>("/admin/ingestion", { token });
+}
+
 export interface AdminScoringRule {
   id: string;
   version: string;

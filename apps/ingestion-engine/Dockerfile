@@ -1,0 +1,13 @@
+# The official Playwright image, not python:3.12-slim + `playwright
+# install --with-deps` — that install step downloads Chromium plus a long
+# list of OS-level shared libraries (~400-600MB) on every image build.
+# This base image already has all of that baked in for exactly this
+# Playwright version, matching requirements.txt's pin — the same "don't
+# make every dependency edit re-download a huge binary" lesson learned
+# building apps/api's Dockerfile (torch, there), applied here from the start.
+FROM mcr.microsoft.com/playwright/python:v1.47.0-jammy
+WORKDIR /app
+COPY requirements.txt .
+RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
+COPY . .
+CMD ["celery", "-A", "app.celery_app", "worker", "--loglevel=info"]
