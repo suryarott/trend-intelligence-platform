@@ -4,25 +4,58 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
-import { AlertHistoryItem, listAlertHistory, listOpportunities, OpportunitySummary } from "@/lib/api";
+import {
+  AlertHistoryItem,
+  getMyOrganization,
+  listAlertHistory,
+  listOpportunities,
+  listTrends,
+  OpportunitySummary,
+  Trend,
+} from "@/lib/api";
+import { AppShell } from "@/components/AppShell";
 import { getSession, Session } from "@/lib/session";
-import { actionBadgeClass, card, formatAction, skeleton } from "@/lib/styles";
+import { formatAction } from "@/lib/styles";
+import * as t from "@/lib/theme";
 
 const ACTIONS = ["ACT_NOW", "TEST", "MARKET", "MONITOR", "IGNORE"] as const;
 
-/** §27.7 Dashboard (Home) — "Top Relevant Trends This Week" cards +
- * an Opportunity-distribution chart. There's no actual "This Week" time
- * window in the API yet (opportunities aren't filtered by created_at
- * here) — every active, non-IGNORE opportunity sorted by Opportunity
- * desc, same set /trends/relevant shows, just capped to 3 cards for the
- * home screen per the wireframe. [NOT YET IMPLEMENTED]: a true weekly
- * window once there's enough history to make one meaningful.
+const NAV_GROUPS = (relevantCount: number, alertCount: number) => [
+  { label: "Overview", links: [{ href: "/", label: "Dashboard" }] },
+  {
+    label: "Trends",
+    links: [
+      { href: "/trends", label: "All trends" },
+      { href: "/trends/relevant", label: "Relevant to you", badge: relevantCount },
+    ],
+  },
+  { label: "Catalog", links: [{ href: "/catalog", label: "Product catalog" }] },
+  {
+    label: "Operate",
+    links: [
+      { href: "/alerts", label: "Alerts", badge: alertCount },
+      { href: "/reports", label: "Reports" },
+    ],
+  },
+];
+
+/** §27.7 Dashboard (Home) — "Top Relevant Trends This Week" cards + an
+ * Opportunity-distribution chart, restyled to match a reference walkthrough
+ * video of a "Trendline AI" dashboard mockup (components/AppShell.tsx has
+ * the full story). The underlying data/requests are unchanged from before
+ * this pass: every active, non-IGNORE opportunity sorted by Opportunity
+ * desc, same set /trends/relevant shows, capped to 3 cards here. Only new
+ * fetch: listTrends(), for the real tracked/relevant counts the reference
+ * design's subheading needs — both derived from Trend.relevant (real,
+ * already computed server-side), nothing invented.
  */
 export default function DashboardPage() {
   const router = useRouter();
   const [session, setSessionState] = useState<Session | null>(null);
+  const [orgName, setOrgName] = useState("your catalog");
   const [top, setTop] = useState<OpportunitySummary[]>([]);
   const [all, setAll] = useState<OpportunitySummary[]>([]);
+  const [trends, setTrends] = useState<Trend[]>([]);
   const [alertCount, setAlertCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -38,21 +71,31 @@ export default function DashboardPage() {
       listOpportunities(s.accessToken, { top: true, limit: 3 }),
       listOpportunities(s.accessToken, { top: true, limit: 100 }),
       listAlertHistory(s.accessToken),
+      listTrends(s.accessToken),
+      getMyOrganization(s.accessToken),
     ])
-      .then(([topRows, allRows, history]: [OpportunitySummary[], OpportunitySummary[], AlertHistoryItem[]]) => {
-        setTop(topRows);
-        setAll(allRows);
-        // "Alerts bell: N" (§27.7 header) — no read/unread tracking exists
-        // yet, so this is a count of everything in alert_history, not
-        // "unseen" alerts specifically. Documented rather than faked.
-        setAlertCount(history.length);
-      })
+      .then(
+        ([topRows, allRows, history, trendRows, org]: [
+          OpportunitySummary[],
+          OpportunitySummary[],
+          AlertHistoryItem[],
+          Trend[],
+          { name: string },
+        ]) => {
+          setTop(topRows);
+          setAll(allRows);
+          setAlertCount(history.length);
+          setTrends(trendRows);
+          setOrgName(org.name);
+        },
+      )
       .catch((err) => setError(err instanceof Error ? err.message : "Failed to load dashboard"))
       .finally(() => setLoading(false));
   }, [router]);
 
   if (!session) return null;
 
+  const relevantCount = trends.filter((tr) => tr.relevant).length;
   const distribution = ACTIONS.map((action) => ({
     action,
     count: all.filter((o) => o.action === action).length,
@@ -60,77 +103,88 @@ export default function DashboardPage() {
   const maxCount = Math.max(1, ...distribution.map((d) => d.count));
 
   return (
-    <main className="mx-auto max-w-5xl px-6 py-16">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">Dashboard</h1>
-        <Link href="/alerts" className="flex items-center gap-1.5 text-sm text-neutral-600 hover:text-neutral-900">
-          <span aria-hidden>🔔</span> Alerts{alertCount > 0 && <span className="font-medium">: {alertCount}</span>}
+    <AppShell navGroups={NAV_GROUPS(relevantCount, alertCount)}>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className={t.displayFont("text-3xl font-extrabold text-white")}>Dashboard</h1>
+          {!loading && (
+            <p className={`mt-2 max-w-xl text-sm ${t.subtleText}`}>
+              Out of {trends.length} tracked trend{trends.length === 1 ? "" : "s"} this cycle, {relevantCount} matter
+              to {orgName}.
+            </p>
+          )}
+        </div>
+        <Link href="/trends/relevant" className={`${t.gradientButton} px-5 py-2.5 text-sm`}>
+          View relevant trends
         </Link>
       </div>
 
-      {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
+      {error && <p className="mt-4 text-sm text-rose-400">{error}</p>}
 
-      <section className="mt-6">
-        <h2 className="text-sm font-medium text-neutral-700">Top Relevant Trends This Week</h2>
+      <section className="mt-8">
         {loading ? (
-          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             {[0, 1, 2].map((i) => (
-              <div key={i} className={`${skeleton} h-28`} />
+              <div key={i} className={`${t.card} h-32 animate-pulse`} />
             ))}
           </div>
         ) : top.length === 0 ? (
-          <p className="mt-3 text-sm text-neutral-500">
-            No opportunities yet — check back after your first detection cycle.
-          </p>
+          <p className={`text-sm ${t.mutedText}`}>No opportunities yet — check back after your first detection cycle.</p>
         ) : (
-          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             {top.map((o) => (
-              <Link key={o.id} href={`/opportunities/${o.id}`} className={`${card} block hover:border-neutral-400`}>
-                <p className="font-medium">{o.trend_name}</p>
-                <p className="mt-2 text-sm text-neutral-500">
-                  Opp: {o.opportunity !== null ? Math.round(o.opportunity) : "—"}
+              <Link
+                key={o.id}
+                href={`/opportunities/${o.id}`}
+                className={`${t.card} ${t.cardHover} flex flex-col gap-3 p-5`}
+              >
+                <span className={`h-10 w-10 rounded-xl ${t.gradientIcon}`} />
+                <p className="font-semibold text-white">{o.trend_name}</p>
+                <p className={`text-sm ${t.mutedText}`}>
+                  Opportunity {o.opportunity !== null ? Math.round(o.opportunity) : "—"}
+                  {o.lifecycle_stage ? ` · ${o.lifecycle_stage}` : ""}
                 </p>
-                <span className={`${actionBadgeClass(o.action)} mt-2 inline-block`}>{formatAction(o.action)}</span>
+                <span className="w-fit rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-xs font-semibold text-teal-300">
+                  {formatAction(o.action)}
+                </span>
               </Link>
             ))}
+            {top.length < 3 && (
+              <div className={`${t.card} flex flex-col justify-center gap-1 p-5`}>
+                <p className="text-2xl font-bold text-white">
+                  {relevantCount} of {trends.length}
+                </p>
+                <p className={`text-sm ${t.mutedText}`}>
+                  detected trend{trends.length === 1 ? "" : "s"} {relevantCount === 1 ? "is" : "are"} relevant to{" "}
+                  {orgName} so far this cycle.
+                </p>
+              </div>
+            )}
           </div>
         )}
       </section>
 
-      <section className="mt-8">
-        <h2 className="text-sm font-medium text-neutral-700">Opportunity distribution</h2>
+      <section className="mt-10">
+        <h2 className={t.displayFont("text-sm font-bold uppercase tracking-wide text-white/50")}>
+          Opportunity distribution
+        </h2>
         {!loading && (
-          <div className={`${card} mt-3 space-y-2`}>
+          <div className={`${t.card} mt-3 space-y-3 p-5`}>
             {distribution.map((d) => (
               <div key={d.action} className="flex items-center gap-3 text-sm">
-                <span className="w-20 shrink-0 text-neutral-600">{formatAction(d.action)}</span>
-                <div className="h-4 flex-1 rounded bg-neutral-100">
+                <span className={`w-24 shrink-0 ${t.mutedText}`}>{formatAction(d.action)}</span>
+                <div className="h-2.5 flex-1 rounded-full bg-white/5">
                   <div
-                    className="h-4 rounded bg-neutral-700"
+                    className="h-2.5 rounded-full bg-gradient-to-r from-teal-400 to-indigo-500"
                     style={{ width: `${(d.count / maxCount) * 100}%` }}
                   />
                 </div>
-                <span className="w-6 shrink-0 text-right text-neutral-500">{d.count}</span>
+                <span className={`w-6 shrink-0 text-right ${t.mutedText}`}>{d.count}</span>
               </div>
             ))}
           </div>
         )}
       </section>
-
-      <div className="mt-8 flex gap-3 text-sm">
-        <Link href="/trends" className="underline">
-          All Trends
-        </Link>
-        <Link href="/trends/relevant" className="underline">
-          Relevant Trends
-        </Link>
-        <Link href="/catalog" className="underline">
-          Products
-        </Link>
-        <Link href="/alerts" className="underline">
-          Alerts
-        </Link>
-      </div>
-    </main>
+    </AppShell>
   );
 }

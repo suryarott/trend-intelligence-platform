@@ -55,6 +55,12 @@ export function NavBar() {
 
   const links = isAdmin ? ADMIN_LINKS : LINKS;
 
+  // The Dashboard ("/") owns its own full chrome now — components/AppShell.tsx's
+  // dark header + sidebar, restyled to match the reference design. Every other
+  // route here is still unstyled/light-theme and keeps this bar until its own
+  // turn comes.
+  if (pathname === "/") return null;
+
   return (
     <nav className="border-b border-neutral-200 bg-white">
       <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-3">
