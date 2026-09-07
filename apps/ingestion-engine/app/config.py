@@ -11,11 +11,26 @@ class ScrapeTarget:
     that don't need a small parser of their own, named here explicitly
     rather than guessed at with fragile CSS-selector heuristics."""
 
-    def __init__(self, url: str, category: str, parser: str = "jsonld", needs_js: bool = False) -> None:
+    def __init__(
+        self,
+        url: str,
+        category: str,
+        parser: str = "jsonld",
+        needs_js: bool = False,
+        needs_antibot: bool = False,
+    ) -> None:
         self.url = url
         self.category = category
         self.parser = parser
         self.needs_js = needs_js
+        # A step up from needs_js: the target sits behind a real bot-
+        # detection system (Cloudflare/Datadome/...), not just JS
+        # rendering — routed to app/scraping/antibot.py's Botasaurus-
+        # driven Chrome instead of plain Playwright. Mutually exclusive
+        # with needs_js in practice (see run.py); left as its own flag
+        # rather than a third needs_js enum value so an existing target's
+        # config reads unchanged if it never needs this.
+        self.needs_antibot = needs_antibot
 
 
 class Settings(BaseSettings):

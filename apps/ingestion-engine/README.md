@@ -14,11 +14,36 @@ also need to know about independently.
   boundary and the output destination changed (staged tables here,
   instead of a direct call into `apps/api`'s own ingestion pipeline in
   the same process).
-- **Web scraping** (`app/scraping/`) — new. Two-tier fetch (`httpx` first,
-  Playwright only for targets that declare `needs_js`), then either a
-  structured product extraction (`app/scraping/products.py` — JSON-LD for
-  real e-commerce sites, or a named per-site parser) or, for anything
-  that isn't a product listing, `trafilatura`-based article-text cleaning.
+- **Web scraping** (`app/scraping/`) — new. Three-tier fetch (`httpx`
+  first, Playwright for targets that declare `needs_js`, Botasaurus
+  (`app/scraping/antibot.py`) for targets that declare `needs_antibot` —
+  see below), then either a structured product extraction
+  (`app/scraping/products.py` — JSON-LD for real e-commerce sites, or a
+  named per-site parser) or, for anything that isn't a product listing,
+  `trafilatura`-based article-text cleaning.
+
+## The anti-detect fetch tier (Botasaurus)
+
+Plain Playwright is itself detectable — `navigator.webdriver`, CDP
+artifacts, and other automation tells that a real bot-detection system
+(Cloudflare, Datadome, PerimeterX) checks for. For a target that's known
+to sit behind one of those (not just "needs JavaScript rendered," which
+`needs_js` already covers), set `needs_antibot: true` on its
+`ScrapeTarget` instead. That routes the fetch through
+[Botasaurus](https://github.com/omkarcloud/botasaurus)
+(`app/scraping/antibot.py`), which drives a real, unmodified Chrome
+directly over the DevTools Protocol rather than through Selenium/
+Playwright's automation layer — evaluated and verified against a live
+bot-detection demo page (browserscan.net/bot-detection) while building
+this, real Docker build included, not just read about.
+
+This needs a real Google Chrome binary on the image (Dockerfile) — a
+different thing from the Chromium build Playwright already bundles; that
+is the actual anti-detection mechanism, not an oversight. `needs_js` and
+`needs_antibot` are meant to be mutually exclusive per target — pick
+whichever is the true minimum for that site, same "don't reach for the
+heavy tool unless the target actually needs it" reasoning `fetch.py`
+already documents for `needs_js` itself.
 
 ## Why a separate service at all
 
@@ -66,4 +91,6 @@ same "off by default, a deliberate operator decision" pattern as
   specifically for scraping practice (no `robots.txt`, "We love being
   scraped!" on every page), not a production target. Add real targets via
   `SCRAPE_TARGETS_JSON` — each URL you add is your own robots.txt/ToS
-  decision, the same way the two flags above are.
+  decision, the same way the two flags above are. Add `"needs_antibot":
+  true` to a target's entry if it sits behind real bot-detection (see
+  above) — neither shipped default target needs it.

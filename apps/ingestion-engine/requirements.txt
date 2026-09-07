@@ -4,6 +4,12 @@
 # dependency installed, so this pin is "use the browser that's already
 # there," not "download a new one."
 playwright==1.47.0
+# Anti-detect fetch tier for targets that need to clear a real bot-
+# detection system (Cloudflare/Datadome/...), not just JS rendering —
+# see app/scraping/antibot.py. Needs a real Chrome binary on the image
+# (Dockerfile), unlike Playwright's bundled Chromium — that's the actual
+# anti-detection mechanism, not an oversight.
+botasaurus==4.0.97
 httpx==0.27.2
 selectolax==0.3.21
 trafilatura==1.12.2

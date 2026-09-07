@@ -33,7 +33,16 @@ async def run_target(target: ScrapeTarget) -> tuple[list[dict], list[dict]]:
     """Returns (raw_signal dicts, product dicts) — empty on any failure,
     isolated per-target the same way every other connector here isolates
     a failure to one keyword/subreddit rather than aborting the whole run."""
-    html = await fetch_html(target.url, needs_js=target.needs_js)
+    if target.needs_antibot:
+        # Imported here, not at module level, same "don't pay for what you
+        # don't use" reasoning fetch.py already applies to Playwright:
+        # Botasaurus needs a real Chrome binary on the image, which only
+        # matters for the targets that actually set needs_antibot=True.
+        from app.scraping.antibot import fetch_html_antibot
+
+        html = await fetch_html_antibot(target.url)
+    else:
+        html = await fetch_html(target.url, needs_js=target.needs_js)
 
     parser = PARSERS.get(target.parser)
     if parser is not None:

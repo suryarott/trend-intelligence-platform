@@ -1,6 +1,17 @@
 # Agentic Ingestion Framework — Architecture & Requirements
 
-Status: proposal (not yet implemented). Source: `Ingestion engine with Agentic AI Approch.txt` (hybrid scraping strategy note) + the existing `apps/ingestion-engine` service.
+Status: proposal (Router/Extraction/QA agents not yet implemented). Source: `Ingestion engine with Agentic AI Approch.txt` (hybrid scraping strategy note) + the existing `apps/ingestion-engine` service.
+
+**2026-09-07 update**: one piece of this proposal is now real, not just
+planned — the Fetch layer's third tier (§3) is implemented as
+`app/scraping/antibot.py`, using [Botasaurus](https://github.com/omkarcloud/botasaurus)
+(evaluated directly from its own source for this project) to drive a real
+Chrome over the DevTools Protocol for targets that need to clear an
+actual bot-detection system, not just render JavaScript. See
+[apps/ingestion-engine/README.md](../apps/ingestion-engine/README.md#the-anti-detect-fetch-tier-botasaurus)
+for the operator-facing details (the `needs_antibot` target flag). The
+Router Agent (§3, still rule-based/manual today via that flag), Crawl4AI
+extraction fallback, and QA Agent remain proposed, not built.
 
 ## 1. Why this document exists
 
@@ -52,6 +63,7 @@ flowchart TB
         HTTPX["httpx\n(static pages)"]
         SCRAPY["Scrapy\n(bulk static crawls,\nlisting → detail page chains)"]
         PW["Playwright\n(JS-heavy pages)"]
+        BOTA["Botasaurus\n(needs_antibot: real Chrome\nover CDP, clears Cloudflare/\nDatadome-style bot detection)\nIMPLEMENTED"]
     end
 
     subgraph extract_stage["3. Extraction"]
@@ -77,9 +89,11 @@ flowchart TB
     ROUTER -->|static, low volume| HTTPX
     ROUTER -->|static, bulk/paginated| SCRAPY
     ROUTER -->|needs_js| PW
+    ROUTER -->|needs_antibot| BOTA
     HTTPX --> extract_stage
     SCRAPY --> extract_stage
     PW --> extract_stage
+    BOTA --> extract_stage
     extract_stage -->|target.parser is set\nand known| KNOWN
     extract_stage -->|no known parser| CRAWL4AI
     CRAWL4AI --> LLMEXT
@@ -192,11 +206,17 @@ flowchart TB
 
 ## 5. Suggested phasing
 
+0. **Anti-detect fetch tier — done.** `needs_antibot` (manual, per-target
+   — an operator sets the flag, the same way `needs_js` already works)
+   routes to Botasaurus instead of Playwright. This is the fetch
+   *mechanism* from §3's diagram; the Router Agent's automatic
+   classification (step 2 below) is what would pick it for you.
 1. **Target Registry migration** — move `SCRAPE_TARGETS_JSON` into a DB
    table. No behavior change yet; unblocks everything else.
 2. **Router Agent, rule-based first** — robots.txt check + the
    static/JS-shell heuristic (FR1, FR2). No LLM involved yet — this alone
-   removes the "someone forgot to flip `needs_js`" failure mode.
+   removes the "someone forgot to flip `needs_js`/`needs_antibot`"
+   failure mode.
 3. **Crawl4AI + Extraction Agent fallback** (FR3, FR4) — behind a budget
    flag (NFR1, NFR6), for targets with no `known_parser`.
 4. **QA Agent + quarantine table** (FR5, FR6) — can land in parallel with
