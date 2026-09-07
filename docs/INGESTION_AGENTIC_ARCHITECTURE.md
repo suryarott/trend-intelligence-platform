@@ -1,17 +1,27 @@
 # Agentic Ingestion Framework — Architecture & Requirements
 
-Status: proposal (Router/Extraction/QA agents not yet implemented). Source: `Ingestion engine with Agentic AI Approch.txt` (hybrid scraping strategy note) + the existing `apps/ingestion-engine` service.
+Status: proposal (Extraction/QA agents not yet implemented; Router Agent and its Botasaurus fetch tier are). Source: `Ingestion engine with Agentic AI Approch.txt` (hybrid scraping strategy note) + the existing `apps/ingestion-engine` service.
 
-**2026-09-07 update**: one piece of this proposal is now real, not just
-planned — the Fetch layer's third tier (§3) is implemented as
-`app/scraping/antibot.py`, using [Botasaurus](https://github.com/omkarcloud/botasaurus)
-(evaluated directly from its own source for this project) to drive a real
-Chrome over the DevTools Protocol for targets that need to clear an
-actual bot-detection system, not just render JavaScript. See
-[apps/ingestion-engine/README.md](../apps/ingestion-engine/README.md#the-anti-detect-fetch-tier-botasaurus)
-for the operator-facing details (the `needs_antibot` target flag). The
-Router Agent (§3, still rule-based/manual today via that flag), Crawl4AI
-extraction fallback, and QA Agent remain proposed, not built.
+**2026-09-07 update**: two pieces of this proposal are now real, not just
+planned:
+
+- The Fetch layer's third tier (§3) — `app/scraping/antibot.py`, using
+  [Botasaurus](https://github.com/omkarcloud/botasaurus) (evaluated
+  directly from its own source for this project) to drive a real Chrome
+  over the DevTools Protocol for targets that need to clear an actual
+  bot-detection system, not just render JavaScript.
+- The Router Agent (§3) — `app/scraping/router.py`. Rule-based, as
+  planned in §5's phasing: a cheap `httpx` probe classifies a target as
+  needing plain `httpx`, Playwright (`needs_js`), or Botasaurus
+  (`needs_antibot`) automatically, for any target that leaves both flags
+  unset. An operator's explicit flag on a target still always wins — see
+  [apps/ingestion-engine/README.md](../apps/ingestion-engine/README.md#the-router-agent)
+  for the operator-facing details. **Not done**: the robots.txt check
+  (FR2) — this router is the classification heuristic (FR1) only, and
+  the decision cache is in-process/non-durable pending the Target
+  Registry migration (§5 step 1).
+
+Crawl4AI extraction fallback and the QA Agent remain proposed, not built.
 
 ## 1. Why this document exists
 
@@ -206,17 +216,18 @@ flowchart TB
 
 ## 5. Suggested phasing
 
-0. **Anti-detect fetch tier — done.** `needs_antibot` (manual, per-target
-   — an operator sets the flag, the same way `needs_js` already works)
-   routes to Botasaurus instead of Playwright. This is the fetch
-   *mechanism* from §3's diagram; the Router Agent's automatic
-   classification (step 2 below) is what would pick it for you.
+0. **Anti-detect fetch tier — done.** `needs_antibot` routes to
+   Botasaurus instead of Playwright. This is the fetch *mechanism* from
+   §3's diagram.
 1. **Target Registry migration** — move `SCRAPE_TARGETS_JSON` into a DB
-   table. No behavior change yet; unblocks everything else.
-2. **Router Agent, rule-based first** — robots.txt check + the
-   static/JS-shell heuristic (FR1, FR2). No LLM involved yet — this alone
-   removes the "someone forgot to flip `needs_js`/`needs_antibot`"
-   failure mode.
+   table. Still open. Would also give step 2's decision cache (currently
+   in-process, reset on every worker restart) somewhere durable to live.
+2. **Router Agent, rule-based — mostly done.** The static/JS-shell +
+   bot-wall heuristic (FR1) is live in `app/scraping/router.py`: any
+   target left with both flags unset gets classified automatically by a
+   cheap `httpx` probe. **Still missing**: the robots.txt check (FR2) —
+   the router doesn't yet refuse a disallowed path before fetching it.
+   No LLM involved, as planned.
 3. **Crawl4AI + Extraction Agent fallback** (FR3, FR4) — behind a budget
    flag (NFR1, NFR6), for targets with no `known_parser`.
 4. **QA Agent + quarantine table** (FR5, FR6) — can land in parallel with

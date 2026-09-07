@@ -16,20 +16,23 @@ class ScrapeTarget:
         url: str,
         category: str,
         parser: str = "jsonld",
-        needs_js: bool = False,
-        needs_antibot: bool = False,
+        needs_js: bool | None = None,
+        needs_antibot: bool | None = None,
     ) -> None:
         self.url = url
         self.category = category
         self.parser = parser
+        # None on either (the default for a newly-added target) means
+        # "let the Router Agent decide" (app/scraping/router.py) rather
+        # than "definitely not" — run_target() only calls the router when
+        # *both* are left None, so setting either one explicitly is an
+        # operator override the router never second-guesses (see
+        # router.py's own docstring / NFR5 in the architecture doc).
+        # needs_antibot is a step up from needs_js: the target sits behind
+        # a real bot-detection system (Cloudflare/Datadome/...), not just
+        # JS rendering — routed to app/scraping/antibot.py's Botasaurus-
+        # driven Chrome instead of plain Playwright.
         self.needs_js = needs_js
-        # A step up from needs_js: the target sits behind a real bot-
-        # detection system (Cloudflare/Datadome/...), not just JS
-        # rendering — routed to app/scraping/antibot.py's Botasaurus-
-        # driven Chrome instead of plain Playwright. Mutually exclusive
-        # with needs_js in practice (see run.py); left as its own flag
-        # rather than a third needs_js enum value so an existing target's
-        # config reads unchanged if it never needs this.
         self.needs_antibot = needs_antibot
 
 
@@ -65,10 +68,14 @@ class Settings(BaseSettings):
     # CONNECTOR_ENABLED/REDDIT_CONNECTOR_ENABLED being the operator's own
     # switch to flip, not this code's default.
     scrape_connector_enabled: bool = True
+    # needs_js/needs_antibot pinned explicitly to False on both shipped
+    # targets — known-static pages that don't need the Router Agent's
+    # probe request on every run. Omit both on a target you add yourself
+    # to let the Router Agent classify it instead (see ScrapeTarget).
     scrape_targets_json: str = json.dumps(
         [
-            {"url": "https://books.toscrape.com/catalogue/category/books/mystery_3/index.html", "category": "Mystery", "parser": "toscrape_books"},
-            {"url": "https://books.toscrape.com/catalogue/category/books/travel_2/index.html", "category": "Travel", "parser": "toscrape_books"},
+            {"url": "https://books.toscrape.com/catalogue/category/books/mystery_3/index.html", "category": "Mystery", "parser": "toscrape_books", "needs_js": False, "needs_antibot": False},
+            {"url": "https://books.toscrape.com/catalogue/category/books/travel_2/index.html", "category": "Travel", "parser": "toscrape_books", "needs_js": False, "needs_antibot": False},
         ]
     )
     scrape_request_delay_seconds: float = 2.0

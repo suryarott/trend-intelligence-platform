@@ -45,6 +45,33 @@ whichever is the true minimum for that site, same "don't reach for the
 heavy tool unless the target actually needs it" reasoning `fetch.py`
 already documents for `needs_js` itself.
 
+## The Router Agent
+
+Leave *both* `needs_js` and `needs_antibot` unset on a `ScrapeTarget`
+(the default for a target you add without specifying them) and
+`app/scraping/router.py` decides for you, per target, the first time it's
+fetched in a given worker process: a cheap plain `httpx` probe first,
+then
+
+- a 403/429/503 status or a literal challenge-page marker (Cloudflare,
+  Datadome, PerimeterX, Distil/Imperva, Incapsula) → `needs_antibot`
+- otherwise, too little real visible text once `<script>`/`<style>`
+  content and tags are stripped out (a JS-mounted shell, not a thin real
+  page — calibrated against a real "needs JS" demo page vs. real
+  `books.toscrape.com` listing pages while building this) → `needs_js`
+- otherwise, plain `httpx`
+
+Setting *either* flag explicitly on a target opts it out of this
+entirely — the router only ever runs for a target the operator hasn't
+already made a call on (see `router.py`'s own docstring). The decision is
+cached in memory for that worker process's lifetime, not persisted across
+restarts — a real Target Registry (a DB table instead of
+`SCRAPE_TARGETS_JSON`) is the natural home for a durable version of this,
+and is called out as the next step in
+[docs/INGESTION_AGENTIC_ARCHITECTURE.md](../../docs/INGESTION_AGENTIC_ARCHITECTURE.md).
+Not yet implemented: a robots.txt check (that doc's FR2) — this router is
+the fetch-tier heuristic only.
+
 ## Why a separate service at all
 
 Playwright needs a real headless-browser runtime — hundreds of MB of
@@ -91,6 +118,8 @@ same "off by default, a deliberate operator decision" pattern as
   specifically for scraping practice (no `robots.txt`, "We love being
   scraped!" on every page), not a production target. Add real targets via
   `SCRAPE_TARGETS_JSON` — each URL you add is your own robots.txt/ToS
-  decision, the same way the two flags above are. Add `"needs_antibot":
-  true` to a target's entry if it sits behind real bot-detection (see
-  above) — neither shipped default target needs it.
+  decision, the same way the two flags above are. The two shipped
+  targets pin `"needs_js": false, "needs_antibot": false` explicitly
+  (both are known-static pages); omit both fields on a target you add to
+  let the Router Agent (see above) decide instead, or set either one
+  yourself if you already know which tier it needs.

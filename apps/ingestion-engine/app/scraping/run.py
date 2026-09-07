@@ -2,6 +2,10 @@
 output shapes staged_ingestion on the apps/api side expects
 (staged_raw_signals dicts, staged_products dicts).
 
+Which fetch tier a target uses (plain httpx / Playwright / Botasaurus) is
+either the operator's explicit needs_js/needs_antibot on the target, or —
+if the operator left both unset — the Router Agent's call (router.py).
+
 Two extraction paths, chosen by ScrapeTarget.parser:
 - A name in app.scraping.products.PARSERS ('jsonld' / 'toscrape_books') —
   a product-listing page. Each product found becomes both a
@@ -25,6 +29,7 @@ import trafilatura
 from app.config import ScrapeTarget
 from app.scraping.fetch import fetch_html
 from app.scraping.products import PARSERS
+from app.scraping.router import classify as classify_target
 
 SOURCE_NAME = "web_scraping"
 
@@ -33,16 +38,23 @@ async def run_target(target: ScrapeTarget) -> tuple[list[dict], list[dict]]:
     """Returns (raw_signal dicts, product dicts) — empty on any failure,
     isolated per-target the same way every other connector here isolates
     a failure to one keyword/subreddit rather than aborting the whole run."""
-    if target.needs_antibot:
+    needs_js, needs_antibot = target.needs_js, target.needs_antibot
+    if needs_js is None and needs_antibot is None:
+        # Neither set — the operator hasn't made a call for this target,
+        # so the Router Agent gets to (see router.py's own docstring on
+        # why setting either one explicitly opts a target out of this).
+        needs_js, needs_antibot = await classify_target(target.url)
+
+    if needs_antibot:
         # Imported here, not at module level, same "don't pay for what you
         # don't use" reasoning fetch.py already applies to Playwright:
         # Botasaurus needs a real Chrome binary on the image, which only
-        # matters for the targets that actually set needs_antibot=True.
+        # matters for the targets that actually route to needs_antibot.
         from app.scraping.antibot import fetch_html_antibot
 
         html = await fetch_html_antibot(target.url)
     else:
-        html = await fetch_html(target.url, needs_js=target.needs_js)
+        html = await fetch_html(target.url, needs_js=bool(needs_js))
 
     parser = PARSERS.get(target.parser)
     if parser is not None:
