@@ -1,6 +1,6 @@
-"""The three producer tasks — each isolated the same way apps/api's own
-tasks are: one source's failure (a dead credential, a target that 404s)
-never takes down the others, and never crashes the Celery process.
+"""The producer tasks — each isolated the same way apps/api's own tasks
+are: one source's failure (a dead credential, a target that 404s) never
+takes down the others, and never crashes the Celery process.
 """
 
 from __future__ import annotations
@@ -91,3 +91,67 @@ async def _run_scrape() -> dict:
         "inserted_products": inserted_products,
         "failed_targets": failed,
     }
+
+
+@celery_app.task(name="app.tasks.run_amazon")
+def run_amazon() -> dict:
+    return asyncio.run(_run_amazon())
+
+
+async def _run_amazon() -> dict:
+    if not settings.amazon_connector_enabled:
+        return {"skipped_disabled": True}
+    from app.connectors.amazon import AmazonConnector
+
+    try:
+        connector = AmazonConnector()
+    except RuntimeError as exc:
+        logger.info("amazon: %s", exc)
+        return {"skipped_disabled": True, "reason": str(exc)}
+
+    signals, products, failed = await connector.fetch_signals()
+    inserted_signals = await insert_raw_signals(signals)
+    inserted_products = await insert_products(products)
+    return {"inserted_signals": inserted_signals, "inserted_products": inserted_products, "failed_terms": failed}
+
+
+@celery_app.task(name="app.tasks.run_tiktok")
+def run_tiktok() -> dict:
+    return asyncio.run(_run_tiktok())
+
+
+async def _run_tiktok() -> dict:
+    if not settings.tiktok_connector_enabled:
+        return {"skipped_disabled": True}
+    from app.connectors.tiktok import TikTokConnector
+
+    try:
+        connector = TikTokConnector()
+    except RuntimeError as exc:
+        logger.info("tiktok: %s", exc)
+        return {"skipped_disabled": True, "reason": str(exc)}
+
+    items, failed = await connector.fetch_signals()
+    inserted = await insert_raw_signals(items)
+    return {"inserted": inserted, "failed": failed}
+
+
+@celery_app.task(name="app.tasks.run_youtube")
+def run_youtube() -> dict:
+    return asyncio.run(_run_youtube())
+
+
+async def _run_youtube() -> dict:
+    if not settings.youtube_connector_enabled:
+        return {"skipped_disabled": True}
+    from app.connectors.youtube import YouTubeConnector
+
+    try:
+        connector = YouTubeConnector()
+    except RuntimeError as exc:
+        logger.info("youtube: %s", exc)
+        return {"skipped_disabled": True, "reason": str(exc)}
+
+    items, failed = await connector.fetch_signals()
+    inserted = await insert_raw_signals(items)
+    return {"inserted": inserted, "failed": failed}

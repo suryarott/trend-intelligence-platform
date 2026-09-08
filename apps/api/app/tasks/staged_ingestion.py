@@ -1,9 +1,17 @@
 """Picks up whatever the separate `ingestion-engine` service has staged
-(migration 0017: staged_raw_signals, staged_products) and hands the raw
-signals to the exact same app/ingestion/common.py::ingest_raw_signals()
-every other source already goes through — a staged row from
-google_trends/reddit/web_scraping gets identical spam/language/dedup/embed
-treatment to seed_list's, regardless of which service produced it.
+(migration 0017: staged_raw_signals, staged_products; migration 0018 adds
+amazon/tiktok, 0019 adds youtube, to the source vocabulary) and hands the
+raw signals to the exact same app/ingestion/common.py::ingest_raw_signals()
+every other source already goes through — a staged row from google_trends/
+reddit/web_scraping/amazon/tiktok/youtube gets identical spam/language/
+dedup/embed treatment to seed_list's, regardless of which service produced it.
+
+NOTE — staged_products has no equivalent pickup here: web_scraping's and
+amazon's staged_products rows are visible on /admin/ingestion (staged,
+recent) but nothing yet promotes them into the operator's real product
+catalog or trend/product mapping. Pre-existing gap, not introduced by
+amazon.py — flagging it here since amazon.py is now a second producer
+hitting the same dead end web_scraping already did.
 
 Replaces app/ingestion/google_trends.py + app/ingestion/reddit.py's direct
 API calls (moved to apps/ingestion-engine/ — see that service's README).
@@ -89,7 +97,7 @@ async def ingest_staged_signals(db: AsyncSession) -> dict:
 async def _record_run(db: AsyncSession, source: str, all_failed: bool) -> None:
     """Same auto-disable-after-N-consecutive-failures shape as
     app/ingestion/google_trends.py's old _record_run() — kept here since
-    this is now the only place any of these three sources' health gets
+    this is now the only place any of these engine sources' health gets
     observed from. `all_failed` stays unused for the positive path (a
     successful pickup always resets the counter); see this module's own
     comment above on why a *quiet* cycle can't honestly be scored either

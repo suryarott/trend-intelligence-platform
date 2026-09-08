@@ -56,6 +56,30 @@ class Settings(BaseSettings):
     reddit_client_secret: str = ""
     reddit_user_agent: str = "trend-intelligence-platform-ingestion/0.1"
 
+    # Amazon (app/connectors/amazon.py) / TikTok (app/connectors/tiktok.py)
+    # — hosted free-tier APIs from omkarcloud (the same org behind
+    # Botasaurus, see app/scraping/antibot.py), not something this service
+    # scrapes itself. Off by default, same "operator's own key, operator's
+    # own call" reasoning as every connector above. The *_monthly_quota
+    # values are each API's published free-tier cap (app/quota.py enforces
+    # it) — raise them here, not in code, if you upgrade to a paid plan.
+    amazon_connector_enabled: bool = False
+    amazon_scraper_api_key: str = ""
+    amazon_scraper_monthly_quota: int = 200
+    tiktok_connector_enabled: bool = False
+    tiktok_scraper_api_key: str = ""
+    tiktok_scraper_monthly_quota: int = 100
+
+    # YouTube (app/connectors/youtube.py) — the official YouTube Data API
+    # v3, not a scrape or a vendor intermediary (genuinely Tier 1 in
+    # docs/DATA_ACQUISITION_TIERS.md, unlike amazon/tiktok above). Same
+    # off-by-default, operator's-own-key pattern. Quota resets *daily*
+    # (10,000 units/day per Google Cloud project), not monthly — see
+    # app/quota.py's period="day" support, added for this connector.
+    youtube_connector_enabled: bool = False
+    youtube_api_key: str = ""
+    youtube_daily_unit_budget: int = 500  # well under the 10,000/day free cap; raise if you add search.list (100 units/call) usage
+
     # The generic web scraper (Playwright + httpx). Off by default in the
     # sense that matters — SCRAPE_TARGETS_JSON ships pointed at two pages
     # on books.toscrape.com (a real site built specifically for scraping

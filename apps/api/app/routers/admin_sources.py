@@ -19,23 +19,23 @@ from app.models import TrendSource
 
 router = APIRouter(prefix="/admin/sources", tags=["admin"])
 _ADMIN_ROLES = ("super_admin", "platform_admin")
-# All five sources are toggleable — the two seed-list feeds live in this
-# app's own code; google_trends/reddit/web_scraping run in the separate
-# apps/ingestion-engine/ service (the ingestion-engine split) and this
-# app never talks to any of them directly. Toggling `enabled=True` for
-# one of the three engine sources doesn't turn anything on or off inside
-# that service (this app has no channel to reach it) — it controls
-# whether app/tasks/staged_ingestion.py *consumes* that source's staged
-# rows into raw_signals, or leaves them staged/paused. The engine keeps
-# producing regardless; disabling here only stops this app from acting
-# on what it produces.
+# All eight sources are toggleable — the two seed-list feeds live in this
+# app's own code; google_trends/reddit/web_scraping/amazon/tiktok/youtube
+# run in the separate apps/ingestion-engine/ service (the ingestion-engine
+# split) and this app never talks to any of them directly. Toggling
+# `enabled=True` for one of the engine sources doesn't turn anything on
+# or off inside that service (this app has no channel to reach it) — it
+# controls whether app/tasks/staged_ingestion.py *consumes* that source's
+# staged rows into raw_signals, or leaves them staged/paused. The engine
+# keeps producing regardless; disabling here only stops this app from
+# acting on what it produces.
 _TOGGLEABLE = {SOURCE_EDITORIAL, SOURCE_INDUSTRY_NEWSLETTER, *ENGINE_SOURCES}
 
 
 def _status_for_enable(source_name: str) -> str:
     """What `enabled=True` should set `status` to, honestly — 'UP' only
     for the seed-list feeds (real, deterministic, nothing else required);
-    'STUB' for the three engine sources until staged_ingestion.py has
+    'STUB' for the engine sources until staged_ingestion.py has
     actually observed a real, successful pickup, so the admin screen
     never claims one of those is live purely because it was opted in."""
     return "UP" if source_name in {SOURCE_EDITORIAL, SOURCE_INDUSTRY_NEWSLETTER} else "STUB"

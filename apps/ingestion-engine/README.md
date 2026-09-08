@@ -21,6 +21,20 @@ also need to know about independently.
   (`app/scraping/products.py` — JSON-LD for real e-commerce sites, or a
   named per-site parser) or, for anything that isn't a product listing,
   `trafilatura`-based article-text cleaning.
+- **Amazon** (`app/connectors/amazon.py`) and **TikTok**
+  (`app/connectors/tiktok.py`) — new. Neither is a scrape this service
+  runs itself: both call a hosted, free-tier REST API from
+  [omkarcloud](https://github.com/omkarcloud) (the same org behind
+  Botasaurus above) — real marketplace search results and a real
+  trending-videos feed, respectively, without either platform's own
+  anti-bot defenses being this service's problem to solve. See "Hosted-API
+  sources" below for setup and their (small) free-tier budgets.
+- **YouTube** (`app/connectors/youtube.py`) — new. Unlike Amazon/TikTok
+  above, this calls the *official* YouTube Data API v3 directly — no
+  vendor scraping the platform on our behalf. See "Turning sources on"
+  below, and [docs/DATA_ACQUISITION_TIERS.md](../../docs/DATA_ACQUISITION_TIERS.md)
+  at the repo root for why that distinction (Tier 1 vs. vendor-mediated
+  Tier 2) matters and how every source here is actually classified.
 
 ## The anti-detect fetch tier (Botasaurus)
 
@@ -123,3 +137,58 @@ same "off by default, a deliberate operator decision" pattern as
   (both are known-static pages); omit both fields on a target you add to
   let the Router Agent (see above) decide instead, or set either one
   yourself if you already know which tier it needs.
+- **Amazon**: get a free API key at
+  [omkarcloud/amazon-scraper](https://github.com/omkarcloud/amazon-scraper),
+  then `AMAZON_CONNECTOR_ENABLED=true`, `AMAZON_SCRAPER_API_KEY=...`.
+- **TikTok**: get a free API key at
+  [omkarcloud/tiktok-scraper](https://github.com/omkarcloud/tiktok-scraper),
+  then `TIKTOK_CONNECTOR_ENABLED=true`, `TIKTOK_SCRAPER_API_KEY=...`.
+- **YouTube**: enable "YouTube Data API v3" on a free Google Cloud
+  project (console.cloud.google.com/apis/library/youtube.googleapis.com,
+  no billing required), then `YOUTUBE_CONNECTOR_ENABLED=true`,
+  `YOUTUBE_API_KEY=...`.
+
+## Hosted-API sources & free-tier budgets
+
+Amazon, TikTok, and YouTube each have a hard, external request cap — a
+free omkar.cloud plan is 200 requests/month (Amazon) or 100/month
+(TikTok); Google's own free quota for YouTube Data API v3 is 10,000
+units/day (this connector spends 1 unit/call) as of when these were
+written. All three numbers are small enough (YouTube's daily reset
+included — a bug that loops the mostPopular call could still burn a
+day's budget) that an unthrottled connector could spend a whole period's
+budget in one run, so `app/quota.py` enforces the actual cap
+independently of the beat schedule: a Redis-backed counter, keyed per
+source per calendar month *or* per calendar day (`period="month"` for
+Amazon/TikTok, `period="day"` for YouTube — matching each API's own
+reset cadence), that each connector checks *before* spending a call.
+Once a period's budget is claimed, the connector stops (and reports it
+in its task result) rather than erroring — same `skipped_disabled`-style
+degradability as a missing API key.
+
+The shipped beat schedule (`app/celery_app.py`) is tuned to stay well
+under all three caps at their default quotas: Amazon runs once/day across
+3 seed search terms (~90 calls/month), TikTok runs once/day against the
+trending-feed endpoint alone (~30 calls/month) rather than per-keyword
+search, and YouTube runs every 6 hours against the mostPopular chart
+alone (~4 units/day against a 500-unit self-imposed daily budget, itself
+well under Google's real 10,000/day cap). If you upgrade any plan, raise
+`AMAZON_SCRAPER_MONTHLY_QUOTA` / `TIKTOK_SCRAPER_MONTHLY_QUOTA` /
+`YOUTUBE_DAILY_UNIT_BUDGET` to match — the guard reads the limit from
+config, not a hardcoded number.
+
+All three connectors were built directly against each API's own
+published documentation (request/response shapes, endpoint paths,
+field names for YouTube confirmed against Google's own video-resource
+reference) — none has been exercised against a real API key yet (none
+exists in this development environment), so the first real run with a
+real key is the actual verification, the same situation `reddit.py`'s
+own docstring describes for that connector.
+
+**Known gap, not introduced here**: Amazon's results land in
+`staged_products` the same way a scraped product-listing page's do, but
+nothing on `apps/api`'s side yet promotes `staged_products` rows into the
+real product catalog or trend/product mapping — they're visible on
+`/admin/ingestion` (staged, recent) and nothing further. Pre-existing
+gap from the `web_scraping` connector; `amazon.py` is just a second
+producer now hitting the same dead end.

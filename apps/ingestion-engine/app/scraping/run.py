@@ -15,13 +15,14 @@ Two extraction paths, chosen by ScrapeTarget.parser:
   rather than one summary blob per page.
 - Anything else (e.g. 'article', or simply unset) — treated as a text
   page: trafilatura pulls the actual article content out from under
-  nav/ads/boilerplate (this is the "clean the scraped data" step for
-  anything that isn't a structured product listing), and that becomes one
-  staged_raw_signals row for the page.
+  nav/ads/boilerplate, and _article_to_signal() below reduces that to a
+  short title+snippet — see that function's own docstring for why (Tier 2
+  compliance, docs/DATA_ACQUISITION_TIERS.md).
 """
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 import trafilatura
@@ -70,21 +71,52 @@ async def run_target(target: ScrapeTarget) -> tuple[list[dict], list[dict]]:
         signals = [_product_to_signal(p) for p in products]
         return signals, products
 
-    text = trafilatura.extract(html, url=target.url)
-    if not text:
-        return [], []
+    signal = _article_to_signal(html, target.url)
+    return ([signal], []) if signal is not None else ([], [])
+
+
+_SNIPPET_CHARS = 200  # a short signal, same "titles/captions, not full text" scale every other connector already uses — not a full article
+
+
+def _article_to_signal(html: str, page_url: str) -> dict | None:
+    """Title + a short snippet of the body — factual/structural extraction,
+    not reproduction (docs/DATA_ACQUISITION_TIERS.md's Tier 2 rules:
+    "extract structural parameters... avoid republishing full text").
+    Previously this stored up to 2000 characters of the actual article
+    body as raw_text, the one place in this service that looked more like
+    republishing than extraction — every other connector (Reddit's post
+    title, Amazon's/TikTok's one-line caption, Google Trends' synthesized
+    sentence) already only ever stores a short, transformed snippet; this
+    brings the article path in line with that instead of being the
+    exception."""
+    result_json = trafilatura.extract(html, url=page_url, with_metadata=True, output_format="json")
+    if not result_json:
+        return None
+    data = json.loads(result_json)
+    title = (data.get("title") or "").strip()
+    body = (data.get("text") or "").strip()
+    if not title and not body:
+        return None
+
+    snippet = body[:_SNIPPET_CHARS]
+    if len(body) > _SNIPPET_CHARS:
+        snippet += "…"
+
+    if title and snippet:
+        raw_text = f"\"{title}\" — {snippet}"
+    else:
+        raw_text = title or snippet
+
     today = datetime.now(timezone.utc).date().isoformat()
-    return [
-        {
-            "source": SOURCE_NAME,
-            "external_id": f"article-{target.url}-{today}",
-            "raw_text": text[:2000],  # RawSignal.raw_text has no hard cap, but a full article is not "one mention"
-            # No page-view/engagement metric available from a scraped
-            # article — left null rather than invented, same as any
-            # source with no real volume number (RawSignal's own docstring).
-            "engagement": None,
-        }
-    ], []
+    return {
+        "source": SOURCE_NAME,
+        "external_id": f"article-{page_url}-{today}",
+        "raw_text": raw_text[:500],  # hard ceiling regardless of title length — this is a snippet, not the page
+        # No page-view/engagement metric available from a scraped
+        # article — left null rather than invented, same as any
+        # source with no real volume number (RawSignal's own docstring).
+        "engagement": None,
+    }
 
 
 def _product_to_signal(product: dict) -> dict:

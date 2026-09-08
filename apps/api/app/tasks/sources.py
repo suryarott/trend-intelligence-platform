@@ -6,16 +6,16 @@ Honest, not fabricated: the two seed-list feeds are real, deterministic,
 in-process data (app/ingestion/seed_list.py) — a genuine 'UP' when
 enabled, since there's nothing external to fail against.
 
-google_trends/reddit/web_scraping run in the separate apps/ingestion-engine/
-service now (the ingestion-engine split) — this app can't ping them
-directly even if it wanted to, and wouldn't want to anyway for the same
-rate-limit-pacing reason as before. For these three, this sweep only
-enforces the DISABLED boundary (an admin [Disable] always wins) and
-derives error_rate cheaply from consecutive_failures already on hand;
-status/consecutive_failures/last_success_at while enabled are entirely
-app/tasks/staged_ingestion.py's responsibility — the only place on this
-side of the service boundary that ever observes these three sources
-actually producing (or failing to produce) real data.
+google_trends/reddit/web_scraping/amazon/tiktok/youtube run in the
+separate apps/ingestion-engine/ service now (the ingestion-engine split) — this
+app can't ping them directly even if it wanted to, and wouldn't want to
+anyway for the same rate-limit-pacing reason as before. For these, this
+sweep only enforces the DISABLED boundary (an admin [Disable] always
+wins) and derives error_rate cheaply from consecutive_failures already on
+hand; status/consecutive_failures/last_success_at while enabled are
+entirely app/tasks/staged_ingestion.py's responsibility — the only place
+on this side of the service boundary that ever observes these engine
+sources actually producing (or failing to produce) real data.
 """
 
 from __future__ import annotations

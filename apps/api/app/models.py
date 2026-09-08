@@ -808,11 +808,12 @@ class TrendSource(Base):
     isn't any one org's concern (see module docstring).
 
     `enabled` is the admin on/off switch (§27.21's [Disable]/[Retry]),
-    real for all five sources now (app/routers/admin_sources.py's
+    real for all eight sources now (app/routers/admin_sources.py's
     _TOGGLEABLE). For the two seed-list feeds it directly gates
     ingestion (app/ingestion/seed_list.py). For google_trends/reddit/
-    web_scraping — which run in the separate ingestion-engine service
-    (migration 0017) this app has no channel to reach — it instead gates
+    web_scraping/amazon/tiktok/youtube — which run in the separate
+    ingestion-engine service (migrations 0017, 0018, 0019) this app has
+    no channel to reach — it instead gates
     *consumption*: app/tasks/staged_ingestion.py checks this before
     picking up that source's staged rows into raw_signals, so the engine
     keeps producing regardless, but a disabled source's output just sits
@@ -826,7 +827,7 @@ class TrendSource(Base):
         UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
     )
     name: Mapped[str] = mapped_column(String, nullable=False, unique=True)
-    category: Mapped[str] = mapped_column(String, nullable=False)  # 'curated' | 'search' | 'social'
+    category: Mapped[str] = mapped_column(String, nullable=False)  # 'curated' | 'search' | 'social' | 'marketplace'
     # 'UP' | 'DEGRADED' | 'DOWN' | 'DISABLED' | 'STUB' — 'STUB' (not 'UP')
     # for a source that's real code but feature-flagged off, so the admin
     # screen never reports a connector as healthy when it isn't actually

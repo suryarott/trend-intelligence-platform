@@ -32,4 +32,19 @@ celery_app.conf.beat_schedule = {
     # and the whole point of a target list is that it's operator-curated,
     # not urgent breaking-news polling — a slower, gentler cadence.
     "run-scrape": {"task": "app.tasks.run_scrape", "schedule": crontab(minute=0, hour="*/2")},
+    # Amazon/TikTok (app/connectors/amazon.py, tiktok.py) — once/day, not
+    # 30-min like the two above: their free-tier monthly quotas (200 / 100
+    # requests) are the binding constraint here, not freshness. 3 Amazon
+    # search terms/day is ~90 calls/month; TikTok's single trending call/
+    # day is ~30 — both leave real headroom for manual runs. See each
+    # connector's own docstring for the budget math; app/quota.py enforces
+    # the actual cap regardless of this schedule.
+    "run-amazon": {"task": "app.tasks.run_amazon", "schedule": crontab(minute=0, hour=6)},
+    "run-tiktok": {"task": "app.tasks.run_tiktok", "schedule": crontab(minute=30, hour=6)},
+    # YouTube (app/connectors/youtube.py) — unlike Amazon/TikTok above,
+    # its quota resets *daily* (10,000 units) and one run costs only 1
+    # unit (mostPopular), so freshness rather than quota is the binding
+    # constraint here — a 6-hour cadence costs ~4 units/day, nowhere near
+    # youtube_daily_unit_budget.
+    "run-youtube": {"task": "app.tasks.run_youtube", "schedule": crontab(minute=0, hour="*/6")},
 }

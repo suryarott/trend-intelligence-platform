@@ -19,6 +19,9 @@ const SOURCE_LABEL: Record<string, string> = {
   google_trends: "Google Trends",
   reddit: "Reddit",
   web_scraping: "Web scraping",
+  amazon: "Amazon",
+  tiktok: "TikTok",
+  youtube: "YouTube",
 };
 
 /** What the separate ingestion-engine service has produced, as seen from
