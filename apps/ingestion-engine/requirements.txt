@@ -13,6 +13,13 @@ botasaurus==4.0.97
 httpx==0.27.2
 selectolax==0.3.21
 trafilatura==1.12.2
+# Official Google Ads API client — app/connectors/keyword_planner.py.
+# Pinned to the latest stable release as of when this was added; the
+# library's own version tracks a specific Google Ads API version
+# internally, unlike the abandoned kwplanner project this replaced (see
+# that connector's own docstring) which hardcoded a version that's since
+# been fully decommissioned.
+google-ads==31.4.0
 celery==5.4.0
 redis==5.0.8
 sqlalchemy==2.0.35

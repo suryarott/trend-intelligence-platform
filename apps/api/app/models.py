@@ -808,12 +808,12 @@ class TrendSource(Base):
     isn't any one org's concern (see module docstring).
 
     `enabled` is the admin on/off switch (§27.21's [Disable]/[Retry]),
-    real for all eight sources now (app/routers/admin_sources.py's
+    real for all nine sources now (app/routers/admin_sources.py's
     _TOGGLEABLE). For the two seed-list feeds it directly gates
     ingestion (app/ingestion/seed_list.py). For google_trends/reddit/
-    web_scraping/amazon/tiktok/youtube — which run in the separate
-    ingestion-engine service (migrations 0017, 0018, 0019) this app has
-    no channel to reach — it instead gates
+    web_scraping/amazon/tiktok/youtube/keyword_planner — which run in the
+    separate ingestion-engine service (migrations 0017, 0018, 0019, 0020)
+    this app has no channel to reach — it instead gates
     *consumption*: app/tasks/staged_ingestion.py checks this before
     picking up that source's staged rows into raw_signals, so the engine
     keeps producing regardless, but a disabled source's output just sits

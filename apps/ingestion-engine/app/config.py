@@ -80,6 +80,29 @@ class Settings(BaseSettings):
     youtube_api_key: str = ""
     youtube_daily_unit_budget: int = 500  # well under the 10,000/day free cap; raise if you add search.list (100 units/call) usage
 
+    # Google Keyword Planner (app/connectors/keyword_planner.py) — the
+    # official Google Ads API's KeywordPlanIdeaService, genuinely Tier 1
+    # (docs/DATA_ACQUISITION_TIERS.md), not a scrape. More setup than any
+    # other connector here: a developer token (manual Google review for
+    # real/"Basic" access, not instant) plus a one-time OAuth consent flow
+    # for the refresh token — see scripts/generate_google_ads_refresh_token.py
+    # and the ingestion-engine README's own walkthrough. All five fields
+    # below are required together; the connector refuses to run with any
+    # of them blank, same as amazon.py/tiktok.py refusing on a missing key.
+    keyword_planner_connector_enabled: bool = False
+    keyword_planner_developer_token: str = ""
+    keyword_planner_client_id: str = ""
+    keyword_planner_client_secret: str = ""
+    keyword_planner_refresh_token: str = ""
+    # The manager (MCC) account's customer ID, digits only, no dashes —
+    # authenticates *as* this account (Google Ads API's login-customer-id
+    # header). keyword_planner_customer_id is the account the keyword-idea
+    # query actually runs *against*; left blank, it defaults to the same
+    # manager account, the common case for a solo/individual developer
+    # setup where there's only the one account.
+    keyword_planner_login_customer_id: str = ""
+    keyword_planner_customer_id: str = ""
+
     # The generic web scraper (Playwright + httpx). Off by default in the
     # sense that matters — SCRAPE_TARGETS_JSON ships pointed at two pages
     # on books.toscrape.com (a real site built specifically for scraping

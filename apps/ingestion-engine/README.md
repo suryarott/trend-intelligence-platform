@@ -35,6 +35,15 @@ also need to know about independently.
   below, and [docs/DATA_ACQUISITION_TIERS.md](../../docs/DATA_ACQUISITION_TIERS.md)
   at the repo root for why that distinction (Tier 1 vs. vendor-mediated
   Tier 2) matters and how every source here is actually classified.
+- **Keyword Planner** (`app/connectors/keyword_planner.py`) — new. The
+  official Google Ads API's `KeywordPlanIdeaService` — real search-volume
+  and month-by-month trend data, genuinely Tier 1 like YouTube above.
+  Replaces an earlier idea of wrapping
+  [github.com/iamaris/kwplanner](https://github.com/iamaris/kwplanner):
+  investigated and rejected — that project's last commit was 2021,
+  built against the legacy AdWords API Google fully decommissioned in
+  April 2022. See "Keyword Planner setup" below — this one needs
+  meaningfully more setup than every other source here.
 
 ## The anti-detect fetch tier (Botasaurus)
 
@@ -147,6 +156,58 @@ same "off by default, a deliberate operator decision" pattern as
   project (console.cloud.google.com/apis/library/youtube.googleapis.com,
   no billing required), then `YOUTUBE_CONNECTOR_ENABLED=true`,
   `YOUTUBE_API_KEY=...`.
+- **Keyword Planner**: see "Keyword Planner setup" below — five
+  credential fields, not one, plus a manual Google review step.
+
+## Keyword Planner setup
+
+This is the one source here with real setup, not just "paste in a key" —
+worth walking through end to end since two of the five steps aren't
+obvious from Google's own docs alone.
+
+1. **A Google Ads manager (MCC) account.** Free, at
+   [ads.google.com/home/tools/manager-accounts](https://ads.google.com/home/tools/manager-accounts/).
+   Developer tokens are issued at the manager-account level.
+2. **Apply for a developer token** via that account's API Center
+   (`ads.google.com/aw/apicenter`). If you're an individual rather than a
+   registered company, put "Individual" as the company name and a real,
+   working URL (a GitHub or LinkedIn profile) — Google rejects placeholder
+   URLs. You'll land on **Test Account Access** first automatically; **Basic
+   Access** (needed for real search-volume data, not just sandbox test
+   accounts) is a separate, manual Google review — no fixed turnaround
+   time, and they may email you for clarification.
+3. **An OAuth2 "Desktop app" client** — a *different*, free Google Cloud
+   step: create/select a project in Cloud Console, enable "Google Ads
+   API" under APIs & Services, then create an OAuth client ID of type
+   **Desktop app** under Credentials. Download the resulting
+   `client_secret_....json` — its `client_id`/`client_secret` go into
+   `KEYWORD_PLANNER_CLIENT_ID`/`KEYWORD_PLANNER_CLIENT_SECRET`. This step
+   doesn't depend on step 2's review finishing — do it in parallel.
+4. **Generate a refresh token** — a one-time OAuth consent flow only you
+   can do (it opens a real browser, you log into your own Google account,
+   you click Allow). Run, on your own machine (not inside Docker — it
+   needs a real browser):
+   ```bash
+   python -m pip install google-auth-oauthlib
+   python scripts/generate_google_ads_refresh_token.py "C:\path\to\client_secret_....json"
+   ```
+   Log in as whichever account is the *manager* of your Ads MCC account
+   from step 1. The script prints a refresh token — put it in
+   `KEYWORD_PLANNER_REFRESH_TOKEN`. It doesn't expire under normal use, so
+   this only needs doing once.
+5. **Find your customer ID** — the manager account's own ID, shown at the
+   top of the Google Ads UI once you're logged into it, e.g. `123-456-7890`.
+   Strip the dashes into `KEYWORD_PLANNER_LOGIN_CUSTOMER_ID` (leave
+   `KEYWORD_PLANNER_CUSTOMER_ID` blank to default to the same account —
+   the common case unless you're managing multiple client accounts under
+   one MCC).
+
+Once all five `KEYWORD_PLANNER_*` fields plus
+`KEYWORD_PLANNER_CONNECTOR_ENABLED=true` are set, the connector runs —
+though real search-volume numbers (as opposed to Google's bucketed
+ranges for accounts with no ad-spend history) may depend on Basic Access
+actually being approved; that's Google's own behavior to verify against
+a real token, not something this codebase can control or fake around.
 
 ## Hosted-API sources & free-tier budgets
 
@@ -183,7 +244,12 @@ field names for YouTube confirmed against Google's own video-resource
 reference) — none has been exercised against a real API key yet (none
 exists in this development environment), so the first real run with a
 real key is the actual verification, the same situation `reddit.py`'s
-own docstring describes for that connector.
+own docstring describes for that connector. Keyword Planner
+(`keyword_planner.py`) has no quota guard of its own — Google Ads API's
+own Basic Access operation quota is far higher than this connector's one
+call/day would approach, so `app/quota.py` isn't used there; it was
+verified the same "built against the docs" way, field-by-field against
+Google's own KeywordPlanIdeaService reference.
 
 **Known gap, not introduced here**: Amazon's results land in
 `staged_products` the same way a scraped product-listing page's do, but

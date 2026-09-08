@@ -22,6 +22,7 @@ const SOURCE_LABEL: Record<string, string> = {
   amazon: "Amazon",
   tiktok: "TikTok",
   youtube: "YouTube",
+  keyword_planner: "Keyword Planner",
 };
 
 /** What the separate ingestion-engine service has produced, as seen from

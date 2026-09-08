@@ -47,4 +47,11 @@ celery_app.conf.beat_schedule = {
     # constraint here — a 6-hour cadence costs ~4 units/day, nowhere near
     # youtube_daily_unit_budget.
     "run-youtube": {"task": "app.tasks.run_youtube", "schedule": crontab(minute=0, hour="*/6")},
+    # Keyword Planner (app/connectors/keyword_planner.py) — once/day, not
+    # for quota reasons (Basic Access's own daily operation quota is far
+    # higher than this connector's one call/day would ever approach) but
+    # because search-volume data itself is inherently slow-moving
+    # (monthly historical buckets) — there's nothing to gain from a
+    # tighter cadence.
+    "run-keyword-planner": {"task": "app.tasks.run_keyword_planner", "schedule": crontab(minute=0, hour=7)},
 }

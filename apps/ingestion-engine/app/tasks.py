@@ -155,3 +155,24 @@ async def _run_youtube() -> dict:
     items, failed = await connector.fetch_signals()
     inserted = await insert_raw_signals(items)
     return {"inserted": inserted, "failed": failed}
+
+
+@celery_app.task(name="app.tasks.run_keyword_planner")
+def run_keyword_planner() -> dict:
+    return asyncio.run(_run_keyword_planner())
+
+
+async def _run_keyword_planner() -> dict:
+    if not settings.keyword_planner_connector_enabled:
+        return {"skipped_disabled": True}
+    from app.connectors.keyword_planner import KeywordPlannerConnector
+
+    try:
+        connector = KeywordPlannerConnector()
+    except RuntimeError as exc:
+        logger.info("keyword_planner: %s", exc)
+        return {"skipped_disabled": True, "reason": str(exc)}
+
+    items, failed = await connector.fetch_signals()
+    inserted = await insert_raw_signals(items)
+    return {"inserted": inserted, "failed": failed}
