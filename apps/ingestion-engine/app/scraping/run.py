@@ -2,9 +2,14 @@
 output shapes staged_ingestion on the apps/api side expects
 (staged_raw_signals dicts, staged_products dicts).
 
-Which fetch tier a target uses (plain httpx / Playwright / Botasaurus) is
-either the operator's explicit needs_js/needs_antibot on the target, or —
-if the operator left both unset — the Router Agent's call (router.py).
+Which fetch tier a target uses (plain httpx / Playwright) is either the
+operator's explicit needs_js on the target, or — if left unset — the
+Router Agent's call (router.py). A target the router finds behind real
+bot-detection raises router.UnsupportedTargetError instead of routing
+anywhere — this service has no anti-detect fetch tier (Botasaurus was
+removed 2026-09-09; see router.py's own docstring) — and that error
+propagates up to run_scrape()'s existing per-target failure isolation
+(app/tasks.py) the same as any other target failure.
 
 Two extraction paths, chosen by ScrapeTarget.parser:
 - A name in app.scraping.products.PARSERS ('jsonld' / 'toscrape_books') —
@@ -39,23 +44,18 @@ async def run_target(target: ScrapeTarget) -> tuple[list[dict], list[dict]]:
     """Returns (raw_signal dicts, product dicts) — empty on any failure,
     isolated per-target the same way every other connector here isolates
     a failure to one keyword/subreddit rather than aborting the whole run."""
-    needs_js, needs_antibot = target.needs_js, target.needs_antibot
-    if needs_js is None and needs_antibot is None:
-        # Neither set — the operator hasn't made a call for this target,
-        # so the Router Agent gets to (see router.py's own docstring on
-        # why setting either one explicitly opts a target out of this).
-        needs_js, needs_antibot = await classify_target(target.url)
+    needs_js = target.needs_js
+    if needs_js is None:
+        # Unset — the operator hasn't made a call for this target, so the
+        # Router Agent gets to (see router.py's own docstring). May raise
+        # UnsupportedTargetError — deliberately not caught here, so it
+        # surfaces through run_scrape()'s existing per-target isolation
+        # (app/tasks.py) exactly like any other target failure, not a
+        # silent empty result indistinguishable from "ran fine, nothing
+        # found."
+        needs_js = await classify_target(target.url)
 
-    if needs_antibot:
-        # Imported here, not at module level, same "don't pay for what you
-        # don't use" reasoning fetch.py already applies to Playwright:
-        # Botasaurus needs a real Chrome binary on the image, which only
-        # matters for the targets that actually route to needs_antibot.
-        from app.scraping.antibot import fetch_html_antibot
-
-        html = await fetch_html_antibot(target.url)
-    else:
-        html = await fetch_html(target.url, needs_js=bool(needs_js))
+    html = await fetch_html(target.url, needs_js=needs_js)
 
     parser = PARSERS.get(target.parser)
     if parser is not None:

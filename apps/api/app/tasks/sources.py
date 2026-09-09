@@ -6,8 +6,8 @@ Honest, not fabricated: the two seed-list feeds are real, deterministic,
 in-process data (app/ingestion/seed_list.py) — a genuine 'UP' when
 enabled, since there's nothing external to fail against.
 
-google_trends/reddit/web_scraping/amazon/tiktok/youtube run in the
-separate apps/ingestion-engine/ service now (the ingestion-engine split) — this
+google_trends/reddit/web_scraping/youtube/keyword_planner/ebay/etsy run in
+the separate apps/ingestion-engine/ service now (the ingestion-engine split) — this
 app can't ping them directly even if it wanted to, and wouldn't want to
 anyway for the same rate-limit-pacing reason as before. For these, this
 sweep only enforces the DISABLED boundary (an admin [Disable] always

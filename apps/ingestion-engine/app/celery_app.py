@@ -32,15 +32,13 @@ celery_app.conf.beat_schedule = {
     # and the whole point of a target list is that it's operator-curated,
     # not urgent breaking-news polling — a slower, gentler cadence.
     "run-scrape": {"task": "app.tasks.run_scrape", "schedule": crontab(minute=0, hour="*/2")},
-    # Amazon/TikTok (app/connectors/amazon.py, tiktok.py) — once/day, not
-    # 30-min like the two above: their free-tier monthly quotas (200 / 100
-    # requests) are the binding constraint here, not freshness. 3 Amazon
-    # search terms/day is ~90 calls/month; TikTok's single trending call/
-    # day is ~30 — both leave real headroom for manual runs. See each
-    # connector's own docstring for the budget math; app/quota.py enforces
-    # the actual cap regardless of this schedule.
-    "run-amazon": {"task": "app.tasks.run_amazon", "schedule": crontab(minute=0, hour=6)},
-    "run-tiktok": {"task": "app.tasks.run_tiktok", "schedule": crontab(minute=30, hour=6)},
+    # eBay/Etsy (app/connectors/ebay.py, etsy.py) — once/day: both free
+    # tiers are generous enough (eBay's application-level quota; Etsy's
+    # published 10,000/day) that freshness, not quota, is the real
+    # constraint, and marketplace listing data doesn't shift meaningfully
+    # hour to hour the way social/trending content does.
+    "run-ebay": {"task": "app.tasks.run_ebay", "schedule": crontab(minute=0, hour=6)},
+    "run-etsy": {"task": "app.tasks.run_etsy", "schedule": crontab(minute=30, hour=6)},
     # YouTube (app/connectors/youtube.py) — unlike Amazon/TikTok above,
     # its quota resets *daily* (10,000 units) and one run costs only 1
     # unit (mostPopular), so freshness rather than quota is the binding

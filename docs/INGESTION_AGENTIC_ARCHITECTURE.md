@@ -1,9 +1,22 @@
 # Agentic Ingestion Framework — Architecture & Requirements
 
-Status: proposal (Extraction/QA agents not yet implemented; Router Agent and its Botasaurus fetch tier are). Source: `Ingestion engine with Agentic AI Approch.txt` (hybrid scraping strategy note) + the existing `apps/ingestion-engine` service.
+Status: proposal (Extraction/QA agents not yet implemented; the Router Agent is, though its fetch options have narrowed — see 2026-09-09 update). Source: `Ingestion engine with Agentic AI Approch.txt` (hybrid scraping strategy note) + the existing `apps/ingestion-engine` service.
 
-**2026-09-07 update**: two pieces of this proposal are now real, not just
-planned:
+**2026-09-09 update**: the anti-detect fetch tier described in the
+2026-09-07 update below (Botasaurus) was removed at the user's request,
+along with the omkarcloud-hosted amazon.py/tiktok.py connectors (see
+`docs/DATA_ACQUISITION_TIERS.md` at the repo root for the full reasoning
+and what replaced them). The §3 diagram and phasing item below still
+describe Botasaurus/`needs_antibot` as implemented — that's now history,
+not current state. What actually happens today: the Router Agent still
+detects a bot-walled target (same heuristic), but raises
+`UnsupportedTargetError` instead of routing it anywhere — there is no
+third fetch tier in this service any more. See
+[apps/ingestion-engine/README.md](../apps/ingestion-engine/README.md#bot-walled-targets-no-anti-detect-tier-any-more)
+for the current behavior.
+
+**2026-09-07 update** (superseded above, kept for history): two pieces of
+this proposal were made real that day:
 
 - The Fetch layer's third tier (§3) — `app/scraping/antibot.py`, using
   [Botasaurus](https://github.com/omkarcloud/botasaurus) (evaluated
@@ -73,7 +86,7 @@ flowchart TB
         HTTPX["httpx\n(static pages)"]
         SCRAPY["Scrapy\n(bulk static crawls,\nlisting → detail page chains)"]
         PW["Playwright\n(JS-heavy pages)"]
-        BOTA["Botasaurus\n(needs_antibot: real Chrome\nover CDP, clears Cloudflare/\nDatadome-style bot detection)\nIMPLEMENTED"]
+        UNSUPPORTED["Unsupported\n(bot-walled: no anti-detect tier —\nskipped, surfaced as a\nper-target failure)\nBotasaurus removed 2026-09-09"]
     end
 
     subgraph extract_stage["3. Extraction"]
@@ -99,11 +112,10 @@ flowchart TB
     ROUTER -->|static, low volume| HTTPX
     ROUTER -->|static, bulk/paginated| SCRAPY
     ROUTER -->|needs_js| PW
-    ROUTER -->|needs_antibot| BOTA
+    ROUTER -->|bot wall detected| UNSUPPORTED
     HTTPX --> extract_stage
     SCRAPY --> extract_stage
     PW --> extract_stage
-    BOTA --> extract_stage
     extract_stage -->|target.parser is set\nand known| KNOWN
     extract_stage -->|no known parser| CRAWL4AI
     CRAWL4AI --> LLMEXT
@@ -216,16 +228,20 @@ flowchart TB
 
 ## 5. Suggested phasing
 
-0. **Anti-detect fetch tier — done.** `needs_antibot` routes to
-   Botasaurus instead of Playwright. This is the fetch *mechanism* from
-   §3's diagram.
+0. ~~**Anti-detect fetch tier.**~~ Was done (Botasaurus, `needs_antibot`)
+   as of 2026-09-07; **removed 2026-09-09** at the user's request — see
+   the status note at the top of this doc and
+   `docs/DATA_ACQUISITION_TIERS.md`. There is no anti-detect fetch tier
+   in this service any more; a bot-walled target is skipped, not routed.
 1. **Target Registry migration** — move `SCRAPE_TARGETS_JSON` into a DB
    table. Still open. Would also give step 2's decision cache (currently
    in-process, reset on every worker restart) somewhere durable to live.
 2. **Router Agent, rule-based — mostly done.** The static/JS-shell +
    bot-wall heuristic (FR1) is live in `app/scraping/router.py`: any
-   target left with both flags unset gets classified automatically by a
-   cheap `httpx` probe. **Still missing**: the robots.txt check (FR2) —
+   target left with `needs_js` unset gets classified automatically by a
+   cheap `httpx` probe (a detected bot-wall now raises
+   `UnsupportedTargetError` rather than routing anywhere, since step 0
+   above was removed). **Still missing**: the robots.txt check (FR2) —
    the router doesn't yet refuse a disallowed path before fetching it.
    No LLM involved, as planned.
 3. **Crawl4AI + Extraction Agent fallback** (FR3, FR4) — behind a budget

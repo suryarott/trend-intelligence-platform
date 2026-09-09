@@ -93,20 +93,20 @@ async def _run_scrape() -> dict:
     }
 
 
-@celery_app.task(name="app.tasks.run_amazon")
-def run_amazon() -> dict:
-    return asyncio.run(_run_amazon())
+@celery_app.task(name="app.tasks.run_ebay")
+def run_ebay() -> dict:
+    return asyncio.run(_run_ebay())
 
 
-async def _run_amazon() -> dict:
-    if not settings.amazon_connector_enabled:
+async def _run_ebay() -> dict:
+    if not settings.ebay_connector_enabled:
         return {"skipped_disabled": True}
-    from app.connectors.amazon import AmazonConnector
+    from app.connectors.ebay import EbayConnector
 
     try:
-        connector = AmazonConnector()
+        connector = EbayConnector()
     except RuntimeError as exc:
-        logger.info("amazon: %s", exc)
+        logger.info("ebay: %s", exc)
         return {"skipped_disabled": True, "reason": str(exc)}
 
     signals, products, failed = await connector.fetch_signals()
@@ -115,25 +115,26 @@ async def _run_amazon() -> dict:
     return {"inserted_signals": inserted_signals, "inserted_products": inserted_products, "failed_terms": failed}
 
 
-@celery_app.task(name="app.tasks.run_tiktok")
-def run_tiktok() -> dict:
-    return asyncio.run(_run_tiktok())
+@celery_app.task(name="app.tasks.run_etsy")
+def run_etsy() -> dict:
+    return asyncio.run(_run_etsy())
 
 
-async def _run_tiktok() -> dict:
-    if not settings.tiktok_connector_enabled:
+async def _run_etsy() -> dict:
+    if not settings.etsy_connector_enabled:
         return {"skipped_disabled": True}
-    from app.connectors.tiktok import TikTokConnector
+    from app.connectors.etsy import EtsyConnector
 
     try:
-        connector = TikTokConnector()
+        connector = EtsyConnector()
     except RuntimeError as exc:
-        logger.info("tiktok: %s", exc)
+        logger.info("etsy: %s", exc)
         return {"skipped_disabled": True, "reason": str(exc)}
 
-    items, failed = await connector.fetch_signals()
-    inserted = await insert_raw_signals(items)
-    return {"inserted": inserted, "failed": failed}
+    signals, products, failed = await connector.fetch_signals()
+    inserted_signals = await insert_raw_signals(signals)
+    inserted_products = await insert_products(products)
+    return {"inserted_signals": inserted_signals, "inserted_products": inserted_products, "failed_terms": failed}
 
 
 @celery_app.task(name="app.tasks.run_youtube")

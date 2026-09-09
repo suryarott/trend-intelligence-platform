@@ -17,23 +17,20 @@ class ScrapeTarget:
         category: str,
         parser: str = "jsonld",
         needs_js: bool | None = None,
-        needs_antibot: bool | None = None,
     ) -> None:
         self.url = url
         self.category = category
         self.parser = parser
-        # None on either (the default for a newly-added target) means
-        # "let the Router Agent decide" (app/scraping/router.py) rather
-        # than "definitely not" — run_target() only calls the router when
-        # *both* are left None, so setting either one explicitly is an
-        # operator override the router never second-guesses (see
-        # router.py's own docstring / NFR5 in the architecture doc).
-        # needs_antibot is a step up from needs_js: the target sits behind
-        # a real bot-detection system (Cloudflare/Datadome/...), not just
-        # JS rendering — routed to app/scraping/antibot.py's Botasaurus-
-        # driven Chrome instead of plain Playwright.
+        # None (the default for a newly-added target) means "let the
+        # Router Agent decide" (app/scraping/router.py) rather than
+        # "definitely not" — run_target() only calls the router when this
+        # is left None, so setting it explicitly is an operator override
+        # the router never second-guesses (see router.py's own docstring
+        # / NFR5 in the architecture doc). A target the router finds
+        # behind real bot-detection (not just needing JS) is skipped as
+        # unsupported — see router.UnsupportedTargetError's own docstring
+        # for why there's no third needs_antibot tier here any more.
         self.needs_js = needs_js
-        self.needs_antibot = needs_antibot
 
 
 class Settings(BaseSettings):
@@ -56,19 +53,20 @@ class Settings(BaseSettings):
     reddit_client_secret: str = ""
     reddit_user_agent: str = "trend-intelligence-platform-ingestion/0.1"
 
-    # Amazon (app/connectors/amazon.py) / TikTok (app/connectors/tiktok.py)
-    # — hosted free-tier APIs from omkarcloud (the same org behind
-    # Botasaurus, see app/scraping/antibot.py), not something this service
-    # scrapes itself. Off by default, same "operator's own key, operator's
-    # own call" reasoning as every connector above. The *_monthly_quota
-    # values are each API's published free-tier cap (app/quota.py enforces
-    # it) — raise them here, not in code, if you upgrade to a paid plan.
-    amazon_connector_enabled: bool = False
-    amazon_scraper_api_key: str = ""
-    amazon_scraper_monthly_quota: int = 200
-    tiktok_connector_enabled: bool = False
-    tiktok_scraper_api_key: str = ""
-    tiktok_scraper_monthly_quota: int = 100
+    # eBay (app/connectors/ebay.py) / Etsy (app/connectors/etsy.py) —
+    # 2026-09-09: replaced amazon.py/tiktok.py (omkarcloud-hosted vendor
+    # APIs, removed the same day as Botasaurus — see router.py's
+    # docstring) with genuinely official marketplace APIs instead. Both
+    # are Tier 1 (docs/DATA_ACQUISITION_TIERS.md) — no vendor scraping a
+    # platform on our behalf, no bot-detection risk, just a sanctioned
+    # API. Same off-by-default, operator's-own-key pattern as every
+    # connector here.
+    ebay_connector_enabled: bool = False
+    ebay_client_id: str = ""  # "App ID", from developer.ebay.com
+    ebay_client_secret: str = ""  # "Cert ID"
+    etsy_connector_enabled: bool = False
+    etsy_api_key: str = ""  # the "keystring" from etsy.com/developers/your-apps
+    etsy_daily_quota: int = 10000  # Etsy's own published default: 10,000 requests/24h, 10/sec — app/quota.py enforces it
 
     # YouTube (app/connectors/youtube.py) — the official YouTube Data API
     # v3, not a scrape or a vendor intermediary (genuinely Tier 1 in
@@ -115,14 +113,14 @@ class Settings(BaseSettings):
     # CONNECTOR_ENABLED/REDDIT_CONNECTOR_ENABLED being the operator's own
     # switch to flip, not this code's default.
     scrape_connector_enabled: bool = True
-    # needs_js/needs_antibot pinned explicitly to False on both shipped
-    # targets — known-static pages that don't need the Router Agent's
-    # probe request on every run. Omit both on a target you add yourself
-    # to let the Router Agent classify it instead (see ScrapeTarget).
+    # needs_js pinned explicitly to False on both shipped targets —
+    # known-static pages that don't need the Router Agent's probe request
+    # on every run. Omit it on a target you add yourself to let the
+    # Router Agent classify it instead (see ScrapeTarget).
     scrape_targets_json: str = json.dumps(
         [
-            {"url": "https://books.toscrape.com/catalogue/category/books/mystery_3/index.html", "category": "Mystery", "parser": "toscrape_books", "needs_js": False, "needs_antibot": False},
-            {"url": "https://books.toscrape.com/catalogue/category/books/travel_2/index.html", "category": "Travel", "parser": "toscrape_books", "needs_js": False, "needs_antibot": False},
+            {"url": "https://books.toscrape.com/catalogue/category/books/mystery_3/index.html", "category": "Mystery", "parser": "toscrape_books", "needs_js": False},
+            {"url": "https://books.toscrape.com/catalogue/category/books/travel_2/index.html", "category": "Travel", "parser": "toscrape_books", "needs_js": False},
         ]
     )
     scrape_request_delay_seconds: float = 2.0

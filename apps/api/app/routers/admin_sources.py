@@ -20,10 +20,10 @@ from app.models import TrendSource
 router = APIRouter(prefix="/admin/sources", tags=["admin"])
 _ADMIN_ROLES = ("super_admin", "platform_admin")
 # All nine sources are toggleable — the two seed-list feeds live in this
-# app's own code; google_trends/reddit/web_scraping/amazon/tiktok/youtube/
-# keyword_planner run in the separate apps/ingestion-engine/ service (the
-# ingestion-engine split) and this app never talks to any of them
-# directly. Toggling
+# app's own code; google_trends/reddit/web_scraping/youtube/
+# keyword_planner/ebay/etsy run in the separate apps/ingestion-engine/
+# service (the ingestion-engine split) and this app never talks to any of
+# them directly. Toggling
 # `enabled=True` for one of the engine sources doesn't turn anything on
 # or off inside that service (this app has no channel to reach it) — it
 # controls whether app/tasks/staged_ingestion.py *consumes* that source's

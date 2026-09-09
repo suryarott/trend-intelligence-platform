@@ -14,25 +14,26 @@ also need to know about independently.
   boundary and the output destination changed (staged tables here,
   instead of a direct call into `apps/api`'s own ingestion pipeline in
   the same process).
-- **Web scraping** (`app/scraping/`) — new. Three-tier fetch (`httpx`
-  first, Playwright for targets that declare `needs_js`, Botasaurus
-  (`app/scraping/antibot.py`) for targets that declare `needs_antibot` —
-  see below), then either a structured product extraction
-  (`app/scraping/products.py` — JSON-LD for real e-commerce sites, or a
-  named per-site parser) or, for anything that isn't a product listing,
-  `trafilatura`-based article-text cleaning.
-- **Amazon** (`app/connectors/amazon.py`) and **TikTok**
-  (`app/connectors/tiktok.py`) — new. Neither is a scrape this service
-  runs itself: both call a hosted, free-tier REST API from
-  [omkarcloud](https://github.com/omkarcloud) (the same org behind
-  Botasaurus above) — real marketplace search results and a real
-  trending-videos feed, respectively, without either platform's own
-  anti-bot defenses being this service's problem to solve. See "Hosted-API
-  sources" below for setup and their (small) free-tier budgets.
-- **YouTube** (`app/connectors/youtube.py`) — new. Unlike Amazon/TikTok
-  above, this calls the *official* YouTube Data API v3 directly — no
-  vendor scraping the platform on our behalf. See "Turning sources on"
-  below, and [docs/DATA_ACQUISITION_TIERS.md](../../docs/DATA_ACQUISITION_TIERS.md)
+- **Web scraping** (`app/scraping/`) — new. Two-tier fetch (`httpx` first,
+  Playwright for targets that declare or get classified `needs_js`), then
+  either a structured product extraction (`app/scraping/products.py` —
+  JSON-LD for real e-commerce sites, or a named per-site parser) or, for
+  anything that isn't a product listing, `trafilatura`-based article-text
+  cleaning. Used to be a three-tier fetch with a Botasaurus-driven
+  anti-detect tier for bot-walled targets — removed 2026-09-09, see "The
+  Router Agent" below for what a bot-walled target does instead now.
+- **eBay** (`app/connectors/ebay.py`) and **Etsy**
+  (`app/connectors/etsy.py`) — new, replacing the old omkarcloud-hosted
+  Amazon/TikTok connectors (also removed 2026-09-09, same day as
+  Botasaurus — see `docs/DATA_ACQUISITION_TIERS.md` at the repo root).
+  Both are genuinely official marketplace APIs — eBay's OAuth2
+  `client_credentials` Browse API, Etsy's `x-api-key` Open API v3 — not a
+  vendor scraping a platform on our behalf. See "Turning sources on"
+  below for setup.
+- **YouTube** (`app/connectors/youtube.py`) — new. Calls the *official*
+  YouTube Data API v3 directly — no vendor scraping the platform on our
+  behalf. See "Turning sources on" below, and
+  [docs/DATA_ACQUISITION_TIERS.md](../../docs/DATA_ACQUISITION_TIERS.md)
   at the repo root for why that distinction (Tier 1 vs. vendor-mediated
   Tier 2) matters and how every source here is actually classified.
 - **Keyword Planner** (`app/connectors/keyword_planner.py`) — new. The
@@ -45,49 +46,44 @@ also need to know about independently.
   April 2022. See "Keyword Planner setup" below — this one needs
   meaningfully more setup than every other source here.
 
-## The anti-detect fetch tier (Botasaurus)
+## Bot-walled targets: no anti-detect tier any more
 
-Plain Playwright is itself detectable — `navigator.webdriver`, CDP
-artifacts, and other automation tells that a real bot-detection system
-(Cloudflare, Datadome, PerimeterX) checks for. For a target that's known
-to sit behind one of those (not just "needs JavaScript rendered," which
-`needs_js` already covers), set `needs_antibot: true` on its
-`ScrapeTarget` instead. That routes the fetch through
+Until 2026-09-09 a target sitting behind real bot-detection (Cloudflare,
+Datadome, PerimeterX — not just "needs JavaScript rendered") routed to
 [Botasaurus](https://github.com/omkarcloud/botasaurus)
-(`app/scraping/antibot.py`), which drives a real, unmodified Chrome
-directly over the DevTools Protocol rather than through Selenium/
-Playwright's automation layer — evaluated and verified against a live
-bot-detection demo page (browserscan.net/bot-detection) while building
-this, real Docker build included, not just read about.
+(`app/scraping/antibot.py`), which drove a real Chrome over the DevTools
+Protocol to clear it. Removed: carrying a real Chrome binary and
+Botasaurus's own dependency chain (seven sub-packages) for one fetch tier
+was more than this service wants to own, on top of the omkarcloud
+vendor-API removal the same day (see `docs/DATA_ACQUISITION_TIERS.md`).
 
-This needs a real Google Chrome binary on the image (Dockerfile) — a
-different thing from the Chromium build Playwright already bundles; that
-is the actual anti-detection mechanism, not an oversight. `needs_js` and
-`needs_antibot` are meant to be mutually exclusive per target — pick
-whichever is the true minimum for that site, same "don't reach for the
-heavy tool unless the target actually needs it" reasoning `fetch.py`
-already documents for `needs_js` itself.
+A bot-walled target now has nowhere to route — the Router Agent still
+detects it (same heuristic as before), but raises
+`router.UnsupportedTargetError` and the target is skipped, surfaced in
+the task result's `failed_targets` the same as any other per-target
+failure, rather than guessing with plain Playwright against a wall that
+already said no.
 
 ## The Router Agent
 
-Leave *both* `needs_js` and `needs_antibot` unset on a `ScrapeTarget`
-(the default for a target you add without specifying them) and
-`app/scraping/router.py` decides for you, per target, the first time it's
-fetched in a given worker process: a cheap plain `httpx` probe first,
-then
+Leave `needs_js` unset on a `ScrapeTarget` (the default for a target you
+add without specifying it) and `app/scraping/router.py` decides for you,
+per target, the first time it's fetched in a given worker process: a
+cheap plain `httpx` probe first, then
 
 - a 403/429/503 status or a literal challenge-page marker (Cloudflare,
-  Datadome, PerimeterX, Distil/Imperva, Incapsula) → `needs_antibot`
+  Datadome, PerimeterX, Distil/Imperva, Incapsula) → unsupported, skipped
+  (see above)
 - otherwise, too little real visible text once `<script>`/`<style>`
   content and tags are stripped out (a JS-mounted shell, not a thin real
   page — calibrated against a real "needs JS" demo page vs. real
   `books.toscrape.com` listing pages while building this) → `needs_js`
 - otherwise, plain `httpx`
 
-Setting *either* flag explicitly on a target opts it out of this
-entirely — the router only ever runs for a target the operator hasn't
-already made a call on (see `router.py`'s own docstring). The decision is
-cached in memory for that worker process's lifetime, not persisted across
+Setting `needs_js` explicitly on a target opts it out of this entirely —
+the router only ever runs for a target the operator hasn't already made
+a call on (see `router.py`'s own docstring). The decision is cached in
+memory for that worker process's lifetime, not persisted across
 restarts — a real Target Registry (a DB table instead of
 `SCRAPE_TARGETS_JSON`) is the natural home for a durable version of this,
 and is called out as the next step in
@@ -142,16 +138,16 @@ same "off by default, a deliberate operator decision" pattern as
   scraped!" on every page), not a production target. Add real targets via
   `SCRAPE_TARGETS_JSON` — each URL you add is your own robots.txt/ToS
   decision, the same way the two flags above are. The two shipped
-  targets pin `"needs_js": false, "needs_antibot": false` explicitly
-  (both are known-static pages); omit both fields on a target you add to
-  let the Router Agent (see above) decide instead, or set either one
-  yourself if you already know which tier it needs.
-- **Amazon**: get a free API key at
-  [omkarcloud/amazon-scraper](https://github.com/omkarcloud/amazon-scraper),
-  then `AMAZON_CONNECTOR_ENABLED=true`, `AMAZON_SCRAPER_API_KEY=...`.
-- **TikTok**: get a free API key at
-  [omkarcloud/tiktok-scraper](https://github.com/omkarcloud/tiktok-scraper),
-  then `TIKTOK_CONNECTOR_ENABLED=true`, `TIKTOK_SCRAPER_API_KEY=...`.
+  targets pin `"needs_js": false` explicitly (both are known-static
+  pages); omit it on a target you add to let the Router Agent (see above)
+  decide instead, or set it yourself if you already know.
+- **eBay**: register a free app at
+  [developer.ebay.com/my/keys](https://developer.ebay.com/my/keys)
+  (instant, no approval wait) for an "App ID"/"Cert ID" pair, then
+  `EBAY_CONNECTOR_ENABLED=true`, `EBAY_CLIENT_ID=...`, `EBAY_CLIENT_SECRET=...`.
+- **Etsy**: get a free key ("keystring") at
+  [etsy.com/developers/your-apps](https://www.etsy.com/developers/your-apps)
+  (also instant), then `ETSY_CONNECTOR_ENABLED=true`, `ETSY_API_KEY=...`.
 - **YouTube**: enable "YouTube Data API v3" on a free Google Cloud
   project (console.cloud.google.com/apis/library/youtube.googleapis.com,
   no billing required), then `YOUTUBE_CONNECTOR_ENABLED=true`,
@@ -209,52 +205,48 @@ ranges for accounts with no ad-spend history) may depend on Basic Access
 actually being approved; that's Google's own behavior to verify against
 a real token, not something this codebase can control or fake around.
 
-## Hosted-API sources & free-tier budgets
+## Free-tier budgets
 
-Amazon, TikTok, and YouTube each have a hard, external request cap — a
-free omkar.cloud plan is 200 requests/month (Amazon) or 100/month
-(TikTok); Google's own free quota for YouTube Data API v3 is 10,000
-units/day (this connector spends 1 unit/call) as of when these were
-written. All three numbers are small enough (YouTube's daily reset
-included — a bug that loops the mostPopular call could still burn a
-day's budget) that an unthrottled connector could spend a whole period's
-budget in one run, so `app/quota.py` enforces the actual cap
-independently of the beat schedule: a Redis-backed counter, keyed per
-source per calendar month *or* per calendar day (`period="month"` for
-Amazon/TikTok, `period="day"` for YouTube — matching each API's own
-reset cadence), that each connector checks *before* spending a call.
-Once a period's budget is claimed, the connector stops (and reports it
-in its task result) rather than erroring — same `skipped_disabled`-style
-degradability as a missing API key.
+Etsy and YouTube each have a hard, published request cap: Etsy's Open
+API v3 free tier is 10,000 requests/24h (10/sec), Google's free quota for
+YouTube Data API v3 is 10,000 units/day (this connector spends 1
+unit/call). Both numbers are small enough that an unthrottled connector
+could burn a whole period's budget in one run, so `app/quota.py` enforces
+the actual cap independently of the beat schedule: a Redis-backed
+counter, keyed per source per calendar day, that each connector checks
+*before* spending a call. Once a period's budget is claimed, the
+connector stops (and reports it in its task result) rather than
+erroring — same `skipped_disabled`-style degradability as a missing API
+key. eBay's Browse API is application-level-quota'd by eBay themselves
+(no single small published number the way Etsy's is) — `ebay.py` has no
+`app/quota.py` guard of its own; its actual usage (a handful of
+requests/day) is nowhere near whatever eBay's own limit is regardless.
 
-The shipped beat schedule (`app/celery_app.py`) is tuned to stay well
-under all three caps at their default quotas: Amazon runs once/day across
-3 seed search terms (~90 calls/month), TikTok runs once/day against the
-trending-feed endpoint alone (~30 calls/month) rather than per-keyword
-search, and YouTube runs every 6 hours against the mostPopular chart
-alone (~4 units/day against a 500-unit self-imposed daily budget, itself
-well under Google's real 10,000/day cap). If you upgrade any plan, raise
-`AMAZON_SCRAPER_MONTHLY_QUOTA` / `TIKTOK_SCRAPER_MONTHLY_QUOTA` /
-`YOUTUBE_DAILY_UNIT_BUDGET` to match — the guard reads the limit from
-config, not a hardcoded number.
+The shipped beat schedule (`app/celery_app.py`) runs eBay/Etsy once/day
+each (marketplace listings don't shift meaningfully hour to hour) and
+YouTube every 6 hours against the mostPopular chart alone (~4 units/day
+against a 500-unit self-imposed daily budget, itself well under Google's
+real 10,000/day cap). If you need more of Etsy's budget, raise
+`ETSY_DAILY_QUOTA` to match your actual plan — the guard reads the limit
+from config, not a hardcoded number.
 
-All three connectors were built directly against each API's own
-published documentation (request/response shapes, endpoint paths,
-field names for YouTube confirmed against Google's own video-resource
-reference) — none has been exercised against a real API key yet (none
-exists in this development environment), so the first real run with a
-real key is the actual verification, the same situation `reddit.py`'s
-own docstring describes for that connector. Keyword Planner
-(`keyword_planner.py`) has no quota guard of its own — Google Ads API's
-own Basic Access operation quota is far higher than this connector's one
-call/day would approach, so `app/quota.py` isn't used there; it was
-verified the same "built against the docs" way, field-by-field against
-Google's own KeywordPlanIdeaService reference.
+eBay/Etsy/YouTube were all built directly against each API's own
+published documentation (request/response shapes, endpoint paths — eBay
+and Etsy's official docs sites both blocked automated fetches while
+building this, so their exact field shapes were cross-checked against
+GitHub-hosted mirrors of their real OpenAPI specs instead; YouTube's
+against Google's own video-resource reference) — none has been exercised
+against a real API key yet (none exists in this development
+environment), so the first real run with a real key is the actual
+verification, the same situation `reddit.py`'s own docstring describes
+for that connector. Keyword Planner (`keyword_planner.py`) also has no
+quota guard of its own — Google Ads API's own Basic Access operation
+quota is far higher than this connector's one call/day would approach.
 
-**Known gap, not introduced here**: Amazon's results land in
+**Known gap, not introduced here**: eBay's results land in
 `staged_products` the same way a scraped product-listing page's do, but
 nothing on `apps/api`'s side yet promotes `staged_products` rows into the
 real product catalog or trend/product mapping — they're visible on
-`/admin/ingestion` (staged, recent) and nothing further. Pre-existing
-gap from the `web_scraping` connector; `amazon.py` is just a second
-producer now hitting the same dead end.
+`/admin/ingestion` (staged, recent) and nothing further. Pre-existing gap
+from the `web_scraping` connector; `ebay.py` is just a producer now
+hitting the same dead end.

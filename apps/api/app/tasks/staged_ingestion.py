@@ -1,17 +1,20 @@
 """Picks up whatever the separate `ingestion-engine` service has staged
-(migration 0017: staged_raw_signals, staged_products; migration 0018 adds
-amazon/tiktok, 0019 adds youtube, to the source vocabulary) and hands the
-raw signals to the exact same app/ingestion/common.py::ingest_raw_signals()
-every other source already goes through — a staged row from google_trends/
-reddit/web_scraping/amazon/tiktok/youtube gets identical spam/language/
-dedup/embed treatment to seed_list's, regardless of which service produced it.
+(migration 0017: staged_raw_signals, staged_products; 0019 adds youtube,
+0020 adds keyword_planner, 0021 adds ebay/etsy — replacing 0018's amazon/
+tiktok, removed the same day as apps/ingestion-engine's Botasaurus
+anti-detect tier, see that migration's own docstring — to the source
+vocabulary) and hands the raw signals to the exact same app/ingestion/
+common.py::ingest_raw_signals() every other source already goes through
+— a staged row from google_trends/reddit/web_scraping/youtube/
+keyword_planner/ebay/etsy gets identical spam/language/dedup/embed
+treatment to seed_list's, regardless of which service produced it.
 
 NOTE — staged_products has no equivalent pickup here: web_scraping's and
-amazon's staged_products rows are visible on /admin/ingestion (staged,
+ebay's staged_products rows are visible on /admin/ingestion (staged,
 recent) but nothing yet promotes them into the operator's real product
 catalog or trend/product mapping. Pre-existing gap, not introduced by
-amazon.py — flagging it here since amazon.py is now a second producer
-hitting the same dead end web_scraping already did.
+ebay.py — flagging it here since ebay.py is now a producer hitting the
+same dead end web_scraping already did.
 
 Replaces app/ingestion/google_trends.py + app/ingestion/reddit.py's direct
 API calls (moved to apps/ingestion-engine/ — see that service's README).

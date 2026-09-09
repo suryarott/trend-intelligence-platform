@@ -8,18 +8,11 @@
 FROM mcr.microsoft.com/playwright/python:v1.47.0-jammy
 WORKDIR /app
 
-# Botasaurus's anti-detect fetch tier (app/scraping/antibot.py) drives a
-# real Google Chrome directly over the DevTools Protocol — that's the
-# actual anti-detection mechanism (no Selenium/Playwright automation
-# flags for a bot-detection system to fingerprint), so it needs the real
-# browser installed, not the Chromium build Playwright already bundles.
-RUN apt-get update && apt-get install -y --no-install-recommends wget gnupg ca-certificates \
-    && wget -q -O /usr/share/keyrings/google-chrome.asc https://dl.google.com/linux/linux_signing_key.pub \
-    && gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg /usr/share/keyrings/google-chrome.asc \
-    && rm /usr/share/keyrings/google-chrome.asc \
-    && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] http://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list \
-    && apt-get update && apt-get install -y --no-install-recommends google-chrome-stable \
-    && rm -rf /var/lib/apt/lists/*
+# 2026-09-09: this used to also apt-get install a real Google Chrome
+# binary here for Botasaurus's anti-detect fetch tier (app/scraping/
+# antibot.py, removed the same day — see router.py's docstring for why).
+# Nothing left in this image needs a browser beyond the Chromium/Firefox/
+# WebKit the base image already bundles for Playwright.
 
 COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt

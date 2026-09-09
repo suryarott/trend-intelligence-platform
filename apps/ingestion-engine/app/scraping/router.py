@@ -1,13 +1,24 @@
 """Router Agent (docs/INGESTION_AGENTIC_ARCHITECTURE.md §3/§5) — rule-based
 for now, no LLM involved. Decides, for a target that hasn't been told
-explicitly, whether it needs the plain httpx tier, Playwright
-(needs_js), or Botasaurus (needs_antibot) — the same three tiers run.py
-already knows how to reach, chosen automatically instead of hand-set.
+explicitly, whether it needs the plain httpx tier or Playwright
+(needs_js) — chosen automatically instead of hand-set.
 
-An operator's explicit needs_js/needs_antibot on a ScrapeTarget always
-wins over this (see run.py) — classify() only ever runs for a target
-that leaves *both* unset (None), matching the architecture doc's NFR5:
-agents choose *how* to fetch an approved target, never *whether*.
+2026-09-09: this module used to have a third outcome, routing a
+bot-walled target to Botasaurus (needs_antibot). That anti-detect fetch
+tier was removed (along with the omkarcloud-based amazon.py/tiktok.py
+connectors, in the same change) — carrying a real Chrome binary and
+Botasaurus's own dependency chain for one fetch tier was more than this
+service wants to own. A target that's still detected as bot-walled now
+raises UnsupportedTargetError instead of being routed anywhere — there's
+nothing left to route it to, and silently trying Playwright against a
+detected Cloudflare/Datadome wall would almost certainly just fail too
+(that's exactly the class of protection Botasaurus existed to clear),
+wasting a request against a site that already told us no.
+
+An operator's explicit needs_js on a ScrapeTarget always wins over this
+(see run.py) — classify() only ever runs for a target that leaves it
+unset (None), matching the architecture doc's NFR5: agents choose *how*
+to fetch an approved target, never *whether*.
 
 Not yet implemented from that doc's Router Agent scope: a robots.txt
 check (FR2). This module is the static/JS-shell/bot-wall heuristic
@@ -56,41 +67,53 @@ _JS_SHELL_TEXT_THRESHOLD = 1000
 # of this worker process's life. Not persisted across restarts — a
 # durable version of this belongs on the Target Registry migration
 # (docs/INGESTION_AGENTIC_ARCHITECTURE.md §5 step 1), not invented here.
-_decision_cache: dict[str, tuple[bool, bool]] = {}
+# None cached means "confirmed unsupported" — re-raises without a fresh
+# probe rather than re-discovering the same bot-wall every run.
+_decision_cache: dict[str, bool | None] = {}
 
 
-async def classify(url: str) -> tuple[bool, bool]:
-    """Returns (needs_js, needs_antibot) for a target that set neither
-    explicitly. Never raises — a probe failure (timeout, DNS, connection
-    refused) is itself evidence the plain httpx tier won't work either,
-    so it's treated as "try the antibot tier" rather than aborting the
-    target's run before run_target() even gets a chance to isolate a
-    real failure the normal way."""
-    if url in _decision_cache:
-        return _decision_cache[url]
-
-    decision = await _probe(url)
-    _decision_cache[url] = decision
-    return decision
+class UnsupportedTargetError(Exception):
+    """Raised by classify() for a target that sits behind real bot-
+    detection — with no anti-detect fetch tier in this service, there's
+    nothing to route it to (see this module's own docstring)."""
 
 
-async def _probe(url: str) -> tuple[bool, bool]:
+async def classify(url: str) -> bool:
+    """Returns needs_js for a target that left it unset. Raises
+    UnsupportedTargetError if the target is behind real bot-detection
+    rather than just needing JS rendered — callers should treat that the
+    same as any other per-target failure (see run.py), not a crash."""
+    if url not in _decision_cache:
+        _decision_cache[url] = await _probe(url)
+
+    cached = _decision_cache[url]
+    if cached is None:
+        raise UnsupportedTargetError(url)
+    return cached
+
+
+async def _probe(url: str) -> bool | None:
+    """Returns needs_js, or None meaning "unsupported" (caller raises)."""
     try:
         async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
             response = await client.get(url)
     except httpx.HTTPError:
-        return False, True
+        # Couldn't even reach it plainly — treated the same as a
+        # confirmed bot-wall: something about this target already
+        # defeats the tools this service has, not a transient blip
+        # worth retrying blind.
+        return None
 
     body = response.text
     lower = body.lower()
 
     if response.status_code in (403, 429, 503) or any(marker in lower for marker in _BOT_WALL_MARKERS):
-        return False, True
+        return None
 
     if len(_strip_tags(body)) < _JS_SHELL_TEXT_THRESHOLD:
-        return True, False
+        return True
 
-    return False, False
+    return False
 
 
 def _strip_tags(html: str) -> str:

@@ -1,10 +1,10 @@
-"""Free-tier request budget guard for hosted-API connectors (amazon.py,
-tiktok.py, youtube.py) whose free plans cap total requests at a number
-small enough (200/month, 100/month, 10,000 units/day respectively — see
-each connector's own docstring) that a bug or an over-eager beat schedule
-could burn the whole budget in one run. Same "bounded, explicit budget"
-reasoning the architecture doc's NFR1 Cost Governor applies to LLM spend,
-applied here to a different metered resource.
+"""Free-tier request budget guard for connectors (youtube.py, etsy.py)
+whose free plans cap total requests at a number small enough (10,000
+units/day, 10,000 requests/day respectively — see each connector's own
+docstring) that a bug or an over-eager beat schedule could burn the whole
+budget in one run. Same "bounded, explicit budget" reasoning the
+architecture doc's NFR1 Cost Governor applies to LLM spend, applied here
+to a different metered resource.
 
 Backed by this service's own Redis (the Celery broker's database index,
 already isolated from apps/api's — see config.py) rather than in-process
