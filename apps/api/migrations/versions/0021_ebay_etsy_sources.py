@@ -1,7 +1,7 @@
 """Removes the amazon/tiktok trend_sources rows (migration 0018) and adds
 ebay/etsy in their place.
 
-Revision ID: 0021_ebay_etsy_replace_amazon_tiktok
+Revision ID: 0021_ebay_etsy_sources
 Revises: 0020_keyword_planner_source
 Create Date: 2026-09-09
 
@@ -19,13 +19,22 @@ ever reached raw_signals/products in this environment (both connectors
 were only ever exercised via direct fetch_signals() calls during
 development, never through the real insert path), so there's nothing to
 migrate forward — a clean delete-and-replace.
+
+NOTE: this migration was originally authored with revision id
+"0021_ebay_etsy_replace_amazon_tiktok" (36 characters) and immediately
+failed on a real `alembic upgrade` — `alembic_version.version_num` is
+`varchar(32)` (Alembic's own default schema, not something this project
+chose), so anything over 32 characters is a real, hard failure, not a
+style nit. Renamed to fit, verified against a real Postgres run
+afterward (see git history for the original file if it's ever useful to
+compare).
 """
 
 from typing import Sequence, Union
 
 from alembic import op
 
-revision: str = "0021_ebay_etsy_replace_amazon_tiktok"
+revision: str = "0021_ebay_etsy_sources"
 down_revision: Union[str, None] = "0020_keyword_planner_source"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
