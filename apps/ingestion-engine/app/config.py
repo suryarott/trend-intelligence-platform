@@ -66,6 +66,13 @@ class Settings(BaseSettings):
     ebay_client_secret: str = ""  # "Cert ID"
     etsy_connector_enabled: bool = False
     etsy_api_key: str = ""  # the "keystring" from etsy.com/developers/your-apps
+    # 2026-09-11: live-verified this is actually required — Etsy's real
+    # API rejects a keystring-only x-api-key header with "Shared secret
+    # is required," contrary to what the ping-endpoint example in their
+    # docs implied. The "shared secret" from the same app page, joined to
+    # the keystring with a colon in the header (see etsy.py) — not a
+    # separate OAuth flow, this endpoint is still a plain API-key call.
+    etsy_api_secret: str = ""
     etsy_daily_quota: int = 10000  # Etsy's own published default: 10,000 requests/24h, 10/sec — app/quota.py enforces it
 
     # YouTube (app/connectors/youtube.py) — the official YouTube Data API

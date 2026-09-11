@@ -23,14 +23,20 @@ app/quota.py enforces it with period="day" the same way youtube.py's
 daily budget works, even though this connector's own real usage (a
 handful of calls/day) is nowhere close to it.
 
-Not yet live-tested against a real key (none exists in this development
-environment) — the endpoint, x-api-key header, `{count, results}`
-response envelope, and the price object's `{amount, divisor,
-currency_code}` shape (verified explicitly — a plain "price" field would
-have been a wrong assumption; the real value is amount/divisor) all
-follow Etsy's own published API docs; the first real run is the actual
-verification, same "built against docs, not a sandbox" situation
-reddit.py's/ebay.py's own docstrings describe.
+2026-09-11: live-verified against a real key, and two things built
+against the docs alone turned out wrong — this is exactly why "first
+real run is the actual verification" is a real step, not a formality:
+  - `x-api-key` needs the keystring *and* the shared secret, colon-
+    joined (`keystring:secret`) — a keystring-only header gets a real
+    403 "Shared secret is required in x-api-key header." Etsy's own
+    docs (a ping-endpoint example using the keystring alone) implied
+    otherwise; the real search endpoint disagreed.
+  - The response actually includes a full `description` and a real
+    `url` per listing — both wrongly assumed absent (description was
+    assumed to need a separate per-listing fetch; url was constructed
+    manually instead of read). Fixed below to use the real fields.
+The `{count, results}` envelope and the price object's `{amount,
+divisor, currency_code}` shape were both correct as originally built.
 """
 
 from __future__ import annotations
@@ -65,10 +71,11 @@ class EtsyConnector:
                 "Etsy connector is disabled (etsy_connector_enabled=False) — "
                 "requires your own Etsy Open API key, a deliberate operator decision, not a bug."
             )
-        if not settings.etsy_api_key:
+        if not settings.etsy_api_key or not settings.etsy_api_secret:
             raise RuntimeError(
-                "etsy_connector_enabled=True but etsy_api_key is not set — "
-                "get a free key at https://www.etsy.com/developers/your-apps before this can call anything."
+                "etsy_connector_enabled=True but etsy_api_key and/or etsy_api_secret is not set — "
+                "get a free key at https://www.etsy.com/developers/your-apps before this can call anything "
+                "(both the keystring and the shared secret shown on the same app page are required)."
             )
 
     async def fetch_signals(self, terms: list[str] | None = None) -> tuple[list[dict], list[dict], list[str]]:
@@ -80,7 +87,10 @@ class EtsyConnector:
         products: list[dict] = []
         failed: list[str] = []
 
-        async with httpx.AsyncClient(base_url=API_BASE, headers={"x-api-key": settings.etsy_api_key}, timeout=20.0) as client:
+        # Colon-joined keystring:secret — see module docstring on why this
+        # isn't just the keystring alone.
+        api_key_header = f"{settings.etsy_api_key}:{settings.etsy_api_secret}"
+        async with httpx.AsyncClient(base_url=API_BASE, headers={"x-api-key": api_key_header}, timeout=20.0) as client:
             for i, term in enumerate(terms):
                 if i > 0:
                     await asyncio.sleep(REQUEST_DELAY_SECONDS)
@@ -110,6 +120,9 @@ class EtsyConnector:
         return signals, products, failed
 
 
+_DESCRIPTION_CHARS = 1000  # some real listings run to several paragraphs — a catalog field, not a signal snippet, but still not worth storing unbounded
+
+
 def _listing_to_product(item: dict, term: str) -> dict | None:
     listing_id = item.get("listing_id")
     title = item.get("title")
@@ -119,15 +132,20 @@ def _listing_to_product(item: dict, term: str) -> dict | None:
     amount = price.get("amount")
     divisor = price.get("divisor")
     real_price = (amount / divisor) if amount is not None and divisor else None
+    description = (item.get("description") or "").strip()[:_DESCRIPTION_CHARS] or None
     return {
         "source": SOURCE_NAME,
         "external_id": str(listing_id),
         "name": title,
-        "description": None,  # listing search is a summary endpoint — full description needs a separate per-listing fetch, same "search-only scope" reasoning ebay.py documents
+        "description": description,
         "price": real_price,
         "currency": price.get("currency_code"),
         "category": term,
-        "product_url": f"https://www.etsy.com/listing/{listing_id}",
+        # The listing search response includes its own real url (a
+        # human-readable SEO slug appended to the bare listing path) —
+        # preferred over constructing one, with the bare-path fallback
+        # kept only for the unlikely case a result is missing it.
+        "product_url": item.get("url") or f"https://www.etsy.com/listing/{listing_id}",
         "image_url": None,  # not requested in this search (would need includes=Images, an extra param not used here to keep this to the plain listing-search shape)
     }
 

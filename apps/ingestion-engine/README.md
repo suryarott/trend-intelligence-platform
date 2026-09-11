@@ -145,9 +145,18 @@ same "off by default, a deliberate operator decision" pattern as
   [developer.ebay.com/my/keys](https://developer.ebay.com/my/keys)
   (instant, no approval wait) for an "App ID"/"Cert ID" pair, then
   `EBAY_CONNECTOR_ENABLED=true`, `EBAY_CLIENT_ID=...`, `EBAY_CLIENT_SECRET=...`.
-- **Etsy**: get a free key ("keystring") at
+- **Etsy**: create a free app at
   [etsy.com/developers/your-apps](https://www.etsy.com/developers/your-apps)
-  (also instant), then `ETSY_CONNECTOR_ENABLED=true`, `ETSY_API_KEY=...`.
+  — a short app-review step, not fully instant, but nowhere near Reddit's/
+  Google Ads' review process. Requires a Website URL (Etsy's own form
+  marks it required); if you don't have a live product site yet, a
+  simple honest one-pager describing what you're building is enough —
+  it doesn't need to be more than that. Once approved, the app page
+  shows **both** a keystring and a shared secret — you need both:
+  `ETSY_CONNECTOR_ENABLED=true`, `ETSY_API_KEY=<keystring>`,
+  `ETSY_API_SECRET=<shared secret>`. A keystring-only header gets a real
+  403 from Etsy's API (live-verified 2026-09-11) — this isn't optional
+  the way a "secret" name might suggest.
 - **YouTube**: enable "YouTube Data API v3" on a free Google Cloud
   project (console.cloud.google.com/apis/library/youtube.googleapis.com,
   no billing required), then `YOUTUBE_CONNECTOR_ENABLED=true`,
@@ -235,13 +244,20 @@ published documentation (request/response shapes, endpoint paths — eBay
 and Etsy's official docs sites both blocked automated fetches while
 building this, so their exact field shapes were cross-checked against
 GitHub-hosted mirrors of their real OpenAPI specs instead; YouTube's
-against Google's own video-resource reference) — none has been exercised
-against a real API key yet (none exists in this development
-environment), so the first real run with a real key is the actual
-verification, the same situation `reddit.py`'s own docstring describes
-for that connector. Keyword Planner (`keyword_planner.py`) also has no
-quota guard of its own — Google Ads API's own Basic Access operation
-quota is far higher than this connector's one call/day would approach.
+against Google's own video-resource reference). Keyword Planner
+(`keyword_planner.py`) also has no quota guard of its own — Google Ads
+API's own Basic Access operation quota is far higher than this
+connector's one call/day would approach.
+
+**Etsy live-verified 2026-09-11**, and it caught two real gaps the docs
+alone didn't surface: `x-api-key` actually needs the keystring *and* the
+shared secret, colon-joined (a keystring-only header gets a real 403 —
+see `etsy.py`'s own docstring), and the search response includes a full
+`description` and a real `url` per listing that were both wrongly
+assumed absent. Fixed and re-verified against real data (real prices,
+real listing URLs). eBay and YouTube haven't been exercised against a
+real key yet — the same "first real run is the actual verification"
+situation `reddit.py`'s own docstring describes.
 
 **Known gap, not introduced here**: eBay's results land in
 `staged_products` the same way a scraped product-listing page's do, but
