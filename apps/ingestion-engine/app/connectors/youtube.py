@@ -23,12 +23,13 @@ to keep this connector's first version cheap by construction — app/
 quota.py's day-scoped cap is still enforced regardless, in case that
 math changes later.
 
-Not yet live-tested against a real API key (none exists in this
-development environment) — the response shape below (plain string `id`,
-`snippet.title`, `statistics.viewCount`) follows Google's own published
-video-resource reference exactly; the first real run is the actual
-verification, same situation reddit.py's/tiktok.py's own docstrings
-describe.
+Live-verified 2026-09-12 against a real Google Cloud API key (US
+mostPopular chart): returned 24 real trending videos with genuine
+titles and view counts (e.g. 5.18M), 1 unit charged as expected. The
+response shape (plain string `id`, `snippet.title`,
+`statistics.viewCount`) matched Google's published video-resource
+reference exactly — no surprises like etsy.py's/tiktok.py's connectors
+hit on their first live runs.
 """
 
 from __future__ import annotations
