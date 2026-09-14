@@ -34,18 +34,21 @@ our seed-list scale (6 keywords/run, once/day) this costs a fraction of
 a cent/day. The real per-call cost DataForSEO returns is logged by
 tasks.py on every run so spend stays visible, not just bounded.
 
-Live-tested 2026-09-14 against a real account: auth itself works (a
-malformed login/password gets a different, generic 401 — this got a
-real, structured DataForSEO response), but the account returned
-403/40104 "Please verify your account before using the API" — a
-one-time account-verification step at app.dataforseo.com, not a code
-or credentials problem. That same test caught a real gap fixed below:
-this endpoint returns a genuinely useful {status_code, status_message}
-JSON body even on 4xx responses, which a blind `raise_for_status()`
-would have swallowed into a generic "403 Forbidden" — the same
-"live run catches a real gap" situation etsy.py's own docstring
-describes. Full data-returning verification still pending account
-verification.
+Live-verified 2026-09-14, in two stages. First pass: auth itself worked
+correctly but the account returned 403/40104 "Please verify your
+account before using the API" — a one-time account-verification step
+at app.dataforseo.com, not a code or credentials problem; that same
+pass caught a real gap fixed below (this endpoint returns a genuinely
+useful {status_code, status_message} JSON body even on 4xx responses,
+which a blind `raise_for_status()` would have swallowed into a generic
+"403 Forbidden" — same "live run catches a real gap" situation
+etsy.py's own docstring describes). Second pass, after the user
+completed account verification: real data for all 6 seed keywords,
+correct `monthly_searches`-derived trend notes (e.g. "wireless
+earbuds" up 87%, "skincare routine" down 62%), real cost of $0.09 for
+the batch — in line with the ~$0.00012/keyword pricing researched
+before building this. Full round-trip (task → staged_raw_signals)
+confirmed in Postgres too.
 
 Request/response shapes below (`location_code`, `language_code`,
 `result[].{search_volume, cpc, competition, monthly_searches[].{year,
