@@ -108,6 +108,23 @@ class Settings(BaseSettings):
     keyword_planner_login_customer_id: str = ""
     keyword_planner_customer_id: str = ""
 
+    # DataForSEO Keywords (app/connectors/dataforseo_keywords.py) — a paid
+    # reseller of Google Ads API search-volume data (their own docs:
+    # "We use Google Ads API as a data source" — a real licensed
+    # relationship on their end, not a scrape). Added 2026-09-14
+    # specifically as a parallel/stopgap route to the same *kind* of data
+    # as keyword_planner.py while our own Google Ads API access is stuck
+    # at Test level. HTTP Basic Auth with a login/password pair from
+    # https://app.dataforseo.com/api-access — distinct from your
+    # DataForSEO account login. Real (small) dollar cost per call, not a
+    # free quota — dataforseo_daily_keyword_budget caps keyword count/day
+    # as a spend governor, not a free-tier ceiling like every other
+    # connector's budget here.
+    dataforseo_connector_enabled: bool = False
+    dataforseo_login: str = ""
+    dataforseo_password: str = ""
+    dataforseo_daily_keyword_budget: int = 500
+
     # The generic web scraper (Playwright + httpx). Off by default in the
     # sense that matters — SCRAPE_TARGETS_JSON ships pointed at two pages
     # on books.toscrape.com (a real site built specifically for scraping

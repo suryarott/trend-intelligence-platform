@@ -52,4 +52,9 @@ celery_app.conf.beat_schedule = {
     # (monthly historical buckets) — there's nothing to gain from a
     # tighter cadence.
     "run-keyword-planner": {"task": "app.tasks.run_keyword_planner", "schedule": crontab(minute=0, hour=7)},
+    # DataForSEO Keywords (app/connectors/dataforseo_keywords.py) — same
+    # once/day cadence and same reasoning as Keyword Planner above (slow-
+    # moving monthly data, nothing to gain from tighter polling); offset
+    # 15 min later purely so the two don't fire in the same instant.
+    "run-dataforseo-keywords": {"task": "app.tasks.run_dataforseo_keywords", "schedule": crontab(minute=15, hour=7)},
 }

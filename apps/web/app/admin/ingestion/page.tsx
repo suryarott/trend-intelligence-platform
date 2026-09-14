@@ -23,6 +23,7 @@ const SOURCE_LABEL: Record<string, string> = {
   keyword_planner: "Keyword Planner",
   ebay: "eBay",
   etsy: "Etsy",
+  dataforseo_keywords: "Keyword Data (DataForSEO)",
 };
 
 /** What the separate ingestion-engine service has produced, as seen from

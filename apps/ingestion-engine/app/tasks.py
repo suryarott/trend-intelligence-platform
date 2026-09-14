@@ -158,6 +158,30 @@ async def _run_youtube() -> dict:
     return {"inserted": inserted, "failed": failed}
 
 
+@celery_app.task(name="app.tasks.run_dataforseo_keywords")
+def run_dataforseo_keywords() -> dict:
+    return asyncio.run(_run_dataforseo_keywords())
+
+
+async def _run_dataforseo_keywords() -> dict:
+    if not settings.dataforseo_connector_enabled:
+        return {"skipped_disabled": True}
+    from app.connectors.dataforseo_keywords import DataForSeoKeywordsConnector
+
+    try:
+        connector = DataForSeoKeywordsConnector()
+    except RuntimeError as exc:
+        logger.info("dataforseo_keywords: %s", exc)
+        return {"skipped_disabled": True, "reason": str(exc)}
+
+    items, failed = await connector.fetch_signals()
+    inserted = await insert_raw_signals(items)
+    # Real dollar cost, not a free quota — logged every run so spend
+    # stays visible (config.py's own comment on dataforseo_daily_keyword_budget).
+    logger.info("dataforseo_keywords: cost $%s this run", connector.last_cost_usd)
+    return {"inserted": inserted, "failed": failed, "cost_usd": connector.last_cost_usd}
+
+
 @celery_app.task(name="app.tasks.run_keyword_planner")
 def run_keyword_planner() -> dict:
     return asyncio.run(_run_keyword_planner())
