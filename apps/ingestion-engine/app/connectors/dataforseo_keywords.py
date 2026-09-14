@@ -34,17 +34,27 @@ our seed-list scale (6 keywords/run, once/day) this costs a fraction of
 a cent/day. The real per-call cost DataForSEO returns is logged by
 tasks.py on every run so spend stays visible, not just bounded.
 
-Not yet live-tested — no DataForSEO account exists in this development
-environment. Request/response shapes below (`location_code`,
-`language_code`, `result[].{search_volume, cpc, competition,
-monthly_searches[].{year, month, search_volume}}`) are verified
-field-by-field against docs.dataforseo.com while building this, same
-"built against docs, not a sandbox" situation as every connector here
-before its first real key arrived — one field name is worth flagging
-explicitly since it's an easy mix-up with keyword_planner.py: Google
-Ads API's own monthly field is `monthly_searches`, DataForSEO's is
-`search_volume` *inside* `monthly_searches[]` — same list-of-objects
-shape, different inner key.
+Live-tested 2026-09-14 against a real account: auth itself works (a
+malformed login/password gets a different, generic 401 — this got a
+real, structured DataForSEO response), but the account returned
+403/40104 "Please verify your account before using the API" — a
+one-time account-verification step at app.dataforseo.com, not a code
+or credentials problem. That same test caught a real gap fixed below:
+this endpoint returns a genuinely useful {status_code, status_message}
+JSON body even on 4xx responses, which a blind `raise_for_status()`
+would have swallowed into a generic "403 Forbidden" — the same
+"live run catches a real gap" situation etsy.py's own docstring
+describes. Full data-returning verification still pending account
+verification.
+
+Request/response shapes below (`location_code`, `language_code`,
+`result[].{search_volume, cpc, competition, monthly_searches[].{year,
+month, search_volume}}`) are verified field-by-field against
+docs.dataforseo.com — one field name is worth flagging explicitly since
+it's an easy mix-up with keyword_planner.py: Google Ads API's own
+monthly field is `monthly_searches`, DataForSEO's is `search_volume`
+*inside* `monthly_searches[]` — same list-of-objects shape, different
+inner key.
 """
 
 from __future__ import annotations
@@ -100,8 +110,19 @@ class DataForSeoKeywordsConnector:
         async with httpx.AsyncClient(auth=auth, timeout=30.0) as client:
             try:
                 response = await client.post(API_URL, json=payload)
-                response.raise_for_status()
-                body = response.json()
+                # Deliberately not raise_for_status() before reading the
+                # body — live-tested 2026-09-14 and caught a real gap:
+                # DataForSEO returns a structured, genuinely useful
+                # {status_code, status_message} JSON body even on 4xx
+                # (e.g. 403 + 40104 "Please verify your account before
+                # using the API"), and raise_for_status() would have
+                # thrown before that message was ever read, surfacing
+                # only a generic "403 Forbidden" instead.
+                try:
+                    body = response.json()
+                except ValueError:
+                    response.raise_for_status()
+                    raise  # unreachable if raise_for_status already threw; keeps type-checkers happy
                 if body.get("status_code") != 20000:
                     return [], [f"DataForSEO error {body.get('status_code')}: {body.get('status_message')}"]
 
