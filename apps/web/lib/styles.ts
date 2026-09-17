@@ -45,3 +45,15 @@ const LIFECYCLE_COLORS: Record<string, string> = {
 export function lifecycleBadgeClass(stage: string): string {
   return `rounded-full px-2 py-0.5 text-xs font-medium ${LIFECYCLE_COLORS[stage] ?? "bg-neutral-100 text-neutral-600"}`;
 }
+
+// Addendum §42.2 step 4 — stockout risk, shown independent of recommended
+// quantity (BR-021).
+const RISK_COLORS: Record<string, string> = {
+  CRITICAL: "bg-red-100 text-red-800",
+  WARNING: "bg-amber-100 text-amber-800",
+  OK: "bg-green-100 text-green-800",
+};
+
+export function riskBadgeClass(risk: string): string {
+  return `rounded-full px-2 py-0.5 text-xs font-medium ${RISK_COLORS[risk] ?? "bg-neutral-100 text-neutral-600"}`;
+}

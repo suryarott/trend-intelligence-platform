@@ -923,6 +923,83 @@ class GeneratedReport(Base):
     generated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
+class ProductInventory(Base):
+    """Addendum §42.1/§42.5 — one row per product, only for products a
+    client has chosen to give stock/sell-through data (current_stock and
+    avg_weekly_sell_through stay nullable: their absence is the §42.6
+    "purchase panel hidden, existing Opportunity/action unaffected"
+    graceful-degradation case, not an error). product_id doubles as the
+    PK (1:1 with products, no separate id) — organization_id is
+    denormalized from product.organization_id, same RLS reasoning as
+    trend_product_mapping (module docstring).
+
+    Tenant-scoped — RLS-protected (BR-009), via the denormalized org id.
+    """
+
+    __tablename__ = "product_inventory"
+
+    product_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("products.id"), primary_key=True
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    current_stock: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    avg_weekly_sell_through: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    lead_time_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    safety_stock_days: Mapped[int] = mapped_column(Integer, nullable=False, server_default="14")
+    moq: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class PurchaseRecommendation(Base):
+    """Addendum §42.2/§42.5 — one row per (product, trend) pair whose
+    trend_product_mapping cleared BR-005's threshold, computed by
+    app/tasks/purchase_recommendation.py; plus one routine row per
+    product with no active mapping at all (trend_id NULL — §42's "routine
+    baseline reorder logic only, with no trend attribution"). Upserted by
+    (product_id, trend_id), same natural-key idiom as
+    trend_product_mapping.
+
+    Tenant-scoped — RLS-protected (BR-009), via the denormalized org id
+    (this table isn't in the source document's own §30.2 schema at all —
+    it's this addendum's own design, so there's no "source schema omits
+    it" caveat to note, just the same established pattern applied fresh).
+    """
+
+    __tablename__ = "purchase_recommendations"
+    __table_args__ = (
+        UniqueConstraint("product_id", "trend_id", name="uq_purchase_recommendations_product_trend"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=False)
+    trend_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("trends.id"), nullable=True)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    demand_uplift_multiplier: Mapped[float] = mapped_column(Numeric, nullable=False)
+    projected_demand_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    safety_stock_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    recommended_qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    # CRITICAL | WARNING | OK — §42.2 step 4, computed independently of
+    # recommended_qty (BR-021: "a client can see urgency and amount as two
+    # distinct facts").
+    risk_level: Mapped[str] = mapped_column(String, nullable=False)
+    # BR-019: only true when demand_uplift_multiplier >= the version's
+    # trend_driven_threshold; false rows are still shown, just without
+    # "trend-driven" framing (a routine reorder, per §42.3's Pilates
+    # example: "MONITOR shouldn't manufacture purchasing urgency that the
+    # score doesn't support").
+    trend_driven: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    scoring_rules_version: Mapped[str] = mapped_column(String, nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
 class AuditLog(Base):
     """§30.2 / §37 NFR "Audit logging": "All write operations to client
     data and all admin actions logged immutably." Written via

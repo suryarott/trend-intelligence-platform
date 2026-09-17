@@ -4,9 +4,18 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
-import { actOnOpportunity, dismissOpportunity, getOpportunity, getRelevantTrends, OpportunityDetail, RelevantTrend } from "@/lib/api";
+import {
+  actOnOpportunity,
+  dismissOpportunity,
+  getOpportunity,
+  getOpportunityPurchaseRecommendation,
+  getRelevantTrends,
+  OpportunityDetail,
+  PurchaseRecommendation,
+  RelevantTrend,
+} from "@/lib/api";
 import { getSession, Session } from "@/lib/session";
-import { actionBadgeClass, button, buttonSecondary, card, errorText, formatAction } from "@/lib/styles";
+import { actionBadgeClass, button, buttonSecondary, card, errorText, formatAction, riskBadgeClass } from "@/lib/styles";
 
 /** §27.11 Opportunity Detail — score breakdown, generated explanation,
  * suggested next step, and the act/dismiss actions.
@@ -25,6 +34,7 @@ export default function OpportunityDetailPage() {
   const [session, setSessionState] = useState<Session | null>(null);
   const [opp, setOpp] = useState<OpportunityDetail | null>(null);
   const [relevance, setRelevance] = useState<RelevantTrend | null>(null);
+  const [purchaseRec, setPurchaseRec] = useState<PurchaseRecommendation | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -38,6 +48,9 @@ export default function OpportunityDetailPage() {
         setOpp(detail);
         const relevantRows = await getRelevantTrends(token);
         setRelevance(relevantRows.find((r) => r.opportunity_id === params.id) ?? null);
+        // Addendum §42.5 — null (not an error) when no mapped product has
+        // inventory data yet.
+        setPurchaseRec(await getOpportunityPurchaseRecommendation(token, params.id));
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to load opportunity");
       } finally {
@@ -131,6 +144,23 @@ export default function OpportunityDetailPage() {
               </div>
             ))}
           </div>
+        </section>
+      )}
+
+      {purchaseRec && (
+        <section className={`${card} mt-4`}>
+          <h2 className="text-sm font-medium text-neutral-700">Recommended purchase quantity</h2>
+          <div className="mt-3 flex items-center gap-3">
+            <span className="text-lg font-semibold text-neutral-900">{purchaseRec.recommended_qty} units</span>
+            <span className={riskBadgeClass(purchaseRec.risk_level)}>{purchaseRec.risk_level}</span>
+            {!purchaseRec.trend_driven && (
+              <span className="text-xs text-neutral-400">routine reorder — not trend-driven</span>
+            )}
+          </div>
+          <p className="mt-2 text-sm text-neutral-600">
+            Projected demand of {purchaseRec.projected_demand_units} units plus {purchaseRec.safety_stock_units} units
+            of safety stock over the trend window, MOQ-rounded (§42.2/BR-020).
+          </p>
         </section>
       )}
 
