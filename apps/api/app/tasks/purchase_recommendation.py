@@ -1,0 +1,278 @@
+"""Celery task: Addendum §42's Inventory-Aware Purchase Recommendations —
+computes a recommended purchase quantity for every product a client has
+given stock/sell-through data for, one row per active trend_product_mapping
+plus one routine (trend_id=NULL) row per product with no active mapping
+at all (§42.5).
+
+Runs after score_opportunities in the 2h-staggered chain (app/worker.py) —
+it reads that cycle's freshly-computed TrendRelevanceScore.opportunity,
+same dependency reasoning as opportunity.py reading relevance.py's output.
+A trend freshly mapped this same cycle whose opportunity hasn't been
+scored yet is simply skipped until the next run (§42's own "graceful
+degradation" spirit, same as compute_lifecycle's "skip trend on
+insufficient data").
+
+Reads the active scoring_rules version's "purchase_recommendation"
+section (migration 0023, v3) — required, no fallback, same convention as
+opportunity.py's other required sections (a missing section is a
+malformed published version, not a normal runtime case).
+
+Runs per-org, same reasoning as app/tasks/opportunity.py and
+app/tasks/relevance.py: everything here is inherently per-org (a
+product's inventory and its mapped trends' opportunity scores are both
+that org's data).
+
+§42.6 edge cases handled here:
+  - product missing current_stock/avg_weekly_sell_through/lead_time_days
+    -> skipped entirely, no row written (mirrors BR-014's pattern).
+  - opportunity exists but demand_uplift_multiplier < trend_driven_threshold
+    -> still written, trend_driven=False, "routine reorder" framing.
+  - no active mapping at all -> one routine row, trend_id NULL.
+  - MOQ larger than projected demand -> recommended_qty still rounds up
+    to one full MOQ (BR-020), never silently reduced.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import math
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+
+from app.db import fresh_worker_session, set_tenant
+from app.jobs import track_job
+from app.models import (
+    Organization,
+    ProductInventory,
+    PurchaseRecommendation,
+    ScoringRule,
+    Trend,
+    TrendProductMapping,
+    TrendRelevanceScore,
+)
+from app.worker import celery_app
+
+
+@celery_app.task(name="app.tasks.purchase_recommendation.compute_purchase_recommendations_task")
+def compute_purchase_recommendations_task() -> dict:
+    return asyncio.run(_compute_all_orgs())
+
+
+@track_job("compute_purchase_recommendations")
+async def _compute_all_orgs() -> dict:
+    async with fresh_worker_session() as db:
+        org_ids = [str(o) for o in (await db.execute(select(Organization.id))).scalars().all()]
+        active_rule = await db.scalar(select(ScoringRule).where(ScoringRule.active.is_(True)))
+        if active_rule is None:
+            raise RuntimeError("No active scoring_rules version — BR-018 requires one at all times")
+
+    results, failed = {}, 0
+    for org_id in org_ids:
+        try:
+            results[org_id] = await _compute_org(org_id, active_rule.version, active_rule.params_json)
+        except Exception as exc:  # noqa: BLE001 — one org's failure isolated, per §12's job table
+            results[org_id] = {"error": str(exc)}
+            failed += 1
+    return {"organizations": len(org_ids), "failed": failed, "results": results}
+
+
+async def _compute_org(organization_id: str, rules_version: str, params: dict) -> dict:
+    pr_params = params["purchase_recommendation"]
+    band_uplift_params = pr_params["band_uplift"]
+    lifecycle_adjustment = pr_params["lifecycle_adjustment"]
+    trend_window_weeks = pr_params["trend_window_weeks"]
+    trend_driven_threshold = pr_params["trend_driven_threshold"]
+
+    async with fresh_worker_session() as db:
+        await set_tenant(db, organization_id)
+        org_uuid = uuid.UUID(organization_id)
+
+        inventories = (
+            (
+                await db.execute(
+                    select(ProductInventory).where(ProductInventory.organization_id == org_uuid)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+        trend_driven_written, routine_written, skipped_incomplete = 0, 0, 0
+        for inv in inventories:
+            # §42.1: current_stock/avg_weekly_sell_through/lead_time_days
+            # are the three "Required" fields — missing any one means this
+            # product's purchase panel stays hidden this cycle (§42.6).
+            if inv.current_stock is None or inv.avg_weekly_sell_through is None or inv.lead_time_days is None:
+                skipped_incomplete += 1
+                continue
+
+            mappings = (
+                (
+                    await db.execute(
+                        select(TrendProductMapping).where(
+                            TrendProductMapping.product_id == inv.product_id,
+                            TrendProductMapping.organization_id == org_uuid,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+
+            if not mappings:
+                # §42.5/§42.6: "no active opportunity for a product at all
+                # -> routine baseline reorder logic only, with no trend
+                # attribution."
+                rec = _compute_recommendation(
+                    inv, demand_uplift_multiplier=1.0, trend_window_weeks=trend_window_weeks,
+                    trend_driven_threshold=trend_driven_threshold,
+                )
+                await _upsert_purchase_recommendation(db, inv.product_id, None, org_uuid, rec, rules_version)
+                routine_written += 1
+                continue
+
+            for mapping in mappings:
+                trend = await db.get(Trend, mapping.trend_id)
+                if trend is None or trend.status == "merged":
+                    continue
+
+                score_row = await db.scalar(
+                    select(TrendRelevanceScore)
+                    .where(
+                        TrendRelevanceScore.trend_id == trend.id,
+                        TrendRelevanceScore.organization_id == org_uuid,
+                    )
+                    .order_by(TrendRelevanceScore.computed_at.desc())
+                    .limit(1)
+                )
+                if score_row is None or score_row.opportunity is None:
+                    # Not scored yet this cycle (e.g. mapping created after
+                    # score_opportunities already ran) — pick it up next run.
+                    continue
+
+                demand_uplift_multiplier = _demand_uplift_multiplier(
+                    opportunity=score_row.opportunity,
+                    lifecycle_stage=trend.lifecycle_stage,
+                    match_score=mapping.match_score,
+                    band_uplift_params=band_uplift_params,
+                    lifecycle_adjustment=lifecycle_adjustment,
+                )
+                rec = _compute_recommendation(
+                    inv, demand_uplift_multiplier=demand_uplift_multiplier,
+                    trend_window_weeks=trend_window_weeks, trend_driven_threshold=trend_driven_threshold,
+                )
+                await _upsert_purchase_recommendation(db, inv.product_id, trend.id, org_uuid, rec, rules_version)
+                trend_driven_written += 1
+
+        await db.commit()
+        return {
+            "trend_driven_recommendations": trend_driven_written,
+            "routine_recommendations": routine_written,
+            "skipped_incomplete_inventory": skipped_incomplete,
+            "scoring_rules_version": rules_version,
+        }
+
+
+# --- §42.2 formula --------------------------------------------------------
+
+
+def _band_uplift(opportunity: float, band_uplift_params: dict) -> float:
+    """§42.2 step 1's band_uplift lookup — thresholds, not a dict key,
+    since JSON object keys can't be numeric (params_json stores them as
+    the strings "80"/"55"/"30").
+    """
+    if opportunity >= 80:
+        return band_uplift_params["80"]
+    if opportunity >= 55:
+        return band_uplift_params["55"]
+    if opportunity >= 30:
+        return band_uplift_params["30"]
+    return band_uplift_params["default"]
+
+
+def _demand_uplift_multiplier(
+    opportunity: float, lifecycle_stage: str | None, match_score: float, band_uplift_params: dict,
+    lifecycle_adjustment: dict,
+) -> float:
+    band = _band_uplift(opportunity, band_uplift_params)
+    # Unknown/null lifecycle_stage (compute_lifecycle hasn't run yet) ->
+    # neutral 1.0, same convention as opportunity.py's timing_multiplier.get(...).
+    adjustment = lifecycle_adjustment.get(lifecycle_stage, 1.0)
+    raw_delta = (band * adjustment) - 1
+    # Attenuate by how strongly THIS product maps to the trend — a weak
+    # secondary mapping shouldn't get the same uplift as a strong primary one.
+    scaled_delta = raw_delta * match_score
+    # §42.2: "never recommend buying less because of a trend."
+    return max(1.0, 1 + scaled_delta)
+
+
+def _compute_recommendation(
+    inv: ProductInventory, demand_uplift_multiplier: float, trend_window_weeks: int, trend_driven_threshold: float,
+) -> dict:
+    """§42.2 steps 2-4. `inv` supplies current_stock/avg_weekly_sell_through/
+    lead_time_days/safety_stock_days/moq — caller already checked the
+    first three are non-null (§42.6).
+    """
+    current_stock = inv.current_stock
+    avg_weekly_sell_through = float(inv.avg_weekly_sell_through)
+    lead_time_weeks = inv.lead_time_days / 7
+    safety_stock_units = round((inv.safety_stock_days / 7) * avg_weekly_sell_through)
+    projected_demand_units = round(avg_weekly_sell_through * demand_uplift_multiplier * trend_window_weeks)
+
+    adjusted_demand_rate = avg_weekly_sell_through * demand_uplift_multiplier
+    adjusted_coverage_weeks = current_stock / adjusted_demand_rate if adjusted_demand_rate > 0 else float("inf")
+
+    raw_qty = max(0, projected_demand_units + safety_stock_units - current_stock)
+    # BR-020: always MOQ-rounded, never a raw unorderable number.
+    recommended_qty = math.ceil(raw_qty / inv.moq) * inv.moq if inv.moq > 0 else raw_qty
+
+    # §42.2 step 4 — BR-021: computed independently of recommended_qty.
+    if adjusted_coverage_weeks < lead_time_weeks:
+        risk_level = "CRITICAL"
+    elif adjusted_coverage_weeks < lead_time_weeks + inv.safety_stock_days / 7:
+        risk_level = "WARNING"
+    else:
+        risk_level = "OK"
+
+    return {
+        "demand_uplift_multiplier": demand_uplift_multiplier,
+        "projected_demand_units": projected_demand_units,
+        "safety_stock_units": safety_stock_units,
+        "recommended_qty": recommended_qty,
+        "risk_level": risk_level,
+        # BR-019: below-threshold multipliers (including the routine 1.0
+        # case) render as a routine reorder, not a trend-driven one.
+        "trend_driven": demand_uplift_multiplier >= trend_driven_threshold,
+    }
+
+
+async def _upsert_purchase_recommendation(
+    db, product_id: uuid.UUID, trend_id: uuid.UUID | None, org_uuid: uuid.UUID, rec: dict, rules_version: str,
+) -> None:
+    trend_filter = PurchaseRecommendation.trend_id.is_(None) if trend_id is None else PurchaseRecommendation.trend_id == trend_id
+    existing = await db.scalar(
+        select(PurchaseRecommendation).where(PurchaseRecommendation.product_id == product_id, trend_filter)
+    )
+    if existing is not None:
+        existing.demand_uplift_multiplier = rec["demand_uplift_multiplier"]
+        existing.projected_demand_units = rec["projected_demand_units"]
+        existing.safety_stock_units = rec["safety_stock_units"]
+        existing.recommended_qty = rec["recommended_qty"]
+        existing.risk_level = rec["risk_level"]
+        existing.trend_driven = rec["trend_driven"]
+        existing.scoring_rules_version = rules_version
+        existing.computed_at = datetime.now(timezone.utc)
+        await db.flush()
+        return
+    db.add(
+        PurchaseRecommendation(
+            product_id=product_id,
+            trend_id=trend_id,
+            organization_id=org_uuid,
+            scoring_rules_version=rules_version,
+            **rec,
+        )
+    )
+    await db.flush()

@@ -197,6 +197,51 @@ export function getProductTrends(token: string, productId: string) {
   return request<ProductTrend[]>(`/products/${productId}/trends`, { token });
 }
 
+// --- inventory / purchase recommendations (Addendum §42) -------------------
+
+export interface ProductInventory {
+  product_id: string;
+  current_stock: number | null;
+  avg_weekly_sell_through: number | null;
+  lead_time_days: number | null;
+  safety_stock_days: number;
+  moq: number;
+}
+
+export function getProductInventory(token: string, productId: string) {
+  return request<ProductInventory>(`/products/${productId}/inventory`, { token });
+}
+
+export function updateProductInventory(
+  token: string,
+  productId: string,
+  payload: Partial<Omit<ProductInventory, "product_id">>,
+) {
+  return request<ProductInventory>(`/products/${productId}/inventory`, { method: "PATCH", token, json: payload });
+}
+
+export interface PurchaseRecommendation {
+  product_id: string;
+  trend_id: string | null;
+  // null on the opportunity-scoped endpoint below, which doesn't join it in.
+  trend_name?: string | null;
+  demand_uplift_multiplier: number;
+  projected_demand_units: number;
+  safety_stock_units: number;
+  recommended_qty: number;
+  risk_level: "CRITICAL" | "WARNING" | "OK";
+  trend_driven: boolean;
+  computed_at: string;
+}
+
+export function getProductPurchaseRecommendations(token: string, productId: string) {
+  return request<PurchaseRecommendation[]>(`/products/${productId}/purchase-recommendation`, { token });
+}
+
+export function getOpportunityPurchaseRecommendation(token: string, opportunityId: string) {
+  return request<PurchaseRecommendation | null>(`/opportunities/${opportunityId}/purchase-recommendation`, { token });
+}
+
 // --- trends ----------------------------------------------------------------
 
 export interface Trend {

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.db import get_db, set_tenant
-from app.models import Opportunity, Recommendation, Trend, TrendRelevanceScore
+from app.models import Opportunity, PurchaseRecommendation, Recommendation, Trend, TrendRelevanceScore
 
 router = APIRouter(prefix="/opportunities", tags=["opportunities"])
 
@@ -110,6 +110,74 @@ async def get_opportunity(
         **_to_response(opp, trend_name, opportunity_score, confidence_score, lifecycle_stage).model_dump(),
         explanation=recommendation.explanation_json if recommendation is not None else None,
     )
+
+
+class PurchaseRecommendationResponse(BaseModel):
+    """Addendum §42.5's Opportunity Detail delta — the recommendation for
+    this opportunity's PRIMARY mapped product, read from the same frozen
+    Recommendation.explanation_json.affected_products[0] the page's own
+    title is built from (app/tasks/opportunity.py's _write_recommendation),
+    not re-derived from live TrendProductMapping.match_score ordering —
+    match scores are recomputed on their own cycle (app/tasks/mapping.py),
+    so a live re-derivation could pick a different "primary" product than
+    the one the title/explanation already committed to for this opportunity.
+    """
+
+    product_id: uuid.UUID
+    trend_id: uuid.UUID | None
+    demand_uplift_multiplier: float
+    projected_demand_units: int
+    safety_stock_units: int
+    recommended_qty: int
+    risk_level: str
+    trend_driven: bool
+    computed_at: str
+
+
+def _to_purchase_recommendation_response(rec: PurchaseRecommendation) -> PurchaseRecommendationResponse:
+    return PurchaseRecommendationResponse(
+        product_id=rec.product_id,
+        trend_id=rec.trend_id,
+        demand_uplift_multiplier=float(rec.demand_uplift_multiplier),
+        projected_demand_units=rec.projected_demand_units,
+        safety_stock_units=rec.safety_stock_units,
+        recommended_qty=rec.recommended_qty,
+        risk_level=rec.risk_level,
+        trend_driven=rec.trend_driven,
+        computed_at=rec.computed_at.isoformat(),
+    )
+
+
+@router.get("/{opportunity_id}/purchase-recommendation", response_model=PurchaseRecommendationResponse | None)
+async def get_opportunity_purchase_recommendation(
+    opportunity_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> PurchaseRecommendationResponse | None:
+    """Null body (not 404) when there's simply nothing to show yet — no
+    mapped product has inventory data, or compute_purchase_recommendations
+    hasn't run since the mapping was created (§42.6). 404 stays reserved
+    for "this opportunity doesn't exist / isn't yours."
+    """
+    opp = await db.get(Opportunity, opportunity_id)
+    if opp is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Opportunity not found")
+
+    recommendation = await db.scalar(select(Recommendation).where(Recommendation.opportunity_id == opportunity_id))
+    affected_products = (recommendation.explanation_json or {}).get("affected_products") if recommendation else None
+    if not affected_products:
+        return None
+    primary_product_id = affected_products[0]["product_id"]
+
+    rec = await db.scalar(
+        select(PurchaseRecommendation).where(
+            PurchaseRecommendation.product_id == primary_product_id,
+            PurchaseRecommendation.trend_id == opp.trend_id,
+        )
+    )
+    if rec is None:
+        return None
+    return _to_purchase_recommendation_response(rec)
 
 
 async def _get_own_opportunity(opportunity_id: uuid.UUID, db: AsyncSession) -> Opportunity:

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
-import { createProduct, deleteProduct, listProducts, Product, updateProduct } from "@/lib/api";
+import { createProduct, deleteProduct, getProductInventory, listProducts, Product, ProductInventory, updateProduct } from "@/lib/api";
 import { getSession, Session } from "@/lib/session";
 import { button, buttonSecondary, card, errorText, input, label } from "@/lib/styles";
 
@@ -16,6 +16,10 @@ export default function CatalogManagementPage() {
   const router = useRouter();
   const [session, setSessionState] = useState<Session | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
+  // Addendum §42.5 — "Stock" / "Weeks of cover" per row. Keyed by product
+  // id; a product with no inventory row simply has no entry (not an
+  // error — §42.6 graceful degradation).
+  const [inventoryByProduct, setInventoryByProduct] = useState<Record<string, ProductInventory>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,6 +34,16 @@ export default function CatalogManagementPage() {
   async function refresh(token: string) {
     const rows = await listProducts(token);
     setProducts(rows);
+    const entries = await Promise.all(
+      rows.map(async (p) => {
+        try {
+          return [p.id, await getProductInventory(token, p.id)] as const;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    setInventoryByProduct(Object.fromEntries(entries.filter((e): e is readonly [string, ProductInventory] => e !== null)));
   }
 
   useEffect(() => {
@@ -180,6 +194,17 @@ export default function CatalogManagementPage() {
                   {product.tags && product.tags.length > 0 && (
                     <p className="mt-1 text-xs text-neutral-400">tags: {product.tags.join(", ")}</p>
                   )}
+                  {(() => {
+                    const inv = inventoryByProduct[product.id];
+                    if (!inv || inv.current_stock === null || inv.avg_weekly_sell_through === null) return null;
+                    const weeksOfCover = inv.avg_weekly_sell_through > 0 ? inv.current_stock / inv.avg_weekly_sell_through : null;
+                    return (
+                      <p className="mt-1 text-xs text-neutral-500">
+                        Stock: {inv.current_stock}
+                        {weeksOfCover !== null && <> · Weeks of cover: {weeksOfCover.toFixed(1)}</>}
+                      </p>
+                    );
+                  })()}
                 </div>
                 <div className="flex shrink-0 gap-2">
                   <Link href={`/products/${product.id}`} className={buttonSecondary}>

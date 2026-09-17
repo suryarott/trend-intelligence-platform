@@ -65,6 +65,13 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.opportunity.score_opportunities_task",
         "schedule": crontab(minute=30, hour="*/2"),
     },
+    "compute-purchase-recommendations": {
+        # Addendum §42 — reads this cycle's just-computed Opportunity
+        # scores (app/tasks/opportunity.py), so it's slotted after
+        # score-opportunities (:30) and before evaluate-alerts (:45).
+        "task": "app.tasks.purchase_recommendation.compute_purchase_recommendations_task",
+        "schedule": crontab(minute=40, hour="*/2"),
+    },
     "evaluate-alerts": {
         "task": "app.tasks.alerts.evaluate_alerts_task",
         "schedule": crontab(minute=45, hour="*/2"),
@@ -105,6 +112,7 @@ from app.tasks import detection  # noqa: E402,F401 — registers the ingestion/d
 from app.tasks import lifecycle  # noqa: E402,F401 — registers compute_lifecycle_task
 from app.tasks import mapping  # noqa: E402,F401 — registers map_products_to_trends_task
 from app.tasks import opportunity  # noqa: E402,F401 — registers score_opportunities_task
+from app.tasks import purchase_recommendation  # noqa: E402,F401 — registers compute_purchase_recommendations_task
 from app.tasks import relevance  # noqa: E402,F401 — registers score_trend_relevance_task
 from app.tasks import reports  # noqa: E402,F401 — registers send_scheduled_reports_task
 from app.tasks import sources  # noqa: E402,F401 — registers source_health_check_task

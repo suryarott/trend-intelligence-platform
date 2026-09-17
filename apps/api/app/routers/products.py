@@ -10,14 +10,23 @@ empty (see each try/except below and the worker task's docstring).
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.db import get_db
 from app.llm import get_llm_client
-from app.models import CatalogUpload, Opportunity, Product, Trend, TrendProductMapping, TrendRelevanceScore
+from app.models import (
+    CatalogUpload,
+    Opportunity,
+    Product,
+    ProductInventory,
+    PurchaseRecommendation,
+    Trend,
+    TrendProductMapping,
+    TrendRelevanceScore,
+)
 from app.tasks.catalog import parse_catalog_csv
 
 router = APIRouter(prefix="/products", tags=["products"])
@@ -269,6 +278,135 @@ async def get_product_trends(
         )
         for m, name in mappings
     ]
+
+
+class ProductInventoryResponse(BaseModel):
+    """Addendum §42.1 — stock/sell-through/lead-time data a client has
+    chosen to give this product. Fields stay nullable (see
+    ProductInventory's model docstring): a product with no inventory row
+    at all 404s here rather than returning a blank one.
+    """
+
+    product_id: uuid.UUID
+    current_stock: int | None
+    avg_weekly_sell_through: float | None
+    lead_time_days: int | None
+    safety_stock_days: int
+    moq: int
+
+    class Config:
+        from_attributes = True
+
+
+class ProductInventoryUpdateRequest(BaseModel):
+    # ge=0 on every field — a negative value here (e.g. a stray "-" typo)
+    # would silently corrupt purchase_recommendation.py's math (a negative
+    # lead_time_days trivially clears the CRITICAL risk-level check
+    # regardless of actual coverage).
+    current_stock: int | None = Field(default=None, ge=0)
+    avg_weekly_sell_through: float | None = Field(default=None, ge=0)
+    lead_time_days: int | None = Field(default=None, ge=0)
+    safety_stock_days: int | None = Field(default=None, ge=0)
+    moq: int | None = Field(default=None, ge=0)
+
+
+@router.get("/{product_id}/inventory", response_model=ProductInventoryResponse)
+async def get_product_inventory(
+    product_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ProductInventoryResponse:
+    inventory = await db.get(ProductInventory, product_id)
+    if inventory is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No inventory data for this product yet")
+    return ProductInventoryResponse.model_validate(inventory)
+
+
+@router.patch("/{product_id}/inventory", response_model=ProductInventoryResponse)
+async def update_product_inventory(
+    product_id: uuid.UUID,
+    payload: ProductInventoryUpdateRequest,
+    # §34: "Upload/edit product catalog" is client_admin + client_manager, not viewer.
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
+    db: AsyncSession = Depends(get_db),
+) -> ProductInventoryResponse:
+    """Get-or-create, unlike update_product — a product's first inventory
+    edit has no prior row to PATCH onto (§42's own onboarding flow: the
+    client adds this data after the product already exists).
+    """
+    product = await db.get(Product, product_id)
+    if product is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+    inventory = await db.get(ProductInventory, product_id)
+    if inventory is None:
+        inventory = ProductInventory(product_id=product_id, organization_id=current_user.organization_id)
+        db.add(inventory)
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(inventory, field, value)
+    await db.commit()
+    return ProductInventoryResponse.model_validate(inventory)
+
+
+class PurchaseRecommendationResponse(BaseModel):
+    """Addendum §42.2 output — one row per active trend_product_mapping
+    plus, if present, one routine (trend_id/trend_name null) row. Built
+    manually rather than via model_validate: trend_name is joined in, not
+    a column on purchase_recommendations itself (same reasoning as
+    ProductTrendResponse above).
+    """
+
+    product_id: uuid.UUID
+    trend_id: uuid.UUID | None
+    trend_name: str | None
+    demand_uplift_multiplier: float
+    projected_demand_units: int
+    safety_stock_units: int
+    recommended_qty: int
+    risk_level: str
+    trend_driven: bool
+    computed_at: str
+
+
+def _to_purchase_recommendation_response(rec: PurchaseRecommendation, trend_name: str | None) -> PurchaseRecommendationResponse:
+    return PurchaseRecommendationResponse(
+        product_id=rec.product_id,
+        trend_id=rec.trend_id,
+        trend_name=trend_name,
+        demand_uplift_multiplier=float(rec.demand_uplift_multiplier),
+        projected_demand_units=rec.projected_demand_units,
+        safety_stock_units=rec.safety_stock_units,
+        recommended_qty=rec.recommended_qty,
+        risk_level=rec.risk_level,
+        trend_driven=rec.trend_driven,
+        computed_at=rec.computed_at.isoformat(),
+    )
+
+
+@router.get("/{product_id}/purchase-recommendation", response_model=list[PurchaseRecommendationResponse])
+async def get_product_purchase_recommendations(
+    product_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[PurchaseRecommendationResponse]:
+    """§42.5's Product Detail delta — every current recommendation for
+    this product (trend-driven rows plus the routine one, if computed).
+    Empty list, not 404, when compute_purchase_recommendations hasn't run
+    for this product yet (missing inventory data, or no cycle since it
+    was added) — the frontend shows its own "add inventory data" prompt
+    for that case (§42.6).
+    """
+    product = await db.get(Product, product_id)
+    if product is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+    rows = (
+        await db.execute(
+            select(PurchaseRecommendation, Trend.name)
+            .outerjoin(Trend, Trend.id == PurchaseRecommendation.trend_id)
+            .where(PurchaseRecommendation.product_id == product_id)
+            .order_by(PurchaseRecommendation.computed_at.desc())
+        )
+    ).all()
+    return [_to_purchase_recommendation_response(rec, name) for rec, name in rows]
 
 
 @router.patch("/{product_id}", response_model=ProductResponse)
