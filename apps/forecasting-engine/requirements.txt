@@ -1,0 +1,10 @@
+# Sprint 12 adds httpx for the DataForSEO Clickstream client
+# (app/connectors/dataforseo_clickstream.py). Sprint 16 adds lightgbm for
+# the trained Phase-2 model — not needed yet, kept out on purpose.
+celery==5.4.0
+redis==5.0.8
+sqlalchemy==2.0.35
+asyncpg==0.29.0
+pydantic-settings==2.5.2
+python-dotenv==1.0.1
+httpx==0.27.2

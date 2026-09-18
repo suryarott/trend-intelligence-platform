@@ -242,6 +242,30 @@ export function getOpportunityPurchaseRecommendation(token: string, opportunityI
   return request<PurchaseRecommendation | null>(`/opportunities/${opportunityId}/purchase-recommendation`, { token });
 }
 
+// --- demand signal (Sprint 12, docs/FORECASTING_ENGINE_PLAN.md §3.2) -------
+
+export interface ProductDemandSignal {
+  product_id: string;
+  trend_id: string | null;
+  trend_name: string | null;
+  demand_signal: number;
+  // The §2 cold-start fallback tier that actually produced this row —
+  // label it honestly rather than presenting a category-level estimate
+  // as product-specific.
+  signal_level: "product" | "category" | "neutral_prior";
+  opportunity_contribution: number | null;
+  search_volume_contribution: number | null;
+  category_contribution: number | null;
+  lifecycle_contribution: number | null;
+  confidence: number | null;
+  forecast_rules_version: string;
+  computed_at: string;
+}
+
+export function getProductDemandSignal(token: string, productId: string) {
+  return request<ProductDemandSignal[]>(`/products/${productId}/demand-signal`, { token });
+}
+
 // --- trends ----------------------------------------------------------------
 
 export interface Trend {
@@ -662,6 +686,82 @@ export interface AdminAuditLog {
 
 export function listAuditLogs(token: string) {
   return request<AdminAuditLog[]>("/admin/audit-logs", { token });
+}
+
+// --- forecast rules (Sprint 14, docs/FORECASTING_ENGINE_PLAN.md) ----------
+// Same versioned-formula shape as AdminScoringRule above, but
+// params_json's own shape differs: a nested "demand_signal" weight group
+// (itself containing a further-nested "lifecycle_multiplier" lookup, same
+// as scoring_rules' own timing_multiplier), plus a bare top-level number
+// ("confidence_gate") and a second flat group
+// ("purchase_recommendation_external_adjustment") — not the uniform
+// "every top-level key is a weight group" shape AdminScoringRule's editor
+// assumes, which is why this gets its own (simpler, shape-specific)
+// editor component rather than reusing that one's generic renderer.
+export interface AdminForecastRule {
+  id: string;
+  version: string;
+  params_json: {
+    demand_signal: {
+      opportunity_weight: number;
+      search_volume_growth_weight: number;
+      category_popularity_weight: number;
+      lifecycle_weight: number;
+      lifecycle_multiplier: Record<string, number>;
+    };
+    confidence_gate: number;
+    purchase_recommendation_external_adjustment: {
+      weight: number;
+      min_multiplier: number;
+      max_multiplier: number;
+    };
+  };
+  active: boolean;
+  published_at: string | null;
+  created_at: string;
+  created_by: string | null;
+}
+
+export function listForecastRules(token: string) {
+  return request<AdminForecastRule[]>("/admin/forecast-rules", { token });
+}
+
+export function createForecastRuleDraft(token: string, payload: { version: string; params_json: AdminForecastRule["params_json"] }) {
+  return request<AdminForecastRule>("/admin/forecast-rules", { method: "POST", token, json: payload });
+}
+
+export interface ForecastSimulateRow {
+  product_id: string;
+  trend_id: string | null;
+  organization_id: string;
+  current_demand_signal: number;
+  simulated_demand_signal: number;
+}
+
+export function simulateForecastRule(token: string, version: string) {
+  return request<ForecastSimulateRow[]>(`/admin/forecast-rules/${encodeURIComponent(version)}/simulate`, { method: "POST", token });
+}
+
+export function publishForecastRule(token: string, version: string) {
+  return request<AdminForecastRule>(`/admin/forecast-rules/${encodeURIComponent(version)}/publish`, { method: "POST", token });
+}
+
+export function rollbackForecastRule(token: string, version: string) {
+  return request<AdminForecastRule>("/admin/forecast-rules/rollback", { method: "POST", token, json: { version } });
+}
+
+// --- data sufficiency by org (Sprint 14) -----------------------------------
+
+export interface AdminDataSufficiencyRow {
+  organization_id: string;
+  organization_name: string;
+  weeks_of_history: number;
+  sufficient: boolean;
+  forecast_outcomes_active: boolean;
+}
+
+export function listDataSufficiency(token: string) {
+  return request<AdminDataSufficiencyRow[]>("/admin/data-sufficiency", { token });
 }
 
 // --- admin auth (local-only bootstrap) ------------------------------------------

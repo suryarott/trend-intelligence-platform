@@ -1,3 +1,5 @@
+name: trend-intelligence-platform
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -136,6 +138,52 @@ services:
     command: celery -A app.celery_app beat --loglevel=info
     volumes:
       - ../apps/ingestion-engine:/app
+
+  forecasting-engine:
+    # Sprint 11 (docs/FORECASTING_ENGINE_PLAN.md) — same split rationale as
+    # ingestion-engine above: its own role (app_forecasting, migration
+    # 0024, apps/api), its own Redis database index (2, not api/worker's 0
+    # or ingestion-engine's 1), no runtime HTTP call into the api service.
+    build:
+      context: ../apps/forecasting-engine
+    env_file:
+      - ../apps/forecasting-engine/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://app_forecasting:app_forecasting_local_pw@postgres:5432/trend_intel
+      REDIS_URL: redis://redis:6379/2
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      api:
+        # Not a runtime dependency (this service never calls the api
+        # service) — only here so migration 0024 has already run and
+        # created product_demand_signals/category_demand_signals/
+        # forecast_outcomes/the app_forecasting role before this starts.
+        condition: service_started
+    command: celery -A app.celery_app worker --loglevel=info
+    volumes:
+      - ../apps/forecasting-engine:/app
+
+  forecasting-engine-beat:
+    build:
+      context: ../apps/forecasting-engine
+    env_file:
+      - ../apps/forecasting-engine/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://app_forecasting:app_forecasting_local_pw@postgres:5432/trend_intel
+      REDIS_URL: redis://redis:6379/2
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      forecasting-engine:
+        condition: service_started
+    command: celery -A app.celery_app beat --loglevel=info
+    volumes:
+      - ../apps/forecasting-engine:/app
 
 volumes:
   pgdata:

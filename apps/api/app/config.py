@@ -44,6 +44,15 @@ class Settings(BaseSettings):
     shopify_connector_enabled: bool = False
     shopify_access_token: str = ""
     shopify_shop_domain: str = ""
+    # Sprint 13 (docs/FORECASTING_ENGINE_PLAN.md) — orders sync. One
+    # access token/shop domain configured per deployment (the pattern
+    # above already established, not new here) means this connector's
+    # data belongs to exactly one org; unlike Shopify's own credentials,
+    # this has no external gate to wait on — it's just "which of our
+    # organizations rows is this pilot's" — but it stays required (no
+    # default) rather than silently guessing wrong and mis-attributing
+    # a pilot's real sales data to the wrong tenant.
+    shopify_organization_id: str = ""
 
     # Google Trends / Reddit connectors, and the Playwright/httpx web
     # scraper, moved out of this service entirely as of the ingestion-engine

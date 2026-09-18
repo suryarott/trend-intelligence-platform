@@ -15,8 +15,25 @@ const STATUS_COLOR: Record<string, string> = {
   running: "bg-amber-100 text-amber-800",
 };
 
+// Sprint 14 — job_runs is shared across services (apps/api's own
+// app/jobs.py::track_job() and apps/forecasting-engine's near-duplicate
+// both write into it), so a job_name alone doesn't say which service it
+// came from. This is a fixed, hand-maintained list rather than a job_name
+// prefix convention — there isn't one — same "no clever inference"
+// choice as everywhere else a mapping like this exists in this codebase.
+const FORECASTING_JOB_NAMES = new Set(["category_popularity_rollup", "demand_signal_computation", "forecast_outcomes_tracking"]);
+function serviceFor(jobName: string): string {
+  return FORECASTING_JOB_NAMES.has(jobName) ? "forecasting-engine" : "api";
+}
+
 /** §27.23 Admin Monitoring — "Job | Last Run | Status | Duration |
- * Actions", [Retry][Logs], "ERROR panel: stack trace excerpt". */
+ * Actions", [Retry][Logs], "ERROR panel: stack trace excerpt".
+ *
+ * Sprint 14 (docs/FORECASTING_ENGINE_PLAN.md) — also shows
+ * apps/forecasting-engine's own job runs, distinguished by the Service
+ * column below; no other change needed here since both services write
+ * into the same job_runs table (GET /admin/jobs already returns one row
+ * per job_name regardless of which service produced it). */
 export default function AdminMonitoringPage() {
   const router = useRouter();
   const [session, setSessionState] = useState<Session | null>(null);
@@ -78,6 +95,7 @@ export default function AdminMonitoringPage() {
             <thead className="border-b border-neutral-200 bg-neutral-50 text-neutral-500">
               <tr>
                 <th className="px-4 py-2 font-medium">Job</th>
+                <th className="px-4 py-2 font-medium">Service</th>
                 <th className="px-4 py-2 font-medium">Last Run</th>
                 <th className="px-4 py-2 font-medium">Status</th>
                 <th className="px-4 py-2 font-medium">Duration</th>
@@ -87,13 +105,13 @@ export default function AdminMonitoringPage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-6 text-center text-neutral-400">
+                  <td colSpan={6} className="px-4 py-6 text-center text-neutral-400">
                     Loading...
                   </td>
                 </tr>
               ) : jobs.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-6 text-center text-neutral-500">
+                  <td colSpan={6} className="px-4 py-6 text-center text-neutral-500">
                     No jobs have run yet.
                   </td>
                 </tr>
@@ -101,6 +119,7 @@ export default function AdminMonitoringPage() {
                 jobs.map((j) => (
                   <tr key={j.job_name} className="border-b border-neutral-100 last:border-0">
                     <td className="px-4 py-2 font-medium">{j.job_name}</td>
+                    <td className="px-4 py-2 text-neutral-500">{serviceFor(j.job_name)}</td>
                     <td className="px-4 py-2 text-neutral-600">
                       {j.started_at ? new Date(j.started_at).toLocaleString() : "—"}
                     </td>

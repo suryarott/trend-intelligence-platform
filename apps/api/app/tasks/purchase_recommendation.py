@@ -30,6 +30,15 @@ that org's data).
   - no active mapping at all -> one routine row, trend_id NULL.
   - MOQ larger than projected demand -> recommended_qty still rounds up
     to one full MOQ (BR-020), never silently reduced.
+
+Sprint 12 (docs/FORECASTING_ENGINE_PLAN.md) adds one more input, applied
+after the §42.2 multiplier above: apps/forecasting-engine's
+product_demand_signals row for this (product, trend), if one exists —
+see _apply_external_market_adjustment's own docstring for why only its
+search_volume/category contributions are blended in, not the whole
+DemandSignal score (double-counting the opportunity input otherwise).
+Entirely optional: no forecast_rules row, or no signal computed yet for
+this pair, leaves the multiplier exactly as Sprint 11 computed it.
 """
 
 from __future__ import annotations
@@ -44,7 +53,9 @@ from sqlalchemy import select
 from app.db import fresh_worker_session, set_tenant
 from app.jobs import track_job
 from app.models import (
+    ForecastRule,
     Organization,
+    ProductDemandSignal,
     ProductInventory,
     PurchaseRecommendation,
     ScoringRule,
@@ -67,18 +78,35 @@ async def _compute_all_orgs() -> dict:
         active_rule = await db.scalar(select(ScoringRule).where(ScoringRule.active.is_(True)))
         if active_rule is None:
             raise RuntimeError("No active scoring_rules version — BR-018 requires one at all times")
+        # Sprint 12 — optional, not required like scoring_rules above:
+        # apps/forecasting-engine's product_demand_signals table (and the
+        # migration that seeds this) can predate this code running, but a
+        # deployment that hasn't run migration 0025 yet, or has it disabled,
+        # must not break purchase recommendations over a feature that's
+        # purely additive. None here means "compute exactly as before
+        # Sprint 12" (see _external_market_adjustment's own docstring).
+        active_forecast_rule = await db.scalar(select(ForecastRule).where(ForecastRule.active.is_(True)))
+        external_adjustment_params = (
+            active_forecast_rule.params_json.get("purchase_recommendation_external_adjustment")
+            if active_forecast_rule
+            else None
+        )
 
     results, failed = {}, 0
     for org_id in org_ids:
         try:
-            results[org_id] = await _compute_org(org_id, active_rule.version, active_rule.params_json)
+            results[org_id] = await _compute_org(
+                org_id, active_rule.version, active_rule.params_json, external_adjustment_params
+            )
         except Exception as exc:  # noqa: BLE001 — one org's failure isolated, per §12's job table
             results[org_id] = {"error": str(exc)}
             failed += 1
     return {"organizations": len(org_ids), "failed": failed, "results": results}
 
 
-async def _compute_org(organization_id: str, rules_version: str, params: dict) -> dict:
+async def _compute_org(
+    organization_id: str, rules_version: str, params: dict, external_adjustment_params: dict | None,
+) -> dict:
     pr_params = params["purchase_recommendation"]
     band_uplift_params = pr_params["band_uplift"]
     lifecycle_adjustment = pr_params["lifecycle_adjustment"]
@@ -159,6 +187,18 @@ async def _compute_org(organization_id: str, rules_version: str, params: dict) -
                     band_uplift_params=band_uplift_params,
                     lifecycle_adjustment=lifecycle_adjustment,
                 )
+
+                if external_adjustment_params is not None:
+                    demand_signal_row = await db.scalar(
+                        select(ProductDemandSignal).where(
+                            ProductDemandSignal.product_id == inv.product_id,
+                            ProductDemandSignal.trend_id == trend.id,
+                        )
+                    )
+                    demand_uplift_multiplier = _apply_external_market_adjustment(
+                        demand_uplift_multiplier, demand_signal_row, external_adjustment_params
+                    )
+
                 rec = _compute_recommendation(
                     inv, demand_uplift_multiplier=demand_uplift_multiplier,
                     trend_window_weeks=trend_window_weeks, trend_driven_threshold=trend_driven_threshold,
@@ -206,6 +246,44 @@ def _demand_uplift_multiplier(
     scaled_delta = raw_delta * match_score
     # §42.2: "never recommend buying less because of a trend."
     return max(1.0, 1 + scaled_delta)
+
+
+def _apply_external_market_adjustment(
+    demand_uplift_multiplier: float, demand_signal_row: "ProductDemandSignal | None", params: dict,
+) -> float:
+    """Sprint 12 (docs/FORECASTING_ENGINE_PLAN.md §5) — "wire it into the
+    existing purchase_recommendation.py as an additional input."
+
+    Deliberately blends only search_volume_contribution and
+    category_contribution, NOT the DemandSignal's own opportunity_contribution
+    or the DemandSignal score itself — that opportunity input is the exact
+    same TrendRelevanceScore.opportunity this function's caller already
+    read and fed into demand_uplift_multiplier above. Blending the whole
+    DemandSignal score in here too would double-count it. What this
+    genuinely ADDS is the external market signal (DataForSEO search-volume
+    growth + category popularity) DemandSignal computed that
+    purchase_recommendation.py has no other way to see.
+
+    Neutral (both contributions at 50, or no signal row/product-level
+    signal yet) -> 1.0, no change from Sprint 11 behavior. Capped to
+    [min_multiplier, max_multiplier] so external market noise can never
+    dominate the internal, trend-relevance-driven multiplier it's
+    layered onto. The final `max(1.0, ...)` re-asserts §42.2's own
+    "never recommend buying less because of a trend" floor, which
+    multiplying by an adjustment below 1.0 could otherwise violate.
+    """
+    if demand_signal_row is None:
+        return demand_uplift_multiplier
+
+    search_volume = float(demand_signal_row.search_volume_contribution) if demand_signal_row.search_volume_contribution is not None else 50.0
+    category = float(demand_signal_row.category_contribution) if demand_signal_row.category_contribution is not None else 50.0
+    external_signal = (search_volume + category) / 2  # 0-100, 50 = neutral
+
+    weight = params["weight"]
+    raw_adjustment = 1 + weight * (external_signal - 50) / 50
+    adjustment = max(params["min_multiplier"], min(params["max_multiplier"], raw_adjustment))
+
+    return max(1.0, demand_uplift_multiplier * adjustment)
 
 
 def _compute_recommendation(

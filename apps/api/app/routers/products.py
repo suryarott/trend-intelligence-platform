@@ -21,6 +21,7 @@ from app.models import (
     CatalogUpload,
     Opportunity,
     Product,
+    ProductDemandSignal,
     ProductInventory,
     PurchaseRecommendation,
     Trend,
@@ -44,6 +45,10 @@ class ProductResponse(BaseModel):
     attributes: dict | None
     source: str
     status: str
+    # §10's "SKU / external ID" — added migration 0024 alongside
+    # sales_history, so a sales-upload row can be matched to a product by
+    # SKU (app/tasks/sales.py). Optional, same as §10 specifies.
+    sku: str | None
 
     class Config:
         from_attributes = True
@@ -52,6 +57,7 @@ class ProductResponse(BaseModel):
 class ProductCreateRequest(BaseModel):
     name: str
     description: str | None = None
+    sku: str | None = None
 
 
 class ProductUpdateRequest(BaseModel):
@@ -60,6 +66,7 @@ class ProductUpdateRequest(BaseModel):
     category: str | None = None
     tags: list[str] | None = None
     status: str | None = None
+    sku: str | None = None
 
 
 class CatalogUploadResponse(BaseModel):
@@ -121,6 +128,7 @@ async def create_product(
         organization_id=current_user.organization_id,
         name=payload.name,
         description=payload.description,
+        sku=payload.sku,
         source="manual",
     )
     if payload.description:
@@ -407,6 +415,72 @@ async def get_product_purchase_recommendations(
         )
     ).all()
     return [_to_purchase_recommendation_response(rec, name) for rec, name in rows]
+
+
+class ProductDemandSignalResponse(BaseModel):
+    """Sprint 12 (docs/FORECASTING_ENGINE_PLAN.md §3.2) — the Phase-1
+    DemandSignal, with its full evidence breakdown (BR-017: never a bare
+    number). `signal_level` is the §2 cold-start fallback tier that
+    actually produced this row — the frontend labels it honestly rather
+    than presenting a category-level estimate as product-specific.
+    """
+
+    product_id: uuid.UUID
+    trend_id: uuid.UUID | None
+    trend_name: str | None
+    demand_signal: float
+    signal_level: str  # 'product' | 'category' | 'neutral_prior'
+    opportunity_contribution: float | None
+    search_volume_contribution: float | None
+    category_contribution: float | None
+    lifecycle_contribution: float | None
+    confidence: float | None
+    forecast_rules_version: str
+    computed_at: str
+
+
+def _to_demand_signal_response(row: ProductDemandSignal, trend_name: str | None) -> ProductDemandSignalResponse:
+    return ProductDemandSignalResponse(
+        product_id=row.product_id,
+        trend_id=row.trend_id,
+        trend_name=trend_name,
+        demand_signal=float(row.demand_signal),
+        signal_level=row.signal_level,
+        opportunity_contribution=float(row.opportunity_contribution) if row.opportunity_contribution is not None else None,
+        search_volume_contribution=float(row.search_volume_contribution) if row.search_volume_contribution is not None else None,
+        category_contribution=float(row.category_contribution) if row.category_contribution is not None else None,
+        lifecycle_contribution=float(row.lifecycle_contribution) if row.lifecycle_contribution is not None else None,
+        confidence=float(row.confidence) if row.confidence is not None else None,
+        forecast_rules_version=row.forecast_rules_version,
+        computed_at=row.computed_at.isoformat(),
+    )
+
+
+@router.get("/{product_id}/demand-signal", response_model=list[ProductDemandSignalResponse])
+async def get_product_demand_signal(
+    product_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[ProductDemandSignalResponse]:
+    """Every current DemandSignal row for this product — one per active
+    trend mapping (signal_level='product'), plus the category/neutral_prior
+    fallback row when no mapping exists yet. Empty list, not 404, when
+    apps/forecasting-engine's weekly job hasn't run for this product yet —
+    same "no data yet is a normal state" convention as
+    get_product_purchase_recommendations above.
+    """
+    product = await db.get(Product, product_id)
+    if product is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+    rows = (
+        await db.execute(
+            select(ProductDemandSignal, Trend.name)
+            .outerjoin(Trend, Trend.id == ProductDemandSignal.trend_id)
+            .where(ProductDemandSignal.product_id == product_id)
+            .order_by(ProductDemandSignal.computed_at.desc())
+        )
+    ).all()
+    return [_to_demand_signal_response(row, name) for row, name in rows]
 
 
 @router.patch("/{product_id}", response_model=ProductResponse)

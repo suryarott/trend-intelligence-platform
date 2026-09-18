@@ -2,10 +2,23 @@
 Actions", "[Retry][Logs]", "ERROR panel: stack trace excerpt". Reads
 job_runs (platform-wide, app/models.py's module docstring — written by
 app/jobs.py::track_job(), wrapped around each task in app/tasks/*.py).
+
+Sprint 14 (docs/FORECASTING_ENGINE_PLAN.md) — apps/forecasting-engine's
+own three jobs (category_popularity_rollup, demand_signal_computation,
+forecast_outcomes_tracking) write into this same job_runs table via their
+own near-duplicate track_job() (apps/forecasting-engine/app/jobs/__init__.py),
+so list_job_statuses/list_error_logs below already show them with zero
+changes — only Retry needed new dispatch logic, since those tasks live in
+a separate Celery app/process (see _FORECASTING_RETRY_DISPATCH below).
+Not covered here: a standalone "DataForSEO keyword refresh" job — no such
+entry point exists (keyword refresh happens inline inside the two
+category/signal jobs via app/keyword_cache.py, not as its own scheduled
+task) — flagged rather than inventing a job_name nothing ever writes.
 """
 
 import uuid
 
+from celery import Celery
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy import func, select
@@ -48,6 +61,23 @@ _RETRY_DISPATCH = {
     "evaluate_alerts": evaluate_alerts_task,
     "send_scheduled_reports": send_scheduled_reports_task,
     "source_health_check": source_health_check_task,
+}
+
+# Sprint 14 — apps/forecasting-engine's three jobs write into this SAME
+# job_runs table (migration 0028), so list_job_statuses/list_error_logs
+# below need no changes to show them. Retry is the one place that does:
+# those Celery tasks live in a separate process/Celery app on a different
+# Redis database index (2, not this service's 0 — infra/docker-compose.yml,
+# apps/forecasting-engine/app/config.py), so they can't be imported as
+# Python objects into _RETRY_DISPATCH above the way this service's own
+# tasks are. send_task() by name against that broker is the generic
+# equivalent of calling .delay() on an imported task object.
+_FORECASTING_BROKER = "redis://redis:6379/2"
+_forecasting_dispatch_app = Celery("admin_monitoring_forecasting_dispatch", broker=_FORECASTING_BROKER, backend=_FORECASTING_BROKER)
+_FORECASTING_RETRY_DISPATCH = {
+    "category_popularity_rollup": "app.tasks.run_category_popularity",
+    "demand_signal_computation": "app.tasks.run_demand_signal",
+    "forecast_outcomes_tracking": "app.tasks.run_forecast_outcomes",
 }
 
 
@@ -129,11 +159,15 @@ async def retry_job(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     task = _RETRY_DISPATCH.get(job_name)
-    if task is None:
+    forecasting_task_name = _FORECASTING_RETRY_DISPATCH.get(job_name)
+    if task is None and forecasting_task_name is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown job '{job_name}'")
     await write_audit_log(db, current_user.user_id, action="job.retry", entity_type="job_runs", details={"job_name": job_name})
     await db.commit()
-    task.delay()
+    if task is not None:
+        task.delay()
+    else:
+        _forecasting_dispatch_app.send_task(forecasting_task_name)
     return {"dispatched": job_name}
 
 

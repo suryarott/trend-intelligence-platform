@@ -62,6 +62,17 @@ get_current_user() completely unchanged — a platform admin's session
 just happens to carry that pseudo-org's id, which is meaningless for
 RLS purposes since nothing real is ever stored under it.
 
+Sprint 11 (docs/FORECASTING_ENGINE_PLAN.md — the new apps/forecasting-engine
+service): sales_uploads, sales_history, product_demand_signals,
+forecast_outcomes ARE tenant-scoped (a seller's own sales figures, and the
+signals/outcomes computed against their own catalog, are that org's data).
+category_demand_signals and forecast_rules are platform-wide, same
+reasoning as trends/scoring_rules — a category's popularity and the
+formula's weights aren't any one org's data. Ships with no forecasting
+math yet: forecast_rules has no v1 row (Sprint 12 publishes one), and
+product_demand_signals/category_demand_signals/forecast_outcomes stay
+empty until Sprint 12/13's jobs start writing to them.
+
 That still leaves genuinely cross-tenant reads platform admins need
 (e.g. every org's product count for Admin Client Management) unreachable
 under the ordinary `app_user` role's RLS — no per-request `app.current_org`
@@ -200,6 +211,12 @@ class Product(Base):
     source: Mapped[str] = mapped_column(String, nullable=False, server_default="manual")
     # Shopify product id once synced via the connector (§9) — null for manual/CSV rows.
     external_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # §10's "SKU / external ID" field — added migration 0024, alongside
+    # sales_history, specifically so a sales-upload row can be matched to a
+    # catalog product (app/tasks/sales.py). Optional, same as §10 specifies:
+    # a sales row whose sku matches no product yet is kept with
+    # product_id=NULL rather than dropped (SalesHistory's own docstring).
+    sku: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -1028,3 +1045,189 @@ class AuditLog(Base):
     entity_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     details_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class SalesUpload(Base):
+    """One CSV sales-history upload attempt — same row-level error-reporting
+    shape as CatalogUpload (Sprint 1-2), applied to the new
+    apps/forecasting-engine service's data instead of the catalog.
+    Tenant-scoped — RLS-protected (BR-009).
+    """
+
+    __tablename__ = "sales_uploads"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    filename: Mapped[str] = mapped_column(String, nullable=False)
+    # 'pending' | 'processing' | 'completed' | 'failed'
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="pending")
+    total_rows: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    success_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    error_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    errors: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
+class SalesHistory(Base):
+    """One (product, day, channel) sales-history row — the input the
+    forecasting engine needs but which nothing in this codebase collected
+    before Sprint 11 (see docs/FORECASTING_ENGINE_PLAN.md §1.1's gap
+    analysis: no sales/order/inventory-history table existed at all).
+
+    product_id stays nullable: `sku` is what the seller's CSV actually
+    names, resolved against products.sku/name at parse time
+    (app/tasks/sales.py) — a row for a SKU not yet in the catalog is kept,
+    not dropped, same graceful-degradation instinct as BR-014's "flag,
+    don't silently drop." `source` distinguishes 'csv_upload' from the
+    Sprint 13 Shopify connector, same provenance idiom as Product.source.
+
+    Tenant-scoped — RLS-protected (BR-009). Written only by app_user (this
+    router's upload endpoint, later the Shopify connector) — app_forecasting
+    (migration 0024) has SELECT only here, never INSERT: the forecasting
+    engine reads sales data, it never originates it.
+    """
+
+    __tablename__ = "sales_history"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    product_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=True)
+    sku: Mapped[str | None] = mapped_column(String, nullable=True)
+    sale_date: Mapped[date] = mapped_column(Date, nullable=False)
+    units_sold: Mapped[int] = mapped_column(Integer, nullable=False)
+    revenue: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    discount: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    sales_channel: Mapped[str | None] = mapped_column(String, nullable=True)
+    source: Mapped[str] = mapped_column(String, nullable=False, server_default="csv_upload")
+    upload_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("sales_uploads.id"), nullable=True)
+    # Migration 0027 — the Shopify sync's own dedup key (a line item id),
+    # unique together with `source` only where set (partial index); the
+    # CSV-upload path never populates this and is unaffected.
+    external_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class ProductDemandSignal(Base):
+    """docs/FORECASTING_ENGINE_PLAN.md §3.2's Phase-1 DemandSignal — one row
+    per (product, trend) pair, same upsert-friendly natural key as
+    PurchaseRecommendation. trend_id NULL covers the §2 cold-start fallback
+    (category-level or neutral-prior) rows; `signal_level` records which
+    tier actually produced the row so the UI labels it honestly rather than
+    presenting a category-level estimate as product-specific.
+    *_contribution columns are the evidence breakdown (BR-017: never a bare
+    number). Written by apps/forecasting-engine (Sprint 12); empty until
+    then — this migration creates the shape only.
+
+    Tenant-scoped — RLS-protected (BR-009), same denormalized-org-id
+    reasoning as TrendProductMapping/PurchaseRecommendation.
+    """
+
+    __tablename__ = "product_demand_signals"
+    __table_args__ = (
+        UniqueConstraint("product_id", "trend_id", name="uq_product_demand_signals_product_trend"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=False)
+    trend_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("trends.id"), nullable=True)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    demand_signal: Mapped[float] = mapped_column(Numeric, nullable=False)
+    # 'product' | 'category' | 'neutral_prior' — the §2 cold-start fallback chain.
+    signal_level: Mapped[str] = mapped_column(String, nullable=False)
+    opportunity_contribution: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    search_volume_contribution: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    category_contribution: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    lifecycle_contribution: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    confidence: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    forecast_rules_version: Mapped[str] = mapped_column(String, nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class CategoryDemandSignal(Base):
+    """docs/FORECASTING_ENGINE_PLAN.md §3.3 — the weekly category-popularity
+    rollup (trend velocity + DataForSEO search-volume deltas per category),
+    and the §2 cold-start fallback level 2 target. Platform-wide, same
+    reasoning as Trend/TrendMetric — a category's popularity isn't any one
+    org's data. Written by apps/forecasting-engine (Sprint 12); empty until
+    then.
+    """
+
+    __tablename__ = "category_demand_signals"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    category: Mapped[str] = mapped_column(String, nullable=False)
+    popularity_score: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    trend_velocity_contribution: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    search_volume_contribution: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    computed_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class ForecastRule(Base):
+    """docs/FORECASTING_ENGINE_PLAN.md §3.2/§5 — the forecasting engine's own
+    versioned weights table, following BR-018 exactly like ScoringRule: a
+    published version is immutable once active, any change publishes a new
+    version rather than editing this one. Platform-wide, same reasoning as
+    ScoringRule. No row exists until Sprint 12 publishes v1 — this
+    migration creates the table only.
+    """
+
+    __tablename__ = "forecast_rules"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    version: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    params_json: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    published_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+
+
+class ForecastOutcome(Base):
+    """docs/FORECASTING_ENGINE_PLAN.md §3.2 Phase 2 / §5 Sprint 13 — logs
+    (predicted signal, actual demand) pairs once an org has enough sales
+    history to compare against. This is the first real implementation of
+    the source spec's outcomes/BR-010 feedback-learning pattern in this
+    codebase (that table was never built — see README's Known Gaps); it
+    exists here for forecasting specifically, not as a copy of a prior
+    table. Empty until Sprint 13's data-sufficiency tracking starts writing
+    to it — this migration creates the shape only.
+
+    Tenant-scoped — RLS-protected (BR-009): an org's own predicted-vs-actual
+    history is that org's data.
+    """
+
+    __tablename__ = "forecast_outcomes"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=False)
+    product_demand_signal_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("product_demand_signals.id"), nullable=True
+    )
+    predicted_signal: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    actual_units_sold: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    forecast_rules_version: Mapped[str | None] = mapped_column(String, nullable=True)
+    recorded_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())

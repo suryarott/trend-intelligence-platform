@@ -10,6 +10,9 @@ const LINKS = [
   { href: "/admin/sources", label: "Sources" },
   { href: "/admin/ingestion", label: "Ingestion" },
   { href: "/admin/scoring-rules", label: "Rules" },
+  // Sprint 14 — data-sufficiency-by-org, the panel Sprint 13's
+  // forecast_outcomes tracking feeds (docs/FORECASTING_ENGINE_PLAN.md).
+  { href: "/admin/data-sufficiency", label: "Data Sufficiency" },
   { href: "/admin/monitoring", label: "Monitoring" },
 ];
 

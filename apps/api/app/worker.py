@@ -88,6 +88,19 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.sources.source_health_check_task",
         "schedule": 600.0,  # 10 min, per §32
     },
+    "sync-shopify-orders": {
+        # Sprint 13 — independent of the 2h relevance/opportunity chain
+        # above (nothing in that chain reads sales_history; only
+        # apps/forecasting-engine's weekly jobs do). Every 6h: order data
+        # doesn't need faster freshness than a weekly forecasting cycle
+        # can use, and Shopify's own leaky-bucket rate limit (the
+        # connector's own docstring) rewards not polling aggressively.
+        # A no-op (skipped_disabled) on every deployment that hasn't
+        # configured a pilot's Shopify store — same as every other
+        # off-by-default connector's periodic task.
+        "task": "app.tasks.shopify_sync.sync_shopify_orders_task",
+        "schedule": crontab(minute=10, hour="*/6"),
+    },
 }
 
 
@@ -115,4 +128,6 @@ from app.tasks import opportunity  # noqa: E402,F401 — registers score_opportu
 from app.tasks import purchase_recommendation  # noqa: E402,F401 — registers compute_purchase_recommendations_task
 from app.tasks import relevance  # noqa: E402,F401 — registers score_trend_relevance_task
 from app.tasks import reports  # noqa: E402,F401 — registers send_scheduled_reports_task
+from app.tasks import sales  # noqa: E402,F401 — registers parse_sales_csv (Sprint 11, forecasting engine)
+from app.tasks import shopify_sync  # noqa: E402,F401 — registers sync_shopify_orders_task (Sprint 13)
 from app.tasks import sources  # noqa: E402,F401 — registers source_health_check_task

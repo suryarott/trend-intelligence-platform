@@ -57,3 +57,34 @@ const RISK_COLORS: Record<string, string> = {
 export function riskBadgeClass(risk: string): string {
   return `rounded-full px-2 py-0.5 text-xs font-medium ${RISK_COLORS[risk] ?? "bg-neutral-100 text-neutral-600"}`;
 }
+
+// Sprint 12 (docs/FORECASTING_ENGINE_PLAN.md §2) — the cold-start fallback
+// tier that produced a DemandSignal row. Deliberately less "confident"
+// looking than ACTION_COLORS/RISK_COLORS above as the tier gets further
+// from product-specific, so a glance at the badge already hints at how
+// much to trust the number next to it.
+const SIGNAL_LEVEL_LABELS: Record<string, string> = {
+  product: "Product-level",
+  category: "Category-level estimate",
+  neutral_prior: "No signal yet",
+};
+
+const SIGNAL_LEVEL_COLORS: Record<string, string> = {
+  product: "bg-green-100 text-green-800",
+  category: "bg-sky-100 text-sky-800",
+  neutral_prior: "bg-neutral-100 text-neutral-500",
+};
+
+export function signalLevelLabel(level: string): string {
+  return SIGNAL_LEVEL_LABELS[level] ?? level;
+}
+
+export function signalLevelBadgeClass(level: string): string {
+  return `rounded-full px-2 py-0.5 text-xs font-medium ${SIGNAL_LEVEL_COLORS[level] ?? "bg-neutral-100 text-neutral-600"}`;
+}
+
+// BR-017's own pattern ("visually labeled 'Low confidence — limited
+// evidence', never presented with the same visual weight"), applied here
+// to DemandSignal's confidence field. 40 mirrors BR-004's own gate
+// (forecast_rules v1's confidence_gate) rather than a fresh guess.
+export const LOW_CONFIDENCE_THRESHOLD = 40;

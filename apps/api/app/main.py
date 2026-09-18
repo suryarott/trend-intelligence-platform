@@ -4,6 +4,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.routers import (
     admin_dashboard,
+    admin_data_sufficiency,
+    admin_forecast_rules,
     admin_ingestion,
     admin_monitoring,
     admin_organizations,
@@ -17,6 +19,7 @@ from app.routers import (
     organizations,
     products,
     reports,
+    sales,
     trends,
 )
 
@@ -38,12 +41,15 @@ app.include_router(trends.router)
 app.include_router(opportunities.router)
 app.include_router(alerts.router)
 app.include_router(reports.router)
+app.include_router(sales.router)
 app.include_router(admin_dashboard.router)
 app.include_router(admin_organizations.router)
 app.include_router(admin_trends.router)
 app.include_router(admin_sources.router)
 app.include_router(admin_ingestion.router)
 app.include_router(admin_scoring_rules.router)
+app.include_router(admin_forecast_rules.router)
+app.include_router(admin_data_sufficiency.router)
 app.include_router(admin_monitoring.router)
 app.include_router(admin_monitoring.audit_router)
 

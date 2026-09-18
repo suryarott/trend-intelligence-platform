@@ -7,17 +7,31 @@ import { useEffect, useState } from "react";
 import {
   ApiError,
   getProduct,
+  getProductDemandSignal,
   getProductInventory,
   getProductPurchaseRecommendations,
   getProductTrends,
   Product,
+  ProductDemandSignal,
   ProductInventory,
   ProductTrend,
   PurchaseRecommendation,
   updateProductInventory,
 } from "@/lib/api";
 import { getSession, Session } from "@/lib/session";
-import { actionBadgeClass, button, card, errorText, formatAction, input, label, riskBadgeClass } from "@/lib/styles";
+import {
+  actionBadgeClass,
+  button,
+  card,
+  errorText,
+  formatAction,
+  input,
+  label,
+  LOW_CONFIDENCE_THRESHOLD,
+  riskBadgeClass,
+  signalLevelBadgeClass,
+  signalLevelLabel,
+} from "@/lib/styles";
 
 /** §27.12 Product Detail — attributes extracted by extract_attributes()
  * (§17 step 1) plus every trend currently mapped to this product, with
@@ -31,6 +45,7 @@ export default function ProductDetailPage() {
   const [trends, setTrends] = useState<ProductTrend[]>([]);
   const [inventory, setInventory] = useState<ProductInventory | null>(null);
   const [recommendations, setRecommendations] = useState<PurchaseRecommendation[]>([]);
+  const [demandSignals, setDemandSignals] = useState<ProductDemandSignal[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -80,6 +95,12 @@ export default function ProductDetailPage() {
       });
     getProductPurchaseRecommendations(s.accessToken, params.id)
       .then(setRecommendations)
+      .catch(() => {});
+    // Sprint 12 — same "empty is a normal state, not an error" convention
+    // as purchase recommendations above: the weekly job may not have run
+    // for this product yet.
+    getProductDemandSignal(s.accessToken, params.id)
+      .then(setDemandSignals)
       .catch(() => {});
   }, [router, params.id]);
 
@@ -156,6 +177,44 @@ export default function ProductDetailPage() {
                   {t.opportunity !== null && <span>Opp {Math.round(t.opportunity)}</span>}
                   {t.action && <span className={actionBadgeClass(t.action)}>{formatAction(t.action)}</span>}
                 </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className={`${card} mt-4`}>
+        <h2 className="text-sm font-medium text-neutral-700">Demand signal</h2>
+        <p className="mt-1 text-xs text-neutral-500">
+          Sprint 12 — a transparent, versioned score (not a trained forecast yet) blending this product&apos;s
+          Opportunity score, category popularity, and market search-volume trends.
+        </p>
+
+        {demandSignals.length === 0 ? (
+          <p className="mt-4 text-sm text-neutral-500">
+            No demand signal computed yet — this runs on the same weekly cycle as the category-popularity rollup.
+          </p>
+        ) : (
+          <ul className="mt-4 space-y-3">
+            {demandSignals.map((signal) => (
+              <li key={`${signal.product_id}-${signal.trend_id ?? "fallback"}`} className="border-t border-neutral-100 pt-3 first:border-t-0 first:pt-0">
+                <div className="flex items-center justify-between text-sm">
+                  <span>{signal.trend_name ?? "No active trend mapping"}</span>
+                  <div className="flex items-center gap-2 text-neutral-500">
+                    <span className="font-medium text-neutral-800">{Math.round(signal.demand_signal)}</span>
+                    <span className={signalLevelBadgeClass(signal.signal_level)}>{signalLevelLabel(signal.signal_level)}</span>
+                  </div>
+                </div>
+                {/* Evidence breakdown — never a bare number (BR-017). */}
+                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-neutral-500">
+                  {signal.opportunity_contribution !== null && <span>Opportunity {Math.round(signal.opportunity_contribution)}</span>}
+                  {signal.search_volume_contribution !== null && <span>Search volume {Math.round(signal.search_volume_contribution)}</span>}
+                  {signal.category_contribution !== null && <span>Category {Math.round(signal.category_contribution)}</span>}
+                  {signal.lifecycle_contribution !== null && <span>Lifecycle {Math.round(signal.lifecycle_contribution)}</span>}
+                </div>
+                {signal.confidence !== null && signal.confidence < LOW_CONFIDENCE_THRESHOLD && (
+                  <p className="mt-1 text-xs font-medium text-amber-700">Low confidence — limited evidence</p>
+                )}
               </li>
             ))}
           </ul>
