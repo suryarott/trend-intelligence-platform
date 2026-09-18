@@ -255,6 +255,31 @@ Given/When/Then style as the platform's own §40.
 synthetic sales history is uploaded for a demo org, then rows land in `sales_history` scoped to
 that org only, and `rls_audit.py` reports no gap on the three new tables.
 
+**Implementation notes (as actually built):**
+- `apps/forecasting-engine` was scaffolded as a fully separate service, never importing
+  `apps/api`'s ORM/session/task code — the same "no coupling" discipline `apps/ingestion-engine`
+  already established. Where it needs `apps/api`'s tables (`organizations`, `trends`, `products`),
+  it hand-declares thin SQLAlchemy Core `Table` mirrors in its own `app/db.py` rather than sharing
+  model classes, and near-duplicates small helpers (`set_tenant`, `session()`) instead of importing
+  them.
+- Migration `0024_forecasting_engine.py` created `sales_uploads`, `sales_history`,
+  `product_demand_signals`, `category_demand_signals`, `forecast_rules`, `forecast_outcomes`,
+  `keyword_search_volume`, plus `products.sku`, and the least-privilege `app_forecasting` Postgres
+  role. `forecast_rules` got its v1 seed row in a separate migration (`0025_forecasting_v1.py`),
+  matching how `scoring_rules`' own seed is versioned separately from its schema.
+- `scripts/generate_synthetic_sales_data.py` produces demo sales histories with seasonality and at
+  least one promotion spike across several demo orgs/categories, so Sprints 12–14 all had realistic
+  data to test against before any real pilot org existed.
+- `rls_audit.py` was re-run (not just extended in theory) against the three new tenant tables and
+  passed — RLS + FORCE ROW LEVEL SECURITY + policy present on each, confirmed live against the
+  Docker Postgres instance, not inferred from the migration source alone.
+- One real bug found only by running the smoke test repeatedly: its cleanup ran unconditionally
+  after the main test body, so an assertion failure skipped cleanup and leaked a stale demo org,
+  which then produced a false-positive "cross-org RLS leak" on the next run. Fixed with an explicit
+  try/finally and a corrected delete order (a missing `client_graph_versions` delete was violating
+  a FK on cleanup) — this try/finally-with-explicit-state-tracking shape was then reused for every
+  smoke test written in later sprints.
+
 ### Sprint 12 — Category popularity + Phase-1 Demand Signal
 **Deliverables**
 - Weekly category-popularity rollup job (§3.3) → `category_demand_signals`.
@@ -271,6 +296,36 @@ runs, then `product_demand_signals` has a `forecast_rules_version`-tagged row, a
 Detail panel shows the score with its evidence (opportunity contribution, search-volume
 contribution, category contribution) — never a bare number.
 
+**Implementation notes (as actually built):**
+- DataForSEO's **Bulk Clickstream Search Volume** endpoint was chosen after comparing effective
+  $/keyword across every DataForSEO search-volume product, not headline task price — it batches up
+  to 1,000 keywords per task at $0.012/task (~$0.000012/keyword), the cheapest option under the
+  $50/month budget by a wide margin. `app/keyword_cache.py` caches results globally (not per-tenant)
+  with a TTL, since search volume for a given keyword doesn't vary by which org asked for it.
+- The Phase-1 `DemandSignal` formula shipped as `forecast_rules` v1 with four weighted, individually
+  stored contributions (opportunity, search-volume growth, category popularity, lifecycle), each
+  clamped 0–100 — this is what let Sprint 14's simulate endpoint recombine them later without
+  re-running the pipeline.
+- Cold-start fallback chain (`product` → `category` → `neutral_prior`) is surfaced honestly in both
+  the API response and the Product Detail UI — a neutral-prior fallback is visibly labeled as a flat
+  low-confidence default, never presented as if it were a real trend-derived score.
+- Real bugs fixed via live testing, not caught by code review: (1) copying `apps/ingestion-engine`'s
+  plain module-level Postgres engine into this service reproduced the exact "Future attached to a
+  different loop" bug `apps/api` had already fixed elsewhere — fixed by making `session()` a
+  per-call `@asynccontextmanager` that creates and disposes a fresh engine each time; (2) used the
+  generic `sqlalchemy.ARRAY` instead of the Postgres-specific `sqlalchemy.dialects.postgresql.ARRAY`
+  for the `trends.category` mirror, so `.contains()` failed at runtime; (3) the Core-table mirror of
+  `trends` had wrong column names (`canonical_title`/`categories` vs. the real `name`/`category`);
+  (4) the demand-signal job needs to enumerate orgs before it can set `app.current_org`, but querying
+  the RLS-protected `products` table with no tenant set returns zero rows even for a legitimately
+  scoped role — fixed via migration `0026_forecasting_org_grant.py`, granting `app_forecasting`
+  SELECT on the non-RLS `organizations` table directly instead; (5) the upsert for
+  `product_demand_signals` used `ON CONFLICT (product_id, trend_id)`, but Postgres never treats two
+  NULLs as equal for uniqueness, so every category/neutral-prior fallback row (`trend_id IS NULL`)
+  duplicated instead of updating on re-run — fixed by switching to a manual
+  select-then-update-or-insert, matching the pattern `purchase_recommendation.py` already used for
+  the identical shape of problem.
+
 ### Sprint 13 — Shopify connector + real sales ingestion
 **Deliverables**
 - Shopify orders connector ([NEEDS VALIDATION] item already flagged in the platform spec, §11/
@@ -284,6 +339,30 @@ contribution, category contribution) — never a bare number.
 **Acceptance criteria:** Given a pilot org connects Shopify, when the connector's initial sync
 runs, then `sales_history` is populated from real order data and the org's data-sufficiency
 status becomes queryable (see Sprint 14).
+
+**Implementation notes (as actually built):**
+- The Shopify orders connector (`app/connectors/shopify.py`, `app/tasks/shopify_sync.py`) follows
+  this codebase's existing single-store-per-deployment credential pattern (a configured access
+  token + shop domain, not OAuth) rather than building new multi-tenant OAuth infrastructure —
+  matching how the existing (pre-forecasting) Shopify stub was already designed. Cursor-based
+  pagination via the response `Link` header (`rel="next"`) and 429/`Retry-After` handling were
+  added since the initial sync can span many pages of order history.
+- `sales_history` dedup uses `(source, external_id)` so re-running a sync is idempotent and
+  Shopify/CSV-imported/synthetic rows can coexist without collision; CSV upload (Sprint 11) stays
+  fully available for sellers who never connect Shopify.
+- `forecast_outcomes` tracking job (`app/jobs/forecast_outcomes.py`) starts writing
+  predicted-vs-actual pairs once an org crosses the 8-week sales-history threshold — pure
+  instrumentation for Sprint 16, nothing is trained on these rows yet.
+- Real bugs fixed via live testing: (1) `_order_to_sales_rows` returned `sale_date.isoformat()` (a
+  string); the ORM path would have silently coerced it, but the Core `insert().values()` path used
+  here needs an actual `date` object for a DATE column — fixed by removing the `.isoformat()` call;
+  (2) `ON CONFLICT (source, external_id) DO NOTHING` raised `InvalidColumnReferenceError` because
+  the underlying unique index is partial (`WHERE external_id IS NOT NULL`), and Postgres can't infer
+  a partial index from bare column names — fixed by adding `index_where=SalesHistory.external_id.is_not(None)`,
+  the same idiom `apps/ingestion-engine` already uses for its own identically-shaped dedup index;
+  (3) both new smoke tests had the same try/finally cleanup gap Sprint 11 already fixed once —
+  closed using a mutable holder dict passed into the test body so partial state is tracked even if
+  an assertion raises before a natural `return`.
 
 ### Sprint 14 — Admin tooling & hardening
 This mirrors what Sprint 10 did for the original scoring engine (RLS audit, NFR pass) — applied to
