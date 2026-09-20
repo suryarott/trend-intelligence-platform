@@ -30,11 +30,15 @@ class Settings(BaseSettings):
     # sites changed.
     llm_provider: str = "anthropic"
     groq_api_key: str = ""
-    # Meta's largest currently-Groq-hosted open-weight model — the best
-    # tool-calling reliability of Groq's catalog for this pipeline's
-    # strict taxonomy/enum-constrained outputs; smaller Groq models are
-    # faster but noticeably worse at staying inside the given taxonomy.
-    groq_model: str = "llama-3.3-70b-versatile"
+    # OpenAI's own open-weight model (gpt-oss, Apache 2.0), hosted by
+    # Groq — chosen over Groq's Llama offerings because Groq's model
+    # catalog changes over time (llama-3.3-70b-versatile, this setting's
+    # original default, returned 404 "model not found" when actually
+    # tested live) and gpt-oss-120b was both available and the strongest
+    # tool-calling performer in the account's catalog at verification
+    # time (2026-09-20) — confirm against `groq.AsyncGroq(...).models.list()`
+    # if this ever 404s again rather than guessing a new default blind.
+    groq_model: str = "openai/gpt-oss-120b"
     clerk_secret_key: str = ""
     # Clerk Frontend API URL (e.g. https://your-app.clerk.accounts.dev) — used
     # to build the JWKS endpoint for verifying real Clerk session tokens.

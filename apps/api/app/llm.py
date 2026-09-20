@@ -598,16 +598,65 @@ class GroqLLMClient(LLMClient):
             )
         self._client = groq.AsyncGroq(api_key=key)
 
+    # gpt-oss (and reasoning models generally) spend tokens on internal
+    # "thinking" before emitting the actual tool call, unlike Claude's
+    # tool-use — each call site's max_tokens below was sized only for the
+    # expected OUTPUT (e.g. canonicalize's 64, sized for a ~6-word title),
+    # which starved the reasoning pass and produced "Tool choice is
+    # required, but model did not call a tool" on every short-output
+    # method (canonicalize/score_novelty/infer_audience_description) even
+    # though longer-output methods (classify/extract_attributes) happened
+    # to have enough headroom by coincidence. Found live (2026-09-20)
+    # testing against a real Groq account. Clamped once here rather than
+    # raising every call site's own number, so the literal values passed
+    # in still document "how much actual output text is expected".
+    _MIN_REASONING_TOKENS = 600
+
     async def _tool_call(self, name: str, description: str, parameters: dict, prompt: str, max_tokens: int) -> dict:
-        response = await self._client.chat.completions.create(
-            model=settings.groq_model,
-            max_tokens=max_tokens,
-            tools=[{"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}],
-            tool_choice={"type": "function", "function": {"name": name}},
-            messages=[{"role": "user", "content": prompt}],
-        )
-        tool_calls = response.choices[0].message.tool_calls
-        if not tool_calls:
+        messages = [{"role": "user", "content": prompt}]
+        for attempt in range(2):
+            try:
+                response = await self._client.chat.completions.create(
+                    model=settings.groq_model,
+                    max_tokens=max(max_tokens, self._MIN_REASONING_TOKENS),
+                    tools=[{"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}],
+                    tool_choice={"type": "function", "function": {"name": name}},
+                    messages=messages,
+                )
+            except groq.BadRequestError as exc:
+                # Found live (2026-09-20): for longer, more open-ended
+                # prompts (generate_explanation, given several products +
+                # signals), gpt-oss sometimes drafts a full prose answer
+                # instead of calling the forced tool at all — Groq surfaces
+                # this as a 400 with code "tool_use_failed" and the
+                # drafted prose in `failed_generation`, regardless of how
+                # much max_tokens headroom it's given (confirmed: retried
+                # the same prompt at 1500 tokens, got the same failure at
+                # the same cutoff point — this is the model ignoring
+                # tool_choice, not running out of room). One retry with an
+                # explicit system-level instruction reinforcing tool-only
+                # output resolves it in practice; if it fails twice, the
+                # existing call sites already catch and degrade to their
+                # own fallback (e.g. opportunity.py's templated
+                # explanation), so this isn't a hard failure either way.
+                body = getattr(exc, "body", None) or {}
+                if attempt == 0 and isinstance(body, dict) and body.get("error", {}).get("code") == "tool_use_failed":
+                    messages = [
+                        {
+                            "role": "system",
+                            "content": (
+                                f"You must respond ONLY by calling the '{name}' function with valid arguments. "
+                                "Do not write any prose, explanation, or commentary outside the function call."
+                            ),
+                        },
+                        {"role": "user", "content": prompt},
+                    ]
+                    continue
+                raise
+            tool_calls = response.choices[0].message.tool_calls
+            if tool_calls:
+                break
+        else:
             raise RuntimeError(f"Groq response did not include the expected '{name}' tool call")
         return json.loads(tool_calls[0].function.arguments)
 
