@@ -9,17 +9,15 @@ endpoint even before accounting for the fact that one allows batching to
 own connector calls it with a handful of seed keywords, never batched to
 its own 1,000/task ceiling).
 
-[NEEDS VALIDATION] — the exact response field names below
-(`keyword`/`search_volume`/`monthly_searches`) are assumed to match
-DataForSEO's other keyword-data endpoints' shape (confirmed field-by-field
-for the sibling Google-Ads-backed endpoint in dataforseo_keywords.py's own
-docstring), since this module was written without a live DataForSEO
-account to verify the Clickstream product's response against — same
-"real code, verified once the operator adds real credentials" situation
-as every other connector in apps/ingestion-engine before its own
-live-verification pass. Confirm against docs.dataforseo.com before
-enabling this for real, same as every other [NEEDS VALIDATION] item in
-this codebase.
+Live-verified against a real DataForSEO account (2026-09-20): `keyword`/
+`search_volume`/`monthly_searches` field names were correct, but
+`task["result"]` is a list of one wrapper object PER location_code
+(`{location_code, items_count, items: [...]}`), not a flat list of
+keyword rows — the original code read `task["result"]` directly as if
+each entry were itself a `{keyword, search_volume, ...}` row, so every
+real response silently produced zero results (empty dict, no error) since
+`item.get("keyword")` on a location wrapper is always None. Fixed by
+unwrapping each location's own `items` list before iterating.
 
 Feature-flagged off by default (dataforseo_connector_enabled), same
 pattern as every real connector here.
@@ -101,7 +99,14 @@ class DataForSeoClickstreamConnector:
                 task = (body.get("tasks") or [{}])[0]
                 if task.get("status_code") != 20000:
                     return {}, [f"DataForSEO task error {task.get('status_code')}: {task.get('status_message')}"]
-                items = task.get("result") or []
+                # task["result"] is one wrapper PER location_code
+                # ({location_code, items_count, items: [...]}), not a flat
+                # list of keyword rows — we only ever request one
+                # location_code, but the API still wraps it, so unwrap
+                # every result entry's own `items` list rather than
+                # treating `result` itself as the row list.
+                result_locations = task.get("result") or []
+                items = [item for location in result_locations for item in (location.get("items") or [])]
             except Exception as exc:  # noqa: BLE001 — isolate this batch's failure, same as every other connector
                 return {}, [str(exc)]
 

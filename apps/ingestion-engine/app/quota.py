@@ -22,16 +22,7 @@ import redis.asyncio as redis
 
 from app.config import settings
 
-_client: redis.Redis | None = None
-
 _TTL_SECONDS = {"month": 35 * 24 * 3600, "day": 2 * 24 * 3600}  # comfortably past the bucket's own length
-
-
-def _get_client() -> redis.Redis:
-    global _client
-    if _client is None:
-        _client = redis.from_url(settings.redis_url)
-    return _client
 
 
 def _key(source: str, period: str) -> str:
@@ -55,14 +46,28 @@ async def try_reserve(source: str, limit: int, period: str = "month", cost: int 
     counter rather than silently capped; the return value is what callers
     actually act on. `cost` must stay the same across every call for a
     given `source` — the TTL-setup check below (`count == cost`) assumes
-    it, and every current caller does pass a constant cost per source."""
-    client = _get_client()
-    key = _key(source, period)
-    count = await client.incrby(key, cost)
-    if count == cost:
-        # First reservation this key has ever seen — give it a TTL so old
-        # periods' counters don't accumulate in Redis forever. The next
-        # period's first call creates its own key with its own fresh TTL
-        # regardless.
-        await client.expire(key, _TTL_SECONDS[period])
-    return count <= limit
+    it, and every current caller does pass a constant cost per source.
+
+    A fresh client per call, not a cached module-level one — the sibling
+    apps/forecasting-engine/app/quota.py (copied from this file) hit
+    "Future attached to a different loop" running two of its Celery tasks
+    back-to-back in the same worker process, since a cached client binds
+    to whichever asyncio event loop first touched it and every task here
+    runs inside its own asyncio.run(). Same latent bug here — this
+    module's connectors (youtube.py, etsy.py) run as separate Celery
+    tasks too, just never happened to be exercised twice in one process
+    before. A quota check is once per connector run, not a hot path, so a
+    fresh connection each time costs nothing worth optimizing for."""
+    client = redis.from_url(settings.redis_url)
+    try:
+        key = _key(source, period)
+        count = await client.incrby(key, cost)
+        if count == cost:
+            # First reservation this key has ever seen — give it a TTL so
+            # old periods' counters don't accumulate in Redis forever. The
+            # next period's first call creates its own key with its own
+            # fresh TTL regardless.
+            await client.expire(key, _TTL_SECONDS[period])
+        return count <= limit
+    finally:
+        await client.aclose()

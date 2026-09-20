@@ -25,16 +25,7 @@ import redis.asyncio as redis
 
 from app.config import settings
 
-_client: redis.Redis | None = None
-
 _TTL_SECONDS = {"month": 35 * 24 * 3600, "day": 2 * 24 * 3600}  # comfortably past the bucket's own length
-
-
-def _get_client() -> redis.Redis:
-    global _client
-    if _client is None:
-        _client = redis.from_url(settings.redis_url)
-    return _client
 
 
 def _key(source: str, period: str) -> str:
@@ -51,10 +42,24 @@ async def try_reserve(source: str, limit: int, period: str = "month", cost: int 
     Call this *before* the actual API request, not after — see
     apps/ingestion-engine/app/quota.py's identical docstring for the full
     reasoning (first-reservation TTL setup, always-increments-past-limit
-    behavior, constant-cost-per-source assumption)."""
-    client = _get_client()
-    key = _key(source, period)
-    count = await client.incrby(key, cost)
-    if count == cost:
-        await client.expire(key, _TTL_SECONDS[period])
-    return count <= limit
+    behavior, constant-cost-per-source assumption).
+
+    A fresh client per call, not a cached module-level one — found live
+    (2026-09-20, running product_keyword_refresh then category_popularity
+    back-to-back in the same worker process): a cached client binds to
+    whichever asyncio event loop first touched it, and every Celery task
+    here runs inside its own asyncio.run() (app/jobs/*.py), so a second
+    task in the same long-lived worker process raised "Future attached to
+    a different loop" — the exact bug app/db.py::session() already exists
+    to avoid for this service's Postgres engine, just never applied here.
+    A quota check is once per job run, not a hot path, so paying for a
+    fresh connection each time costs nothing worth optimizing for."""
+    client = redis.from_url(settings.redis_url)
+    try:
+        key = _key(source, period)
+        count = await client.incrby(key, cost)
+        if count == cost:
+            await client.expire(key, _TTL_SECONDS[period])
+        return count <= limit
+    finally:
+        await client.aclose()
