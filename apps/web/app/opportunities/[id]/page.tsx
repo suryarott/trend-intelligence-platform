@@ -1,194 +1,381 @@
 "use client";
 
+import React, { use, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
-
+import { useRouter } from "next/navigation";
+import { AppShell } from "@/components/AppShell";
+import { GlassCard } from "@/components/GlassCard";
+import { StatusBadge } from "@/components/StatusBadge";
 import {
-  actOnOpportunity,
-  dismissOpportunity,
+  ArrowLeft,
+  AlertTriangle,
+  FileCheck,
+  ExternalLink,
+  ChevronRight,
+  Package,
+} from "lucide-react";
+import {
+  ApiError,
   getOpportunity,
   getOpportunityPurchaseRecommendation,
-  getRelevantTrends,
+  actOnOpportunity,
+  dismissOpportunity,
   OpportunityDetail,
   PurchaseRecommendation,
-  RelevantTrend,
 } from "@/lib/api";
-import { getSession, Session } from "@/lib/session";
-import { actionBadgeClass, button, buttonSecondary, card, errorText, formatAction, riskBadgeClass } from "@/lib/styles";
+import { ACTION_STYLES, formatAction, formatPercent } from "@/lib/utils";
+import { useRequireSession } from "@/lib/session";
 
-/** §27.11 Opportunity Detail — score breakdown, generated explanation,
- * suggested next step, and the act/dismiss actions.
- *
- * The wireframe's bar chart is literally "Strength/Relevance/Timing", but
- * §20's timing_multiplier is a transient factor inside score_opportunities
- * — it's baked into the final Opportunity number, never persisted as its
- * own column, so there's nothing numeric to expose for a third bar
- * without another migration. Shown instead: Strength/Relevance/Opportunity
- * as real bars, with lifecycle stage labeled next to Opportunity as the
- * qualitative stand-in for "timing" the wireframe is pointing at.
- */
-export default function OpportunityDetailPage() {
+// The API client's OpportunityExplanation.affected_products is typed as
+// string[], but the real backend returns objects ({product_id, ...}) — see
+// task contract. We can't touch lib/api.ts, so we widen locally to the true
+// runtime shape rather than trusting the (incorrect) declared element type.
+type AffectedProduct = { product_id: string; [key: string]: unknown };
+
+function isUrl(value: string): boolean {
+  try {
+    const u = new URL(value);
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function statusBadgeVariant(status: string): "emerald" | "rose" | "neutral" {
+  if (status === "acted") return "emerald";
+  if (status === "dismissed") return "rose";
+  return "neutral";
+}
+
+export default function OpportunityDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const resolvedParams = use(params);
   const router = useRouter();
-  const params = useParams<{ id: string }>();
-  const [session, setSessionState] = useState<Session | null>(null);
-  const [opp, setOpp] = useState<OpportunityDetail | null>(null);
-  const [relevance, setRelevance] = useState<RelevantTrend | null>(null);
+  const { session, ready } = useRequireSession();
+
+  const [opportunity, setOpportunity] = useState<OpportunityDetail | null>(null);
   const [purchaseRec, setPurchaseRec] = useState<PurchaseRecommendation | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
+  const [actionPending, setActionPending] = useState(false);
 
-  const load = useCallback(
-    async (token: string) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const detail = await getOpportunity(token, params.id);
-        setOpp(detail);
-        const relevantRows = await getRelevantTrends(token);
-        setRelevance(relevantRows.find((r) => r.opportunity_id === params.id) ?? null);
-        // Addendum §42.5 — null (not an error) when no mapped product has
-        // inventory data yet.
-        setPurchaseRec(await getOpportunityPurchaseRecommendation(token, params.id));
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load opportunity");
-      } finally {
-        setLoading(false);
-      }
-    },
-    [params.id],
-  );
+  const load = useCallback(async () => {
+    if (!session) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const [detail, rec] = await Promise.all([
+        getOpportunity(session.accessToken, resolvedParams.id),
+        getOpportunityPurchaseRecommendation(session.accessToken, resolvedParams.id).catch(() => null),
+      ]);
+      setOpportunity(detail);
+      setPurchaseRec(rec);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to load opportunity.");
+    } finally {
+      setLoading(false);
+    }
+  }, [session, resolvedParams.id]);
 
   useEffect(() => {
-    const s = getSession();
-    if (!s) {
-      router.push("/login");
-      return;
-    }
-    setSessionState(s);
-    load(s.accessToken);
-  }, [router, load]);
+    if (!ready || !session) return;
+    load();
+  }, [ready, session, load]);
 
-  async function handleAct() {
-    if (!session) return;
-    setPending(true);
+  if (!ready) return null;
+
+  const handleAct = async () => {
+    if (!session || !opportunity) return;
+    setActionPending(true);
     try {
-      await actOnOpportunity(session.accessToken, params.id);
-      await load(session.accessToken);
+      const updated = await actOnOpportunity(session.accessToken, opportunity.id);
+      setOpportunity({ ...opportunity, ...updated });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to act on opportunity");
+      setError(err instanceof ApiError ? err.message : "Failed to act on opportunity.");
     } finally {
-      setPending(false);
+      setActionPending(false);
     }
-  }
+  };
 
-  async function handleDismiss() {
-    if (!session) return;
-    setPending(true);
+  const handleDismiss = async () => {
+    if (!session || !opportunity) return;
+    setActionPending(true);
     try {
-      await dismissOpportunity(session.accessToken, params.id);
-      await load(session.accessToken);
+      const updated = await dismissOpportunity(session.accessToken, opportunity.id);
+      setOpportunity({ ...opportunity, ...updated });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to dismiss opportunity");
+      setError(err instanceof ApiError ? err.message : "Failed to dismiss opportunity.");
     } finally {
-      setPending(false);
+      setActionPending(false);
     }
-  }
-
-  function handleExport() {
-    if (!opp) return;
-    const payload = JSON.stringify(opp, null, 2);
-    navigator.clipboard?.writeText(payload).catch(() => {});
-  }
-
-  if (!session) return null;
-  if (loading) return <main className="mx-auto max-w-2xl px-6 py-16 text-sm text-neutral-500">Loading...</main>;
-  if (!opp) return <main className="mx-auto max-w-2xl px-6 py-16 text-sm text-red-600">{error ?? "Opportunity not found"}</main>;
-
-  const firstProduct = opp.explanation?.affected_products?.[0];
-  const title = firstProduct ? `${opp.trend_name} x ${firstProduct}` : opp.trend_name;
+  };
 
   return (
-    <main className="mx-auto max-w-2xl px-6 py-16">
-      <Link href="/trends/relevant" className="text-sm text-neutral-500 hover:underline">
-        &lt; Back
-      </Link>
-      <h1 className="mt-3 text-2xl font-semibold">Opportunity: {title}</h1>
-      <div className="mt-2 flex items-center gap-2">
-        <span className={actionBadgeClass(opp.action)}>{formatAction(opp.action)}</span>
-        {opp.status !== "active" && (
-          <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs text-neutral-500">{opp.status}</span>
+    <AppShell>
+      <div className="space-y-6 animate-fade-in pb-12">
+        <button
+          onClick={() => router.back()}
+          className="flex items-center gap-1.5 text-xs text-white/50 hover:text-white transition-colors"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          <span>Back to Opportunities Kanban</span>
+        </button>
+
+        {error && (
+          <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-4 py-3 text-sm text-rose-300">
+            {error}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="space-y-6">
+            <div className="h-40 rounded-2xl bg-white/[0.02] border border-white/[0.06] animate-pulse" />
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <div className="lg:col-span-2 h-64 rounded-2xl bg-white/[0.02] border border-white/[0.06] animate-pulse" />
+              <div className="h-64 rounded-2xl bg-white/[0.02] border border-white/[0.06] animate-pulse" />
+            </div>
+          </div>
+        ) : !opportunity ? (
+          <div className="rounded-xl bg-white/[0.02] border border-white/[0.06] px-4 py-8 text-center text-sm text-white/50">
+            Opportunity not found.
+          </div>
+        ) : (
+          <>
+            {(() => {
+              const actionStyle = ACTION_STYLES[opportunity.action] ?? ACTION_STYLES.IGNORE;
+              const explanation = opportunity.explanation;
+              const affectedProducts = (explanation?.affected_products ?? []) as unknown as AffectedProduct[];
+
+              return (
+                <>
+                  {/* Hero */}
+                  <GlassCard variant="glow" className="p-6 lg:p-8 space-y-6">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-3">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-mono font-bold border ${actionStyle.bg} ${actionStyle.text} ${actionStyle.border}`}
+                          >
+                            {formatAction(opportunity.action)}
+                          </span>
+                          <StatusBadge
+                            label={
+                              opportunity.status === "active"
+                                ? "Active"
+                                : opportunity.status === "acted"
+                                ? "Acted"
+                                : "Dismissed"
+                            }
+                            variant={statusBadgeVariant(opportunity.status)}
+                          />
+                        </div>
+                        <h1 className="text-2xl lg:text-4xl font-extrabold text-white">
+                          {opportunity.trend_name}
+                        </h1>
+                        <p className="text-sm text-white/70 max-w-3xl leading-relaxed">
+                          {explanation?.why_matched ?? "No rationale has been generated for this opportunity yet."}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-4 shrink-0">
+                        <div className="rounded-2xl bg-black/40 border border-white/[0.08] p-4 text-center min-w-[130px]">
+                          <div className="text-[11px] font-mono text-white/40 uppercase">Opportunity</div>
+                          <div className="text-3xl font-mono font-extrabold text-teal-400 mt-1">
+                            {opportunity.opportunity !== null ? `${Math.round(opportunity.opportunity)}/100` : "—"}
+                          </div>
+                          {opportunity.confidence !== null && (
+                            <div className="text-[11px] font-mono text-white/40 mt-1">
+                              Confidence {formatPercent(opportunity.confidence)}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {opportunity.status === "active" && (
+                      <div className="flex items-center gap-3 pt-2 border-t border-white/[0.06]">
+                        <button
+                          disabled={actionPending}
+                          onClick={handleAct}
+                          className="px-4 py-2 rounded-xl bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-xs font-semibold hover:bg-emerald-500/25 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          Act on Opportunity
+                        </button>
+                        <button
+                          disabled={actionPending}
+                          onClick={handleDismiss}
+                          className="px-4 py-2 rounded-xl bg-white/[0.04] text-white/60 border border-white/[0.1] text-xs font-semibold hover:bg-white/[0.08] transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    )}
+                  </GlassCard>
+
+                  {/* Content Details Grid */}
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    {/* Explanation / evidence */}
+                    <GlassCard className="lg:col-span-2 p-6 space-y-6">
+                      <div className="flex items-center gap-2.5 pb-4 border-b border-white/[0.08]">
+                        <FileCheck className="h-5 w-5 text-teal-400" />
+                        <h3 className="text-base font-semibold text-white">Explanation</h3>
+                      </div>
+
+                      {!explanation ? (
+                        <div className="rounded-xl border border-dashed border-white/[0.1] px-4 py-8 text-center text-sm text-white/40">
+                          This opportunity has not been explained yet.
+                        </div>
+                      ) : (
+                        <div className="space-y-6">
+                          {explanation.suggested_next_step && (
+                            <div className="rounded-xl bg-teal-500/10 border border-teal-500/20 p-4 space-y-1">
+                              <div className="text-xs font-bold uppercase tracking-wider text-teal-400">
+                                Suggested Next Step
+                              </div>
+                              <p className="text-xs text-white/70 leading-relaxed">
+                                {explanation.suggested_next_step}
+                              </p>
+                            </div>
+                          )}
+
+                          {explanation.affected_products && affectedProducts.length > 0 && (
+                            <div className="space-y-2">
+                              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-white/50">
+                                <Package className="h-3.5 w-3.5" />
+                                <span>Affected Products</span>
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                {affectedProducts.map((p) => (
+                                  <Link
+                                    key={p.product_id}
+                                    href={`/products/${p.product_id}`}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/[0.08] text-xs text-white/70 hover:text-teal-300 hover:border-teal-500/30 transition-colors"
+                                  >
+                                    {p.product_id}
+                                    <ChevronRight className="h-3 w-3" />
+                                  </Link>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {explanation.evidence_links && explanation.evidence_links.length > 0 && (
+                            <div className="space-y-2">
+                              <div className="text-xs font-bold uppercase tracking-wider text-white/50">
+                                Evidence
+                              </div>
+                              <div className="space-y-1.5">
+                                {explanation.evidence_links.map((link, idx) =>
+                                  isUrl(link) ? (
+                                    <a
+                                      key={idx}
+                                      href={link}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="flex items-center gap-1.5 text-xs text-teal-400 hover:text-teal-300 transition-colors break-all"
+                                    >
+                                      <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                                      <span>{link}</span>
+                                    </a>
+                                  ) : (
+                                    <p key={idx} className="text-xs text-white/60 leading-relaxed">
+                                      {link}
+                                    </p>
+                                  )
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Risk Assessment */}
+                          {explanation.risks && explanation.risks.length > 0 && (
+                            <div className="rounded-xl bg-amber-500/10 border border-amber-500/20 p-4 space-y-2">
+                              <div className="flex items-center gap-2 text-amber-400 text-xs font-bold uppercase tracking-wider">
+                                <AlertTriangle className="h-4 w-4" />
+                                <span>AI Risk Assessment</span>
+                              </div>
+                              <ul className="space-y-1 list-disc list-inside">
+                                {explanation.risks.map((risk, idx) => (
+                                  <li key={idx} className="text-xs text-white/70 leading-relaxed">
+                                    {risk}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </GlassCard>
+
+                    {/* Purchase Recommendation Card */}
+                    <GlassCard className="p-6 flex flex-col justify-between space-y-6">
+                      <div className="space-y-4">
+                        <h3 className="text-sm font-semibold uppercase tracking-wider text-white/80">
+                          Purchase Recommendation
+                        </h3>
+
+                        {!purchaseRec ? (
+                          <p className="text-xs text-white/40">
+                            No purchase recommendation has been computed yet for this opportunity.
+                          </p>
+                        ) : (
+                          <div className="space-y-3">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs text-white/50">Risk Level</span>
+                              <StatusBadge
+                                label={purchaseRec.risk_level}
+                                variant={
+                                  purchaseRec.risk_level === "CRITICAL"
+                                    ? "rose"
+                                    : purchaseRec.risk_level === "WARNING"
+                                    ? "amber"
+                                    : "emerald"
+                                }
+                              />
+                            </div>
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="text-white/50">Recommended Qty</span>
+                              <span className="font-mono text-white">{purchaseRec.recommended_qty}</span>
+                            </div>
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="text-white/50">Projected Demand</span>
+                              <span className="font-mono text-white">{purchaseRec.projected_demand_units}</span>
+                            </div>
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="text-white/50">Safety Stock</span>
+                              <span className="font-mono text-white">{purchaseRec.safety_stock_units}</span>
+                            </div>
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="text-white/50">Demand Uplift</span>
+                              <span className="font-mono text-white">
+                                {purchaseRec.demand_uplift_multiplier.toFixed(2)}x
+                              </span>
+                            </div>
+                            <Link
+                              href={`/products/${purchaseRec.product_id}`}
+                              className="w-full flex items-center justify-center gap-2 py-2 rounded-xl bg-white/[0.04] text-white/70 border border-white/[0.1] text-xs font-semibold hover:bg-white/[0.08] transition-all"
+                            >
+                              <span>View Product</span>
+                              <ChevronRight className="h-3.5 w-3.5" />
+                            </Link>
+                          </div>
+                        )}
+                      </div>
+
+                      <Link
+                        href={`/trends/${opportunity.trend_id}`}
+                        className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-teal-500/20 text-teal-300 border border-teal-500/30 text-xs font-semibold hover:bg-teal-500/30 transition-all"
+                      >
+                        <span>View Source Trend Cluster</span>
+                        <ChevronRight className="h-4 w-4" />
+                      </Link>
+                    </GlassCard>
+                  </div>
+                </>
+              );
+            })()}
+          </>
         )}
       </div>
-
-      {error && <p className={`${errorText} mt-4`}>{error}</p>}
-
-      {relevance && (
-        <section className={`${card} mt-6`}>
-          <h2 className="text-sm font-medium text-neutral-700">
-            Score breakdown{opp.lifecycle_stage ? ` (lifecycle: ${opp.lifecycle_stage})` : ""}
-          </h2>
-          <div className="mt-3 space-y-2">
-            {[
-              { label: "Strength", value: relevance.trend_strength },
-              { label: "Relevance", value: relevance.client_relevance },
-              { label: "Opportunity", value: relevance.opportunity ?? 0 },
-            ].map((bar) => (
-              <div key={bar.label} className="flex items-center gap-3 text-sm">
-                <span className="w-24 shrink-0 text-neutral-600">{bar.label}</span>
-                <div className="h-4 flex-1 rounded bg-neutral-100">
-                  <div className="h-4 rounded bg-neutral-700" style={{ width: `${Math.min(100, bar.value)}%` }} />
-                </div>
-                <span className="w-8 shrink-0 text-right text-neutral-500">{Math.round(bar.value)}</span>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {purchaseRec && (
-        <section className={`${card} mt-4`}>
-          <h2 className="text-sm font-medium text-neutral-700">Recommended purchase quantity</h2>
-          <div className="mt-3 flex items-center gap-3">
-            <span className="text-lg font-semibold text-neutral-900">{purchaseRec.recommended_qty} units</span>
-            <span className={riskBadgeClass(purchaseRec.risk_level)}>{purchaseRec.risk_level}</span>
-            {!purchaseRec.trend_driven && (
-              <span className="text-xs text-neutral-400">routine reorder — not trend-driven</span>
-            )}
-          </div>
-          <p className="mt-2 text-sm text-neutral-600">
-            Projected demand of {purchaseRec.projected_demand_units} units plus {purchaseRec.safety_stock_units} units
-            of safety stock over the trend window, MOQ-rounded (§42.2/BR-020).
-          </p>
-        </section>
-      )}
-
-      {opp.explanation && (
-        <>
-          <section className={`${card} mt-4`}>
-            <h2 className="text-sm font-medium text-neutral-700">Why this matched</h2>
-            <p className="mt-2 text-sm text-neutral-700">{opp.explanation.why_matched}</p>
-          </section>
-
-          <section className={`${card} mt-4`}>
-            <h2 className="text-sm font-medium text-neutral-700">Suggested next step</h2>
-            <p className="mt-2 text-sm text-neutral-700">&ldquo;{opp.explanation.suggested_next_step}&rdquo;</p>
-          </section>
-        </>
-      )}
-
-      <div className="mt-6 flex flex-wrap gap-2">
-        <button className={button} disabled={pending} onClick={handleAct}>
-          Mark Acting On This
-        </button>
-        <button className={buttonSecondary} disabled={pending} onClick={handleDismiss}>
-          Not Relevant
-        </button>
-        <button className={buttonSecondary} onClick={handleExport}>
-          Export
-        </button>
-      </div>
-    </main>
+    </AppShell>
   );
 }

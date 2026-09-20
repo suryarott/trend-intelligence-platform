@@ -1,120 +1,202 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import { AppShell } from "@/components/AppShell";
+import { GlassCard } from "@/components/GlassCard";
+import { StatusBadge, StatusVariant } from "@/components/StatusBadge";
+import { Radio, RotateCw, Lock } from "lucide-react";
+import { useRequireSession } from "@/lib/session";
+import { ApiError, AdminSource, listAdminSources, updateAdminSource, retryAdminSource } from "@/lib/api";
+import { formatRelativeTime, formatPercent } from "@/lib/utils";
 
-import { AdminNav } from "@/components/AdminNav";
-import { AdminSource, listAdminSources, retryAdminSource, updateAdminSource } from "@/lib/api";
-import { getSession, Session } from "@/lib/session";
-import { buttonSecondary, card } from "@/lib/styles";
+function statusVariant(status: string): StatusVariant {
+  const s = status.toLowerCase();
+  if (s === "healthy" || s === "ok" || s === "active") return "emerald";
+  if (s === "degraded" || s === "warning") return "amber";
+  if (s === "failing" || s === "error" || s === "down") return "rose";
+  return "neutral";
+}
 
-const ADMIN_ROLES = new Set(["super_admin", "platform_admin"]);
-const STATUS_COLOR: Record<string, string> = {
-  UP: "bg-green-100 text-green-800",
-  DOWN: "bg-red-100 text-red-800",
-  DISABLED: "bg-neutral-100 text-neutral-500",
-  STUB: "bg-amber-100 text-amber-800",
-};
-
-/** §27.21 Admin Data Source Management — "Source | Status | Last Success
- * | Error Rate | Actions", [Disable]/[Retry]. */
 export default function AdminSourcesPage() {
-  const router = useRouter();
-  const [session, setSessionState] = useState<Session | null>(null);
+  const { session, ready } = useRequireSession({ adminOnly: true });
+
   const [sources, setSources] = useState<AdminSource[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
 
-  async function refresh(token: string) {
-    setSources(await listAdminSources(token));
-  }
+  const loadSources = useCallback(async () => {
+    if (!session) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await listAdminSources(session.accessToken);
+      setSources(data);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to load ingestion sources.");
+    } finally {
+      setLoading(false);
+    }
+  }, [session]);
 
   useEffect(() => {
-    const s = getSession();
-    if (!s || !ADMIN_ROLES.has(s.role)) {
-      router.push("/admin/login");
-      return;
-    }
-    setSessionState(s);
-    refresh(s.accessToken)
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load sources"))
-      .finally(() => setLoading(false));
-  }, [router]);
+    if (!ready || !session) return;
+    loadSources();
+  }, [ready, session, loadSources]);
 
-  async function handleToggle(source: AdminSource) {
+  if (!ready) return null;
+
+  const setPending = (id: string, isPending: boolean) => {
+    setPendingIds((prev) => {
+      const next = new Set(prev);
+      if (isPending) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+
+  const handleToggle = async (source: AdminSource) => {
     if (!session) return;
-    setPendingId(source.id);
+    setPending(source.id, true);
     setError(null);
     try {
-      await updateAdminSource(session.accessToken, source.id, !source.enabled);
-      await refresh(session.accessToken);
+      const updated = await updateAdminSource(session.accessToken, source.id, !source.enabled);
+      setSources((prev) => prev.map((s) => (s.id === source.id ? updated : s)));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update source");
+      setError(err instanceof ApiError ? err.message : "Failed to update source.");
     } finally {
-      setPendingId(null);
+      setPending(source.id, false);
     }
-  }
+  };
 
-  async function handleRetry(source: AdminSource) {
+  const handleRetry = async (source: AdminSource) => {
     if (!session) return;
-    setPendingId(source.id);
+    setPending(source.id, true);
     setError(null);
     try {
-      await retryAdminSource(session.accessToken, source.id);
-      await refresh(session.accessToken);
+      const updated = await retryAdminSource(session.accessToken, source.id);
+      setSources((prev) => prev.map((s) => (s.id === source.id ? updated : s)));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to retry source");
+      setError(err instanceof ApiError ? err.message : "Failed to retry source.");
     } finally {
-      setPendingId(null);
+      setPending(source.id, false);
     }
-  }
-
-  if (!session) return null;
+  };
 
   return (
-    <main>
-      <AdminNav />
-      <div className="mx-auto max-w-4xl px-6 py-10">
-        <h1 className="text-2xl font-semibold">Data Source Management</h1>
+    <AppShell>
+      <div className="space-y-6 animate-fade-in pb-12">
+        <div>
+          <div className="flex items-center gap-2 text-xs font-mono text-teal-400 mb-1">
+            <Radio className="h-3.5 w-3.5" />
+            <span>EXTERNAL DATA HARVESTERS</span>
+          </div>
+          <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">
+            Ingestion Sources
+          </h1>
+          <p className="text-xs text-white/50">
+            Enable or disable external signal endpoints and retry sources that are currently failing.
+          </p>
+        </div>
 
-        {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
+        {error && (
+          <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-4 py-3 text-sm text-rose-300">
+            {error}
+          </div>
+        )}
 
-        <div className="mt-6 space-y-3">
-          {loading ? (
-            <p className="text-sm text-neutral-500">Loading...</p>
-          ) : (
-            sources.map((s) => (
-              <div key={s.id} className={`${card} flex items-center justify-between`}>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium">{s.name}</span>
-                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_COLOR[s.status] ?? "bg-neutral-100"}`}>
-                      {s.status}
-                    </span>
+        {loading ? (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {Array.from({ length: 3 }).map((_, idx) => (
+              <GlassCard key={idx} className="p-6 h-48 animate-pulse"><span /></GlassCard>
+            ))}
+          </div>
+        ) : sources.length === 0 ? (
+          <GlassCard className="p-12 text-center text-white/40 text-sm">No ingestion sources configured.</GlassCard>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {sources.map((s) => {
+              const isPending = pendingIds.has(s.id);
+              const hasFailures = s.consecutive_failures > 0;
+              return (
+                <GlassCard key={s.id} className="p-6 flex flex-col justify-between space-y-4">
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between">
+                      <div className="h-10 w-10 rounded-xl bg-teal-500/10 border border-teal-500/20 flex items-center justify-center text-teal-400">
+                        <Radio className="h-5 w-5" />
+                      </div>
+                      <div className="flex flex-col items-end gap-1.5">
+                        <StatusBadge label={s.status} variant={statusVariant(s.status)} />
+                        {s.toggleable ? (
+                          <button
+                            onClick={() => handleToggle(s)}
+                            disabled={isPending}
+                            className={`px-2.5 py-0.5 rounded-full text-xs font-mono font-medium border transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
+                              s.enabled
+                                ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+                                : "bg-white/[0.04] text-white/40 border-white/[0.08]"
+                            }`}
+                          >
+                            {isPending ? "..." : s.enabled ? "ENABLED" : "PAUSED"}
+                          </button>
+                        ) : (
+                          <span
+                            title={s.legal_basis ?? "This source cannot be toggled"}
+                            className="flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-mono font-medium border bg-white/[0.04] text-white/40 border-white/[0.08]"
+                          >
+                            <Lock className="h-3 w-3" />
+                            {s.enabled ? "LOCKED ON" : "LOCKED OFF"}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-base text-white">{s.name}</h3>
+                      <p className="text-xs text-white/40 font-mono mt-0.5">{s.category}</p>
+                    </div>
                   </div>
-                  <p className="mt-1 text-xs text-neutral-500">
-                    Last success: {s.last_success_at ? new Date(s.last_success_at).toLocaleString() : "never"}
-                    {s.error_rate !== null && ` — error rate: ${(s.error_rate * 100).toFixed(0)}%`}
-                  </p>
-                  {s.legal_basis && <p className="mt-1 max-w-md text-xs text-neutral-400">{s.legal_basis}</p>}
-                </div>
-                <div className="flex shrink-0 gap-2">
-                  {s.toggleable ? (
-                    <button className={buttonSecondary} disabled={pendingId === s.id} onClick={() => handleToggle(s)}>
-                      {s.enabled ? "Disable" : "Enable"}
-                    </button>
-                  ) : (
-                    <button className={buttonSecondary} disabled={pendingId === s.id} onClick={() => handleRetry(s)}>
-                      Retry
+
+                  <div className="pt-3 border-t border-white/[0.06] space-y-1.5 text-xs font-mono">
+                    <div className="flex justify-between text-white/60">
+                      <span>Last Success:</span>
+                      <span className="text-teal-400">{formatRelativeTime(s.last_success_at)}</span>
+                    </div>
+                    <div className="flex justify-between text-white/60">
+                      <span>Error Rate:</span>
+                      <span className={s.error_rate && s.error_rate > 0 ? "text-amber-400" : "text-white"}>
+                        {s.error_rate !== null ? formatPercent(s.error_rate) : "—"}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-white/60">
+                      <span>Consecutive Failures:</span>
+                      <span className={hasFailures ? "text-rose-400 font-bold" : "text-white"}>
+                        {s.consecutive_failures}
+                      </span>
+                    </div>
+                    {s.legal_basis && (
+                      <div className="flex justify-between text-white/60">
+                        <span>Legal Basis:</span>
+                        <span className="text-white/70 text-right">{s.legal_basis}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {hasFailures && (
+                    <button
+                      onClick={() => handleRetry(s)}
+                      disabled={isPending}
+                      className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-amber-500/10 text-amber-300 border border-amber-500/25 hover:bg-amber-500/20 text-xs font-semibold transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <RotateCw className={`h-3.5 w-3.5 ${isPending ? "animate-spin" : ""}`} />
+                      <span>{isPending ? "Retrying..." : "Retry Source"}</span>
                     </button>
                   )}
-                </div>
-              </div>
-            ))
-          )}
-        </div>
+                </GlassCard>
+              );
+            })}
+          </div>
+        )}
       </div>
-    </main>
+    </AppShell>
   );
 }

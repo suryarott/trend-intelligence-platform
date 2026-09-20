@@ -1,211 +1,263 @@
 "use client";
 
+import React, { use, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { AppShell } from "@/components/AppShell";
+import { GlassCard } from "@/components/GlassCard";
+import { TimelineItem } from "@/components/TimelineItem";
+import { StatusBadge } from "@/components/StatusBadge";
+import { ArrowLeft, Radio, ExternalLink, Package, AlertTriangle } from "lucide-react";
+import { LIFECYCLE_STYLES, formatNumber } from "@/lib/utils";
+import { useRequireSession } from "@/lib/session";
+import { getTrend, TrendDetail, ApiError } from "@/lib/api";
 
-import {
-  actOnOpportunity,
-  dismissOpportunity,
-  getOpportunity,
-  getRelevantTrends,
-  getTrend,
-  OpportunityExplanation,
-  RelevantTrend,
-  TrendDetail,
-} from "@/lib/api";
-import { getSession, Session } from "@/lib/session";
-import { actionBadgeClass, button, buttonSecondary, card, formatAction, lifecycleBadgeClass, skeleton } from "@/lib/styles";
-
-/** §27.10 Trend Detail — Scores, Evidence, Affected Products, Risks,
- * Recommended Action. Strength/Relevance/Opportunity/Confidence and the
- * act/dismiss buttons only apply when this org has an active (non-dismissed)
- * Opportunity for the trend — a trend with no product mapping, or one
- * already dismissed, still shows its own fields but skips that section.
- */
-export default function TrendDetailPage() {
+export default function TrendDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const resolvedParams = use(params);
   const router = useRouter();
-  const params = useParams<{ id: string }>();
-  const [session, setSessionState] = useState<Session | null>(null);
+  const { session, ready } = useRequireSession();
+
   const [trend, setTrend] = useState<TrendDetail | null>(null);
-  const [relevance, setRelevance] = useState<RelevantTrend | null>(null);
-  const [explanation, setExplanation] = useState<OpportunityExplanation | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [actionPending, setActionPending] = useState(false);
-
-  const load = useCallback(
-    async (token: string) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const [trendDetail, relevantRows] = await Promise.all([getTrend(token, params.id), getRelevantTrends(token)]);
-        setTrend(trendDetail);
-        const match = relevantRows.find((r) => r.trend_id === params.id) ?? null;
-        setRelevance(match);
-        if (match) {
-          const opp = await getOpportunity(token, match.opportunity_id);
-          setExplanation(opp.explanation);
-        } else {
-          setExplanation(null);
-        }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Evidence failed to load");
-      } finally {
-        setLoading(false);
-      }
-    },
-    [params.id],
-  );
 
   useEffect(() => {
-    const s = getSession();
-    if (!s) {
-      router.push("/login");
-      return;
-    }
-    setSessionState(s);
-    load(s.accessToken);
-  }, [router, load]);
+    if (!ready || !session) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    getTrend(session.accessToken, resolvedParams.id)
+      .then((data) => {
+        if (!cancelled) setTrend(data);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err instanceof ApiError ? err.message : "Failed to load trend.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, session, resolvedParams.id]);
 
-  async function handleAct() {
-    if (!session || !relevance) return;
-    setActionPending(true);
-    try {
-      await actOnOpportunity(session.accessToken, relevance.opportunity_id);
-      await load(session.accessToken);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update opportunity");
-    } finally {
-      setActionPending(false);
-    }
-  }
-
-  async function handleDismiss() {
-    if (!session || !relevance) return;
-    setActionPending(true);
-    try {
-      await dismissOpportunity(session.accessToken, relevance.opportunity_id);
-      await load(session.accessToken);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update opportunity");
-    } finally {
-      setActionPending(false);
-    }
-  }
-
-  if (!session) return null;
-
-  if (loading) {
-    return (
-      <main className="mx-auto max-w-3xl px-6 py-16">
-        <div className={`${skeleton} h-8 w-1/2`} />
-        <div className={`${skeleton} mt-4 h-32`} />
-      </main>
-    );
-  }
-
-  if (error && !trend) {
-    return (
-      <main className="mx-auto max-w-3xl px-6 py-16">
-        <Link href="/trends" className="text-sm text-neutral-500 hover:underline">
-          &lt; Back
-        </Link>
-        <p className="mt-6 text-sm text-red-600">Evidence failed to load: {error}</p>
-        <button className={`${buttonSecondary} mt-3`} onClick={() => load(session.accessToken)}>
-          Retry
-        </button>
-      </main>
-    );
-  }
-
-  if (!trend) return null;
+  if (!ready) return null;
 
   return (
-    <main className="mx-auto max-w-3xl px-6 py-16">
-      <div className="flex items-center justify-between">
-        <Link href="/trends" className="text-sm text-neutral-500 hover:underline">
-          &lt; Back
-        </Link>
-        {trend.lifecycle_stage && <span className={lifecycleBadgeClass(trend.lifecycle_stage)}>{trend.lifecycle_stage}</span>}
-      </div>
-      <h1 className="mt-3 text-2xl font-semibold">{trend.name}</h1>
-      {trend.classification_needs_review && (
-        <p className="mt-1 text-xs text-amber-700">Flagged for classification review (low confidence)</p>
-      )}
+    <AppShell>
+      <div className="space-y-6 animate-fade-in pb-12">
+        {/* Back Link */}
+        <button
+          onClick={() => router.back()}
+          className="flex items-center gap-1.5 text-xs text-white/50 hover:text-white transition-colors"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          <span>Back to Trends Explorer</span>
+        </button>
 
-      {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
-
-      {relevance && (
-        <section className={`${card} mt-6`}>
-          <h2 className="text-sm font-medium text-neutral-700">Scores</h2>
-          <div className="mt-2 flex flex-wrap gap-6 text-sm">
-            <span>Strength <span className="font-semibold">{Math.round(relevance.trend_strength)}</span></span>
-            <span>Relevance <span className="font-semibold">{Math.round(relevance.client_relevance)}</span></span>
-            <span>Opportunity <span className="font-semibold">{relevance.opportunity !== null ? Math.round(relevance.opportunity) : "—"}</span></span>
-            <span>Confidence <span className="font-semibold">{relevance.confidence !== null ? Math.round(relevance.confidence) : "—"}</span></span>
-          </div>
-        </section>
-      )}
-
-      <section className={`${card} mt-4`}>
-        <h2 className="text-sm font-medium text-neutral-700">Evidence</h2>
-        {trend.signals.length === 0 ? (
-          <p className="mt-2 text-sm text-neutral-500">No signals recorded for this trend.</p>
+        {error ? (
+          <GlassCard className="p-8 text-center">
+            <p className="text-sm text-rose-400">{error}</p>
+          </GlassCard>
+        ) : loading || !trend ? (
+          <GlassCard className="p-8">
+            <div className="space-y-3">
+              <div className="h-6 w-1/3 rounded bg-white/[0.06] animate-pulse" />
+              <div className="h-10 w-2/3 rounded bg-white/[0.06] animate-pulse" />
+              <div className="h-4 w-full rounded bg-white/[0.04] animate-pulse" />
+            </div>
+          </GlassCard>
         ) : (
-          <ul className="mt-2 space-y-2">
-            {trend.signals.map((s) => (
-              <li key={s.id} className="text-sm">
-                <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs text-neutral-600">{s.source}</span>{" "}
-                <span className="text-neutral-700">{s.raw_text}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+          <>
+            {/* Hero Card */}
+            <GlassCard variant="glow" className="p-6 lg:p-8 space-y-6">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="space-y-2">
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <span className="text-xs font-mono text-teal-400 uppercase tracking-wider">
+                      {trend.category && trend.category.length > 0 ? trend.category.join(", ") : "Uncategorized"}
+                    </span>
+                    {trend.lifecycle_stage && (
+                      <span
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-mono font-medium border ${
+                          (LIFECYCLE_STYLES[trend.lifecycle_stage] || LIFECYCLE_STYLES.DORMANT).bg
+                        } ${(LIFECYCLE_STYLES[trend.lifecycle_stage] || LIFECYCLE_STYLES.DORMANT).text} ${
+                          (LIFECYCLE_STYLES[trend.lifecycle_stage] || LIFECYCLE_STYLES.DORMANT).border
+                        }`}
+                      >
+                        {trend.lifecycle_stage}
+                      </span>
+                    )}
+                    <StatusBadge
+                      label={trend.relevant ? "Relevant to your org" : "Not relevant"}
+                      variant={trend.relevant ? "emerald" : "neutral"}
+                    />
+                    {trend.classification_needs_review && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-mono font-medium border bg-amber-500/15 text-amber-400 border-amber-500/30">
+                        <AlertTriangle className="h-3 w-3" />
+                        Needs review
+                      </span>
+                    )}
+                  </div>
+                  <h1 className="text-2xl lg:text-4xl font-extrabold tracking-tight text-white">
+                    {trend.name}
+                  </h1>
+                  {trend.trend_type && trend.trend_type.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {trend.trend_type.map((t) => (
+                        <span
+                          key={t}
+                          className="text-[11px] font-mono px-2 py-0.5 rounded bg-white/[0.04] border border-white/[0.06] text-white/60"
+                        >
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {trend.aliases && trend.aliases.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <span className="text-[11px] text-white/40 font-mono">Also known as:</span>
+                      {trend.aliases.map((alias) => (
+                        <span
+                          key={alias}
+                          className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white/[0.03] border border-white/[0.06] text-white/50"
+                        >
+                          {alias}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {trend.merged_into_id && (
+                    <p className="text-xs text-amber-400">
+                      This trend has been merged into{" "}
+                      <Link href={`/trends/${trend.merged_into_id}`} className="underline hover:text-amber-300">
+                        another trend
+                      </Link>
+                      .
+                    </p>
+                  )}
+                </div>
 
-      <section className={`${card} mt-4`}>
-        <h2 className="text-sm font-medium text-neutral-700">Affected Products</h2>
-        {trend.mapped_products.length === 0 ? (
-          <p className="mt-2 text-sm text-neutral-500">No products currently mapped to this trend.</p>
-        ) : (
-          <ul className="mt-2 flex flex-wrap gap-2">
-            {trend.mapped_products.map((p) => (
-              <li key={p.product_id}>
-                <Link href={`/products/${p.product_id}`} className="rounded-full bg-neutral-100 px-3 py-1 text-sm hover:bg-neutral-200">
-                  {p.product_name}
+                <div className="flex items-center gap-4 shrink-0">
+                  <div className="rounded-2xl bg-black/40 border border-white/[0.08] p-4 text-center min-w-[120px]">
+                    <div className="text-[11px] font-mono text-white/40 uppercase">Trend Strength</div>
+                    <div className="text-3xl font-mono font-extrabold text-teal-400 mt-1">
+                      {trend.trend_strength === null ? "—" : formatNumber(trend.trend_strength)}
+                      {trend.trend_strength !== null && <span className="text-xs text-white/40">/100</span>}
+                    </div>
+                  </div>
+                  <div className="rounded-2xl bg-black/40 border border-white/[0.08] p-4 text-center min-w-[120px]">
+                    <div className="text-[11px] font-mono text-white/40 uppercase">Confidence</div>
+                    <div className="text-3xl font-mono font-extrabold text-emerald-400 mt-1">
+                      {trend.classification_confidence === null
+                        ? "—"
+                        : `${Math.round(trend.classification_confidence * 100)}%`}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-white/[0.08]">
+                <div className="text-xs">
+                  <div className="text-white/40 font-mono uppercase text-[10px]">Status</div>
+                  <div className="text-white/80 font-mono mt-0.5">{trend.status}</div>
+                </div>
+                <div className="text-xs">
+                  <div className="text-white/40 font-mono uppercase text-[10px]">Sources</div>
+                  <div className="text-white/80 font-mono mt-0.5">{formatNumber(trend.source_count)}</div>
+                </div>
+                <div className="text-xs">
+                  <div className="text-white/40 font-mono uppercase text-[10px]">Signals</div>
+                  <div className="text-white/80 font-mono mt-0.5">{formatNumber(trend.signal_count)}</div>
+                </div>
+                <div className="text-xs">
+                  <div className="text-white/40 font-mono uppercase text-[10px]">Total Engagement</div>
+                  <div className="text-white/80 font-mono mt-0.5">{formatNumber(trend.total_engagement)}</div>
+                </div>
+              </div>
+            </GlassCard>
+
+            {/* Signals Timeline & Linked Products */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* Timeline */}
+              <GlassCard className="lg:col-span-2 p-6">
+                <div className="flex items-center gap-2.5 pb-4 border-b border-white/[0.08] mb-6">
+                  <Radio className="h-4 w-4 text-teal-400" />
+                  <h3 className="text-base font-semibold text-white">Ingestion Signal Evidence Trail</h3>
+                </div>
+                {trend.signals.length === 0 ? (
+                  <p className="text-sm text-white/40 text-center py-8">No signals captured yet.</p>
+                ) : (
+                  <div>
+                    {trend.signals.map((sig, idx) => (
+                      <TimelineItem
+                        key={sig.id}
+                        title={sig.source}
+                        timestamp={
+                          sig.engagement !== null ? `${formatNumber(sig.engagement)} engagement` : "Engagement: n/a"
+                        }
+                        description={sig.raw_text}
+                        tags={sig.language ? [sig.language] : undefined}
+                        isLast={idx === trend.signals.length - 1}
+                      />
+                    ))}
+                  </div>
+                )}
+              </GlassCard>
+
+              {/* Linked Products */}
+              <GlassCard className="p-6">
+                <div className="flex items-center gap-2.5 pb-4 border-b border-white/[0.08] mb-4">
+                  <Package className="h-4 w-4 text-indigo-400" />
+                  <h3 className="text-base font-semibold text-white">Mapped Catalog SKUs</h3>
+                </div>
+
+                {trend.mapped_products.length === 0 ? (
+                  <p className="text-sm text-white/40 text-center py-8">No products mapped yet.</p>
+                ) : (
+                  <div className="space-y-3">
+                    {trend.mapped_products.map((prod) => (
+                      <Link
+                        key={prod.product_id}
+                        href={`/products/${prod.product_id}`}
+                        className="block p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.06] space-y-2 hover:bg-white/[0.04] transition-all"
+                      >
+                        <div className="flex justify-between items-start">
+                          <span className="font-semibold text-xs text-white">{prod.product_name}</span>
+                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.04] text-white/60">
+                            {Math.round(prod.match_score * 100)}% match
+                          </span>
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+
+                <Link
+                  href="/catalog"
+                  className="w-full flex items-center justify-center gap-1.5 py-2 mt-4 rounded-xl bg-white/[0.02] border border-white/[0.06] text-xs text-white/60 hover:text-white transition-all"
+                >
+                  <span>View Product Catalog</span>
                 </Link>
-              </li>
-            ))}
-          </ul>
+              </GlassCard>
+            </div>
+
+            <GlassCard className="p-6 flex items-center justify-between gap-4">
+              <p className="text-xs text-white/60">
+                Track and act on this trend from the Opportunities workspace.
+              </p>
+              <Link
+                href="/opportunities"
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium text-white transition-all shrink-0"
+              >
+                <span>Manage in Opportunities</span>
+                <ExternalLink className="h-3.5 w-3.5" />
+              </Link>
+            </GlassCard>
+          </>
         )}
-      </section>
-
-      {explanation && explanation.risks.length > 0 && (
-        <section className={`${card} mt-4`}>
-          <h2 className="text-sm font-medium text-neutral-700">Risks</h2>
-          <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-neutral-700">
-            {explanation.risks.map((r, i) => (
-              <li key={i}>{r}</li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {relevance && (
-        <section className={`${card} mt-4 flex flex-wrap items-center gap-3`}>
-          <h2 className="text-sm font-medium text-neutral-700">Recommended Action</h2>
-          <span className={actionBadgeClass(relevance.action)}>{formatAction(relevance.action)}</span>
-          <div className="ml-auto flex gap-2">
-            <button className={button} disabled={actionPending} onClick={handleAct}>
-              Mark as acted
-            </button>
-            <button className={buttonSecondary} disabled={actionPending} onClick={handleDismiss}>
-              Dismiss
-            </button>
-          </div>
-        </section>
-      )}
-    </main>
+      </div>
+    </AppShell>
   );
 }

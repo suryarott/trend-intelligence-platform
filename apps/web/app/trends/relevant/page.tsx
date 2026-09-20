@@ -1,137 +1,185 @@
 "use client";
 
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { AppShell } from "@/components/AppShell";
+import { GlassCard } from "@/components/GlassCard";
+import { StatusBadge } from "@/components/StatusBadge";
+import { Sparkles, ChevronRight } from "lucide-react";
+import { ACTION_STYLES, LIFECYCLE_STYLES, formatAction, formatNumber } from "@/lib/utils";
+import { useRequireSession } from "@/lib/session";
+import { getRelevantTrends, RelevantTrend, ApiError } from "@/lib/api";
 
-import { getRelevantTrends, RelevantTrend } from "@/lib/api";
-import { getSession, Session } from "@/lib/session";
-import { actionBadgeClass, formatAction, input, label, skeleton } from "@/lib/styles";
+const ACTION_OPTIONS = ["ALL", "ACT_NOW", "TEST", "MARKET", "MONITOR", "IGNORE"];
 
-const ACTIONS = ["ACT_NOW", "TEST", "MARKET", "MONITOR", "IGNORE"];
-const LIFECYCLE_STAGES = ["EMERGING", "ACCELERATING", "PEAK", "DECLINING", "DORMANT"];
-
-/** §27.9 Relevant Trends — one card per trend this org has an active
- * (non-dismissed) Opportunity for, sorted by Opportunity desc, with the
- * Action/Lifecycle filters the wireframe specifies. */
 export default function RelevantTrendsPage() {
-  const router = useRouter();
-  const [session, setSessionState] = useState<Session | null>(null);
-  const [rows, setRows] = useState<RelevantTrend[]>([]);
+  const { session, ready } = useRequireSession();
+
+  const [items, setItems] = useState<RelevantTrend[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [action, setAction] = useState("");
-  const [lifecycleStage, setLifecycleStage] = useState("");
-
-  async function refresh(token: string, a: string, l: string) {
-    const data = await getRelevantTrends(token, { action: a || undefined, lifecycle_stage: l || undefined });
-    setRows(data);
-  }
+  const [filterAction, setFilterAction] = useState<string>("ALL");
 
   useEffect(() => {
-    const s = getSession();
-    if (!s) {
-      router.push("/login");
-      return;
-    }
-    setSessionState(s);
-    refresh(s.accessToken, "", "")
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load relevant trends"))
-      .finally(() => setLoading(false));
-  }, [router]);
-
-  async function applyFilters(a: string, l: string) {
-    if (!session) return;
-    setAction(a);
-    setLifecycleStage(l);
+    if (!ready || !session) return;
+    let cancelled = false;
     setLoading(true);
     setError(null);
-    try {
-      await refresh(session.accessToken, a, l);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load relevant trends");
-    } finally {
-      setLoading(false);
-    }
-  }
+    getRelevantTrends(session.accessToken, {
+      action: filterAction !== "ALL" ? filterAction : undefined,
+    })
+      .then((data) => {
+        if (!cancelled) setItems(data);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err instanceof ApiError ? err.message : "Failed to load relevant trends.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, session, filterAction]);
 
-  if (!session) return null;
+  if (!ready) return null;
 
   return (
-    <main className="mx-auto max-w-3xl px-6 py-16">
-      <h1 className="text-2xl font-semibold">Relevant Trends</h1>
-      <p className="mt-1 text-sm text-neutral-500">Sorted by Opportunity, highest first.</p>
+    <AppShell>
+      <div className="space-y-6 animate-fade-in pb-12">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-mono text-teal-400 mb-1">
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>ORGANIZATION FIT MATRIX</span>
+            </div>
+            <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">
+              Relevant Trends
+            </h1>
+            <p className="text-xs text-white/50">
+              Personalized trend recommendations tailored to your brand&apos;s market scope, margin goals, and category profile.
+            </p>
+          </div>
 
-      <div className="mt-6 flex flex-wrap items-end gap-3">
-        <div>
-          <label className={label} htmlFor="action-filter">
-            Action
-          </label>
-          <select
-            id="action-filter"
-            className={input}
-            value={action}
-            onChange={(e) => applyFilters(e.target.value, lifecycleStage)}
-          >
-            <option value="">Any</option>
-            {ACTIONS.map((a) => (
-              <option key={a} value={a}>
-                {formatAction(a)}
-              </option>
+          <div className="flex items-center gap-2 flex-wrap">
+            {ACTION_OPTIONS.map((act) => (
+              <button
+                key={act}
+                onClick={() => setFilterAction(act)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-mono font-medium transition-all ${
+                  filterAction === act
+                    ? "bg-teal-500/20 text-teal-300 border border-teal-500/40 shadow-sm"
+                    : "bg-white/[0.03] text-white/50 border border-white/[0.06] hover:text-white"
+                }`}
+              >
+                {act === "ALL" ? "All Recommendations" : formatAction(act)}
+              </button>
             ))}
-          </select>
+          </div>
         </div>
-        <div>
-          <label className={label} htmlFor="lifecycle-filter">
-            Lifecycle
-          </label>
-          <select
-            id="lifecycle-filter"
-            className={input}
-            value={lifecycleStage}
-            onChange={(e) => applyFilters(action, e.target.value)}
-          >
-            <option value="">Any</option>
-            {LIFECYCLE_STAGES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
+
+        {/* Content */}
+        {error ? (
+          <GlassCard className="p-8 text-center">
+            <p className="text-sm text-rose-400">{error}</p>
+          </GlassCard>
+        ) : loading ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <GlassCard key={idx} className="p-6 h-40 animate-pulse"><span /></GlassCard>
             ))}
-          </select>
-        </div>
-      </div>
-
-      {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
-
-      <div className="mt-6 space-y-3">
-        {loading ? (
-          [0, 1, 2].map((i) => <div key={i} className={`${skeleton} h-20`} />)
-        ) : rows.length === 0 ? (
-          <p className="text-sm text-neutral-500">No relevant trends match your filters.</p>
+          </div>
+        ) : items.length === 0 ? (
+          <GlassCard className="p-12 text-center">
+            <p className="text-sm text-white/40">No relevant trends yet.</p>
+          </GlassCard>
         ) : (
-          rows.map((r) => (
-            <Link
-              key={r.trend_id}
-              href={`/trends/${r.trend_id}`}
-              className="flex items-center justify-between rounded-lg border border-neutral-200 bg-white p-4 hover:border-neutral-400"
-            >
-              <div>
-                <p className="font-medium">{r.trend_name}</p>
-                {r.lifecycle_stage && <p className="mt-1 text-xs text-neutral-500">{r.lifecycle_stage}</p>}
-              </div>
-              <div className="flex items-center gap-3">
-                <span className="text-sm text-neutral-500">
-                  Opp {r.opportunity !== null ? Math.round(r.opportunity) : "—"}
-                </span>
-                <span className={actionBadgeClass(r.action)}>{formatAction(r.action)}</span>
-                <span aria-hidden className="text-neutral-300">
-                  &gt;
-                </span>
-              </div>
-            </Link>
-          ))
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {items.map((item) => {
+              const actionStyle = ACTION_STYLES[item.action] || ACTION_STYLES.IGNORE;
+              const lifecycleStyle = item.lifecycle_stage
+                ? LIFECYCLE_STYLES[item.lifecycle_stage] || LIFECYCLE_STYLES.DORMANT
+                : null;
+              return (
+                <GlassCard
+                  key={item.trend_id}
+                  hoverEffect
+                  className="p-6 flex flex-col justify-between space-y-4"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {item.trend_type && item.trend_type.length > 0 && (
+                            <span className="text-xs font-mono text-white/40 uppercase tracking-wider">
+                              {item.trend_type.join(", ")}
+                            </span>
+                          )}
+                          {lifecycleStyle && item.lifecycle_stage && (
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-medium border ${lifecycleStyle.bg} ${lifecycleStyle.text} ${lifecycleStyle.border}`}
+                            >
+                              {item.lifecycle_stage}
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="text-lg font-bold text-white hover:text-teal-300 transition-colors">
+                          <Link href={`/trends/${item.trend_id}`}>{item.trend_name}</Link>
+                        </h3>
+                      </div>
+                      <span
+                        className={`text-xs font-mono font-bold px-2.5 py-1 rounded-full border shrink-0 ${actionStyle.bg} ${actionStyle.text} ${actionStyle.border}`}
+                      >
+                        {formatAction(item.action)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <StatusBadge label={formatAction(item.opportunity_status)} variant="indigo" size="sm" />
+                    </div>
+                  </div>
+
+                  <div className="pt-4 border-t border-white/[0.06] flex items-center justify-between flex-wrap gap-3">
+                    <div className="flex items-center gap-4 text-xs font-mono flex-wrap">
+                      <div>
+                        <span className="text-white/40">Strength: </span>
+                        <span className="font-bold text-white">{formatNumber(item.trend_strength)}/100</span>
+                      </div>
+                      <div>
+                        <span className="text-white/40">Relevance: </span>
+                        <span className="font-bold text-white">{formatNumber(item.client_relevance)}/100</span>
+                      </div>
+                      {item.opportunity !== null && (
+                        <div>
+                          <span className="text-white/40">Opportunity: </span>
+                          <span className="font-bold text-amber-400">{formatNumber(item.opportunity)}/100</span>
+                        </div>
+                      )}
+                      {item.confidence !== null && (
+                        <div>
+                          <span className="text-white/40">Confidence: </span>
+                          <span className="font-bold text-emerald-400">
+                            {Math.round(item.confidence * 100)}%
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <Link
+                      href={`/opportunities/${item.opportunity_id}`}
+                      className="p-1.5 rounded-lg bg-white/[0.04] text-white/60 hover:text-teal-300 hover:bg-teal-500/20 transition-all"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </Link>
+                  </div>
+                </GlassCard>
+              );
+            })}
+          </div>
         )}
       </div>
-    </main>
+    </AppShell>
   );
 }

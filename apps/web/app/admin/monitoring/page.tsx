@@ -1,42 +1,47 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import { AppShell } from "@/components/AppShell";
+import { GlassCard } from "@/components/GlassCard";
+import { DataTable, Column } from "@/components/DataTable";
+import { StatusBadge, StatusVariant } from "@/components/StatusBadge";
+import { Server, RotateCw, AlertCircle, ShieldCheck } from "lucide-react";
+import { useRequireSession } from "@/lib/session";
+import {
+  ApiError,
+  AdminJobStatus,
+  AdminLogEntry,
+  AdminAuditLog,
+  listAdminJobs,
+  listAdminLogs,
+  listAuditLogs,
+  retryAdminJob,
+} from "@/lib/api";
+import { formatRelativeTime, formatAction } from "@/lib/utils";
 
-import { AdminNav } from "@/components/AdminNav";
-import { AdminAuditLog, AdminJobStatus, AdminLogEntry, listAdminJobs, listAdminLogs, listAuditLogs, retryAdminJob } from "@/lib/api";
-import { getSession, Session } from "@/lib/session";
-import { buttonSecondary, card } from "@/lib/styles";
-
-const ADMIN_ROLES = new Set(["super_admin", "platform_admin"]);
-const STATUS_COLOR: Record<string, string> = {
-  ok: "bg-green-100 text-green-800",
-  failed: "bg-red-100 text-red-800",
-  running: "bg-amber-100 text-amber-800",
-};
-
-// Sprint 14 — job_runs is shared across services (apps/api's own
-// app/jobs.py::track_job() and apps/forecasting-engine's near-duplicate
-// both write into it), so a job_name alone doesn't say which service it
-// came from. This is a fixed, hand-maintained list rather than a job_name
-// prefix convention — there isn't one — same "no clever inference"
-// choice as everywhere else a mapping like this exists in this codebase.
-const FORECASTING_JOB_NAMES = new Set(["category_popularity_rollup", "demand_signal_computation", "forecast_outcomes_tracking"]);
+// job_runs is shared across services (apps/api and apps/forecasting-engine
+// both write into it), and job_name alone doesn't say which service produced
+// a row. This is a fixed, hand-maintained list rather than a naming
+// convention inference.
+const FORECASTING_JOB_NAMES = new Set([
+  "category_popularity_rollup",
+  "demand_signal_computation",
+  "forecast_outcomes_tracking",
+]);
 function serviceFor(jobName: string): string {
   return FORECASTING_JOB_NAMES.has(jobName) ? "forecasting-engine" : "api";
 }
 
-/** §27.23 Admin Monitoring — "Job | Last Run | Status | Duration |
- * Actions", [Retry][Logs], "ERROR panel: stack trace excerpt".
- *
- * Sprint 14 (docs/FORECASTING_ENGINE_PLAN.md) — also shows
- * apps/forecasting-engine's own job runs, distinguished by the Service
- * column below; no other change needed here since both services write
- * into the same job_runs table (GET /admin/jobs already returns one row
- * per job_name regardless of which service produced it). */
+function jobStatusVariant(status: string | null): StatusVariant {
+  if (status === "failed") return "rose";
+  if (status === "running") return "amber";
+  if (status === "ok" || status === "success") return "emerald";
+  return "neutral";
+}
+
 export default function AdminMonitoringPage() {
-  const router = useRouter();
-  const [session, setSessionState] = useState<Session | null>(null);
+  const { session, ready } = useRequireSession({ adminOnly: true });
+
   const [jobs, setJobs] = useState<AdminJobStatus[]>([]);
   const [logs, setLogs] = useState<AdminLogEntry[]>([]);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
@@ -44,24 +49,30 @@ export default function AdminMonitoringPage() {
   const [error, setError] = useState<string | null>(null);
   const [pendingJob, setPendingJob] = useState<string | null>(null);
 
-  async function refresh(token: string) {
-    const [jobRows, logRows, auditRows] = await Promise.all([listAdminJobs(token), listAdminLogs(token), listAuditLogs(token)]);
-    setJobs(jobRows);
-    setLogs(logRows);
-    setAuditLogs(auditRows);
-  }
+  const refresh = useCallback(
+    async (token: string) => {
+      const [jobRows, logRows, auditRows] = await Promise.all([
+        listAdminJobs(token),
+        listAdminLogs(token),
+        listAuditLogs(token),
+      ]);
+      setJobs(jobRows);
+      setLogs(logRows);
+      setAuditLogs(auditRows);
+    },
+    [],
+  );
 
   useEffect(() => {
-    const s = getSession();
-    if (!s || !ADMIN_ROLES.has(s.role)) {
-      router.push("/admin/login");
-      return;
-    }
-    setSessionState(s);
-    refresh(s.accessToken)
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load job status"))
+    if (!ready || !session) return;
+    setLoading(true);
+    setError(null);
+    refresh(session.accessToken)
+      .catch((err) => setError(err instanceof ApiError ? err.message : "Failed to load job status."))
       .finally(() => setLoading(false));
-  }, [router]);
+  }, [ready, session, refresh]);
+
+  if (!ready) return null;
 
   async function handleRetry(jobName: string) {
     if (!session) return;
@@ -69,129 +80,180 @@ export default function AdminMonitoringPage() {
     setError(null);
     try {
       await retryAdminJob(session.accessToken, jobName);
-      // The dispatched job runs asynchronously on the real worker — give
-      // it a moment before refreshing rather than showing stale status.
+      // The dispatched job runs asynchronously on the real worker — give it
+      // a moment before refreshing rather than showing stale status.
       await new Promise((r) => setTimeout(r, 1500));
       await refresh(session.accessToken);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to dispatch retry");
+      setError(err instanceof ApiError ? err.message : "Failed to dispatch retry.");
     } finally {
       setPendingJob(null);
     }
   }
 
-  if (!session) return null;
+  const columns: Column<AdminJobStatus>[] = [
+    {
+      key: "job_name",
+      header: "Job",
+      sortable: true,
+      render: (j) => <span className="font-mono text-xs font-semibold text-white">{j.job_name}</span>,
+    },
+    {
+      key: "service",
+      header: "Service",
+      render: (j) => (
+        <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/[0.04] text-white/70">
+          {serviceFor(j.job_name)}
+        </span>
+      ),
+    },
+    {
+      key: "started_at",
+      header: "Last Run",
+      sortable: true,
+      render: (j) => <span className="font-mono text-xs text-white/50">{formatRelativeTime(j.started_at)}</span>,
+    },
+    {
+      key: "status",
+      header: "Status",
+      sortable: true,
+      render: (j) => <StatusBadge label={j.status ? j.status.toUpperCase() : "—"} variant={jobStatusVariant(j.status)} />,
+    },
+    {
+      key: "duration_seconds",
+      header: "Duration",
+      sortable: true,
+      render: (j) => (
+        <span className="font-mono text-xs text-white/80">
+          {j.duration_seconds !== null ? `${j.duration_seconds.toFixed(1)}s` : "—"}
+        </span>
+      ),
+    },
+    {
+      key: "actions",
+      header: "Actions",
+      render: (j) => (
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            handleRetry(j.job_name);
+          }}
+          disabled={pendingJob === j.job_name}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-white/80 hover:bg-white/[0.08] hover:text-white text-xs font-semibold transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+        >
+          <RotateCw className={`h-3.5 w-3.5 ${pendingJob === j.job_name ? "animate-spin" : ""}`} />
+          <span>{pendingJob === j.job_name ? "Retrying..." : "Retry"}</span>
+        </button>
+      ),
+    },
+  ];
 
   return (
-    <main>
-      <AdminNav />
-      <div className="mx-auto max-w-4xl px-6 py-10">
-        <h1 className="text-2xl font-semibold">Jobs &amp; Logs</h1>
-
-        {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
-
-        <div className="mt-6 overflow-x-auto rounded-lg border border-neutral-200 bg-white">
-          <table className="w-full min-w-[640px] text-left text-sm">
-            <thead className="border-b border-neutral-200 bg-neutral-50 text-neutral-500">
-              <tr>
-                <th className="px-4 py-2 font-medium">Job</th>
-                <th className="px-4 py-2 font-medium">Service</th>
-                <th className="px-4 py-2 font-medium">Last Run</th>
-                <th className="px-4 py-2 font-medium">Status</th>
-                <th className="px-4 py-2 font-medium">Duration</th>
-                <th className="px-4 py-2 font-medium">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan={6} className="px-4 py-6 text-center text-neutral-400">
-                    Loading...
-                  </td>
-                </tr>
-              ) : jobs.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-4 py-6 text-center text-neutral-500">
-                    No jobs have run yet.
-                  </td>
-                </tr>
-              ) : (
-                jobs.map((j) => (
-                  <tr key={j.job_name} className="border-b border-neutral-100 last:border-0">
-                    <td className="px-4 py-2 font-medium">{j.job_name}</td>
-                    <td className="px-4 py-2 text-neutral-500">{serviceFor(j.job_name)}</td>
-                    <td className="px-4 py-2 text-neutral-600">
-                      {j.started_at ? new Date(j.started_at).toLocaleString() : "—"}
-                    </td>
-                    <td className="px-4 py-2">
-                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_COLOR[j.status ?? ""] ?? "bg-neutral-100"}`}>
-                        {j.status === "failed" ? "FAILED !" : j.status?.toUpperCase() ?? "—"}
-                      </span>
-                    </td>
-                    <td className="px-4 py-2 text-neutral-600">
-                      {j.duration_seconds !== null ? `${j.duration_seconds.toFixed(1)}s` : "—"}
-                    </td>
-                    <td className="px-4 py-2">
-                      <button
-                        className={buttonSecondary}
-                        disabled={pendingJob === j.job_name}
-                        onClick={() => handleRetry(j.job_name)}
-                      >
-                        {pendingJob === j.job_name ? "Retrying..." : "Retry"}
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+    <AppShell>
+      <div className="space-y-6 animate-fade-in pb-12">
+        <div>
+          <div className="flex items-center gap-2 text-xs font-mono text-teal-400 mb-1">
+            <Server className="h-3.5 w-3.5" />
+            <span>DISTRIBUTED TASK BROKER</span>
+          </div>
+          <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">
+            Queue Telemetry & Monitoring
+          </h1>
+          <p className="text-xs text-white/50">
+            Job execution status across apps/api and apps/forecasting-engine, recent failures, and the immutable
+            admin audit trail.
+          </p>
         </div>
 
-        <div className={`${card} mt-6`}>
-          <p className="text-sm font-medium text-neutral-700">Error panel</p>
-          {logs.length === 0 ? (
-            <p className="mt-2 text-sm text-neutral-500">No failed runs recorded.</p>
+        {error && (
+          <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-4 py-3 text-sm text-rose-300">
+            {error}
+          </div>
+        )}
+
+        {loading ? (
+          <GlassCard className="p-8 animate-pulse">
+            <div className="space-y-3">
+              {Array.from({ length: 4 }).map((_, idx) => (
+                <div key={idx} className="h-10 rounded-lg bg-white/[0.04]" />
+              ))}
+            </div>
+          </GlassCard>
+        ) : (
+          <DataTable columns={columns} data={jobs} searchPlaceholder="Search jobs..." searchKey="job_name" emptyMessage="No jobs have run yet." />
+        )}
+
+        {/* Error log panel */}
+        <GlassCard className="p-6 space-y-4">
+          <div className="flex items-center gap-2 text-xs font-mono text-rose-400">
+            <AlertCircle className="h-3.5 w-3.5" />
+            <span>ERROR PANEL</span>
+          </div>
+          {loading ? (
+            <div className="space-y-2 animate-pulse">
+              <div className="h-12 rounded-lg bg-white/[0.04]" />
+              <div className="h-12 rounded-lg bg-white/[0.04]" />
+            </div>
+          ) : logs.length === 0 ? (
+            <p className="text-sm text-white/40">No failed runs recorded.</p>
           ) : (
-            <ul className="mt-2 space-y-3">
+            <ul className="space-y-3">
               {logs.map((l) => (
-                <li key={l.id} className="text-xs">
-                  <p className="font-medium text-neutral-700">
-                    {l.job_name} — {new Date(l.started_at).toLocaleString()}
+                <li key={l.id} className="text-xs border-b border-white/[0.06] pb-3 last:border-0 last:pb-0">
+                  <p className="font-medium text-white/80">
+                    <span className="font-mono">{l.job_name}</span>
+                    <span className="text-white/40"> — {formatRelativeTime(l.started_at)}</span>
                   </p>
-                  <pre className="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap rounded bg-neutral-50 p-2 text-neutral-600">
+                  <pre className="mt-1.5 max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg bg-black/30 border border-white/[0.06] p-2.5 text-rose-300/90 font-mono text-[11px]">
                     {l.error_message ?? "(no error message recorded)"}
                   </pre>
                 </li>
               ))}
             </ul>
           )}
-        </div>
+        </GlassCard>
 
-        <div className={`${card} mt-6`}>
-          <p className="text-sm font-medium text-neutral-700">Audit log</p>
-          <p className="mt-0.5 text-xs text-neutral-400">
-            §37 &quot;logged immutably&quot; — read-only here on purpose; no edit/delete action exists for this table.
+        {/* Read-only audit log panel */}
+        <GlassCard className="p-6 space-y-4">
+          <div className="flex items-center gap-2 text-xs font-mono text-teal-400">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>AUDIT LOG</span>
+          </div>
+          <p className="text-xs text-white/40 -mt-2">
+            Logged immutably — read-only here on purpose; no edit or delete action exists for this table.
           </p>
-          {auditLogs.length === 0 ? (
-            <p className="mt-2 text-sm text-neutral-500">No admin actions recorded yet.</p>
+          {loading ? (
+            <div className="space-y-2 animate-pulse">
+              <div className="h-8 rounded-lg bg-white/[0.04]" />
+              <div className="h-8 rounded-lg bg-white/[0.04]" />
+              <div className="h-8 rounded-lg bg-white/[0.04]" />
+            </div>
+          ) : auditLogs.length === 0 ? (
+            <p className="text-sm text-white/40">No admin actions recorded yet.</p>
           ) : (
-            <ul className="mt-2 space-y-1.5">
+            <ul className="space-y-1.5 max-h-96 overflow-y-auto">
               {auditLogs.map((a) => (
-                <li key={a.id} className="flex items-center justify-between text-xs">
-                  <span>
-                    <span className="font-medium text-neutral-700">{a.action}</span>
-                    <span className="text-neutral-400"> — {a.entity_type}</span>
-                    {a.details_json && (
-                      <span className="text-neutral-400"> ({Object.entries(a.details_json).map(([k, v]) => `${k}=${v}`).join(", ")})</span>
+                <li
+                  key={a.id}
+                  className="flex items-center justify-between gap-4 text-xs py-1.5 border-b border-white/[0.04] last:border-0"
+                >
+                  <span className="truncate">
+                    <span className="font-medium text-white/80">{formatAction(a.action)}</span>
+                    <span className="text-white/40"> — {a.entity_type}</span>
+                    {a.details_json && Object.keys(a.details_json).length > 0 && (
+                      <span className="text-white/30 font-mono">
+                        {" "}
+                        ({Object.entries(a.details_json).map(([k, v]) => `${k}=${v}`).join(", ")})
+                      </span>
                     )}
                   </span>
-                  <span className="shrink-0 text-neutral-400">{new Date(a.created_at).toLocaleString()}</span>
+                  <span className="shrink-0 text-white/40 font-mono">{formatRelativeTime(a.created_at)}</span>
                 </li>
               ))}
             </ul>
           )}
-        </div>
+        </GlassCard>
       </div>
-    </main>
+    </AppShell>
   );
 }

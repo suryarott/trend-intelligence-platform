@@ -1,220 +1,343 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-
+import React, { useEffect, useState } from "react";
+import { AppShell } from "@/components/AppShell";
+import { GlassCard } from "@/components/GlassCard";
+import { FileText, Sparkles, AlertCircle, CalendarClock } from "lucide-react";
 import {
-  generateReportNow,
+  ReportSchedule,
   GeneratedReportSummary,
-  getReport,
+  GeneratedReportDetail,
   getReportsOverview,
   scheduleReport,
   updateReportSchedule,
+  generateReportNow,
+  getReport,
+  ApiError,
 } from "@/lib/api";
-import { getSession, Session } from "@/lib/session";
-import { button, buttonSecondary, card, input, label } from "@/lib/styles";
+import { useRequireSession } from "@/lib/session";
+import { formatRelativeTime } from "@/lib/utils";
 
-const DAYS = ["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays"];
+const DAY_LABELS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-/** §27.14 Reports — "Weekly Digest - Mondays 8am - [Edit][Pause]", past
- * reports, "LOADING: Generating report... progress bar". */
 export default function ReportsPage() {
-  const router = useRouter();
-  const [session, setSessionState] = useState<Session | null>(null);
-  const [schedule, setSchedule] = useState<{ id: string; day_of_week: number; hour: number; active: boolean } | null>(null);
+  const { session, ready } = useRequireSession();
+
+  const [schedule, setSchedule] = useState<ReportSchedule | null>(null);
   const [pastReports, setPastReports] = useState<GeneratedReportSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [generating, setGenerating] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [dayOfWeek, setDayOfWeek] = useState(0);
-  const [hour, setHour] = useState(8);
-  const [viewing, setViewing] = useState<{ content: string } | null>(null);
 
-  async function refresh(token: string) {
-    const overview = await getReportsOverview(token);
-    setSchedule(overview.schedule);
-    setPastReports(overview.past_reports);
-    if (overview.schedule) {
-      setDayOfWeek(overview.schedule.day_of_week);
-      setHour(overview.schedule.hour);
-    }
-  }
+  const [dayOfWeek, setDayOfWeek] = useState(1);
+  const [hour, setHour] = useState(6);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [togglingActive, setTogglingActive] = useState(false);
+
+  const [generating, setGenerating] = useState(false);
+  const [generateError, setGenerateError] = useState<string | null>(null);
+
+  const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
+  const [selectedDetail, setSelectedDetail] = useState<GeneratedReportDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
 
   useEffect(() => {
-    const s = getSession();
-    if (!s) {
-      router.push("/login");
-      return;
-    }
-    setSessionState(s);
-    refresh(s.accessToken)
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load reports"))
-      .finally(() => setLoading(false));
-  }, [router]);
+    if (!ready || !session) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    getReportsOverview(session.accessToken)
+      .then((overview) => {
+        if (cancelled) return;
+        setSchedule(overview.schedule);
+        setPastReports(overview.past_reports);
+        if (overview.schedule) {
+          setDayOfWeek(overview.schedule.day_of_week);
+          setHour(overview.schedule.hour);
+        }
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(err instanceof ApiError ? err.message : "Failed to load reports.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, session]);
 
-  async function handleSaveSchedule(e: React.FormEvent) {
+  if (!ready) return null;
+
+  const handleSaveSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!session) return;
-    setError(null);
+    setSavingSchedule(true);
+    setScheduleError(null);
     try {
-      await scheduleReport(session.accessToken, { day_of_week: dayOfWeek, hour });
-      await refresh(session.accessToken);
-      setEditing(false);
+      const updated = await scheduleReport(session.accessToken, { day_of_week: dayOfWeek, hour });
+      setSchedule(updated);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save schedule");
+      setScheduleError(err instanceof ApiError ? err.message : "Failed to save schedule.");
+    } finally {
+      setSavingSchedule(false);
     }
-  }
+  };
 
-  async function handlePauseToggle() {
+  const handleToggleActive = async () => {
     if (!session || !schedule) return;
-    setError(null);
+    setTogglingActive(true);
+    setScheduleError(null);
     try {
-      await updateReportSchedule(session.accessToken, schedule.id, !schedule.active);
-      await refresh(session.accessToken);
+      const updated = await updateReportSchedule(session.accessToken, schedule.id, !schedule.active);
+      setSchedule(updated);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update schedule");
+      setScheduleError(err instanceof ApiError ? err.message : "Failed to update schedule.");
+    } finally {
+      setTogglingActive(false);
     }
-  }
+  };
 
-  async function handleGenerateNow() {
+  const handleGenerate = async () => {
     if (!session) return;
     setGenerating(true);
-    setError(null);
+    setGenerateError(null);
     try {
-      await generateReportNow(session.accessToken);
-      await refresh(session.accessToken);
+      const detail = await generateReportNow(session.accessToken);
+      const summary: GeneratedReportSummary = {
+        id: detail.id,
+        period_start: detail.period_start,
+        period_end: detail.period_end,
+        format: detail.format,
+        email_status: detail.email_status,
+        generated_at: detail.generated_at,
+      };
+      setPastReports((prev) => [summary, ...prev]);
+      setSelectedReportId(detail.id);
+      setSelectedDetail(detail);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to generate report");
+      setGenerateError(err instanceof ApiError ? err.message : "Failed to generate report.");
     } finally {
       setGenerating(false);
     }
-  }
+  };
 
-  if (!session) return null;
+  const handleSelectReport = async (report: GeneratedReportSummary) => {
+    if (!session) return;
+    setSelectedReportId(report.id);
+    if (selectedDetail?.id === report.id) return;
+    setSelectedDetail(null);
+    setDetailLoading(true);
+    setDetailError(null);
+    try {
+      const detail = await getReport(session.accessToken, report.id);
+      setSelectedDetail(detail);
+    } catch (err) {
+      setDetailError(err instanceof ApiError ? err.message : "Failed to load report.");
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const formatDateRange = (start: string, end: string) =>
+    `${new Date(start).toLocaleDateString()} – ${new Date(end).toLocaleDateString()}`;
 
   return (
-    <main className="mx-auto max-w-2xl px-6 py-16">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">Reports</h1>
-        <button className={button} onClick={handleGenerateNow} disabled={generating}>
-          {generating ? "Generating report..." : "+ Generate Now"}
-        </button>
-      </div>
+    <AppShell>
+      <div className="space-y-6 animate-fade-in pb-12">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-mono text-teal-400 mb-1">
+              <FileText className="h-3.5 w-3.5" />
+              <span>EXECUTIVE BRIEFINGS</span>
+            </div>
+            <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">
+              Intelligence Reports
+            </h1>
+            <p className="text-xs text-white/50">
+              Automated multi-source synthesis summaries delivered on a schedule, or generated on demand.
+            </p>
+          </div>
 
-      {generating && (
-        <div className="mt-4 h-1.5 w-full overflow-hidden rounded bg-neutral-100">
-          <div className="h-1.5 w-1/3 animate-pulse rounded bg-neutral-700" />
+          <button
+            onClick={handleGenerate}
+            disabled={generating}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-teal-400 to-indigo-500 text-slate-950 font-bold text-xs hover:opacity-90 disabled:opacity-50 transition-all shadow-lg shadow-teal-500/20 cursor-pointer"
+          >
+            <Sparkles className="h-4 w-4" />
+            <span>{generating ? "Synthesizing..." : "Generate Now"}</span>
+          </button>
         </div>
-      )}
 
-      {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
+        {error && (
+          <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-300">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
 
-      {loading ? (
-        <p className="mt-6 text-sm text-neutral-500">Loading...</p>
-      ) : (
-        <>
-          <section className={`${card} mt-6`}>
-            {editing || !schedule ? (
-              <form onSubmit={handleSaveSchedule} className="space-y-3">
-                <p className="text-sm font-medium text-neutral-700">Weekly digest schedule</p>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className={label} htmlFor="day">
-                      Day
-                    </label>
-                    <select id="day" className={input} value={dayOfWeek} onChange={(e) => setDayOfWeek(Number(e.target.value))}>
-                      {DAYS.map((d, i) => (
-                        <option key={d} value={i}>
-                          {d}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className={label} htmlFor="hour">
-                      Hour (24h)
-                    </label>
-                    <input
-                      id="hour"
-                      type="number"
-                      min={0}
-                      max={23}
-                      className={input}
-                      value={hour}
-                      onChange={(e) => setHour(Number(e.target.value))}
-                    />
-                  </div>
-                </div>
-                <div className="flex gap-2">
-                  <button type="submit" className={button}>
-                    Save
-                  </button>
-                  {schedule && (
-                    <button type="button" className={buttonSecondary} onClick={() => setEditing(false)}>
-                      Cancel
-                    </button>
-                  )}
-                </div>
-              </form>
-            ) : (
-              <div className="flex items-center justify-between">
-                <p className="text-sm">
-                  Weekly Digest - {DAYS[schedule.day_of_week]} {schedule.hour}:00
-                  {!schedule.active && <span className="ml-2 text-xs text-neutral-400">(paused)</span>}
-                </p>
-                <div className="flex gap-2">
-                  <button className={buttonSecondary} onClick={() => setEditing(true)}>
-                    Edit
-                  </button>
-                  <button className={buttonSecondary} onClick={handlePauseToggle}>
-                    {schedule.active ? "Pause" : "Resume"}
-                  </button>
-                </div>
+        {generateError && (
+          <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-300">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{generateError}</span>
+          </div>
+        )}
+
+        {loading ? (
+          <div className="space-y-3">
+            <div className="h-32 rounded-2xl bg-white/[0.03] border border-white/[0.08] animate-pulse" />
+            <div className="h-64 rounded-2xl bg-white/[0.03] border border-white/[0.08] animate-pulse" />
+          </div>
+        ) : (
+          <>
+            {/* Schedule Section */}
+            <GlassCard className="p-6 space-y-4">
+              <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                <CalendarClock className="h-4 w-4 text-teal-400" />
+                <span>Delivery Schedule</span>
+                {schedule && (
+                  <span
+                    className={`ml-2 px-2 py-0.5 rounded-full text-[11px] font-mono border ${
+                      schedule.active
+                        ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+                        : "bg-white/[0.04] text-white/40 border-white/[0.08]"
+                    }`}
+                  >
+                    {schedule.active ? "ACTIVE" : "PAUSED"}
+                  </span>
+                )}
               </div>
-            )}
-          </section>
 
-          <section className="mt-6">
-            <h2 className="text-sm font-medium text-neutral-700">Past reports</h2>
-            {pastReports.length === 0 ? (
-              <p className="mt-2 text-sm text-neutral-500">No reports generated yet.</p>
-            ) : (
-              <ul className="mt-2 space-y-2">
-                {pastReports.map((r) => (
-                  <li key={r.id} className="flex items-center justify-between text-sm">
-                    <span>
-                      {new Date(r.generated_at).toLocaleDateString()} Report.{r.format}
-                    </span>
-                    <button
-                      className="text-neutral-600 underline hover:text-neutral-900"
-                      onClick={async () => {
-                        if (!session) return;
-                        const detail = await getReport(session.accessToken, r.id);
-                        setViewing(detail);
-                      }}
-                    >
-                      View
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+              {scheduleError && (
+                <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-300">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{scheduleError}</span>
+                </div>
+              )}
 
-          {viewing && (
-            <section className={`${card} mt-6`}>
-              <div className="flex items-center justify-between">
-                <p className="text-sm font-medium text-neutral-700">Report preview</p>
-                <button className="text-sm text-neutral-500 hover:text-neutral-900" onClick={() => setViewing(null)}>
-                  Close
+              <form onSubmit={handleSaveSchedule} className="flex flex-wrap items-end gap-4 text-xs">
+                <div>
+                  <label className="block text-white/60 mb-1">Day of Week</label>
+                  <select
+                    value={dayOfWeek}
+                    onChange={(e) => setDayOfWeek(Number(e.target.value))}
+                    className="rounded-xl bg-white/[0.04] border border-white/[0.1] px-3 py-2 text-sm text-white focus:outline-none"
+                  >
+                    {DAY_LABELS.map((label, idx) => (
+                      <option key={idx} value={idx} className="bg-[#0d1117]">
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-white/60 mb-1">Hour (UTC, 0-23)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={23}
+                    value={hour}
+                    onChange={(e) => setHour(Number(e.target.value))}
+                    className="w-24 rounded-xl bg-white/[0.04] border border-white/[0.1] px-3 py-2 text-sm text-white focus:outline-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingSchedule}
+                  className="px-4 py-2 rounded-xl bg-teal-400 text-slate-950 font-bold text-xs hover:bg-teal-300 disabled:opacity-50"
+                >
+                  {savingSchedule ? "Saving..." : schedule ? "Update Schedule" : "Create Schedule"}
                 </button>
+
+                {schedule && (
+                  <button
+                    type="button"
+                    onClick={handleToggleActive}
+                    disabled={togglingActive}
+                    className="px-4 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] text-white text-xs font-mono disabled:opacity-50"
+                  >
+                    {togglingActive ? "Updating..." : schedule.active ? "Pause" : "Resume"}
+                  </button>
+                )}
+
+                {schedule?.last_sent_at && (
+                  <span className="text-[11px] font-mono text-white/40">
+                    Last sent {formatRelativeTime(schedule.last_sent_at)}
+                  </span>
+                )}
+              </form>
+            </GlassCard>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* Reports List */}
+              <div className="space-y-3">
+                {pastReports.length === 0 ? (
+                  <GlassCard className="p-6 text-center text-xs text-white/40">
+                    No reports have been generated yet.
+                  </GlassCard>
+                ) : (
+                  pastReports.map((rep) => (
+                    <GlassCard
+                      key={rep.id}
+                      hoverEffect
+                      onClick={() => handleSelectReport(rep)}
+                      className={`p-4 space-y-2 cursor-pointer transition-all ${
+                        selectedReportId === rep.id ? "border-teal-400/40 bg-[#131a26]" : ""
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-teal-500/10 text-teal-400 border border-teal-500/20">
+                          {rep.format}
+                        </span>
+                        <span className="text-[11px] font-mono text-white/40">
+                          {new Date(rep.generated_at).toLocaleDateString()}
+                        </span>
+                      </div>
+                      <h4 className="font-semibold text-sm text-white">{formatDateRange(rep.period_start, rep.period_end)}</h4>
+                      <p className="text-xs text-white/60">Email status: {rep.email_status}</p>
+                    </GlassCard>
+                  ))
+                )}
               </div>
-              <div className="prose prose-sm mt-3 max-w-none" dangerouslySetInnerHTML={{ __html: viewing.content }} />
-            </section>
-          )}
-        </>
-      )}
-    </main>
+
+              {/* Report Viewer */}
+              <GlassCard className="lg:col-span-2 p-6 lg:p-8 space-y-6">
+                {detailError ? (
+                  <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{detailError}</span>
+                  </div>
+                ) : detailLoading ? (
+                  <div className="h-64 rounded-xl bg-white/[0.03] border border-white/[0.06] animate-pulse" />
+                ) : selectedDetail ? (
+                  <div className="space-y-6">
+                    <div className="flex items-start justify-between pb-4 border-b border-white/[0.08]">
+                      <div>
+                        <span className="text-xs font-mono text-teal-400">
+                          FORMAT: {selectedDetail.format} • Email: {selectedDetail.email_status}
+                        </span>
+                        <h2 className="text-xl font-bold text-white mt-1">
+                          {formatDateRange(selectedDetail.period_start, selectedDetail.period_end)}
+                        </h2>
+                      </div>
+                    </div>
+
+                    <pre className="whitespace-pre-wrap break-words text-xs leading-relaxed font-mono text-white/80 bg-black/30 p-6 rounded-2xl border border-white/[0.06]">
+                      {selectedDetail.content}
+                    </pre>
+                  </div>
+                ) : (
+                  <div className="py-20 text-center text-sm text-white/40">Select a report to view</div>
+                )}
+              </GlassCard>
+            </div>
+          </>
+        )}
+      </div>
+    </AppShell>
   );
 }

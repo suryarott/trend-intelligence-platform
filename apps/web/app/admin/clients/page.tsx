@@ -1,132 +1,199 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import { AppShell } from "@/components/AppShell";
+import { DataTable, Column } from "@/components/DataTable";
+import { StatusBadge, StatusVariant } from "@/components/StatusBadge";
+import { GlassCard } from "@/components/GlassCard";
+import { Building2 } from "lucide-react";
+import { useRequireSession } from "@/lib/session";
+import { ApiError, AdminOrganization, listAdminOrganizations, updateAdminOrganization } from "@/lib/api";
+import { formatRelativeTime } from "@/lib/utils";
 
-import { AdminNav } from "@/components/AdminNav";
-import { AdminOrganization, listAdminOrganizations, updateAdminOrganization } from "@/lib/api";
-import { getSession, Session } from "@/lib/session";
-import { buttonSecondary, input } from "@/lib/styles";
+function statusVariant(status: string): StatusVariant {
+  const s = status.toLowerCase();
+  if (s === "active") return "emerald";
+  if (s === "suspended") return "rose";
+  return "neutral";
+}
 
-const ADMIN_ROLES = new Set(["super_admin", "platform_admin"]);
-const HEALTH_COLOR: Record<string, string> = { green: "bg-green-500", yellow: "bg-amber-500", red: "bg-red-500" };
+function healthVariant(health: string): StatusVariant {
+  const h = health.toLowerCase();
+  if (h === "healthy" || h === "ok" || h === "good") return "emerald";
+  if (h === "degraded" || h === "warning") return "amber";
+  if (h === "unhealthy" || h === "critical" || h === "bad") return "rose";
+  return "neutral";
+}
 
-/** §27.19 Admin Client Management — "Org | Plan | Products | Onboarded? |
- * Health | Actions", [View]/[Suspend]. No "Plan" column — see
- * app/routers/admin_organizations.py's module docstring on why. */
-export default function AdminClientsPage() {
-  const router = useRouter();
-  const [session, setSessionState] = useState<Session | null>(null);
+export default function AdminOrganizationsPage() {
+  const { session, ready } = useRequireSession({ adminOnly: true });
+
   const [orgs, setOrgs] = useState<AdminOrganization[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
+  const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
 
-  async function refresh(token: string) {
-    setOrgs(await listAdminOrganizations(token));
-  }
-
-  useEffect(() => {
-    const s = getSession();
-    if (!s || !ADMIN_ROLES.has(s.role)) {
-      router.push("/admin/login");
-      return;
-    }
-    setSessionState(s);
-    refresh(s.accessToken)
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load organizations"))
-      .finally(() => setLoading(false));
-  }, [router]);
-
-  async function toggleSuspend(org: AdminOrganization) {
+  const loadOrgs = useCallback(async () => {
     if (!session) return;
+    setLoading(true);
     setError(null);
     try {
-      await updateAdminOrganization(session.accessToken, org.id, org.status === "suspended" ? "active" : "suspended");
-      await refresh(session.accessToken);
+      const data = await listAdminOrganizations(session.accessToken);
+      setOrgs(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update organization");
+      setError(err instanceof ApiError ? err.message : "Failed to load organizations.");
+    } finally {
+      setLoading(false);
     }
-  }
+  }, [session]);
 
-  if (!session) return null;
+  useEffect(() => {
+    if (!ready || !session) return;
+    loadOrgs();
+  }, [ready, session, loadOrgs]);
 
-  const filtered = orgs.filter(
-    (o) =>
-      o.name.toLowerCase().includes(search.toLowerCase()) && (statusFilter === "" || o.status === statusFilter),
-  );
+  if (!ready) return null;
+
+  const setPending = (id: string, isPending: boolean) => {
+    setPendingIds((prev) => {
+      const next = new Set(prev);
+      if (isPending) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+
+  const handleToggleStatus = async (org: AdminOrganization) => {
+    if (!session) return;
+    const nextStatus = org.status.toLowerCase() === "active" ? "suspended" : "active";
+    setPending(org.id, true);
+    setError(null);
+    try {
+      const updated = await updateAdminOrganization(session.accessToken, org.id, nextStatus);
+      setOrgs((prev) => prev.map((o) => (o.id === org.id ? updated : o)));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to update organization status.");
+    } finally {
+      setPending(org.id, false);
+    }
+  };
+
+  const columns: Column<AdminOrganization>[] = [
+    {
+      key: "name",
+      header: "Organization Name",
+      sortable: true,
+      render: (o) => (
+        <div className="flex items-center gap-3">
+          <div className="h-8 w-8 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center text-teal-400">
+            <Building2 className="h-4 w-4" />
+          </div>
+          <div>
+            <span className="font-semibold text-white text-sm">{o.name}</span>
+            <div className="text-[11px] font-mono text-white/40">ID: {o.id}</div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: "status",
+      header: "Status",
+      sortable: true,
+      render: (o) => <StatusBadge label={o.status} variant={statusVariant(o.status)} />,
+    },
+    {
+      key: "product_count",
+      header: "Products",
+      sortable: true,
+      render: (o) => <span className="text-xs font-mono text-white/80">{o.product_count}</span>,
+    },
+    {
+      key: "onboarded",
+      header: "Onboarded",
+      render: (o) => (
+        <StatusBadge label={o.onboarded ? "Yes" : "No"} variant={o.onboarded ? "emerald" : "neutral"} />
+      ),
+    },
+    {
+      key: "health",
+      header: "Health",
+      render: (o) => <StatusBadge label={o.health} variant={healthVariant(o.health)} />,
+    },
+    {
+      key: "created_at",
+      header: "Created",
+      sortable: true,
+      render: (o) => <span className="text-xs font-mono text-white/50">{formatRelativeTime(o.created_at)}</span>,
+    },
+    {
+      key: "actions",
+      header: "Actions",
+      render: (o) => {
+        const isActive = o.status.toLowerCase() === "active";
+        const isPending = pendingIds.has(o.id);
+        return (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              handleToggleStatus(o);
+            }}
+            disabled={isPending}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
+              isActive
+                ? "bg-rose-500/10 text-rose-300 border-rose-500/25 hover:bg-rose-500/20"
+                : "bg-emerald-500/10 text-emerald-300 border-emerald-500/25 hover:bg-emerald-500/20"
+            }`}
+          >
+            {isPending ? "Updating..." : isActive ? "Suspend" : "Activate"}
+          </button>
+        );
+      },
+    },
+  ];
 
   return (
-    <main>
-      <AdminNav />
-      <div className="mx-auto max-w-5xl px-6 py-10">
-        <h1 className="text-2xl font-semibold">Client Management</h1>
+    <AppShell>
+      <div className="space-y-6 animate-fade-in pb-12">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-mono text-teal-400 mb-1">
+              <Building2 className="h-3.5 w-3.5" />
+              <span>TENANT ISOLATION</span>
+            </div>
+            <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">
+              Organizations
+            </h1>
+            <p className="text-xs text-white/50">
+              Review client workspaces and toggle tenant access. Organizations are created only through client
+              self-signup.
+            </p>
+          </div>
+        </div>
 
-        <div className="mt-6 flex flex-wrap gap-3">
-          <input
-            className={input}
-            placeholder="Search clients"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+        {error && (
+          <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-4 py-3 text-sm text-rose-300">
+            {error}
+          </div>
+        )}
+
+        {loading ? (
+          <GlassCard className="p-8 animate-pulse">
+            <div className="space-y-3">
+              {Array.from({ length: 5 }).map((_, idx) => (
+                <div key={idx} className="h-10 rounded-lg bg-white/[0.04]" />
+              ))}
+            </div>
+          </GlassCard>
+        ) : (
+          <DataTable
+            columns={columns}
+            data={orgs}
+            searchPlaceholder="Search organizations..."
+            searchKey="name"
+            emptyMessage="No organizations found."
           />
-          <select className={input} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-            <option value="">Any status</option>
-            <option value="active">Active</option>
-            <option value="suspended">Suspended</option>
-          </select>
-        </div>
-
-        {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
-
-        <div className="mt-6 overflow-x-auto rounded-lg border border-neutral-200 bg-white">
-          <table className="w-full min-w-[640px] text-left text-sm">
-            <thead className="border-b border-neutral-200 bg-neutral-50 text-neutral-500">
-              <tr>
-                <th className="px-4 py-2 font-medium">Org</th>
-                <th className="px-4 py-2 font-medium">Products</th>
-                <th className="px-4 py-2 font-medium">Onboarded?</th>
-                <th className="px-4 py-2 font-medium">Health</th>
-                <th className="px-4 py-2 font-medium">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan={5} className="px-4 py-6 text-center text-neutral-400">
-                    Loading...
-                  </td>
-                </tr>
-              ) : filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="px-4 py-6 text-center text-neutral-500">
-                    No clients match your search.
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((org) => (
-                  <tr key={org.id} className="border-b border-neutral-100 last:border-0">
-                    <td className="px-4 py-2 font-medium">{org.name}</td>
-                    <td className="px-4 py-2 text-neutral-600">{org.product_count}</td>
-                    <td className="px-4 py-2">{org.onboarded ? "Yes" : "No"}</td>
-                    <td className="px-4 py-2">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className={`h-2 w-2 rounded-full ${HEALTH_COLOR[org.health] ?? "bg-neutral-300"}`} />
-                        {org.health}
-                      </span>
-                    </td>
-                    <td className="px-4 py-2">
-                      <button className={buttonSecondary} onClick={() => toggleSuspend(org)}>
-                        {org.status === "suspended" ? "Reactivate" : "Suspend"}
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+        )}
       </div>
-    </main>
+    </AppShell>
   );
 }

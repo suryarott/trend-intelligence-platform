@@ -1,183 +1,275 @@
 "use client";
 
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { AppShell } from "@/components/AppShell";
+import { DataTable, Column } from "@/components/DataTable";
+import { StatusBadge } from "@/components/StatusBadge";
+import { GlassCard } from "@/components/GlassCard";
+import { Compass, Sparkles, ChevronRight } from "lucide-react";
+import { LIFECYCLE_STYLES, formatNumber } from "@/lib/utils";
+import { useRequireSession } from "@/lib/session";
+import { listTrends, Trend, ApiError } from "@/lib/api";
 
-import { listTrends, Trend } from "@/lib/api";
-import { getSession, Session } from "@/lib/session";
-import { input, label, lifecycleBadgeClass } from "@/lib/styles";
+const LIFECYCLE_OPTIONS = ["ALL", "EMERGING", "ACCELERATING", "PEAK", "DECLINING", "DORMANT"];
 
-const LIFECYCLE_STAGES = ["EMERGING", "ACCELERATING", "PEAK", "DECLINING", "DORMANT"];
-
-/** §27.8 All Trends Explorer — every platform-wide trend (not just this
- * org's relevant ones — see /trends/relevant for that), with the
- * Type/Category/Lifecycle/Search filters and the "Relevant?" column the
- * wireframe specifies. */
 export default function TrendsExplorerPage() {
   const router = useRouter();
-  const [session, setSessionState] = useState<Session | null>(null);
+  const { session, ready } = useRequireSession();
+
   const [trends, setTrends] = useState<Trend[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [trendType, setTrendType] = useState("");
-  const [category, setCategory] = useState("");
-  const [lifecycleStage, setLifecycleStage] = useState("");
-  const [search, setSearch] = useState("");
-
-  async function refresh(token: string) {
-    const rows = await listTrends(token, {
-      trend_type: trendType || undefined,
-      category: category || undefined,
-      lifecycle_stage: lifecycleStage || undefined,
-      search: search || undefined,
-    });
-    setTrends(rows);
-  }
+  const [selectedStage, setSelectedStage] = useState<string>("ALL");
+  const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
 
   useEffect(() => {
-    const s = getSession();
-    if (!s) {
-      router.push("/login");
-      return;
-    }
-    setSessionState(s);
-    refresh(s.accessToken)
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load trends"))
-      .finally(() => setLoading(false));
-    // Filters re-fetch on their own effect below — this one is mount-only.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router]);
-
-  async function applyFilters(e: React.FormEvent) {
-    e.preventDefault();
-    if (!session) return;
+    if (!ready || !session) return;
+    let cancelled = false;
     setLoading(true);
     setError(null);
-    try {
-      await refresh(session.accessToken);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load trends");
-    } finally {
-      setLoading(false);
-    }
-  }
+    listTrends(session.accessToken, {
+      lifecycle_stage: selectedStage !== "ALL" ? selectedStage : undefined,
+      category: selectedCategory !== "ALL" ? selectedCategory : undefined,
+    })
+      .then((data) => {
+        if (!cancelled) setTrends(data);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err instanceof ApiError ? err.message : "Failed to load trends.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, session, selectedStage, selectedCategory]);
 
-  if (!session) return null;
+  // Category options are derived from whatever the API has returned so far —
+  // there's no separate categories endpoint, so this list only grows as data loads.
+  const categoryOptions = useMemo(() => {
+    const set = new Set<string>();
+    trends.forEach((t) => t.category?.forEach((c) => set.add(c)));
+    return ["ALL", ...Array.from(set).sort()];
+  }, [trends]);
+
+  const columns: Column<Trend>[] = [
+    {
+      key: "name",
+      header: "Trend Cluster",
+      sortable: true,
+      render: (row) => (
+        <div>
+          <span className="font-semibold text-white group-hover:text-teal-300 transition-colors">
+            {row.name}
+          </span>
+          {row.trend_type && row.trend_type.length > 0 && (
+            <div className="flex flex-wrap gap-1 mt-1">
+              {row.trend_type.map((t) => (
+                <span
+                  key={t}
+                  className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.04] text-white/50"
+                >
+                  {t}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: "category",
+      header: "Category",
+      render: (row) => (
+        <span className="text-xs text-white/70">
+          {row.category && row.category.length > 0 ? row.category.join(", ") : "—"}
+        </span>
+      ),
+    },
+    {
+      key: "lifecycle_stage",
+      header: "Lifecycle Stage",
+      sortable: true,
+      render: (row) => {
+        const stage = row.lifecycle_stage;
+        if (!stage) return <span className="text-xs text-white/40">—</span>;
+        const style = LIFECYCLE_STYLES[stage] || LIFECYCLE_STYLES.DORMANT;
+        return (
+          <span
+            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-mono font-medium border ${style.bg} ${style.text} ${style.border}`}
+          >
+            {stage}
+          </span>
+        );
+      },
+    },
+    {
+      key: "signal_count",
+      header: "Captured Signals",
+      sortable: true,
+      render: (row) => (
+        <div className="font-mono text-xs text-white/80">
+          <span>{formatNumber(row.signal_count)}</span>
+          <span className="text-white/40 ml-1">pts</span>
+        </div>
+      ),
+    },
+    {
+      key: "classification_confidence",
+      header: "Fidelity",
+      sortable: true,
+      render: (row) =>
+        row.classification_confidence === null ? (
+          <span className="text-xs text-white/40">—</span>
+        ) : (
+          <div className="flex items-center gap-2">
+            <div className="w-12 h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+              <div
+                className="h-full bg-emerald-400 rounded-full"
+                style={{ width: `${Math.min(100, Math.max(0, row.classification_confidence * 100))}%` }}
+              />
+            </div>
+            <span className="font-mono text-xs text-emerald-400">
+              {Math.round(row.classification_confidence * 100)}%
+            </span>
+          </div>
+        ),
+    },
+    {
+      key: "relevant",
+      header: "Relevant",
+      render: (row) =>
+        row.relevant ? (
+          <StatusBadge label="Relevant" variant="emerald" size="sm" />
+        ) : (
+          <StatusBadge label="Not relevant" variant="neutral" size="sm" />
+        ),
+    },
+    {
+      key: "trend_strength",
+      header: "Trend Strength",
+      sortable: true,
+      render: (row) => (
+        <span className="font-mono text-xs font-bold text-white/80">
+          {row.trend_strength === null ? "—" : `${formatNumber(row.trend_strength)}/100`}
+        </span>
+      ),
+    },
+    {
+      key: "actions",
+      header: "",
+      className: "text-right",
+      render: (row) => (
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            router.push(`/trends/${row.id}`);
+          }}
+          className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-teal-500/20 text-white/60 hover:text-teal-300 transition-all"
+        >
+          <ChevronRight className="h-4 w-4" />
+        </button>
+      ),
+    },
+  ];
+
+  if (!ready) return null;
 
   return (
-    <main className="mx-auto max-w-5xl px-6 py-16">
-      <h1 className="text-2xl font-semibold">All Trends</h1>
-      <p className="mt-1 text-sm text-neutral-500">Every detected trend across the platform.</p>
+    <AppShell>
+      <div className="space-y-6 animate-fade-in pb-12">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-mono text-teal-400 mb-1">
+              <Compass className="h-3.5 w-3.5" />
+              <span>MARKET DISCOVERY MATRIX</span>
+            </div>
+            <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">
+              Trends Explorer
+            </h1>
+            <p className="text-xs text-white/50">
+              Clustered market signals grouped by semantic embedding and velocity metrics.
+            </p>
+          </div>
 
-      <form onSubmit={applyFilters} className="mt-6 flex flex-wrap items-end gap-3">
-        <div>
-          <label className={label} htmlFor="trend_type">
-            Type
-          </label>
-          <input
-            id="trend_type"
-            className={input}
-            placeholder="e.g. product"
-            value={trendType}
-            onChange={(e) => setTrendType(e.target.value)}
-          />
+          <div className="flex items-center gap-2.5">
+            <Link
+              href="/trends/relevant"
+              className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-teal-500/10 border border-teal-500/30 text-teal-400 text-xs font-medium hover:bg-teal-500/20 transition-all"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Relevant Trends View</span>
+            </Link>
+          </div>
         </div>
-        <div>
-          <label className={label} htmlFor="category">
-            Category
-          </label>
-          <input
-            id="category"
-            className={input}
-            placeholder="e.g. fitness_wellness"
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-          />
+
+        {/* Filter Pills */}
+        <div className="flex flex-wrap items-center gap-2 pt-2">
+          <span className="text-xs text-white/40 font-mono mr-1">Lifecycle:</span>
+          {LIFECYCLE_OPTIONS.map((stage) => (
+            <button
+              key={stage}
+              onClick={() => setSelectedStage(stage)}
+              className={`px-3 py-1 rounded-full text-xs font-mono transition-all ${
+                selectedStage === stage
+                  ? "bg-teal-500/20 text-teal-300 border border-teal-500/40 shadow-sm"
+                  : "bg-white/[0.04] text-white/50 border border-white/[0.06] hover:text-white"
+              }`}
+            >
+              {stage}
+            </button>
+          ))}
         </div>
-        <div>
-          <label className={label} htmlFor="lifecycle">
-            Lifecycle
-          </label>
-          <select id="lifecycle" className={input} value={lifecycleStage} onChange={(e) => setLifecycleStage(e.target.value)}>
-            <option value="">Any</option>
-            {LIFECYCLE_STAGES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
+
+        {categoryOptions.length > 1 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-white/40 font-mono mr-1">Category:</span>
+            {categoryOptions.map((cat) => (
+              <button
+                key={cat}
+                onClick={() => setSelectedCategory(cat)}
+                className={`px-3 py-1 rounded-full text-xs font-mono transition-all ${
+                  selectedCategory === cat
+                    ? "bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 shadow-sm"
+                    : "bg-white/[0.04] text-white/50 border border-white/[0.06] hover:text-white"
+                }`}
+              >
+                {cat}
+              </button>
             ))}
-          </select>
-        </div>
-        <div className="flex-1">
-          <label className={label} htmlFor="search">
-            Search
-          </label>
-          <input
-            id="search"
-            className={input}
-            placeholder="Trend name"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+          </div>
+        )}
+
+        {/* Content */}
+        {error ? (
+          <GlassCard className="p-8 text-center">
+            <p className="text-sm text-rose-400">{error}</p>
+          </GlassCard>
+        ) : loading ? (
+          <GlassCard className="p-0 overflow-hidden">
+            <div className="p-4 space-y-3">
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <div key={idx} className="h-12 rounded-xl bg-white/[0.04] animate-pulse" />
+              ))}
+            </div>
+          </GlassCard>
+        ) : (
+          <DataTable
+            columns={columns}
+            data={trends}
+            searchPlaceholder="Filter trends by keyword..."
+            searchKey="name"
+            onRowClick={(row) => router.push(`/trends/${row.id}`)}
+            emptyMessage="No trends found yet."
           />
-        </div>
-        <button type="submit" className="rounded-md bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-700">
-          Filter
-        </button>
-      </form>
-
-      {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
-
-      <div className="mt-6 overflow-x-auto rounded-lg border border-neutral-200 bg-white">
-        <table className="w-full min-w-[640px] text-left text-sm">
-          <thead className="border-b border-neutral-200 bg-neutral-50 text-neutral-500">
-            <tr>
-              <th className="px-4 py-2 font-medium">Trend</th>
-              <th className="px-4 py-2 font-medium">Type</th>
-              <th className="px-4 py-2 font-medium">Lifecycle</th>
-              <th className="px-4 py-2 font-medium">Strength</th>
-              <th className="px-4 py-2 font-medium">Relevant?</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? (
-              <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-neutral-400">
-                  Loading...
-                </td>
-              </tr>
-            ) : trends.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-neutral-500">
-                  No trends match your filters.
-                </td>
-              </tr>
-            ) : (
-              trends.map((t) => (
-                <tr key={t.id} className="border-b border-neutral-100 last:border-0">
-                  <td className="px-4 py-2">
-                    <Link href={`/trends/${t.id}`} className="font-medium hover:underline">
-                      {t.name}
-                    </Link>
-                  </td>
-                  <td className="px-4 py-2 text-neutral-600">{t.trend_type?.join(", ") ?? "—"}</td>
-                  <td className="px-4 py-2">
-                    {t.lifecycle_stage ? (
-                      <span className={lifecycleBadgeClass(t.lifecycle_stage)}>{t.lifecycle_stage}</span>
-                    ) : (
-                      <span className="text-neutral-400">—</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-2 text-neutral-600">
-                    {t.trend_strength !== null ? Math.round(t.trend_strength) : "—"}
-                  </td>
-                  <td className="px-4 py-2">{t.relevant ? "Yes" : "No"}</td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+        )}
       </div>
-    </main>
+    </AppShell>
   );
 }

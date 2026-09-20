@@ -1,233 +1,421 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
+import { AppShell } from "@/components/AppShell";
+import { GlassCard } from "@/components/GlassCard";
+import { DataTable, Column } from "@/components/DataTable";
+import { StatusBadge } from "@/components/StatusBadge";
+import { Bell, Plus, Trash2, X, Radio, AlertCircle } from "lucide-react";
+import {
+  AlertRule,
+  AlertHistoryItem,
+  listAlertRules,
+  createAlertRule,
+  updateAlertRule,
+  deleteAlertRule,
+  listAlertHistory,
+  ApiError,
+} from "@/lib/api";
+import { useRequireSession } from "@/lib/session";
+import { formatRelativeTime } from "@/lib/utils";
 
-import { AlertHistoryItem, AlertRule, createAlertRule, deleteAlertRule, listAlertHistory, listAlertRules, updateAlertRule } from "@/lib/api";
-import { getSession, Session } from "@/lib/session";
-import { button, buttonSecondary, card, errorText, input, label } from "@/lib/styles";
+const CHANNEL_OPTIONS = [
+  { value: "webhook", label: "Webhook (HTTP POST)" },
+  { value: "email", label: "Email" },
+];
 
-type Metric = "opportunity" | "action";
-
-function describeRule(rule: AlertRule): string {
-  const rj = rule.rule_json as Record<string, unknown>;
-  if (rj.metric === "opportunity") return `"Opportunity ${rj.operator ?? ">"} ${rj.threshold}"`;
-  if (rj.metric === "action") return `"New ${String(rj.equals).replace(/_/g, " ")} trend"`;
-  return rule.name;
-}
-
-/** §27.13 Alerts — rule CRUD + history, driven by app/tasks/alerts.py's
- * evaluate_alerts job (runs on a schedule server-side; there's no manual
- * "run now" trigger exposed here — [NOT YET IMPLEMENTED] if that's wanted). */
 export default function AlertsPage() {
-  const router = useRouter();
-  const [session, setSessionState] = useState<Session | null>(null);
+  const { session, ready } = useRequireSession();
+
   const [rules, setRules] = useState<AlertRule[]>([]);
   const [history, setHistory] = useState<AlertHistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [showForm, setShowForm] = useState(false);
-  const [name, setName] = useState("");
-  const [metric, setMetric] = useState<Metric>("opportunity");
-  const [threshold, setThreshold] = useState("80");
-  const [equals, setEquals] = useState("ACT_NOW");
-  const [channel, setChannel] = useState<"webhook" | "email">("email");
-  const [webhookUrl, setWebhookUrl] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [rowBusyId, setRowBusyId] = useState<string | null>(null);
 
-  async function refresh(token: string) {
-    const [ruleRows, historyRows] = await Promise.all([listAlertRules(token), listAlertHistory(token)]);
-    setRules(ruleRows);
-    setHistory(historyRows);
-  }
+  const [modalOpen, setModalOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [category, setCategory] = useState("");
+  const [minOpportunity, setMinOpportunity] = useState(70);
+  const [channel, setChannel] = useState<"webhook" | "email">("webhook");
+  const [webhookUrl, setWebhookUrl] = useState("");
 
   useEffect(() => {
-    const s = getSession();
-    if (!s) {
-      router.push("/login");
-      return;
-    }
-    setSessionState(s);
-    refresh(s.accessToken)
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load alerts"))
-      .finally(() => setLoading(false));
-  }, [router]);
+    if (!ready || !session) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    Promise.all([listAlertRules(session.accessToken), listAlertHistory(session.accessToken)])
+      .then(([r, h]) => {
+        if (cancelled) return;
+        setRules(r);
+        setHistory(h);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(err instanceof ApiError ? err.message : "Failed to load alerts.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, session]);
 
-  async function handleCreate(e: React.FormEvent) {
+  if (!ready) return null;
+
+  const resetForm = () => {
+    setName("");
+    setCategory("");
+    setMinOpportunity(70);
+    setChannel("webhook");
+    setWebhookUrl("");
+    setFormError(null);
+  };
+
+  const handleCreateRule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!session) return;
-    setError(null);
-    setSaving(true);
+    setSubmitting(true);
+    setFormError(null);
     try {
-      const rule_json = metric === "opportunity" ? { metric, operator: ">", threshold: Number(threshold) } : { metric, equals };
-      await createAlertRule(session.accessToken, {
-        name: name || describeRuleJson(rule_json),
+      const rule_json: Record<string, unknown> = {};
+      if (category.trim()) rule_json.category = category.trim();
+      rule_json.min_opportunity = minOpportunity;
+
+      const created = await createAlertRule(session.accessToken, {
+        name,
         rule_json,
         channel,
         webhook_url: channel === "webhook" ? webhookUrl : undefined,
       });
-      setName("");
-      setShowForm(false);
-      await refresh(session.accessToken);
+      setRules((prev) => [created, ...prev]);
+      setModalOpen(false);
+      resetForm();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create alert rule");
+      setFormError(err instanceof ApiError ? err.message : "Failed to create alert rule.");
     } finally {
-      setSaving(false);
+      setSubmitting(false);
     }
-  }
+  };
 
-  function describeRuleJson(rj: Record<string, unknown>): string {
-    if (rj.metric === "opportunity") return `Opportunity ${rj.operator} ${rj.threshold}`;
-    return `Action = ${rj.equals}`;
-  }
-
-  async function toggleActive(rule: AlertRule) {
+  const toggleRule = async (rule: AlertRule) => {
     if (!session) return;
-    setError(null);
+    setRowBusyId(rule.id);
     try {
-      await updateAlertRule(session.accessToken, rule.id, { active: !rule.active });
-      await refresh(session.accessToken);
+      const updated = await updateAlertRule(session.accessToken, rule.id, { active: !rule.active });
+      setRules((prev) => prev.map((r) => (r.id === rule.id ? updated : r)));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update rule");
+      setError(err instanceof ApiError ? err.message : "Failed to update alert rule.");
+    } finally {
+      setRowBusyId(null);
     }
-  }
+  };
 
-  async function handleDelete(rule: AlertRule) {
+  const handleDelete = async (rule: AlertRule) => {
     if (!session) return;
-    setError(null);
+    setRowBusyId(rule.id);
     try {
       await deleteAlertRule(session.accessToken, rule.id);
-      await refresh(session.accessToken);
+      setRules((prev) => prev.filter((r) => r.id !== rule.id));
     } catch (err) {
-      // A rule with existing alert_history can't be deleted yet (FK
-      // RESTRICT — app/routers/alerts.py's delete_alert_rule docstring).
-      setError(err instanceof Error ? err.message : "Failed to delete rule");
+      setError(err instanceof ApiError ? err.message : "Failed to delete alert rule.");
+    } finally {
+      setRowBusyId(null);
     }
-  }
+  };
 
-  if (!session) return null;
+  const ruleColumns: Column<AlertRule>[] = [
+    {
+      key: "name",
+      header: "Rule Name & Config",
+      sortable: true,
+      render: (r) => (
+        <div className="flex items-center gap-3">
+          <div className="h-8 w-8 rounded-xl bg-teal-500/10 border border-teal-500/20 flex items-center justify-center text-teal-400 shrink-0">
+            <Bell className="h-4 w-4" />
+          </div>
+          <div>
+            <span className="font-semibold text-white text-sm">{r.name}</span>
+            <div className="text-[11px] font-mono text-white/40 truncate max-w-[320px]">
+              {JSON.stringify(r.rule_json)}
+            </div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: "channel",
+      header: "Channel",
+      render: (r) => (
+        <span className="text-xs font-mono font-medium px-2 py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-white/80">
+          {r.channel}
+        </span>
+      ),
+    },
+    {
+      key: "webhook_url",
+      header: "Target",
+      render: (r) => (
+        <span className="text-xs font-mono text-white/60">{r.webhook_url ?? "—"}</span>
+      ),
+    },
+    {
+      key: "active",
+      header: "State",
+      render: (r) => (
+        <button
+          onClick={() => toggleRule(r)}
+          disabled={rowBusyId === r.id}
+          className={`px-2.5 py-0.5 rounded-full text-xs font-mono font-medium border cursor-pointer transition-all disabled:opacity-50 ${
+            r.active
+              ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+              : "bg-white/[0.04] text-white/40 border-white/[0.08]"
+          }`}
+        >
+          {r.active ? "ACTIVE" : "PAUSED"}
+        </button>
+      ),
+    },
+    {
+      key: "actions",
+      header: "Actions",
+      className: "text-right",
+      render: (r) => (
+        <div className="flex items-center justify-end gap-2">
+          <button
+            onClick={() => handleDelete(r)}
+            disabled={rowBusyId === r.id}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-rose-500/10 text-xs text-white/80 hover:text-rose-400 font-mono transition-all disabled:opacity-50"
+          >
+            <Trash2 className="h-3 w-3" />
+            <span>Delete</span>
+          </button>
+        </div>
+      ),
+    },
+  ];
+
+  const historyColumns: Column<AlertHistoryItem>[] = [
+    {
+      key: "alert_rule_id",
+      header: "Rule",
+      render: (h) => {
+        const rule = rules.find((r) => r.id === h.alert_rule_id);
+        return <span className="font-semibold text-white text-xs">{rule?.name ?? h.alert_rule_id}</span>;
+      },
+    },
+    {
+      key: "message",
+      header: "Message",
+      render: (h) => <span className="text-white/60 text-xs">{h.message}</span>,
+    },
+    {
+      key: "channel",
+      header: "Channel",
+      render: (h) => <span className="text-xs font-mono text-white/60">{h.channel}</span>,
+    },
+    {
+      key: "status",
+      header: "Status",
+      render: (h) => (
+        <StatusBadge
+          label={h.status}
+          variant={h.status?.toLowerCase() === "sent" || h.status?.toLowerCase() === "success" ? "emerald" : "rose"}
+          size="sm"
+        />
+      ),
+    },
+    {
+      key: "dispatched_at",
+      header: "Dispatched",
+      render: (h) => <span className="text-[11px] font-mono text-white/40">{formatRelativeTime(h.dispatched_at)}</span>,
+    },
+  ];
 
   return (
-    <main className="mx-auto max-w-2xl px-6 py-16">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">Alerts</h1>
-        <button className={button} onClick={() => setShowForm((v) => !v)}>
-          + New Alert Rule
-        </button>
-      </div>
-
-      {error && <p className={`${errorText} mt-4`}>{error}</p>}
-
-      {showForm && (
-        <form onSubmit={handleCreate} className={`${card} mt-4 space-y-3`}>
+    <AppShell>
+      <div className="space-y-6 animate-fade-in pb-12">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <label className={label} htmlFor="rule-name">
-              Name (optional)
-            </label>
-            <input id="rule-name" className={input} value={name} onChange={(e) => setName(e.target.value)} />
+            <div className="flex items-center gap-2 text-xs font-mono text-teal-400 mb-1">
+              <Bell className="h-3.5 w-3.5" />
+              <span>AUTOMATION ENGINE</span>
+            </div>
+            <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">
+              Alert Rules & Webhooks
+            </h1>
+            <p className="text-xs text-white/50">
+              Configure automated notifications to email or webhook receivers on trend and opportunity changes.
+            </p>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className={label} htmlFor="rule-metric">
-                Trigger on
-              </label>
-              <select id="rule-metric" className={input} value={metric} onChange={(e) => setMetric(e.target.value as Metric)}>
-                <option value="opportunity">Opportunity crosses threshold</option>
-                <option value="action">A trend gets a specific action</option>
-              </select>
-            </div>
-            <div>
-              <label className={label} htmlFor="rule-channel">
-                Channel
-              </label>
-              <select id="rule-channel" className={input} value={channel} onChange={(e) => setChannel(e.target.value as "webhook" | "email")}>
-                <option value="email">Email</option>
-                <option value="webhook">Webhook</option>
-              </select>
-            </div>
-          </div>
-          {metric === "opportunity" ? (
-            <div>
-              <label className={label} htmlFor="rule-threshold">
-                Opportunity &gt;
-              </label>
-              <input id="rule-threshold" type="number" min={0} max={100} className={input} value={threshold} onChange={(e) => setThreshold(e.target.value)} />
-            </div>
-          ) : (
-            <div>
-              <label className={label} htmlFor="rule-equals">
-                Action equals
-              </label>
-              <select id="rule-equals" className={input} value={equals} onChange={(e) => setEquals(e.target.value)}>
-                {["ACT_NOW", "TEST", "MARKET", "MONITOR", "IGNORE"].map((a) => (
-                  <option key={a} value={a}>
-                    {a.replace(/_/g, " ")}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          {channel === "webhook" && (
-            <div>
-              <label className={label} htmlFor="rule-webhook">
-                Webhook URL
-              </label>
-              <input id="rule-webhook" className={input} value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} placeholder="https://..." />
-            </div>
-          )}
-          <div className="flex gap-2">
-            <button type="submit" disabled={saving} className={button}>
-              {saving ? "Saving..." : "Create rule"}
-            </button>
-            <button type="button" className={buttonSecondary} onClick={() => setShowForm(false)}>
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
 
-      <section className="mt-6 space-y-2">
+          <button
+            onClick={() => setModalOpen(true)}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-teal-400 text-slate-950 font-bold text-xs hover:bg-teal-300 transition-all shadow-lg shadow-teal-500/20 cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Create Alert Rule</span>
+          </button>
+        </div>
+
+        {error && (
+          <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-300">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
         {loading ? (
-          <p className="text-sm text-neutral-500">Loading...</p>
-        ) : rules.length === 0 ? (
-          <p className="text-sm text-neutral-500">No alert rules yet.</p>
+          <div className="space-y-3">
+            <div className="h-40 rounded-2xl bg-white/[0.03] border border-white/[0.08] animate-pulse" />
+            <div className="h-32 rounded-2xl bg-white/[0.03] border border-white/[0.08] animate-pulse" />
+          </div>
         ) : (
-          rules.map((rule) => (
-            <div key={rule.id} className={`${card} flex items-center justify-between`}>
-              <div>
-                <p className="text-sm">
-                  Rule: {describeRule(rule)} -&gt; {rule.channel === "webhook" ? "Webhook" : "Email"}
-                </p>
-                {!rule.active && <p className="mt-0.5 text-xs text-neutral-400">Inactive</p>}
-              </div>
-              <div className="flex shrink-0 gap-2">
-                <button className={buttonSecondary} onClick={() => toggleActive(rule)}>
-                  {rule.active ? "Deactivate" : "Activate"}
-                </button>
-                <button className={`${buttonSecondary} text-red-600`} onClick={() => handleDelete(rule)}>
-                  Del
-                </button>
-              </div>
-            </div>
-          ))
-        )}
-      </section>
+          <>
+            {/* Rules Table */}
+            <DataTable
+              columns={ruleColumns}
+              data={rules}
+              searchPlaceholder="Search alert rules..."
+              emptyMessage="No alert rules configured yet."
+            />
 
-      <section className="mt-8">
-        <h2 className="text-sm font-medium text-neutral-700">History</h2>
-        {history.length === 0 ? (
-          <p className="mt-2 text-sm text-neutral-500">No alerts have fired yet.</p>
-        ) : (
-          <ul className="mt-2 space-y-1 text-sm text-neutral-600">
-            {history.map((h) => (
-              <li key={h.id}>
-                {h.message} — {h.status} ({new Date(h.dispatched_at).toLocaleString()})
-              </li>
-            ))}
-          </ul>
+            {/* Dispatch History */}
+            <GlassCard className="p-0 border-white/[0.08]">
+              <div className="flex items-center gap-2 text-sm font-semibold text-white p-6 pb-4">
+                <Radio className="h-4 w-4 text-teal-400" />
+                <span>Recent Alert Dispatches</span>
+              </div>
+              <DataTable
+                columns={historyColumns}
+                data={history}
+                searchable={false}
+                emptyMessage="No alerts have been dispatched yet."
+              />
+            </GlassCard>
+          </>
         )}
-      </section>
-    </main>
+
+        {/* Create Modal */}
+        {modalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
+            <div className="w-full max-w-md rounded-2xl bg-[#0d1117] border border-white/[0.12] p-6 space-y-6 shadow-2xl">
+              <div className="flex justify-between items-center pb-3 border-b border-white/[0.08]">
+                <h3 className="font-bold text-white text-base">New Alert Rule</h3>
+                <button
+                  onClick={() => {
+                    setModalOpen(false);
+                    resetForm();
+                  }}
+                  className="rounded-lg p-1 text-white/40 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleCreateRule} className="space-y-4 text-xs">
+                {formError && (
+                  <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-300">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-white/60 mb-1">Rule Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g. Breakthrough Trend Alert"
+                    className="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] px-3.5 py-2 text-sm text-white focus:outline-none focus:border-teal-400"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-white/60 mb-1">Trend Category (optional)</label>
+                  <input
+                    type="text"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    placeholder="e.g. wellness, apparel"
+                    className="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] px-3.5 py-2 text-sm text-white focus:outline-none focus:border-teal-400"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-white/60 mb-1">
+                    Minimum Opportunity Score: <span className="text-teal-400 font-mono">{minOpportunity}</span>
+                  </label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={minOpportunity}
+                    onChange={(e) => setMinOpportunity(Number(e.target.value))}
+                    className="w-full accent-teal-400"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-white/60 mb-1">Channel</label>
+                  <select
+                    value={channel}
+                    onChange={(e) => setChannel(e.target.value as "webhook" | "email")}
+                    className="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] px-3 py-2 text-sm text-white focus:outline-none"
+                  >
+                    {CHANNEL_OPTIONS.map((c) => (
+                      <option key={c.value} value={c.value} className="bg-[#0d1117]">
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {channel === "webhook" && (
+                  <div>
+                    <label className="block text-white/60 mb-1">Webhook URL</label>
+                    <input
+                      type="text"
+                      required
+                      value={webhookUrl}
+                      onChange={(e) => setWebhookUrl(e.target.value)}
+                      placeholder="https://hooks.example.com/..."
+                      className="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] px-3.5 py-2 text-sm text-white font-mono focus:outline-none focus:border-teal-400"
+                    />
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-4 border-t border-white/[0.06]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalOpen(false);
+                      resetForm();
+                    }}
+                    className="px-4 py-2 rounded-xl text-white/60 hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="px-4 py-2 rounded-xl bg-teal-400 text-slate-950 font-bold hover:bg-teal-300 disabled:opacity-50"
+                  >
+                    {submitting ? "Saving..." : "Save Rule"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+      </div>
+    </AppShell>
   );
 }

@@ -1,25 +1,10 @@
 import type { Metadata } from "next";
-import { Inter, Plus_Jakarta_Sans } from "next/font/google";
-
-import { NavBar } from "@/components/NavBar";
-
 import "./globals.css";
-
-// Plus Jakarta Sans carries the wordmark/headings on the new dark
-// dashboard shell (components/AppShell.tsx) — its rounded, geometric
-// terminals are what the reference design's "Trendline AI" wordmark and
-// page headings actually use. Inter stays the body/UI face everywhere
-// else (nav labels, buttons, paragraph text), same role it already had.
-const jakarta = Plus_Jakarta_Sans({
-  subsets: ["latin"],
-  variable: "--font-display",
-  weight: ["500", "700", "800"],
-});
-const inter = Inter({ subsets: ["latin"], variable: "--font-body" });
+import { Providers } from "@/components/Providers";
 
 export const metadata: Metadata = {
-  title: "Trend Intelligence Platform",
-  description: "Catalog-aware trend relevance and recommended actions.",
+  title: "Nexsys Trend Intelligence — Autonomous Market & Trend Discovery",
+  description: "Next-generation trend intelligence platform powered by agentic web extraction and predictive scoring.",
 };
 
 export default function RootLayout({
@@ -28,10 +13,9 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`${jakarta.variable} ${inter.variable}`}>
-      <body className="bg-neutral-50 text-neutral-900 antialiased" style={{ fontFamily: "var(--font-body)" }}>
-        <NavBar />
-        {children}
+    <html lang="en" className="dark h-full">
+      <body className="min-h-full bg-[#06080f] text-white flex flex-col antialiased">
+        <Providers>{children}</Providers>
       </body>
     </html>
   );

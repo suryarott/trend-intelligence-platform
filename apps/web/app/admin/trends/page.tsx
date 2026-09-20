@@ -1,25 +1,32 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
+import { AppShell } from "@/components/AppShell";
+import { GlassCard } from "@/components/GlassCard";
+import { StatusBadge } from "@/components/StatusBadge";
+import { AlertTriangle, Check, Eye, GitMerge, Split } from "lucide-react";
+import { ApiError, ReviewQueueItem, getReviewQueue, keepSeparateReviewItem, mergeReviewItem } from "@/lib/api";
+import { useRequireSession } from "@/lib/session";
+import { cn } from "@/lib/utils";
 
-import { AdminNav } from "@/components/AdminNav";
-import { keepSeparateReviewItem, mergeReviewItem, ReviewQueueItem, getReviewQueue } from "@/lib/api";
-import { getSession, Session } from "@/lib/session";
-import { button, buttonSecondary, card } from "@/lib/styles";
-
-const ADMIN_ROLES = new Set(["super_admin", "platform_admin"]);
 const REASON_LABEL: Record<string, string> = {
   below_auto_merge_threshold: "below auto-merge threshold",
   category_mismatch: "category mismatch",
   awaiting_classification: "awaiting classification",
 };
 
+const primaryBtn =
+  "flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-400 text-slate-950 font-bold text-xs hover:bg-teal-300 transition-all shadow-lg shadow-teal-500/20 disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none";
+const secondaryBtn =
+  "flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-mono text-white transition-all disabled:opacity-40 disabled:cursor-not-allowed";
+
 /** §27.20 Admin Trend Management — the dedup_trends review queue,
- * [Merge]/[Keep Separate]/[View Evidence]. */
+ * [Merge]/[Keep Separate]/[View Evidence]. Distinct from the
+ * client-facing Trends Explorer at /trends — this is the platform-admin
+ * merge-candidate queue fed by the trend-deduplication job.
+ */
 export default function AdminTrendsPage() {
-  const router = useRouter();
-  const [session, setSessionState] = useState<Session | null>(null);
+  const { session, ready } = useRequireSession({ adminOnly: true });
   const [items, setItems] = useState<ReviewQueueItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -31,16 +38,12 @@ export default function AdminTrendsPage() {
   }
 
   useEffect(() => {
-    const s = getSession();
-    if (!s || !ADMIN_ROLES.has(s.role)) {
-      router.push("/admin/login");
-      return;
-    }
-    setSessionState(s);
-    refresh(s.accessToken)
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load review queue"))
+    if (!ready || !session) return;
+    refresh(session.accessToken)
+      .catch((err) => setError(err instanceof ApiError ? err.message : "Failed to load review queue"))
       .finally(() => setLoading(false));
-  }, [router]);
+     
+  }, [ready, session]);
 
   async function handleMerge(id: string) {
     if (!session) return;
@@ -50,7 +53,7 @@ export default function AdminTrendsPage() {
       await mergeReviewItem(session.accessToken, id);
       await refresh(session.accessToken);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to merge");
+      setError(err instanceof ApiError ? err.message : "Failed to merge");
     } finally {
       setPendingId(null);
     }
@@ -64,71 +67,109 @@ export default function AdminTrendsPage() {
       await keepSeparateReviewItem(session.accessToken, id);
       await refresh(session.accessToken);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update");
+      setError(err instanceof ApiError ? err.message : "Failed to update");
     } finally {
       setPendingId(null);
     }
   }
 
-  if (!session) return null;
+  if (!ready) return null;
 
   return (
-    <main>
-      <AdminNav />
-      <div className="mx-auto max-w-4xl px-6 py-10">
-        <h1 className="text-2xl font-semibold">Trend Management — Review Queue ({items.length})</h1>
+    <AppShell>
+      <div className="space-y-6 animate-fade-in pb-12">
+        <div>
+          <div className="flex items-center gap-2 text-xs font-mono text-teal-400 mb-1">
+            <GitMerge className="h-3.5 w-3.5" />
+            <span>DEDUPLICATION QUEUE</span>
+          </div>
+          <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">
+            Trend Review Queue <span className="text-base font-normal text-white/40">({items.length})</span>
+          </h1>
+          <p className="text-xs text-white/50">
+            Candidate trend pairs flagged by the deduplication job — merge them into one trend or keep them separate.
+          </p>
+        </div>
 
-        {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
+        {error && (
+          <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
+            <AlertTriangle className="h-4 w-4 flex-shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
 
-        <div className="mt-6 space-y-3">
-          {loading ? (
-            <p className="text-sm text-neutral-500">Loading...</p>
-          ) : items.length === 0 ? (
-            <p className="text-sm text-neutral-500">No items in review queue.</p>
-          ) : (
-            items.map((item) => (
-              <div key={item.id} className={card}>
-                <p className="text-sm">
-                  <span className="font-medium">{item.trend_name}</span> / <span className="font-medium">{item.candidate_trend_name}</span>{" "}
-                  <span className="text-neutral-500">
-                    similarity {item.similarity.toFixed(2)} — {REASON_LABEL[item.reason] ?? item.reason}
-                  </span>
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button className={button} disabled={pendingId === item.id} onClick={() => handleMerge(item.id)}>
-                    Merge
-                  </button>
-                  <button
-                    className={buttonSecondary}
-                    disabled={pendingId === item.id}
-                    onClick={() => handleKeepSeparate(item.id)}
-                  >
-                    Keep Separate
-                  </button>
-                  <button
-                    className={buttonSecondary}
-                    onClick={() => setExpanded(expanded === item.id ? null : item.id)}
-                  >
-                    View Evidence
-                  </button>
-                </div>
-                {expanded === item.id && (
-                  <div className="mt-3 grid grid-cols-2 gap-4 border-t border-neutral-100 pt-3 text-xs text-neutral-500">
-                    <div>
-                      <p className="font-medium text-neutral-700">{item.trend_name}</p>
-                      <p>id: {item.trend_id}</p>
+        {loading ? (
+          <div className="space-y-3">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} className="h-24 rounded-2xl bg-white/[0.04] animate-pulse" />
+            ))}
+          </div>
+        ) : items.length === 0 ? (
+          <GlassCard className="p-8 text-center text-sm text-white/50">No items in review queue.</GlassCard>
+        ) : (
+          <div className="space-y-3">
+            {items.map((item) => {
+              const isPending = pendingId === item.id;
+              const isExpanded = expanded === item.id;
+              return (
+                <GlassCard key={item.id} hoverEffect={!isExpanded} className="p-5 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <p className="text-sm text-white">
+                        <span className="font-semibold">{item.trend_name}</span>
+                        <span className="text-white/30 mx-2">/</span>
+                        <span className="font-semibold">{item.candidate_trend_name}</span>
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <StatusBadge
+                          label={`${Math.round(item.similarity * 100)}% similarity`}
+                          variant={item.similarity >= 0.85 ? "emerald" : item.similarity >= 0.7 ? "amber" : "neutral"}
+                        />
+                        <StatusBadge label={REASON_LABEL[item.reason] ?? item.reason} variant="indigo" />
+                      </div>
                     </div>
-                    <div>
-                      <p className="font-medium text-neutral-700">{item.candidate_trend_name}</p>
-                      <p>id: {item.candidate_trend_id}</p>
+
+                    <div className="flex flex-wrap gap-2">
+                      <button className={primaryBtn} disabled={isPending} onClick={() => handleMerge(item.id)}>
+                        <Check className="h-3.5 w-3.5" />
+                        Merge
+                      </button>
+                      <button className={secondaryBtn} disabled={isPending} onClick={() => handleKeepSeparate(item.id)}>
+                        <Split className="h-3.5 w-3.5" />
+                        Keep Separate
+                      </button>
+                      <button
+                        className={secondaryBtn}
+                        onClick={() => setExpanded(isExpanded ? null : item.id)}
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        View Evidence
+                      </button>
                     </div>
                   </div>
-                )}
-              </div>
-            ))
-          )}
-        </div>
+
+                  {isExpanded && (
+                    <div
+                      className={cn(
+                        "grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-white/[0.08] pt-4 text-xs text-white/50",
+                      )}
+                    >
+                      <div className="rounded-xl bg-black/30 border border-white/[0.06] p-3">
+                        <p className="font-semibold text-white/80">{item.trend_name}</p>
+                        <p className="mt-1 font-mono text-white/40">id: {item.trend_id}</p>
+                      </div>
+                      <div className="rounded-xl bg-black/30 border border-white/[0.06] p-3">
+                        <p className="font-semibold text-white/80">{item.candidate_trend_name}</p>
+                        <p className="mt-1 font-mono text-white/40">id: {item.candidate_trend_id}</p>
+                      </div>
+                    </div>
+                  )}
+                </GlassCard>
+              );
+            })}
+          </div>
+        )}
       </div>
-    </main>
+    </AppShell>
   );
 }

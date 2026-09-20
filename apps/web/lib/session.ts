@@ -1,23 +1,16 @@
-/**
- * Client-side session storage — a stand-in for Clerk's hosted sign-in
- * (apps/api/README.md: "Real Clerk verification is written but not yet
- * exercised end-to-end"). Login/Signup below go through the API's
- * /auth/dev-login + /auth/signup|login endpoints, which only work in
- * apps/api's `environment == "local"` — this whole file is local-dev
- * scaffolding to unblock Sprint 1-2 screens, not the real auth UI.
- *
- * localStorage, not a cookie: nothing here is read by the API server
- * (every request carries the token explicitly via Authorization header —
- * see api.ts), so there's no SSR/cookie-forwarding need yet.
- */
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+
+import { ADMIN_ROLES } from "@/lib/nav";
 
 export interface Session {
   accessToken: string;
   organizationId: string;
   role: string;
+  userEmail?: string;
 }
 
-const STORAGE_KEY = "trend_intel_session";
+const STORAGE_KEY = "nexsys_trend_intel_session";
 
 export function getSession(): Session | null {
   if (typeof window === "undefined") return null;
@@ -31,9 +24,38 @@ export function getSession(): Session | null {
 }
 
 export function setSession(session: Session): void {
+  if (typeof window === "undefined") return;
   window.localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
 }
 
 export function clearSession(): void {
+  if (typeof window === "undefined") return;
   window.localStorage.removeItem(STORAGE_KEY);
+}
+
+/**
+ * Shared page guard: every real screen needs the same "read session, bounce
+ * to sign-in if missing/wrong role" behavior. Admin routes bounce to
+ * /admin/login, everything else to /login — the two apps have separate
+ * sign-in flows (see lib/nav.ts's ADMIN_ROLES split), so a client user
+ * hitting an admin-only page is treated the same as no session at all.
+ */
+export function useRequireSession(opts: { adminOnly?: boolean } = {}): { session: Session | null; ready: boolean } {
+  const router = useRouter();
+  const [session, setSessionState] = useState<Session | null>(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    const s = getSession();
+    const signInPath = opts.adminOnly ? "/admin/login" : "/login";
+    if (!s || (opts.adminOnly && !ADMIN_ROLES.has(s.role))) {
+      router.push(signInPath);
+      return;
+    }
+    setSessionState(s);
+    setReady(true);
+     
+  }, [router, opts.adminOnly]);
+
+  return { session, ready };
 }

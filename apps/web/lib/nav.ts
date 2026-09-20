@@ -1,0 +1,76 @@
+import {
+  Activity,
+  Bell,
+  Building2,
+  Compass,
+  ExternalLink,
+  FileText,
+  GitMerge,
+  LineChart,
+  Package,
+  Settings,
+  Sliders,
+  Sparkles,
+} from "lucide-react";
+import type { ComponentType } from "react";
+
+export interface NavItem {
+  name: string;
+  href: string;
+  icon: ComponentType<{ className?: string }>;
+  badge?: string;
+}
+
+export interface NavGroup {
+  label: string;
+  items: NavItem[];
+}
+
+/**
+ * Platform-admin sessions (`super_admin`/`platform_admin`) live under a
+ * reserved pseudo-org (apps/api/app/models.py) — the client-scoped routes
+ * below (dashboard, trends, catalog, opportunities...) have no org to load
+ * data for, so admins get a completely separate nav tree, not the same one
+ * with extra items. Mirrors the split already established by the old
+ * NavBar.tsx/AdminNav.tsx (client app vs admin app, two shells).
+ */
+export const ADMIN_ROLES = new Set(["super_admin", "platform_admin"]);
+
+export const CLIENT_NAVIGATION: NavGroup[] = [
+  {
+    label: "Intelligence",
+    items: [
+      { name: "Dashboard", href: "/", icon: Activity },
+      { name: "Trends Explorer", href: "/trends", icon: Compass },
+      { name: "Relevant Trends", href: "/trends/relevant", icon: Sparkles },
+      { name: "Product Catalog", href: "/catalog", icon: Package },
+    ],
+  },
+  {
+    label: "Actions & Workflows",
+    items: [
+      { name: "Opportunities", href: "/opportunities", icon: Sparkles },
+      { name: "Alert Rules", href: "/alerts", icon: Bell },
+      { name: "Intelligence Reports", href: "/reports", icon: FileText },
+    ],
+  },
+];
+
+export const ADMIN_NAVIGATION: NavGroup[] = [
+  {
+    label: "Platform Admin",
+    items: [
+      { name: "Overview", href: "/admin", icon: Settings },
+      { name: "Organizations", href: "/admin/clients", icon: Building2 },
+      { name: "Trend Review Queue", href: "/admin/trends", icon: GitMerge },
+      { name: "Sources", href: "/admin/sources", icon: ExternalLink },
+      { name: "Scoring & Forecast Rules", href: "/admin/scoring-rules", icon: Sliders },
+      { name: "Data Sufficiency", href: "/admin/data-sufficiency", icon: LineChart },
+      { name: "Telemetry & Jobs", href: "/admin/monitoring", icon: Activity },
+    ],
+  },
+];
+
+export function navForRole(role: string | undefined): NavGroup[] {
+  return role && ADMIN_ROLES.has(role) ? ADMIN_NAVIGATION : CLIENT_NAVIGATION;
+}
