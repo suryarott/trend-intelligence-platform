@@ -201,10 +201,20 @@ async def _commercial_intent_input(db, trend: Trend) -> float:
 
 
 async def _novelty_input(trend: Trend) -> float:
-    try:
-        return _clamp01(await get_llm_client().score_novelty(trend.name))
-    except Exception:  # noqa: BLE001 — neutral rather than crashing the whole score
-        return 0.5
+    # Migration 0029 — this used to call the LLM fresh on every single
+    # run with nothing to cache into, contradicting this module's own
+    # "lazily computed once and cached... fixed inputs reproduce
+    # identical scores" docstring promise. Never observable before a
+    # working LLM key existed (every call silently fell back to the same
+    # neutral 0.5 every time); a real provider (Groq/Anthropic) legitimately
+    # samples a slightly different novelty score call-to-call, so without
+    # caching, trend_strength drifted on every re-run of unchanged data.
+    if trend.novelty_score is None:
+        try:
+            trend.novelty_score = _clamp01(await get_llm_client().score_novelty(trend.name))
+        except Exception:  # noqa: BLE001 — neutral rather than crashing the whole score
+            return 0.5
+    return trend.novelty_score
 
 
 async def _volatility_penalty_input(db, trend: Trend) -> float:

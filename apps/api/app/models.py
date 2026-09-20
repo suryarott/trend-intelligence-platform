@@ -91,7 +91,7 @@ import uuid
 from datetime import date, datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import ARRAY, TIMESTAMP, Boolean, Date, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import ARRAY, TIMESTAMP, Boolean, Date, Float, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -433,6 +433,11 @@ class Trend(Base):
     audience_embedding: Mapped[list[float] | None] = mapped_column(Vector(384), nullable=True)
     geography: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
     price_band: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Migration 0029 — the fourth §19 LLM-derived input this docstring
+    # already claimed was cached (see LLMClient.score_novelty()) but
+    # never actually had a column to cache into; _novelty_input() called
+    # the LLM fresh on every single run until this was added.
+    novelty_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     # Mean of member signals' embeddings — what dedup_trends compares between
     # trends, and what a new signal is compared against before joining one.
     centroid_embedding: Mapped[list[float] | None] = mapped_column(Vector(384), nullable=True)
