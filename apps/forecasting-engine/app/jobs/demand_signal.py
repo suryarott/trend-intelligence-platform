@@ -44,6 +44,7 @@ from app.db import (
 )
 from app.jobs import track_job
 from app.keyword_cache import get_search_volume
+from app.product_keywords import keyword_for_product
 
 NEUTRAL_PRIOR = 50.0  # BR-011/historical_accuracy's own cold-start convention: neutral, not 0.
 NEUTRAL_PRIOR_CONFIDENCE = 20.0  # below any reasonable confidence_gate — always renders "low confidence"
@@ -190,12 +191,16 @@ async def _compute_org(organization_id: str, rules_version: str, params: dict) -
         await set_tenant(db, org_uuid)
 
         org_products = (
-            await db.execute(select(products.c.id, products.c.category).where(products.c.organization_id == org_uuid))
+            await db.execute(
+                select(products.c.id, products.c.name, products.c.category).where(
+                    products.c.organization_id == org_uuid
+                )
+            )
         ).all()
 
         product_level, category_level, neutral_level = 0, 0, 0
 
-        for product_id, category in org_products:
+        for product_id, product_name, category in org_products:
             mappings = (
                 await db.execute(
                     select(trend_product_mapping.c.trend_id, trend_product_mapping.c.match_score).where(
@@ -225,10 +230,34 @@ async def _compute_org(organization_id: str, rules_version: str, params: dict) -
                     ).first()
                     opportunity = float(score_row.opportunity) if score_row and score_row.opportunity is not None else None
 
-                    keywords = keywords_for_category(category)
-                    volumes = await get_search_volume(keywords) if keywords else {}
-                    growth_values = [v["search_volume_growth_pct"] for v in volumes.values() if v["search_volume_growth_pct"] is not None]
-                    search_volume_growth_pct = sum(growth_values) / len(growth_values) if growth_values else None
+                    # §2's "product" tier should use the product's OWN
+                    # search signal, not just its category's — before this,
+                    # every tier (including this one) fed the formula
+                    # identical category-level keywords, so a real trend
+                    # mapping bought no extra fidelity over the plain
+                    # category fallback below. product_keyword_refresh (a
+                    # separate weekly job, run earlier in the beat
+                    # schedule) keeps this keyword's cache warm; a cache
+                    # miss here still degrades gracefully to category-level
+                    # growth via get_search_volume's own "no signal, not an
+                    # error" contract.
+                    product_keyword = keyword_for_product(product_name)
+                    category_keywords = keywords_for_category(category)
+                    lookup_keywords = ([product_keyword] if product_keyword else []) + category_keywords
+                    volumes = await get_search_volume(lookup_keywords) if lookup_keywords else {}
+
+                    product_growth = (
+                        volumes.get(product_keyword, {}).get("search_volume_growth_pct") if product_keyword else None
+                    )
+                    if product_growth is not None:
+                        search_volume_growth_pct = product_growth
+                    else:
+                        growth_values = [
+                            volumes[k]["search_volume_growth_pct"]
+                            for k in category_keywords
+                            if k in volumes and volumes[k]["search_volume_growth_pct"] is not None
+                        ]
+                        search_volume_growth_pct = sum(growth_values) / len(growth_values) if growth_values else None
 
                     category_signal = await _latest_category_signal(category)
                     category_popularity = category_signal["popularity_score"] if category_signal else None

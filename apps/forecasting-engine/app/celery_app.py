@@ -33,6 +33,17 @@ celery_app.conf.beat_schedule = {
     # enough to run always, frequent enough to notice quickly if the
     # worker/beat containers aren't actually talking to each other.
     "ping": {"task": "app.tasks.ping", "schedule": crontab(minute="*/5")},
+    # §4 — the per-product DataForSEO refresh, one batched call for every
+    # product name platform-wide (app/jobs/product_keyword_refresh.py).
+    # Runs first so category-popularity and demand-signal both see a warm
+    # keyword cache rather than each paying for their own overlapping
+    # misses — same "run the shared-cache producer first" reasoning this
+    # module's docstring already gives for category-popularity vs.
+    # demand-signal below.
+    "run-product-keyword-refresh": {
+        "task": "app.tasks.run_product_keyword_refresh",
+        "schedule": crontab(minute=30, hour=1, day_of_week=1),
+    },
     # §3.3/§4 — weekly, matching the plan doc's own "weekly, all products"
     # DataForSEO refresh tier. Monday, not because any day is special, but
     # so a fixed, predictable day is easy to reason about when debugging a

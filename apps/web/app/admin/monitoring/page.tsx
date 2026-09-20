@@ -27,6 +27,7 @@ const FORECASTING_JOB_NAMES = new Set([
   "category_popularity_rollup",
   "demand_signal_computation",
   "forecast_outcomes_tracking",
+  "product_keyword_refresh",
 ]);
 function serviceFor(jobName: string): string {
   return FORECASTING_JOB_NAMES.has(jobName) ? "forecasting-engine" : "api";

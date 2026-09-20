@@ -302,6 +302,17 @@ contribution, category contribution) — never a bare number.
   to 1,000 keywords per task at $0.012/task (~$0.000012/keyword), the cheapest option under the
   $50/month budget by a wide margin. `app/keyword_cache.py` caches results globally (not per-tenant)
   with a TTL, since search volume for a given keyword doesn't vary by which org asked for it.
+  **Post-launch fix**: the connector itself always supported the 1,000-keyword ceiling
+  (`dataforseo_clickstream.py`'s own chunking), but `category_popularity.py` was calling
+  `get_search_volume()` once per category — ~9 separate $0.012 tasks for ~30 total keywords instead
+  of the one task they all fit in — never actually exercising the batching it was built for. Fixed
+  by collecting every category's keywords into one deduped list before the single call. Also added
+  `app/jobs/product_keyword_refresh.py`, a new weekly job that batches every product's own name
+  (platform-wide, one call) into the same cache — closing a real gap where the "product" cold-start
+  tier (an active trend mapping) fed the formula identical category-level keywords to the plain
+  "category" fallback tier, buying a real trend mapping no extra fidelity. `demand_signal.py` now
+  prefers a product's own cached search-volume growth over its category's, falling back to
+  category-level on a cache miss.
 - The Phase-1 `DemandSignal` formula shipped as `forecast_rules` v1 with four weighted, individually
   stored contributions (opportunity, search-volume growth, category popularity, lifecycle), each
   clamped 0–100 — this is what let Sprint 14's simulate endpoint recombine them later without

@@ -13,6 +13,7 @@ from app.celery_app import celery_app
 from app.jobs.category_popularity import run_category_popularity_rollup_sync
 from app.jobs.demand_signal import run_demand_signal_computation_sync
 from app.jobs.forecast_outcomes import run_forecast_outcomes_tracking_sync
+from app.jobs.product_keyword_refresh import run_product_keyword_refresh_sync
 
 
 @celery_app.task(name="app.tasks.ping")
@@ -20,6 +21,11 @@ def ping() -> str:
     """Smoke-test task — confirms the worker can pick up and execute a job,
     same purpose as apps/api's app/worker.py::ping."""
     return "pong"
+
+
+@celery_app.task(name="app.tasks.run_product_keyword_refresh")
+def run_product_keyword_refresh() -> dict:
+    return run_product_keyword_refresh_sync()
 
 
 @celery_app.task(name="app.tasks.run_category_popularity")

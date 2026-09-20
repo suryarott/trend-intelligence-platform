@@ -167,6 +167,7 @@ products = Table(
     metadata,
     Column("id", UUID(as_uuid=True), primary_key=True),
     Column("organization_id", UUID(as_uuid=True), nullable=False),
+    Column("name", String, nullable=False),
     Column("category", String, nullable=True),
     Column("sku", String, nullable=True),
 )

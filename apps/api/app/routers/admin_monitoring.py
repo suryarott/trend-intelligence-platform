@@ -4,16 +4,19 @@ job_runs (platform-wide, app/models.py's module docstring — written by
 app/jobs.py::track_job(), wrapped around each task in app/tasks/*.py).
 
 Sprint 14 (docs/FORECASTING_ENGINE_PLAN.md) — apps/forecasting-engine's
-own three jobs (category_popularity_rollup, demand_signal_computation,
-forecast_outcomes_tracking) write into this same job_runs table via their
-own near-duplicate track_job() (apps/forecasting-engine/app/jobs/__init__.py),
-so list_job_statuses/list_error_logs below already show them with zero
-changes — only Retry needed new dispatch logic, since those tasks live in
-a separate Celery app/process (see _FORECASTING_RETRY_DISPATCH below).
-Not covered here: a standalone "DataForSEO keyword refresh" job — no such
-entry point exists (keyword refresh happens inline inside the two
-category/signal jobs via app/keyword_cache.py, not as its own scheduled
-task) — flagged rather than inventing a job_name nothing ever writes.
+own jobs (category_popularity_rollup, demand_signal_computation,
+forecast_outcomes_tracking, and later product_keyword_refresh) write into
+this same job_runs table via their own near-duplicate track_job()
+(apps/forecasting-engine/app/jobs/__init__.py), so list_job_statuses/
+list_error_logs below already show them with zero changes — only Retry
+needed new dispatch logic, since those tasks live in a separate Celery
+app/process (see _FORECASTING_RETRY_DISPATCH below).
+
+product_keyword_refresh (added after Sprint 14) is the standalone
+DataForSEO keyword-refresh job this docstring used to say didn't exist —
+it now does: one batched search-volume lookup for every product name
+platform-wide, run before category_popularity/demand_signal each week so
+their own keyword lookups hit a warm cache.
 """
 
 import uuid
@@ -78,6 +81,7 @@ _FORECASTING_RETRY_DISPATCH = {
     "category_popularity_rollup": "app.tasks.run_category_popularity",
     "demand_signal_computation": "app.tasks.run_demand_signal",
     "forecast_outcomes_tracking": "app.tasks.run_forecast_outcomes",
+    "product_keyword_refresh": "app.tasks.run_product_keyword_refresh",
 }
 
 

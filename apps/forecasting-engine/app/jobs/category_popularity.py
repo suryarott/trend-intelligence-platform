@@ -77,21 +77,22 @@ async def _trend_velocity_contribution(category: str) -> float | None:
     return _clamp(50 + avg_velocity * VELOCITY_TO_SCORE_SLOPE)
 
 
-async def _search_volume_contribution(category: str) -> float | None:
+def _search_volume_contribution(category: str, volumes: dict[str, dict]) -> float | None:
     keywords = keywords_for_category(category)
-    if not keywords:
-        return None
-    volumes = await get_search_volume(keywords)
-    growth_values = [v["search_volume_growth_pct"] for v in volumes.values() if v["search_volume_growth_pct"] is not None]
+    growth_values = [
+        volumes[k]["search_volume_growth_pct"]
+        for k in keywords
+        if k in volumes and volumes[k]["search_volume_growth_pct"] is not None
+    ]
     if not growth_values:
         return None
     avg_growth = sum(growth_values) / len(growth_values)
     return _clamp(50 + avg_growth * GROWTH_PCT_TO_SCORE_SLOPE)
 
 
-async def _compute_category(category: str) -> dict:
+async def _compute_category(category: str, volumes: dict[str, dict]) -> dict:
     trend_contribution = await _trend_velocity_contribution(category)
-    search_contribution = await _search_volume_contribution(category)
+    search_contribution = _search_volume_contribution(category, volumes)
 
     contributions = [c for c in (trend_contribution, search_contribution) if c is not None]
     popularity_score = _clamp(sum(contributions) / len(contributions)) if contributions else None
@@ -117,8 +118,18 @@ async def _compute_category(category: str) -> dict:
 
 @track_job("category_popularity_rollup")
 async def run_category_popularity_rollup() -> dict:
-    results = [await _compute_category(category) for category in CATEGORY_KEYWORDS]
-    return {"categories_computed": len(results), "results": results}
+    # §4's "always request max batch size": every category's representative
+    # keywords, deduped, in ONE get_search_volume() call — this is what
+    # actually lets the connector's 1000-keyword-per-task batching pay off.
+    # The previous version called get_search_volume() once per category
+    # (~9 separate DataForSEO tasks for ~30 total keywords, each billed at
+    # the same flat $0.012/task regardless of how few keywords it carries)
+    # instead of the one task this whole taxonomy fits in comfortably.
+    all_keywords = sorted({kw for keywords in CATEGORY_KEYWORDS.values() for kw in keywords})
+    volumes = await get_search_volume(all_keywords)
+
+    results = [await _compute_category(category, volumes) for category in CATEGORY_KEYWORDS]
+    return {"categories_computed": len(results), "keywords_requested": len(all_keywords), "results": results}
 
 
 def run_category_popularity_rollup_sync() -> dict:
