@@ -167,6 +167,13 @@ async def main() -> None:
             "DELETE FROM business_profiles WHERE organization_id IN (SELECT id FROM organizations WHERE name = $1)",
             ORG_NAME,
         )
+        # Same FK-ordering gap Sprint 11's own smoke test already hit and
+        # fixed (client_graph_versions references organizations) — this
+        # script never got the same fix since it predates that one.
+        await conn.execute(
+            "DELETE FROM client_graph_versions WHERE organization_id IN (SELECT id FROM organizations WHERE name = $1)",
+            ORG_NAME,
+        )
         await conn.execute("DELETE FROM organizations WHERE name = $1", ORG_NAME)
     finally:
         await conn.close()

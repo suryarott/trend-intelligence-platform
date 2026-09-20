@@ -28,7 +28,7 @@ import time
 import httpx
 
 BASE_URL = "http://localhost:8000"
-DEMO_EMAIL = "journey-test@aurorafootwear.example"
+DEMO_EMAIL = "journey-test-3@aurorafootwear.example"
 ORG_NAME = "Aurora Footwear Co"
 
 CATALOG_CSV = """name,description
@@ -96,12 +96,16 @@ async def main() -> None:
         upload_id = upload["id"]
         print(f"  upload accepted: {upload_id}, status={upload['status']}")
 
-        for _ in range(20):
+        for _ in range(60):
             r = await client.get(f"/products/catalog/uploads/{upload_id}", headers=headers)
             upload = r.json()
             if upload["status"] in ("completed", "failed"):
                 break
-            time.sleep(0.5)
+            time.sleep(1.0)
+        # A real LLM provider (Groq/Anthropic) makes per-row attribute
+        # extraction meaningfully slower than the disabled/no-key case
+        # this script was first written against — 60x1s beats the
+        # original 20x0.5s poll window that caught this upload mid-flight.
         print(f"  final status: {upload['status']} — "
               f"{upload['success_count']} succeeded, {upload['error_count']} failed")
         if upload.get("errors"):
