@@ -64,9 +64,11 @@ there is for Clerk and Anthropic.
 from __future__ import annotations
 
 import abc
+import json
 from typing import NamedTuple
 
 import anthropic
+import groq
 from sentence_transformers import SentenceTransformer
 
 from app.config import settings
@@ -572,6 +574,242 @@ class AnthropicLLMClient(LLMClient):
         raise RuntimeError("Anthropic response did not include the expected tool_use block")
 
 
+class GroqLLMClient(LLMClient):
+    """Alternate LLMClient (see get_llm_client() below) — hosted
+    open-weight models via Groq's OpenAI-style tool-calling API, selected
+    with LLM_PROVIDER=groq. Every method mirrors AnthropicLLMClient's
+    exact tool schema and prompt text one-for-one, so switching provider
+    changes who answers each question, not what's being asked.
+
+    Open-weight models are measurably weaker than Claude at staying
+    strictly inside a JSON-schema `enum` constraint — classify() and
+    extract_attributes() add a defensive post-filter no Anthropic method
+    needs, dropping/rejecting a label the model returned that isn't
+    actually in the taxonomy rather than trusting the schema alone to
+    have enforced it server-side.
+    """
+
+    def __init__(self, api_key: str | None = None):
+        key = api_key or settings.groq_api_key
+        if not key:
+            raise RuntimeError(
+                "LLM_PROVIDER=groq but GROQ_API_KEY is not set — get one free at "
+                "https://console.groq.com/keys."
+            )
+        self._client = groq.AsyncGroq(api_key=key)
+
+    async def _tool_call(self, name: str, description: str, parameters: dict, prompt: str, max_tokens: int) -> dict:
+        response = await self._client.chat.completions.create(
+            model=settings.groq_model,
+            max_tokens=max_tokens,
+            tools=[{"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}],
+            tool_choice={"type": "function", "function": {"name": name}},
+            messages=[{"role": "user", "content": prompt}],
+        )
+        tool_calls = response.choices[0].message.tool_calls
+        if not tool_calls:
+            raise RuntimeError(f"Groq response did not include the expected '{name}' tool call")
+        return json.loads(tool_calls[0].function.arguments)
+
+    async def classify(
+        self, text: str, taxonomy: list[str], *, multi_label: bool = True, max_labels: int | None = None
+    ) -> ClassificationResult:
+        max_items = max_labels if max_labels is not None else (1 if not multi_label else 3)
+        result = await self._tool_call(
+            "classification",
+            "Best-fit label(s) for this text, drawn only from the given taxonomy.",
+            {
+                "type": "object",
+                "properties": {
+                    "labels": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": taxonomy},
+                        "minItems": 1,
+                        "maxItems": max_items,
+                        "description": "Most relevant label(s) first.",
+                    },
+                    "confidence": {
+                        "type": "number", "minimum": 0, "maximum": 1,
+                        "description": "Your confidence that these are the correct label(s), 0-1.",
+                    },
+                },
+                "required": ["labels", "confidence"],
+            },
+            f"Classify this text against the given taxonomy — choose only from: {', '.join(taxonomy)}.\n\n{text}",
+            128,
+        )
+        labels = [l for l in result.get("labels", []) if l in taxonomy][:max_items]
+        if not labels:
+            raise RuntimeError("Groq classification returned no labels within the given taxonomy")
+        return ClassificationResult(labels=labels, confidence=float(result.get("confidence", 0.0)))
+
+    async def canonicalize(self, text: str) -> str:
+        result = await self._tool_call(
+            "canonical_title",
+            "A clean, canonical title for this trend concept.",
+            {
+                "type": "object",
+                "properties": {
+                    "title": {
+                        "type": "string",
+                        "description": (
+                            "Title Case, concise (under ~6 words), naming the underlying "
+                            "concept rather than repeating the input verbatim — e.g. "
+                            "'run clubs' / 'running clubs' -> 'Run Club Culture'."
+                        ),
+                    },
+                },
+                "required": ["title"],
+            },
+            f"Give this trend a clean canonical title:\n\n{text}",
+            64,
+        )
+        title = result.get("title")
+        if not title:
+            raise RuntimeError("Groq response did not include a title")
+        return title
+
+    async def extract_attributes(self, text: str) -> dict[str, list[str]]:
+        result = await self._tool_call(
+            "product_attributes",
+            "Structured attributes for a catalog product listing or trend description.",
+            {
+                "type": "object",
+                "properties": {
+                    "category": {
+                        "type": "string", "enum": CATEGORY_TAXONOMY,
+                        "description": "Single best-fit category from the fixed taxonomy.",
+                    },
+                    "tags": {
+                        "type": "array", "items": {"type": "string"}, "maxItems": 5,
+                        "description": "Up to 5 short, lowercase descriptive tags, freeform — not from a fixed list, for display only.",
+                    },
+                    "use_case": {
+                        "type": "array", "items": {"type": "string"}, "maxItems": 5,
+                        "description": "What this is used for/during, e.g. 'post-workout recovery'.",
+                    },
+                    "material": {
+                        "type": "array", "items": {"type": "string"}, "maxItems": 5,
+                        "description": "Materials mentioned or clearly implied, e.g. 'EVA foam'. Empty if none.",
+                    },
+                    "occasion": {
+                        "type": "array", "items": {"type": "string"}, "maxItems": 5,
+                        "description": "Occasions/contexts this fits, e.g. 'loungewear'. Empty if none.",
+                    },
+                    "target_activity": {
+                        "type": "array", "items": {"type": "string"}, "maxItems": 5,
+                        "description": "Activities this is aimed at, e.g. 'running'. Empty if none.",
+                    },
+                    "style_tags": {
+                        "type": "array", "items": {"type": "string"}, "maxItems": 5,
+                        "description": "Style/aesthetic descriptors, e.g. 'athletic', 'minimalist'. Empty if none.",
+                    },
+                },
+                "required": ["category", "tags", "use_case", "material", "occasion", "target_activity", "style_tags"],
+            },
+            "Extract structured attributes for this product or trend description. Only "
+            "use information present in the text — never invent specifics that aren't "
+            "stated; leave a field as an empty array if the text doesn't support it.\n\n" + text,
+            512,
+        )
+        category = result.get("category")
+        if category not in CATEGORY_TAXONOMY:
+            raise RuntimeError(f"Groq returned an out-of-taxonomy category: {category!r}")
+        return {
+            "category": [category],
+            "tags": list(result.get("tags", [])),
+            "use_case": list(result.get("use_case", [])),
+            "material": list(result.get("material", [])),
+            "occasion": list(result.get("occasion", [])),
+            "target_activity": list(result.get("target_activity", [])),
+            "style_tags": list(result.get("style_tags", [])),
+        }
+
+    async def infer_audience_description(self, text: str) -> str:
+        result = await self._tool_call(
+            "audience_description",
+            "A short description of who is engaging with this trend.",
+            {
+                "type": "object",
+                "properties": {
+                    "description": {
+                        "type": "string",
+                        "description": (
+                            "One sentence, e.g. 'Active-lifestyle consumers, 25-40, US' — "
+                            "demographic/psychographic terms, not a restatement of the trend itself."
+                        ),
+                    },
+                },
+                "required": ["description"],
+            },
+            f"Who is the likely audience engaging with this trend?\n\n{text}",
+            128,
+        )
+        description = result.get("description")
+        if not description:
+            raise RuntimeError("Groq response did not include a description")
+        return description
+
+    async def score_novelty(self, text: str) -> float:
+        result = await self._tool_call(
+            "novelty_score",
+            "How novel this concept is as a market trend, not as a lifelong existing norm.",
+            {
+                "type": "object",
+                "properties": {
+                    "novelty": {
+                        "type": "number", "minimum": 0, "maximum": 1,
+                        "description": (
+                            "0 = this describes a long-established, mature market category or behavior "
+                            "(e.g. 'jeans', 'coffee'). 1 = a genuinely new concept that didn't exist as a "
+                            "distinct trend a year or two ago."
+                        ),
+                    },
+                },
+                "required": ["novelty"],
+            },
+            f"Rate how novel this trend concept is:\n\n{text}",
+            64,
+        )
+        return float(result.get("novelty", 0.0))
+
+    async def generate_explanation(self, evidence: dict) -> ExplanationText:
+        result = await self._tool_call(
+            "explanation",
+            "Why this trend matched this client, constrained strictly to the given evidence.",
+            {
+                "type": "object",
+                "properties": {
+                    "why_matched": {
+                        "type": "string",
+                        "description": (
+                            "1-2 sentences on why this trend is relevant, citing only the given evidence "
+                            "(e.g. which signals/sources, which product it fits)."
+                        ),
+                    },
+                    "risks": {
+                        "type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 3,
+                        "description": "Concrete caveats a reader should weigh before acting, grounded in the evidence.",
+                    },
+                    "suggested_next_step": {
+                        "type": "string",
+                        "description": "One concrete, actionable next step appropriate to the decided action.",
+                    },
+                },
+                "required": ["why_matched", "risks", "suggested_next_step"],
+            },
+            "Explain this trend recommendation using ONLY the facts in the evidence below — "
+            "never state a fact, statistic, or claim that isn't directly supported by it.\n\n"
+            f"Evidence:\n{evidence}",
+            384,
+        )
+        return ExplanationText(
+            why_matched=result.get("why_matched", ""),
+            risks=list(result.get("risks", [])),
+            suggested_next_step=result.get("suggested_next_step", ""),
+        )
+
+
 class LocalEmbeddingClient(EmbeddingClient):
     """BAAI/bge-small-en-v1.5 via sentence-transformers, run in-process
     in the Celery worker. See module docstring for the query/document
@@ -601,11 +839,15 @@ _embedding_client: EmbeddingClient | None = None
 def get_llm_client() -> LLMClient:
     """FastAPI-dependency-friendly accessor. Swap the concrete
     implementation here — or override this in tests — without touching
-    any call site.
+    any call site. settings.llm_provider picks which one; "anthropic"
+    (the default) preserves every existing deployment's behavior exactly.
     """
     global _client
     if _client is None:
-        _client = AnthropicLLMClient()
+        if settings.llm_provider == "groq":
+            _client = GroqLLMClient()
+        else:
+            _client = AnthropicLLMClient()
     return _client
 
 
