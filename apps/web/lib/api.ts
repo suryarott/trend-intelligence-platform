@@ -382,6 +382,30 @@ export function dismissOpportunity(token: string, opportunityId: string) {
   return request<OpportunitySummary>(`/opportunities/${opportunityId}/dismiss`, { method: "POST", token });
 }
 
+export interface OpportunityFeedback {
+  opportunity_id: string;
+  rating: "accurate" | "inaccurate";
+  note: string | null;
+  submitted_at: string;
+}
+
+export function getOpportunityFeedback(token: string, opportunityId: string) {
+  return request<OpportunityFeedback | null>(`/opportunities/${opportunityId}/feedback`, { token });
+}
+
+export function submitOpportunityFeedback(
+  token: string,
+  opportunityId: string,
+  rating: "accurate" | "inaccurate",
+  note?: string
+) {
+  return request<OpportunityFeedback>(`/opportunities/${opportunityId}/feedback`, {
+    method: "POST",
+    token,
+    json: { rating, note: note || null },
+  });
+}
+
 // --- alerts ------------------------------------------------------------------
 
 export interface AlertRule {

@@ -756,6 +756,59 @@ class Recommendation(Base):
     generated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
+class OpportunityFeedback(Base):
+    """§34's own named "Submit feedback/outcomes" permission row — listed
+    in the source spec's Roles/Permissions matrix from Sprint 1, never
+    built until now (README's own §40 acceptance-criteria sweep called
+    "Feedback Loop" **Not built** for the same reason
+    app/tasks/opportunity.py::_compute_confidence's historical_accuracy
+    input stayed hardcoded at the spec's 0.5 cold-start default: no
+    outcomes table existed to compute it from). This IS that table.
+
+    One row per Opportunity — an org-wide judgment (upserted on
+    resubmission, not accumulated), same shared-state model as
+    Opportunity.status itself, not a per-user opinion log.
+
+    Deliberately NOT the same thing as Opportunity.status ('acted' /
+    'dismissed', set via POST .../act|dismiss): that field records
+    whether the client CHOSE to act on a recommendation (a behavioral
+    signal, captured the moment they see it); this one records whether
+    the recommendation TURNED OUT to be right (an outcome judgment,
+    necessarily given after the fact) — the two can disagree entirely (a
+    client can act on something that later proves wrong, or dismiss
+    something that later proves right). docs/PILOT_RUNBOOK.md's own pilot-
+    metrics table already flagged status='acted' as a stand-in proxy for
+    accuracy specifically because this table didn't exist yet — it's a
+    proxy no longer needed for that purpose once this ships, though the
+    two remain independently meaningful (adoption vs. accuracy).
+
+    Tenant-scoped — RLS-protected (BR-009), same denormalized
+    organization_id pattern as Opportunity/Recommendation.
+    """
+
+    __tablename__ = "opportunity_feedback"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    opportunity_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("opportunities.id"), nullable=False, unique=True
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    # 'accurate' | 'inaccurate' — deliberately binary, not a 1-5 scale:
+    # §41's "What Must Be Validated" item 2 asks only "do the scoring
+    # weights correlate with client-judged relevance," which a binary
+    # judgment answers as directly as a finer scale would, without
+    # inventing a granularity the spec never asked for.
+    rating: Mapped[str] = mapped_column(String, nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    submitted_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), onupdate=func.now())
+
+
 class AlertRule(Base):
     """§26/§27.13 Alerts screen, §30.2's `alerts` table (renamed here —
     see module docstring). One client-defined threshold or condition;

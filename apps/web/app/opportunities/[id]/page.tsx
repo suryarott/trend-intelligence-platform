@@ -18,10 +18,13 @@ import {
   ApiError,
   getOpportunity,
   getOpportunityPurchaseRecommendation,
+  getOpportunityFeedback,
+  submitOpportunityFeedback,
   actOnOpportunity,
   dismissOpportunity,
   OpportunityDetail,
   PurchaseRecommendation,
+  OpportunityFeedback,
 } from "@/lib/api";
 import { ACTION_STYLES, formatAction, formatPercent } from "@/lib/utils";
 import { useRequireSession } from "@/lib/session";
@@ -54,21 +57,25 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
 
   const [opportunity, setOpportunity] = useState<OpportunityDetail | null>(null);
   const [purchaseRec, setPurchaseRec] = useState<PurchaseRecommendation | null>(null);
+  const [feedback, setFeedback] = useState<OpportunityFeedback | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionPending, setActionPending] = useState(false);
+  const [feedbackPending, setFeedbackPending] = useState(false);
 
   const load = useCallback(async () => {
     if (!session) return;
     setLoading(true);
     setError(null);
     try {
-      const [detail, rec] = await Promise.all([
+      const [detail, rec, fb] = await Promise.all([
         getOpportunity(session.accessToken, resolvedParams.id),
         getOpportunityPurchaseRecommendation(session.accessToken, resolvedParams.id).catch(() => null),
+        getOpportunityFeedback(session.accessToken, resolvedParams.id).catch(() => null),
       ]);
       setOpportunity(detail);
       setPurchaseRec(rec);
+      setFeedback(fb);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load opportunity.");
     } finally {
@@ -106,6 +113,19 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
       setError(err instanceof ApiError ? err.message : "Failed to dismiss opportunity.");
     } finally {
       setActionPending(false);
+    }
+  };
+
+  const handleFeedback = async (rating: "accurate" | "inaccurate") => {
+    if (!session || !opportunity) return;
+    setFeedbackPending(true);
+    try {
+      const updated = await submitOpportunityFeedback(session.accessToken, opportunity.id, rating);
+      setFeedback(updated);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to submit feedback.");
+    } finally {
+      setFeedbackPending(false);
     }
   };
 
@@ -209,6 +229,41 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
                         </button>
                       </div>
                     )}
+
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-4 border-t border-white/[0.06]">
+                      <span className="text-xs text-white/50">
+                        In hindsight, was this recommendation accurate?
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          disabled={feedbackPending}
+                          onClick={() => handleFeedback("accurate")}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
+                            feedback?.rating === "accurate"
+                              ? "bg-emerald-500/25 text-emerald-300 border-emerald-500/40"
+                              : "bg-white/[0.04] text-white/60 border-white/[0.1] hover:bg-white/[0.08]"
+                          }`}
+                        >
+                          Accurate
+                        </button>
+                        <button
+                          disabled={feedbackPending}
+                          onClick={() => handleFeedback("inaccurate")}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
+                            feedback?.rating === "inaccurate"
+                              ? "bg-rose-500/25 text-rose-300 border-rose-500/40"
+                              : "bg-white/[0.04] text-white/60 border-white/[0.1] hover:bg-white/[0.08]"
+                          }`}
+                        >
+                          Not Accurate
+                        </button>
+                      </div>
+                      {feedback && (
+                        <span className="text-[11px] text-white/40">
+                          Feedback recorded {new Date(feedback.submitted_at).toLocaleDateString()}
+                        </span>
+                      )}
+                    </div>
                   </GlassCard>
 
                   {/* Content Details Grid */}

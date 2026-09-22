@@ -41,6 +41,7 @@ from app.llm import BRAND_LAUNCH_TAXONOMY, ExplanationText, get_llm_client
 from app.models import (
     BusinessProfile,
     Opportunity,
+    OpportunityFeedback,
     Organization,
     Product,
     RawSignal,
@@ -107,7 +108,7 @@ async def _score_org(organization_id: str, rules_version: str, params: dict) -> 
             if not mapping_count:
                 continue
 
-            confidence = await _compute_confidence(db, trend, profile, confidence_weights)
+            confidence = await _compute_confidence(db, trend, profile, org_uuid, confidence_weights)
             opportunity = await _compute_opportunity(db, trend, score_row, opportunity_params)
             action = _decide_action(
                 opportunity, confidence, trend.lifecycle_stage, score_row.client_relevance, thresholds
@@ -160,17 +161,15 @@ async def _latest_relevance_scores(db, org_uuid: uuid.UUID) -> list[TrendRelevan
 # --- Confidence (§21) ---------------------------------------------------------
 
 
-async def _compute_confidence(db, trend: Trend, profile: BusinessProfile | None, weights: dict) -> float:
+async def _compute_confidence(
+    db, trend: Trend, profile: BusinessProfile | None, org_uuid: uuid.UUID, weights: dict
+) -> float:
     source_confirmation = min(trend.source_count / settings.trend_strength_max_expected_sources, 1.0)
     signal_recency = await _signal_recency_input(db, trend)
     # §14's output, reused directly — no separate computation needed.
     classification_confidence = trend.classification_confidence if trend.classification_confidence is not None else 0.5
     profile_completeness = _profile_completeness_input(profile)
-    # §21's own literal cold-start default: "starts neutral for new
-    # clients/cold start". There's no outcomes table yet (out of scope —
-    # unlike Sprint 5-6's gaps, this IS the spec's stated default branch,
-    # not a workaround standing in for missing infrastructure).
-    historical_accuracy = 0.5
+    historical_accuracy = await _historical_accuracy_input(db, org_uuid)
 
     raw = (
         weights["source_confirmation"] * source_confirmation
@@ -180,6 +179,51 @@ async def _compute_confidence(db, trend: Trend, profile: BusinessProfile | None,
         + weights["historical_accuracy"] * historical_accuracy
     )
     return 100 * _clamp01(raw)
+
+
+# §21's fifth Confidence input needs at least this many feedback rows
+# before trusting the ratio over the neutral cold-start default — same
+# "insufficient data, stay neutral rather than let one lucky/unlucky
+# data point swing a whole formula input" instinct as
+# apps/forecasting-engine's own MINIMUM_WEEKS_FOR_OUTCOME_TRACKING gate
+# (app/jobs/forecast_outcomes.py) for the sibling forecasting-accuracy
+# feedback loop. [ASSUMPTION] — not a number the spec itself states,
+# same status as every other undetermined constant already flagged this
+# way in this file (e.g. _signal_recency_input's 14-day decay shape).
+_MIN_FEEDBACK_FOR_HISTORICAL_ACCURACY = 3
+
+
+async def _historical_accuracy_input(db, org_uuid: uuid.UUID) -> float:
+    """§21's fifth Confidence input — no longer permanently stuck at the
+    spec's own 0.5 cold-start default (see this function's git history:
+    OpportunityFeedback, migration 0031, is the "outcomes table" that
+    didn't exist before, closing §34's own named "Submit feedback/
+    outcomes" gap).
+
+    The ratio of 'accurate' feedback over all feedback this org has ever
+    submitted, across every opportunity — global per-org, not per-trend:
+    any single trend rarely accumulates enough feedback rows on its own
+    for a stable ratio, and §21 asks for a general "how reliable have our
+    calls been for this client" input, not a per-trend one.
+
+    Stays at the spec's own 0.5 cold-start default until an org has
+    submitted at least _MIN_FEEDBACK_FOR_HISTORICAL_ACCURACY rows — an
+    org with zero or one feedback submissions gets exactly the same
+    behavior as before this feature existed, not a noisy number from a
+    single data point.
+    """
+    counts = (
+        await db.execute(
+            select(OpportunityFeedback.rating, func.count())
+            .where(OpportunityFeedback.organization_id == org_uuid)
+            .group_by(OpportunityFeedback.rating)
+        )
+    ).all()
+    total = sum(count for _, count in counts)
+    if total < _MIN_FEEDBACK_FOR_HISTORICAL_ACCURACY:
+        return 0.5
+    accurate = next((count for rating, count in counts if rating == "accurate"), 0)
+    return accurate / total
 
 
 async def _signal_recency_input(db, trend: Trend) -> float:

@@ -6,15 +6,25 @@ explicit WHERE needed, same as products.py.
 """
 
 import uuid
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.db import get_db, set_tenant
-from app.models import Opportunity, PurchaseRecommendation, Recommendation, Trend, TrendRelevanceScore
+from app.models import (
+    Opportunity,
+    OpportunityFeedback,
+    PurchaseRecommendation,
+    Recommendation,
+    Trend,
+    TrendRelevanceScore,
+)
+
+FEEDBACK_RATINGS = ("accurate", "inaccurate")
 
 router = APIRouter(prefix="/opportunities", tags=["opportunities"])
 
@@ -243,3 +253,95 @@ async def dismiss_opportunity(
         )
     ).first()
     return _to_response(opp, *row)
+
+
+class FeedbackRequest(BaseModel):
+    rating: str = Field(..., description="'accurate' or 'inaccurate'")
+    note: str | None = None
+
+
+class FeedbackResponse(BaseModel):
+    opportunity_id: uuid.UUID
+    rating: str
+    note: str | None
+    submitted_at: str
+
+    class Config:
+        from_attributes = True
+
+
+@router.get("/{opportunity_id}/feedback", response_model=FeedbackResponse | None)
+async def get_opportunity_feedback(
+    opportunity_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> FeedbackResponse | None:
+    """Null (not 404) when nobody at this org has submitted feedback on
+    this opportunity yet — same "no data yet is a normal state"
+    convention as get_product_demand_signal etc."""
+    await _get_own_opportunity(opportunity_id, db)
+    feedback = await db.scalar(
+        select(OpportunityFeedback).where(OpportunityFeedback.opportunity_id == opportunity_id)
+    )
+    if feedback is None:
+        return None
+    return FeedbackResponse(
+        opportunity_id=feedback.opportunity_id,
+        rating=feedback.rating,
+        note=feedback.note,
+        submitted_at=(feedback.updated_at or feedback.created_at).isoformat(),
+    )
+
+
+@router.post("/{opportunity_id}/feedback", response_model=FeedbackResponse)
+async def submit_opportunity_feedback(
+    opportunity_id: uuid.UUID,
+    payload: FeedbackRequest,
+    # §34's own named "Submit feedback/outcomes" row — same client_admin +
+    # client_manager gating as act/dismiss, not viewer.
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
+    db: AsyncSession = Depends(get_db),
+) -> FeedbackResponse:
+    """Was this recommendation actually right, in hindsight? — distinct
+    from act_on_opportunity/dismiss_opportunity above, which record
+    whether the client chose to ACT on it, not whether it turned out to
+    be correct (see OpportunityFeedback's own model docstring for why
+    these two are kept separate rather than reusing Opportunity.status).
+
+    Upserts on resubmission (one row per opportunity, org-wide judgment —
+    a client revising their own prior call overwrites it, rather than
+    accumulating a growing log of the same opportunity's feedback), same
+    "get-or-create" pattern as update_product_inventory.
+    """
+    if payload.rating not in FEEDBACK_RATINGS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"rating must be one of {FEEDBACK_RATINGS}",
+        )
+    await _get_own_opportunity(opportunity_id, db)
+
+    feedback = await db.scalar(
+        select(OpportunityFeedback).where(OpportunityFeedback.opportunity_id == opportunity_id)
+    )
+    if feedback is None:
+        feedback = OpportunityFeedback(
+            opportunity_id=opportunity_id,
+            organization_id=current_user.organization_id,
+            rating=payload.rating,
+            note=payload.note,
+            submitted_by=current_user.user_id,
+        )
+        db.add(feedback)
+    else:
+        feedback.rating = payload.rating
+        feedback.note = payload.note
+        feedback.submitted_by = current_user.user_id
+        feedback.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+
+    return FeedbackResponse(
+        opportunity_id=opportunity_id,
+        rating=feedback.rating,
+        note=feedback.note,
+        submitted_at=(feedback.updated_at or feedback.created_at).isoformat(),
+    )
