@@ -22,6 +22,30 @@ services:
     ports:
       - "6379:6379"
 
+  # app/llm.py::OllamaLLMClient's backend (LLM_PROVIDER=ollama) — a
+  # self-hosted, free, open-weight model, replacing the hosted Groq
+  # provider removed 2026-09-22 (see config.py's llm_provider docstring
+  # for why). No API key, no external network call: everything runs
+  # inside this compose network.
+  #
+  # Stays a normal always-running service like postgres/redis above, not
+  # something started per-job — but it's cheap to keep running because
+  # Ollama itself only holds the *server* in memory when idle. The actual
+  # model only loads into RAM on the first request after a period of
+  # inactivity, and app/llm.py's OllamaLLMClient sets a short keep_alive
+  # (settings.ollama_keep_alive) on every call so it unloads again shortly
+  # after each burst — the "on-demand" memory profile this host's tight
+  # RAM budget needs, achieved without container start/stop orchestration.
+  #
+  # The model itself isn't pulled by this file — run once after `up`:
+  #   docker compose -f infra/docker-compose.yml exec ollama ollama pull granite4.1:3b
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+
   api:
     build:
       context: ../apps/api
@@ -187,3 +211,4 @@ services:
 
 volumes:
   pgdata:
+  ollama_models:

@@ -113,11 +113,20 @@ docker compose exec api python -m scripts.auth_smoke_test
 interfaces (§25.4), since they have unrelated cost/latency/determinism
 profiles:
 
-- `LLMClient` (classify, extract_attributes, generate_explanation) —
-  `AnthropicLLMClient` is the concrete implementation. Construction fails
-  loudly without `ANTHROPIC_API_KEY` (same pattern as the Clerk stub);
-  every method is a deliberate `NotImplementedError` pointing at the
-  sprint that wires it for real.
+- `LLMClient` (classify, extract_attributes, generate_explanation, and 3
+  more) — pluggable via `LLM_PROVIDER`. `AnthropicLLMClient` (default)
+  fails loudly without `ANTHROPIC_API_KEY`, same pattern as the Clerk
+  stub. `OllamaLLMClient` (`LLM_PROVIDER=ollama`) is the free, self-hosted
+  alternative: a small open-weight model (`granite4.1:3b` by default) run
+  entirely inside the `ollama` docker-compose service, no API key or
+  external network call — see `infra/docker-compose.yml`'s `ollama`
+  service comment for the one-time model pull, and `app/config.py`'s
+  `llm_provider` docstring for why this replaced a previous Groq-based
+  provider (a hosted third party's own network block, unrelated to this
+  codebase). Every trend/product `category` classification also has a
+  fully local, non-LLM fallback (`app/category_classifier.py`, embedding
+  cosine-similarity) for when neither provider is reachable — see that
+  module's docstring for what it can and can't cover.
 - `EmbeddingClient` (embed_document, embed_query) — `LocalEmbeddingClient`
   runs `BAAI/bge-small-en-v1.5` in-process via `sentence-transformers`,
   not a hosted API. Zero marginal cost, deterministic (pinned model, no

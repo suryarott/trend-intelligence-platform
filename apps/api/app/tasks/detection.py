@@ -39,6 +39,7 @@ import asyncio
 import numpy as np
 from sqlalchemy import select, update
 
+from app.category_classifier import classify_category_by_embedding
 from app.config import settings
 from app.db import fresh_worker_session
 from app.ingestion.seed_list import ingest_seed_signals
@@ -273,6 +274,15 @@ async def _classify_trends() -> dict:
     classification is conservatively flagged, not just the unsure half
     (app/models.py has no per-axis confidence column, only one for the
     trend as a whole).
+
+    The two axes are attempted independently (separate try/except), not
+    as one combined call: trend_type has no programmatic fallback (see
+    app/category_classifier.py's module docstring on why), but category
+    does — an LLM outage that blocks trend_type entirely must not also
+    block category from getting the fallback's strictly-better-than-
+    nothing answer. See classify_category_by_embedding's own docstring
+    for why that fallback's confidence forces classification_needs_review
+    regardless of the number it computes.
     """
     async with fresh_worker_session() as db:
         trends = (
@@ -282,22 +292,39 @@ async def _classify_trends() -> dict:
         )
         classified, failed = 0, 0
         for trend in trends:
+            trend_type_result = None
             try:
                 trend_type_result = await get_llm_client().classify(
                     trend.name, TREND_TYPE_TAXONOMY, multi_label=True, max_labels=_TREND_TYPE_MAX_LABELS
                 )
+            except Exception:  # noqa: BLE001 — no programmatic fallback for trend_type; see docstring
+                pass
+
+            category_result = None
+            category_is_fallback = False
+            try:
                 category_result = await get_llm_client().classify(trend.name, CATEGORY_TAXONOMY, multi_label=True)
-                trend.trend_type = trend_type_result.labels or None
-                trend.category = category_result.labels or None
-                confidence = min(trend_type_result.confidence, category_result.confidence)
-                trend.classification_confidence = confidence
-                trend.classification_needs_review = (
-                    confidence < settings.trend_classification_confidence_review_threshold
-                )
-                classified += 1
-            except Exception:  # noqa: BLE001 — a missing/failing LLM call leaves this trend
-                # unclassified, not the whole job broken; see module docstring.
+            except Exception:  # noqa: BLE001
+                if trend.centroid_embedding is not None:
+                    category_result = await classify_category_by_embedding(trend.centroid_embedding)
+                    category_is_fallback = True
+
+            if trend_type_result is None and category_result is None:
                 failed += 1
+                continue
+
+            if trend_type_result is not None:
+                trend.trend_type = trend_type_result.labels or None
+            if category_result is not None:
+                trend.category = category_result.labels or None
+
+            confidences = [r.confidence for r in (trend_type_result, category_result) if r is not None]
+            confidence = min(confidences)
+            trend.classification_confidence = confidence
+            trend.classification_needs_review = (
+                category_is_fallback or confidence < settings.trend_classification_confidence_review_threshold
+            )
+            classified += 1
         await db.commit()
         return {"classified": classified, "failed": failed}
 

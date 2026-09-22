@@ -28,6 +28,7 @@ import uuid
 import numpy as np
 from sqlalchemy import select
 
+from app.category_classifier import classify_category_by_embedding
 from app.config import settings
 from app.db import fresh_worker_session, set_tenant
 from app.jobs import track_job
@@ -149,9 +150,39 @@ async def _ensure_product_attributes(db, product: Product) -> None:
             pass
     if product.attributes is None and product.description:
         try:
-            product.attributes = await get_llm_client().extract_attributes(
+            attrs = await get_llm_client().extract_attributes(
                 f"{product.name}\n\n{product.description}"
             )
+            product.attributes = attrs
+        except Exception:  # noqa: BLE001
+            pass
+
+    # A product created without a description (e.g. the manual create
+    # form, which doesn't require one) never went through create_product()/
+    # parse_catalog_csv()'s own extraction call — category/tags stay unset
+    # until this lazy path runs. Checked independently of the block above
+    # (not just inside its try), since a product whose attrs were already
+    # cached from BEFORE this backfill existed would otherwise never get
+    # it: attrs stays non-None forever (never re-extracted, see this
+    # function's own docstring), so the sync has to run on every call
+    # until category/tags actually land, not just the one time attrs
+    # itself gets computed.
+    if product.attributes:
+        if product.category is None and product.attributes.get("category"):
+            product.category = product.attributes["category"][0]
+        if product.tags is None and product.attributes.get("tags"):
+            product.tags = product.attributes["tags"]
+
+    # Full attribute extraction (tags/material/occasion/use_case) has no
+    # local substitute — but category alone does (see
+    # app/category_classifier.py), and the embedding this needs was
+    # already computed above, so an LLM outage (no attrs at all, or attrs
+    # that came back without a category) doesn't have to leave category
+    # unset too.
+    if product.category is None and product.description_embedding is not None:
+        try:
+            result = await classify_category_by_embedding(product.description_embedding)
+            product.category = result.labels[0]
         except Exception:  # noqa: BLE001
             pass
 

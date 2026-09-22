@@ -9,10 +9,11 @@ celery==5.4.0
 redis==5.0.8
 pgvector==0.3.4
 anthropic==0.34.2
-# Alternate LLMClient provider (app/llm.py::GroqLLMClient) — hosted
-# open-weight models (Llama 3.3, etc.) behind an OpenAI-style tool-calling
-# API. Selected via LLM_PROVIDER=groq; anthropic stays the default.
-groq==0.11.0
+# Alternate LLMClient provider (app/llm.py::OllamaLLMClient) — a
+# self-hosted, free, open-weight model over Ollama's native HTTP API
+# (the `ollama` docker-compose service). Selected via LLM_PROVIDER=ollama;
+# anthropic stays the default. No dedicated SDK needed — OllamaLLMClient
+# talks to it directly over httpx (already a dependency below).
 sentence-transformers==3.1.1
 python-dotenv==1.0.1
 httpx==0.27.2

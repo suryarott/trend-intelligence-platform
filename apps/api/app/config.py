@@ -24,21 +24,69 @@ class Settings(BaseSettings):
     # dated model instead once scoring determinism matters (Sprint 5-6+).
     anthropic_model: str = "claude-3-5-haiku-latest"
     # Which LLMClient get_llm_client() (app/llm.py) constructs — "anthropic"
-    # (default) or "groq". Added so an operator without an Anthropic key
-    # (or who wants a free/open-weight-model path) can run the same
-    # pipeline against Groq's hosted Llama models instead, with zero call
-    # sites changed.
+    # (default), "ollama", or "openrouter". Added so an operator without an
+    # Anthropic key (or who wants a free, self-hosted, no-external-network
+    # path, or a hosted-but-cheap middle ground) can run the same pipeline
+    # against a different provider instead, with zero call sites changed.
+    #
+    # Previously supported "groq" (hosted, free-tier Llama/gpt-oss models)
+    # — removed 2026-09-22 after Groq's API started returning a
+    # Cloudflare-level "403 Access denied" for this account (confirmed
+    # from both the host machine and inside the containers; not a code bug
+    # or something this codebase can fix). Rather than depend on a third
+    # party's uptime/network policy again, "ollama" runs entirely inside
+    # the docker-compose network — no API key, no external call, nothing
+    # that can be blocked upstream.
     llm_provider: str = "anthropic"
-    groq_api_key: str = ""
-    # OpenAI's own open-weight model (gpt-oss, Apache 2.0), hosted by
-    # Groq — chosen over Groq's Llama offerings because Groq's model
-    # catalog changes over time (llama-3.3-70b-versatile, this setting's
-    # original default, returned 404 "model not found" when actually
-    # tested live) and gpt-oss-120b was both available and the strongest
-    # tool-calling performer in the account's catalog at verification
-    # time (2026-09-20) — confirm against `groq.AsyncGroq(...).models.list()`
-    # if this ever 404s again rather than guessing a new default blind.
-    groq_model: str = "openai/gpt-oss-120b"
+    # The `ollama` service's address on the docker-compose network (see
+    # infra/docker-compose.yml) — not localhost, since this is called from
+    # the api/worker containers, not the host.
+    ollama_base_url: str = "http://ollama:11434"
+    # granite4.1:3b (IBM, Apache 2.0) — chosen for this stack's tight RAM
+    # budget (host measured at ~1.5GB free — see the 2026-09-22 session
+    # that added this provider): a 3B model is one of the smallest
+    # entries Ollama tags as tool-calling-capable, small enough to load
+    # and unload per job rather than sit permanently resident. A larger
+    # model (qwen2.5:7b-instruct, better quality) is a reasonable upgrade
+    # once more RAM is available — swap this one setting, no code change.
+    ollama_model: str = "granite4.1:3b"
+    # How long Ollama keeps the model loaded in memory after the last
+    # request before unloading it. Originally 30s, raised to 2m after a
+    # live run (2026-09-22) showed 30s was too aggressive: a single
+    # classify_trends_task/map_products_to_trends_task pass makes several
+    # calls with real work (embedding, DB writes) between them, so a 30s
+    # window meant the model kept unloading and cold-reloading (~2.1GB off
+    # disk) mid-run, adding enough latency to fail at least one call
+    # outright. 2m comfortably spans one job's own burst of calls while
+    # still unloading well before the next scheduled beat run (30min-2hr
+    # away) — the resource-conscious "on-demand" profile is about not
+    # sitting loaded between runs, not about surviving every gap within one.
+    ollama_keep_alive: str = "2m"
+    # OpenRouter (LLM_PROVIDER=openrouter) — a hosted, OpenAI-compatible
+    # tool-calling API, added 2026-09-22 as a third provider option
+    # alongside Anthropic/Ollama.
+    openrouter_api_key: str = ""
+    # nex-agi/nex-n2.5-pro:free — genuinely $0 (confirmed against
+    # OpenRouter's own /api/v1/models pricing, prompt=0/completion=0),
+    # unlike the originally-added openai/gpt-oss-120b (real, if tiny,
+    # per-token cost — see git history). Deliberately a *testing* default:
+    # OpenRouter's free-tier models carry a 20 req/min / 200 req/day cap
+    # and no uptime guarantee, acceptable for this stack's current
+    # low-volume pipeline runs but not something to rely on in production
+    # — switch to a paid model (openai/gpt-oss-120b, or Anthropic) before
+    # a real pilot.
+    #
+    # qwen/qwen3.8-27b:free was tried first (also genuinely free, and this
+    # codebase's own research flagged Qwen models as strong tool-callers)
+    # but its upstream provider was returning a hard 429
+    # "temporarily rate-limited upstream" for every request when this was
+    # verified live (2026-09-22) — a shared free model can be globally
+    # saturated by OTHER OpenRouter users, not just this account's own
+    # usage. nex-n2.5-pro passed all 6 LLMClient methods live (one
+    # transient 525 on the first canonicalize() attempt, succeeded on
+    # retry — consistent with "no uptime guarantee", not a bug); swap
+    # this value if it later degrades the same way.
+    openrouter_model: str = "nex-agi/nex-n2.5-pro:free"
     clerk_secret_key: str = ""
     # Clerk Frontend API URL (e.g. https://your-app.clerk.accounts.dev) — used
     # to build the JWKS endpoint for verifying real Clerk session tokens.

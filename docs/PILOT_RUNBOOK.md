@@ -14,12 +14,21 @@ about *running* the built system, not describing it again.
   [Known Gaps](#4-known-gaps--what-a-real-pilot-still-needs) below;
   `ENVIRONMENT` must **not** be `local` in that environment, since every
   dev-login/dev-admin-signup endpoint 404s outside it on purpose).
-- [ ] `ANTHROPIC_API_KEY` is set to a real key. Every LLM-backed step
-  (canonicalization, classification, attribute extraction, audience
-  inference, explanation generation) silently degrades to a neutral
-  fallback without one — the platform still runs, but recommendations lose
-  most of their value. Confirm real keys with:
+- [ ] `ANTHROPIC_API_KEY` is set to a real key (`LLM_PROVIDER=anthropic`,
+  the default). Every LLM-backed step (canonicalization, classification,
+  attribute extraction, audience inference, explanation generation)
+  silently degrades to a neutral fallback without one — the platform
+  still runs, but recommendations lose most of their value. Confirm real
+  keys with:
   `docker compose exec api python -c "from app.config import settings; assert settings.anthropic_api_key"`
+  A cost-conscious pilot can run `LLM_PROVIDER=ollama` instead (the
+  `ollama` docker-compose service, no external API/cost) — see
+  `app/config.py`'s `llm_provider` docstring; expect noticeably lower
+  classification/explanation quality from its small (3B) default model,
+  which is why Anthropic stays the recommended default for a real pilot.
+  Trend/product `category` specifically also has a fully local,
+  non-LLM fallback either way (`app/category_classifier.py`) — the one
+  step of the five above that keeps working even with neither key set.
 - [ ] At least one platform_admin identity exists for your team, created
   via the real (non-dev) identity path once Clerk is wired — see
   `apps/api/app/auth/identity.py`'s `verify_clerk_token`. The
