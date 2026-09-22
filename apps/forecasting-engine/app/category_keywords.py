@@ -24,7 +24,7 @@ CATEGORY_KEYWORDS: dict[str, list[str]] = {
     "food_beverage": ["meal prep", "coffee subscription", "snack box"],
     "accessories": ["handbags", "sunglasses", "jewelry"],
     "outdoor": ["camping gear", "hiking backpack", "outdoor jacket"],
-    "tech_accessories": ["phone case", "wireless earbuds", "laptop sleeve"],
+    "tech_accessories": ["phone case", "wireless earbuds", "laptop sleeve", "bluetooth speaker"],
     "other": [],  # deliberately empty — a catch-all category has no representative search theme
 }
 

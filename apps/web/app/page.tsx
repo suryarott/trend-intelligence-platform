@@ -225,7 +225,7 @@ export default function DashboardPage() {
                               Score: {opp.opportunity !== null ? Math.round(opp.opportunity) : "—"}
                             </div>
                             <div className="text-[11px] font-mono text-teal-400">
-                              Confidence: {opp.confidence !== null ? `${Math.round(opp.confidence * 100)}%` : "—"}
+                              Confidence: {opp.confidence !== null ? `${Math.round(opp.confidence)}%` : "—"}
                             </div>
                           </div>
                           <ChevronRight className="h-4 w-4 text-white/30 group-hover:text-white group-hover:translate-x-0.5 transition-all" />

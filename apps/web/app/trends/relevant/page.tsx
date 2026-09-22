@@ -161,7 +161,7 @@ export default function RelevantTrendsPage() {
                         <div>
                           <span className="text-white/40">Confidence: </span>
                           <span className="font-bold text-emerald-400">
-                            {Math.round(item.confidence * 100)}%
+                            {Math.round(item.confidence)}%
                           </span>
                         </div>
                       )}
