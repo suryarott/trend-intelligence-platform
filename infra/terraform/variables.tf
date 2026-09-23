@@ -30,7 +30,7 @@ variable "postgres_engine_version" {
     is a point-in-time pick, not something to trust blindly months later.
   EOT
   type        = string
-  default     = "16.4"
+  default     = "16.15"
 }
 
 variable "instance_class" {
