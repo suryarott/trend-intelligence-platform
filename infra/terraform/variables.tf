@@ -1,0 +1,90 @@
+variable "aws_region" {
+  description = "AWS region — matches the account's console region (Ohio) seen when this was set up."
+  type        = string
+  default     = "us-east-2"
+}
+
+variable "project_name" {
+  description = "Prefix for every resource name/tag this module creates."
+  type        = string
+  default     = "nexsys"
+}
+
+variable "environment" {
+  description = "Short environment tag (pilot/staging/prod) — kept separate from project_name so multiple environments can share one AWS account without name collisions."
+  type        = string
+  default     = "pilot"
+}
+
+# --- Engine ------------------------------------------------------------------
+
+variable "postgres_engine_version" {
+  description = <<-EOT
+    RDS PostgreSQL engine version. Must be 15.4+ for pgvector support
+    (this app's own postgres image is pgvector/pgvector:pg16 — see
+    infra/docker-compose.yml). Verify this version is still offered
+    before applying:
+      aws rds describe-db-engine-versions --engine postgres \
+        --query "DBEngineVersions[].EngineVersion" --output table
+    AWS deprecates old minor versions on its own schedule — this default
+    is a point-in-time pick, not something to trust blindly months later.
+  EOT
+  type        = string
+  default     = "16.4"
+}
+
+variable "instance_class" {
+  description = "db.t4g.micro (ARM Graviton, cheapest general-purpose class) — sized for pilot-scale load, not the NFR load test's 5,000-trend target (README's own §37 NFR pass note: waived pending a real deployment). Resize once real usage data exists."
+  type        = string
+  default     = "db.t4g.micro"
+}
+
+variable "allocated_storage_gb" {
+  description = "Initial storage in GB. gp3 storage autoscales up to max_allocated_storage_gb, so this only needs to cover day-one data, not a guess at year-one volume."
+  type        = number
+  default     = 20
+}
+
+variable "max_allocated_storage_gb" {
+  description = "RDS storage autoscaling ceiling — prevents a runaway query/import from silently costing far more than expected, while not requiring a manual resize for normal growth."
+  type        = number
+  default     = 100
+}
+
+variable "multi_az" {
+  description = "False by default — doubles cost for a standby replica this pilot-stage deployment doesn't need yet (docs/PILOT_RUNBOOK.md's own 99.5% availability target is explicitly waived pending a real deployment). Flip to true before a real paying pilot depends on uptime."
+  type        = bool
+  default     = false
+}
+
+variable "backup_retention_days" {
+  description = "Automated backup retention — this closes the 'no daily backup/PITR' gap flagged in docs/PILOT_RUNBOOK.md's Known Gaps. 7 days is a reasonable pilot default; 0 would disable backups entirely."
+  type        = number
+  default     = 7
+}
+
+# --- Networking / access -------------------------------------------------------
+
+variable "admin_cidr_blocks" {
+  description = <<-EOT
+    CIDR blocks allowed to reach Postgres (5432) directly, IN ADDITION to
+    the default VPC's own CIDR (so anything deployed inside the VPC —
+    the eventual app compute layer — always has access regardless of
+    this list). Empty by default: the database starts reachable only
+    from inside the VPC, nothing from the public internet.
+
+    Set this to your own IP (e.g. ["203.0.113.4/32"]) ONLY for the
+    one-time bootstrap step of running `alembic upgrade head` against
+    this database from your laptop, then remove it and re-apply — this
+    is meant to be temporary access, not a standing hole in the security
+    group. Find your IP with `curl -s https://checkip.amazonaws.com`.
+  EOT
+  type        = list(string)
+  default     = []
+}
+
+variable "publicly_accessible" {
+  description = "Whether RDS gets a public IP at all. Must be true for admin_cidr_blocks to matter (the security group alone doesn't grant a public IP) — same temporary-bootstrap-only caveat applies. False once the app's own compute layer lives in this VPC."
+  type        = bool
+  default     = false
+}

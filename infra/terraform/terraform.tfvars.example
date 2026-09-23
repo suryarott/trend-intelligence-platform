@@ -1,0 +1,14 @@
+# Copy to terraform.tfvars (gitignored) and adjust. Every value here has
+# a working default in variables.tf — this file only needs to override
+# what's actually different for your run.
+
+aws_region   = "us-east-2"
+project_name = "nexsys"
+environment  = "pilot"
+
+# Uncomment for the one-time bootstrap step of running `alembic upgrade
+# head` against this DB from your own machine — see variables.tf's
+# admin_cidr_blocks/publicly_accessible docstrings. Remove both and
+# re-apply once migrations have run.
+# publicly_accessible = true
+# admin_cidr_blocks   = ["YOUR_IP/32"]  # curl -s https://checkip.amazonaws.com
