@@ -1,0 +1,157 @@
+# Single-instance deployment for the "just the API" testing phase (2026-09-23)
+# — deliberately the cheapest real deployment option, not a production
+# architecture: one EC2 box runs api+worker+beat+redis via Docker Compose,
+# talking to the RDS instance (rds.tf) already provisioned. No ALB, no
+# ECR, no ElastiCache, no NAT Gateway — each of those is a real monthly
+# cost this testing phase doesn't need yet. Revisit (ECS Fargate + ALB,
+# per the options already discussed) once end-to-end testing here is done
+# and this needs to survive real traffic/scaling.
+
+resource "tls_private_key" "ec2" {
+  algorithm = "RSA"
+  rsa_bits  = 4096
+}
+
+resource "aws_key_pair" "ec2" {
+  key_name   = "${var.project_name}-${var.environment}-ec2"
+  public_key = tls_private_key.ec2.public_key_openssh
+}
+
+# Saved locally, gitignored (*.pem already covered by *.local.env? no —
+# explicit pattern added in .gitignore) — this is the only copy; AWS
+# never stores the private half.
+resource "local_file" "ec2_private_key" {
+  filename        = "${path.module}/${var.project_name}-${var.environment}-ec2.pem"
+  content         = tls_private_key.ec2.private_key_pem
+  file_permission = "0600"
+}
+
+data "aws_ami" "amazon_linux" {
+  most_recent = true
+  owners      = ["amazon"]
+
+  # arm64 to match var.ec2_instance_type's default (t4g.small, Graviton)
+  # — mismatching these two is a hard RunInstances error, hit for real
+  # provisioning this (2026-09-23): AWS won't run an x86_64 AMI on an
+  # arm64 instance type or vice versa.
+  filter {
+    name   = "name"
+    values = ["al2023-ami-*-arm64"]
+  }
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
+}
+
+resource "aws_security_group" "ec2" {
+  name        = "${var.project_name}-${var.environment}-ec2"
+  description = "App server for ${var.project_name} ${var.environment}, SSH from admin_cidr_blocks only, API port open for testing"
+  vpc_id      = data.aws_vpc.default.id
+
+  tags = {
+    Project     = var.project_name
+    Environment = var.environment
+  }
+}
+
+resource "aws_security_group_rule" "ec2_ssh_from_admin" {
+  count             = length(var.admin_cidr_blocks) > 0 ? 1 : 0
+  type              = "ingress"
+  from_port         = 22
+  to_port           = 22
+  protocol          = "tcp"
+  cidr_blocks       = var.admin_cidr_blocks
+  security_group_id = aws_security_group.ec2.id
+  description       = "SSH, admin_cidr_blocks only, never opened to 0.0.0.0/0"
+}
+
+# API port open broadly during the testing phase, per the user's own
+# "just get it reachable, keep it cheap" call (2026-09-23) — no ALB in
+# front of it yet. Tighten to admin_cidr_blocks (or put a real ALB in
+# front) before this is anything other than a personal testing endpoint.
+resource "aws_security_group_rule" "ec2_api_public" {
+  type              = "ingress"
+  from_port         = 8000
+  to_port           = 8000
+  protocol          = "tcp"
+  cidr_blocks       = ["0.0.0.0/0"]
+  security_group_id = aws_security_group.ec2.id
+  description       = "API, open during testing phase, put behind an ALB before real use"
+}
+
+resource "aws_security_group_rule" "ec2_egress_all" {
+  type              = "egress"
+  from_port         = 0
+  to_port           = 0
+  protocol          = "-1"
+  cidr_blocks       = ["0.0.0.0/0"]
+  security_group_id = aws_security_group.ec2.id
+  description       = "Outbound to RDS, ECR-less docker pulls, OpenRouter/DataForSEO/etc APIs"
+}
+
+# rds.tf's own security group already allows anything inside the default
+# VPC's CIDR on 5432 (network.tf's postgres_from_vpc rule) — this
+# instance needs no separate grant to reach the database, only to exist
+# in the same VPC, which it does by default (no explicit vpc/subnet
+# argument needed below beyond the AMI's own default-subnet placement).
+
+resource "aws_instance" "app" {
+  ami                    = data.aws_ami.amazon_linux.id
+  instance_type          = var.ec2_instance_type
+  key_name               = aws_key_pair.ec2.key_name
+  vpc_security_group_ids = [aws_security_group.ec2.id]
+
+  # Public subnet + a public IP, same NAT-Gateway-avoidance reasoning as
+  # network.tf's own comment: this box needs outbound internet (pulling
+  # Docker images, calling OpenRouter/DataForSEO) and a NAT Gateway to
+  # give a private-subnet instance that same access costs ~$32/month
+  # sitting idle for no benefit over just placing it in a public subnet
+  # directly, for a single testing-phase box.
+  subnet_id                   = data.aws_subnets.default.ids[0]
+  associate_public_ip_address = true
+
+  root_block_device {
+    # 30GB minimum — the arm64 AL2023 AMI's own base snapshot requires it
+    # (hit for real provisioning this: 20GB was rejected outright).
+    volume_size = 30
+    volume_type = "gp3"
+  }
+
+  # Docker + Compose plugin only — no app code, no secrets, nothing
+  # cloned here. Deliberately minimal/idempotent; the actual app
+  # deployment (clone, .env, docker compose up) happens over SSH after
+  # boot, not baked into user_data, so it can be re-run/iterated on
+  # without replacing the instance.
+  user_data = <<-EOF
+    #!/bin/bash
+    dnf update -y
+    dnf install -y docker git
+    systemctl enable docker
+    systemctl start docker
+    usermod -aG docker ec2-user
+    # -aarch64, not -x86_64 — must match var.ec2_instance_type's
+    # architecture (t4g.small = Graviton/arm64), same mismatch class as
+    # the AMI filter above. Hit for real: the instance booted fine with
+    # an x86_64 binary silently present, only failed with "Exec format
+    # error" the first time docker-compose actually ran.
+    curl -SL https://github.com/docker/compose/releases/latest/download/docker-compose-linux-aarch64 -o /usr/local/bin/docker-compose
+    chmod +x /usr/local/bin/docker-compose
+  EOF
+
+  tags = {
+    Project     = var.project_name
+    Environment = var.environment
+    Name        = "${var.project_name}-${var.environment}-app"
+  }
+}
+
+resource "aws_eip" "app" {
+  instance = aws_instance.app.id
+  domain   = "vpc"
+
+  tags = {
+    Project     = var.project_name
+    Environment = var.environment
+  }
+}

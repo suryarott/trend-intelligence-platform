@@ -28,3 +28,13 @@ output "master_user_secret_arn" {
 output "security_group_id" {
   value = aws_security_group.rds.id
 }
+
+output "app_server_public_ip" {
+  description = "Elastic IP of the app server (ec2.tf) — SSH here, and the API is reachable at http://<this>:8000."
+  value       = aws_eip.app.public_ip
+}
+
+output "app_server_ssh_key_path" {
+  description = "Local path to the SSH private key for the app server. Gitignored — the only copy AWS doesn't also hold in Terraform state."
+  value       = local_file.ec2_private_key.filename
+}

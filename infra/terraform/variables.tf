@@ -83,6 +83,21 @@ variable "admin_cidr_blocks" {
   default     = []
 }
 
+variable "ec2_instance_type" {
+  description = <<-EOT
+    Instance size for the single-box "just the API" testing deployment
+    (ec2.tf) — api+worker+beat+redis all run here via Docker Compose.
+    t4g.small (2GB RAM, ARM Graviton) chosen over t4g.micro (1GB): the
+    Celery worker alone loads the local sentence-transformers embedding
+    model, which measured ~2.8GB resident on its own during local
+    testing (2026-09-22 session) — 1GB would OOM before the app even
+    finishes starting up. Not sized for real production load, only for
+    getting a real reachable deployment up during end-to-end testing.
+  EOT
+  type        = string
+  default     = "t4g.small"
+}
+
 variable "publicly_accessible" {
   description = "Whether RDS gets a public IP at all. Must be true for admin_cidr_blocks to matter (the security group alone doesn't grant a public IP) — same temporary-bootstrap-only caveat applies. False once the app's own compute layer lives in this VPC."
   type        = bool
