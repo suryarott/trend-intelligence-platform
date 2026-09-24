@@ -1,13 +1,14 @@
-# RDS PostgreSQL — Terraform
+# AWS infrastructure — Terraform
 
-Provisions the first piece of real (non-docker-compose) infrastructure
-for this project: an RDS PostgreSQL instance with pgvector support,
-sized and networked for a pilot-stage deployment (see each variable's
-own comment in `variables.tf` for the reasoning behind every default).
+Provisions the first real (non-docker-compose) infrastructure for this
+project: an RDS PostgreSQL instance with pgvector support (`rds.tf`) and
+a single EC2 app server (`ec2.tf`) running `api`+`worker`+`beat`+`redis`
+via Docker Compose. This is a **testing-phase deployment**, not a
+production architecture — see each file's own module docstring for the
+cost/scope reasoning (no ALB/ECR/ElastiCache/NAT Gateway, deliberately).
 
 Reuses the AWS account's default VPC/subnets rather than creating a
-dedicated one (see `network.tf`'s own comment on why) — this is meant to
-be simple to stand up today, not a complete production network design.
+dedicated one (see `network.tf`'s own comment on why).
 
 ## Before you run this
 
@@ -23,10 +24,13 @@ locally — the AWS Console session in your browser doesn't give Terraform
 
 2. **Create an IAM user for Terraform** (don't use root credentials):
    - AWS Console → IAM → Users → Create user → e.g. `terraform-cli`
-   - Attach a policy scoped to what this module needs: `AmazonRDSFullAccess`,
-     `AmazonVPCReadOnlyAccess`, and `SecretsManagerReadWrite` cover it for
-     now — tighten to a custom least-privilege policy once this is more
-     than a one-off setup.
+   - Attach policies scoped to what this module needs: `AmazonRDSFullAccess`,
+     `AmazonVPCReadOnlyAccess`, `SecretsManagerReadWrite`, and
+     `AmazonEC2FullAccess` (the last one specifically for `ec2.tf` — a
+     read-only VPC policy isn't enough to create security groups/
+     instances, hit for real provisioning this the first time). Tighten
+     to a custom least-privilege policy once this is more than a one-off
+     setup.
    - Security credentials tab → Create access key → "Command Line
      Interface (CLI)" use case → save the Access Key ID and Secret Access
      Key (shown once).
@@ -51,12 +55,25 @@ terraform plan    # review what it would create — this is the moment to catch 
 terraform apply
 ```
 
-`apply` creates a real, billed RDS instance (db.t4g.micro, single-AZ,
-~$12-15/month — small against your $100 free-tier credit, but real).
-Nothing here should be applied without you having reviewed the plan
-output first.
+`apply` creates real, billed resources: an RDS instance (`db.t4g.micro`,
+single-AZ, ~$12-15/month) and an EC2 app server (`t4g.small`, ~$12-15/month)
+— together a fraction of a $100 free-tier credit, but real ongoing cost.
+Nothing here should be applied without reviewing the plan output first.
 
-## After it's up
+Two account-specific errors to expect on a fresh AWS account (both
+already fixed in this module's defaults, documented here in case a
+different account/region hits variants):
+- **Free-tier accounts cap `backup_retention_days` below 7** —
+  `FreeTierRestrictionError` on `apply` if you raise it; the default (1)
+  already accounts for this.
+- **`postgres_engine_version`'s default goes stale** — AWS deprecates
+  old minor versions on its own schedule. If `apply` fails with
+  `Cannot find version X for postgres`, run
+  `aws rds describe-db-engine-versions --engine postgres --region us-east-2 --query "DBEngineVersions[].EngineVersion"`
+  and set `terraform.tfvars`'s `postgres_engine_version` to whatever's
+  actually current.
+
+## Setting up the database (after `apply`)
 
 1. **Retrieve the master password** (RDS generated it; nobody typed one):
    ```powershell
@@ -65,6 +82,9 @@ output first.
      --query SecretString --output text
    ```
    This returns JSON like `{"username":"postgres","password":"..."}`.
+   The password can contain characters (`@`, `/`, etc.) that break a
+   connection string if pasted in raw — URL-encode it first wherever it
+   goes into a `postgresql://` URL (Python: `urllib.parse.quote(pw, safe="")`).
 
 2. **Temporarily open access** to run migrations from your laptop — edit
    `terraform.tfvars`:
@@ -73,50 +93,134 @@ output first.
    admin_cidr_blocks    = ["YOUR_IP/32"]
    ```
    then `terraform apply` again. Find your IP with
-   `curl -s https://checkip.amazonaws.com`.
+   `curl -s https://checkip.amazonaws.com` — and re-check it before every
+   later `apply` too if your ISP uses dynamic/CGNAT addressing (this one
+   rotated mid-session more than once; SSH/psql just time out silently
+   when the allowlisted IP is stale, nothing announces it).
 
-3. **Run this repo's own migrations** against the new endpoint — they
-   already create the `vector` extension, every table, RLS policy, and
-   the four app-level DB roles (`app_user`/`app_admin`/`app_ingestion`/
-   `app_forecasting`):
-   ```powershell
-   $env:DATABASE_URL_ADMIN = "postgresql+asyncpg://postgres:<password>@$(terraform output -raw db_endpoint)/trend_intel"
-   cd ../../apps/api
-   python -m alembic upgrade head
-   ```
-
-4. **Rotate the 4 app-level role passwords before this holds any real
-   client data.** Migrations `0001_initial.py`, `0013_admin.py`,
-   `0017_ingestion_engine.py`, and `0024_forecasting_engine.py` each
-   hardcode a role's password (`app_user_local_pw`, etc. — every one
-   explicitly commented "local-dev-only"). Fixed via a follow-up
-   migration (`0032_rotate_role_passwords.py`) rather than editing those
-   in place (applied migrations are immutable in this codebase, same
-   convention as `scoring_rules`/BR-018). It's a no-op unless you set
-   the matching environment variable before running `alembic upgrade
-   head` against a real database:
+3. **Rotate the 4 app-level role passwords while migrating** — migrations
+   `0001_initial.py`, `0013_admin.py`, `0017_ingestion_engine.py`, and
+   `0024_forecasting_engine.py` each hardcode a role's password
+   (`app_user_local_pw`, etc. — every one explicitly commented
+   "local-dev-only"). `0032_rotate_role_passwords.py` fixes this via
+   `ALTER ROLE` (rather than editing those in place — applied migrations
+   are immutable in this codebase, same convention as
+   `scoring_rules`/BR-018), but it's a **no-op unless the matching
+   environment variable is set before that migration runs**:
 
    ```powershell
+   $env:DATABASE_URL_ADMIN = "postgresql+asyncpg://postgres:<url-encoded password>@$(terraform output -raw db_endpoint)/trend_intel"
    $env:APP_USER_DB_PASSWORD = "<generate a real secret>"
    $env:APP_ADMIN_DB_PASSWORD = "<generate a real secret>"
    $env:APP_INGESTION_DB_PASSWORD = "<generate a real secret>"
    $env:APP_FORECASTING_DB_PASSWORD = "<generate a real secret>"
+   cd ../../apps/api
    python -m alembic upgrade head
    ```
 
-   Whichever of these you set, you MUST also update that role's
-   connection string (step 6 below) to match — this migration only
-   changes the password in Postgres, it can't also update every
-   service's own `DATABASE_URL`. One-time rotation, not an ongoing
-   mechanism: see the migration's own docstring.
+   **If migrations already ran without these set** (0032 already applied
+   as a no-op — this is what actually happened setting up `nexsys-pilot`,
+   since the gap was found only after the first migration run), alembic
+   won't re-run 0032 just because the env vars showed up later. Rotate
+   directly instead — connect with the master user and run `ALTER ROLE
+   <role> PASSWORD '<new password>'` for each of the 4 roles. A quick way
+   to do this via the api container's own asyncpg dependency (avoids
+   needing `psql` installed anywhere):
+   ```python
+   # one-liner per role, or loop over all 4 — see git history
+   # (2026-09-22 session) for the exact script used, which also
+   # URL-encodes the master password and avoids ever printing a
+   # password to stdout/a shell history.
+   await conn.execute(f"ALTER ROLE app_user PASSWORD '{new_password}'")
+   ```
+   Save whatever you generate somewhere durable and gitignored — this
+   repo's own convention is `infra/terraform/rds-role-passwords.local.env`
+   (covered by `.gitignore`'s `*.local.env` pattern), never committed.
 
-5. **Lock it back down** — remove `publicly_accessible`/
+4. **Lock it back down** — remove `publicly_accessible`/
    `admin_cidr_blocks` from `terraform.tfvars` and `terraform apply`
-   again once migrations have run. The database should go back to being
-   reachable only from inside the VPC, exactly like before step 2.
+   again once migrations/rotation are done. The database should go back
+   to being reachable only from inside the VPC.
 
-6. **Point the app at it** — update each service's `.env` (`apps/api`,
-   `apps/ingestion-engine`, `apps/forecasting-engine`) with connection
-   strings using the appropriate role's credentials (the real passwords
-   set in step 4, not the local-dev ones, and not the master user) and
-   the new `db_endpoint`.
+## Deploying the app (`ec2.tf`)
+
+The EC2 app server needs the repo's code and two sets of secrets: the
+app's own `.env` (LLM provider keys, DataForSEO, etc. — same file as
+local dev) and the database connection details. Neither is baked into
+`user_data` — both go on over SSH, after boot, so they can be
+updated/iterated on without replacing the instance.
+
+1. **Get code onto the box.** The repo is private, so the instance needs
+   its own credential — not your personal one (never put a personal SSH
+   key or PAT on a shared/cloud box; it would grant that box everything
+   your account can reach, not just this repo). Generate a
+   repo-scoped deploy key ON the instance itself:
+   ```bash
+   ssh -i nexsys-pilot-ec2.pem ec2-user@$(terraform output -raw app_server_public_ip) \
+     "ssh-keygen -t ed25519 -f ~/.ssh/deploy_key -N '' -C 'nexsys-pilot-deploy' -q; cat ~/.ssh/deploy_key.pub"
+   ```
+   Add the printed public key at
+   `https://github.com/<org>/<repo>/settings/keys` → **Add deploy key**
+   (read-only, no write access needed). Then, back on the instance:
+   ```bash
+   ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts
+   cat > ~/.ssh/config <<'EOF'
+   Host github.com
+     HostName github.com
+     User git
+     IdentityFile ~/.ssh/deploy_key
+     IdentitiesOnly yes
+   EOF
+   chmod 600 ~/.ssh/config
+   git clone git@github.com:<org>/<repo>.git ~/app
+   ```
+
+2. **Copy the app's own `.env`** (LLM provider config, DataForSEO, etc.
+   — exactly what local dev uses):
+   ```bash
+   scp -i nexsys-pilot-ec2.pem apps/api/.env ec2-user@<ip>:~/app/apps/api/.env
+   ```
+
+3. **Write the DB connection env file** (`infra/.env` on the instance —
+   `docker-compose.aws.yml` auto-loads a file literally named `.env` in
+   its own directory). Three values, all URL-encoded where needed:
+   ```
+   DB_HOST=<terraform output -raw db_address>
+   APP_USER_DB_PASSWORD=<from rds-role-passwords.local.env>
+   APP_ADMIN_DB_PASSWORD=<from rds-role-passwords.local.env>
+   MASTER_DB_PASSWORD=<URL-encoded master password, from Secrets Manager>
+   ```
+   `MASTER_DB_PASSWORD` (not `APP_USER_DB_PASSWORD`) backs
+   `DATABASE_URL_ADMIN` in `docker-compose.aws.yml` — matching local
+   dev's own convention, `DATABASE_URL_ADMIN` is always the superuser,
+   never the RLS-bound runtime role. Getting this wrong crash-loops the
+   `api` container on "permission denied for table alembic_version" —
+   `app_user` has no ownership/grant on that table at all, only whoever
+   actually ran the migrations does.
+
+4. **Build and run**:
+   ```bash
+   cd ~/app/infra && sudo docker-compose -f docker-compose.aws.yml up -d --build
+   ```
+   First build installs `torch`/`sentence-transformers` from scratch —
+   several minutes on a `t4g.small`. Two AMI-specific gotchas already
+   fixed in `ec2.tf`'s `user_data` (documented here in case a different
+   base image hits variants): the AL2023 `docker` package ships without
+   the `buildx` plugin (`compose build` fails outright without it, and
+   there's no `docker-buildx-plugin` dnf package on this AMI — installed
+   manually), and `docker-compose-linux-x86_64` silently "works" (wrong
+   binary present, no error) until the first time it actually runs,
+   failing with `Exec format error` on an arm64 (Graviton) instance —
+   needs the `-aarch64` build.
+
+5. **Verify**:
+   ```bash
+   curl http://<app_server_public_ip>:8000/docs   # should be 200
+   ```
+   `/auth/dev-login` correctly 404s here (`ENVIRONMENT=production` is set
+   in `docker-compose.aws.yml` — same `environment=="local"`-gated
+   pattern this codebase already uses everywhere else, not a bug).
+
+**To redeploy after a code change**: `git pull` on the instance, then
+re-run step 4's `up -d --build` — Compose only rebuilds layers that
+actually changed.
