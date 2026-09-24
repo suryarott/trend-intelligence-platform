@@ -137,6 +137,14 @@ resource "aws_instance" "app" {
     # error" the first time docker-compose actually ran.
     curl -SL https://github.com/docker/compose/releases/latest/download/docker-compose-linux-aarch64 -o /usr/local/bin/docker-compose
     chmod +x /usr/local/bin/docker-compose
+    # AL2023's own `docker` package doesn't bundle the buildx plugin (no
+    # docker-buildx-plugin dnf package exists on this AMI either) — the
+    # docker-compose v2 binary above requires it for `compose build`,
+    # confirmed live: "compose build requires buildx 0.17.0 or later"
+    # with no plugin installed at all. Installed manually, not via dnf.
+    mkdir -p /usr/local/lib/docker/cli-plugins
+    curl -SL https://github.com/docker/buildx/releases/download/v0.37.1/buildx-v0.37.1.linux-arm64 -o /usr/local/lib/docker/cli-plugins/docker-buildx
+    chmod +x /usr/local/lib/docker/cli-plugins/docker-buildx
   EOF
 
   tags = {
