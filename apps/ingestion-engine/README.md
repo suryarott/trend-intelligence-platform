@@ -163,6 +163,17 @@ same "off by default, a deliberate operator decision" pattern as
   `YOUTUBE_API_KEY=...`.
 - **Keyword Planner**: see "Keyword Planner setup" below — five
   credential fields, not one, plus a manual Google review step.
+- **DataForSEO Keywords**: pay-as-you-go account at
+  [app.dataforseo.com](https://app.dataforseo.com), then
+  `DATAFORSEO_CONNECTOR_ENABLED=true`, `DATAFORSEO_LOGIN`,
+  `DATAFORSEO_PASSWORD` from the API Access tab (distinct from your
+  account login). Real (small) dollar cost per call, not a free quota —
+  see `dataforseo_keywords.py`'s own docstring.
+- **Apify social** (Reddit, Instagram, TikTok, X, Facebook, YouTube,
+  Pinterest, Threads, Snapchat): see "Apify social setup" below — read
+  it before flipping this on, it's a materially different risk category
+  from every connector above it.
+- **Slack** (your own workspace only): see "Slack setup" below.
 
 ## Keyword Planner setup
 
@@ -213,6 +224,124 @@ though real search-volume numbers (as opposed to Google's bucketed
 ranges for accounts with no ad-spend history) may depend on Basic Access
 actually being approved; that's Google's own behavior to verify against
 a real token, not something this codebase can control or fake around.
+
+## Apify social setup
+
+Read this before enabling `APIFY_CONNECTOR_ENABLED` — it's not the same
+kind of decision as any connector above it.
+
+Every other source in this file is either an official, sanctioned API
+(Tier 1) or this service's own direct scrape of a page with no
+robots.txt/anti-scraping stance (`web_scraping`, Tier 2 but *our own*
+scrape). This one pays a third party (Apify) to scrape each platform's
+logged-out pages on our behalf and resells the result as an API call —
+the exact risk category this codebase removed `amazon.py`/`tiktok.py`
+over on 2026-09-09 (see `docs/DATA_ACQUISITION_TIERS.md`). It exists
+because most official social APIs are unavailable to this project, and
+the user explicitly chose to proceed after that precedent was explained.
+
+1. **Create an Apify account** at [apify.com](https://apify.com) — free
+   tier includes $5/month usage credit, no card required.
+2. **Get an API token** from
+   [console.apify.com/settings/integrations](https://console.apify.com/settings/integrations).
+3. Set `APIFY_CONNECTOR_ENABLED=true` and `APIFY_API_TOKEN=...`.
+4. **Enable each source in Admin → Sources** (`apify_instagram`,
+   `apify_tiktok`, …). The engine stages rows either way, but the main
+   app only consumes sources an admin has enabled.
+
+| Platform | Actor | Mode | ~$/1,000 results |
+|---|---|---|---|
+| Reddit | `trudax/reddit-scraper-lite` | seed subreddits (`reddit.py`'s list) | 3.40 |
+| Instagram | `apify/instagram-hashtag-scraper` | hashtags derived from `SEED_KEYWORDS` | 1.90–2.60 |
+| TikTok | `clockworks/tiktok-scraper` | keyword search | 1.70 |
+| X | `apidojo/tweet-scraper` | keyword search, 50-tweet minimum per run | 0.40 |
+| Facebook | `apify/facebook-posts-scraper` | public page URLs only (`APIFY_FACEBOOK_PAGES`) | 2.00 |
+| YouTube | `streamers/youtube-scraper` | keyword search | 2.40 |
+| Pinterest | `bovi/pinterest-scraper` | keyword search | 2.80–5.00 |
+| Threads | `themineworks/threads-scraper` | keyword search, one query per run | 2.00 |
+| Snapchat | `maximedupre/snapchat-user-spotlight-scraper` | public usernames only (`APIFY_SNAPCHAT_PROFILES`) | 2.65 |
+
+Every Actor was verified logged-out and pay-per-result (no monthly
+rental) against its own Store page before building. Things worth knowing:
+
+- **Facebook and Snapchat can't do trend discovery.** Neither Actor
+  supports keyword search logged-out. Facebook ships with six large
+  public brand pages (brand signal); Snapchat ships with no usernames and
+  is skipped until you add real ones — its Actor also has only ~4
+  monthly users, the thinnest dependency here.
+- **Pinterest's Actor is thinly used** — the only well-rated one is a
+  $35/month rental. Swap if it proves unreliable (its parser in
+  `apify_social.py` is coupled to its output schema).
+- **X needs a paid Apify plan in practice**: free users get 5 runs/month
+  of 10 items, against the Actor's own 50-tweet minimum.
+- **Cost**: `APIFY_MAX_ITEMS_PER_PLATFORM` (50) × 8 seeded platforms,
+  once/day, is roughly $29/month worst case — beyond the $5 free credit.
+  `APIFY_DAILY_ITEM_BUDGET` (500) caps items *requested* per day across
+  all platforms. It bounds worst-case spend but doesn't track real cost
+  the way `dataforseo_keywords.py` does — Apify's sync endpoint returns
+  only the dataset, no billing data. Trim `APIFY_PLATFORMS` to run fewer.
+
+Not yet live-tested — no Apify account exists in this development
+environment. The full code path (URL/auth shape, each Actor's input,
+output parsing, per-platform failure isolation, budget stop) was verified
+against a mocked Apify API using each Actor's documented sample output;
+the first real run against a funded account is the actual verification.
+
+## Slack setup
+
+Reads channels in **your own Slack workspace** that you've invited the
+bot into — e.g. a `#trend-watch` channel where your team posts things
+they're seeing. Your own workspace only: Slack's API terms forbid
+persistently storing another organization's data or using it to benefit
+other organizations, which is what this pipeline does with every signal.
+`SLACK_TEAM_ID` enforces that — the connector refuses any token whose
+workspace doesn't match.
+
+1. At [api.slack.com/apps](https://api.slack.com/apps): **Create New App →
+   From a manifest**, pick **your own workspace**, and paste:
+   ```yaml
+   display_information:
+     name: Trend Intelligence Reader
+   features:
+     bot_user:
+       display_name: trend-reader
+       always_online: false
+   oauth_config:
+     scopes:
+       bot:
+         - channels:read
+         - channels:history
+         - groups:read
+         - groups:history
+   settings:
+     org_deploy_enabled: false
+     socket_mode_enabled: false
+     token_rotation_enabled: false
+   ```
+   Read-only scopes: list channels and read their history, public and
+   private. The bot can only read channels it's been invited into.
+2. **Install to Workspace**, then copy the **Bot User OAuth Token**
+   (`xoxb-...`) from "OAuth & Permissions" into `SLACK_BOT_TOKEN`.
+3. **Find your team ID** — run this with your token and copy `team_id`
+   (starts with `T`) into `SLACK_TEAM_ID`:
+   ```bash
+   curl -H "Authorization: Bearer xoxb-your-token" https://slack.com/api/auth.test
+   ```
+4. **Invite the bot** into each channel it should read: `/invite @trend-reader`.
+5. Set `SLACK_CONNECTOR_ENABLED=true`, then enable `slack` in Admin → Sources.
+
+Runs every 6 hours with a 12-hour lookback (one missed run doesn't lose
+messages; re-fetched ones dedupe). Top-level messages only — thread
+replies aren't read, but their count adds to the parent's engagement.
+Stores a ~200-char snippet, the channel name and reply/reaction counts;
+user mentions become `@someone` and no author identity is ever stored.
+Because the app lives in the same workspace it's installed in, it counts
+as an internal app and keeps Slack's normal rate limits (not the 2025
+1-request/minute throttle on distributed non-Marketplace apps).
+
+Not yet live-tested — no Slack workspace exists in this environment. The
+flow was verified against a mocked Slack API; the first real run is the
+actual verification.
 
 ## Free-tier budgets
 

@@ -125,6 +125,46 @@ class Settings(BaseSettings):
     dataforseo_password: str = ""
     dataforseo_daily_keyword_budget: int = 500
 
+    # Apify social (app/connectors/apify_social.py) — Tier 2, vendor-
+    # mediated scraping of Reddit/Instagram/TikTok/X/Facebook/YouTube/
+    # Pinterest/Threads/Snapchat. The SAME risk category this codebase
+    # removed amazon.py/tiktok.py over on 2026-09-09 — read that module's
+    # docstring and docs/DATA_ACQUISITION_TIERS.md before enabling.
+    # Pay-per-result, not a free quota: at the defaults below (50 items x
+    # 8 seeded platforms, once/day) worst case is roughly $29/month —
+    # beyond Apify's $5/month free credit.
+    apify_connector_enabled: bool = False
+    apify_api_token: str = ""  # from https://console.apify.com/settings/integrations
+    apify_platforms: str = "reddit,instagram,tiktok,x,facebook,youtube,pinterest,threads,snapchat"
+    # Per platform per run. X's Actor enforces a 50-tweet minimum, so it
+    # uses max(this, 50) regardless.
+    apify_max_items_per_platform: int = 50
+    # Shared across every platform — bounds items *requested* per day,
+    # not actual spend (Apify's sync endpoint returns no billing data).
+    apify_daily_item_budget: int = 500
+    apify_max_concurrent_runs: int = 4  # Apify's free plan caps concurrent runs at 5
+    # Facebook's Actor only reads public page URLs (no keyword search
+    # logged-out) — page slugs, one per seed category. Real, large public
+    # brand pages: brand signal, not open trend discovery. Tune per pilot.
+    apify_facebook_pages: str = "nike,sephora,REI,Gymshark,hypebeast,engadget"
+    # Snapchat's Actor only reads public usernames — deliberately empty
+    # (platform skipped) until an operator adds real creator usernames.
+    apify_snapchat_profiles: str = ""
+
+    # Slack (app/connectors/slack.py) — official Web API, read-only bot
+    # token, OPERATOR'S OWN WORKSPACE ONLY: Slack's API terms forbid
+    # persistently storing, or benefiting other organizations with,
+    # another organization's data. slack_team_id is that guard — the
+    # connector refuses any token whose workspace (auth.test) differs.
+    slack_connector_enabled: bool = False
+    slack_bot_token: str = ""  # xoxb-..., from your app's "OAuth & Permissions" page
+    slack_team_id: str = ""  # your own workspace's ID (T...), from auth.test
+    # 12h lookback on a 6-hour schedule: overlap survives one missed run;
+    # re-fetched messages dedupe on external_id at insert.
+    slack_lookback_hours: int = 12
+    slack_max_channels: int = 20
+    slack_max_pages_per_channel: int = 5
+
     # The generic web scraper (Playwright + httpx). Off by default in the
     # sense that matters — SCRAPE_TARGETS_JSON ships pointed at two pages
     # on books.toscrape.com (a real site built specifically for scraping

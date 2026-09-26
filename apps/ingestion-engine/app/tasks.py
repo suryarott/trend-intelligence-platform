@@ -182,6 +182,53 @@ async def _run_dataforseo_keywords() -> dict:
     return {"inserted": inserted, "failed": failed, "cost_usd": connector.last_cost_usd}
 
 
+@celery_app.task(name="app.tasks.run_apify_social")
+def run_apify_social() -> dict:
+    return asyncio.run(_run_apify_social())
+
+
+async def _run_apify_social() -> dict:
+    if not settings.apify_connector_enabled:
+        return {"skipped_disabled": True}
+    from app.connectors.apify_social import ApifySocialConnector
+
+    try:
+        connector = ApifySocialConnector()
+    except RuntimeError as exc:
+        logger.info("apify_social: %s", exc)
+        return {"skipped_disabled": True, "reason": str(exc)}
+
+    summary: dict[str, dict] = {}
+    for source, (signals, failed) in (await connector.fetch_all()).items():
+        summary[source] = {"inserted": await insert_raw_signals(signals), "failed": failed}
+        if failed:
+            logger.warning("%s: %s", source, failed)
+    return summary
+
+
+@celery_app.task(name="app.tasks.run_slack")
+def run_slack() -> dict:
+    return asyncio.run(_run_slack())
+
+
+async def _run_slack() -> dict:
+    if not settings.slack_connector_enabled:
+        return {"skipped_disabled": True}
+    from app.connectors.slack import SlackConnector
+
+    try:
+        connector = SlackConnector()
+    except RuntimeError as exc:
+        logger.info("slack: %s", exc)
+        return {"skipped_disabled": True, "reason": str(exc)}
+
+    items, failed = await connector.fetch_signals()
+    inserted = await insert_raw_signals(items)
+    if failed:
+        logger.warning("slack: %s", failed)
+    return {"inserted": inserted, "failed": failed}
+
+
 @celery_app.task(name="app.tasks.run_keyword_planner")
 def run_keyword_planner() -> dict:
     return asyncio.run(_run_keyword_planner())

@@ -57,4 +57,14 @@ celery_app.conf.beat_schedule = {
     # moving monthly data, nothing to gain from tighter polling); offset
     # 15 min later purely so the two don't fire in the same instant.
     "run-dataforseo-keywords": {"task": "app.tasks.run_dataforseo_keywords", "schedule": crontab(minute=15, hour=7)},
+    # Apify social (app/connectors/apify_social.py) — once/day for every
+    # platform in one task. Pay-per-result, so cost (not freshness) is
+    # what a tighter cadence would trade against; offset from the keyword
+    # connectors purely so they don't all fire in the same instant.
+    "run-apify-social": {"task": "app.tasks.run_apify_social", "schedule": crontab(minute=30, hour=7)},
+    # Slack (app/connectors/slack.py) — every 6 hours: the operator's own
+    # team chatter is fresher signal than slow-moving keyword data, and
+    # an internal app's rate limits are generous. Offset from YouTube's
+    # minute-0 slot so the two don't fire together.
+    "run-slack": {"task": "app.tasks.run_slack", "schedule": crontab(minute=45, hour="*/6")},
 }
