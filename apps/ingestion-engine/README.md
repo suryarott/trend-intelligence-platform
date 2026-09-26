@@ -277,15 +277,25 @@ rental) against its own Store page before building. Things worth knowing:
 - **Cost**: `APIFY_MAX_ITEMS_PER_PLATFORM` (50) × 8 seeded platforms,
   once/day, is roughly $29/month worst case — beyond the $5 free credit.
   `APIFY_DAILY_ITEM_BUDGET` (500) caps items *requested* per day across
-  all platforms. It bounds worst-case spend but doesn't track real cost
-  the way `dataforseo_keywords.py` does — Apify's sync endpoint returns
-  only the dataset, no billing data. Trim `APIFY_PLATFORMS` to run fewer.
+  all platforms, before any run starts. Each finished run's real cost
+  (Apify's `usageTotalUsd`) is also logged per platform and in total on
+  every task run, the same way `dataforseo_keywords.py` logs its spend.
+  Small runs cost more per item than the headline rates (per-run start
+  fees): the first live run's 10-item Reddit pull cost $0.08, not $0.034.
+  Trim `APIFY_PLATFORMS` to run fewer.
+- **Free plan and X**: free users get 5 X runs/month capped at 10 items,
+  so the daily schedule exhausts that within a week. Drop `x` from
+  `APIFY_PLATFORMS` on the free plan, or upgrade.
 
-Not yet live-tested — no Apify account exists in this development
-environment. The full code path (URL/auth shape, each Actor's input,
-output parsing, per-platform failure isolation, budget stop) was verified
-against a mocked Apify API using each Actor's documented sample output;
-the first real run against a funded account is the actual verification.
+**Live-verified 2026-09-26** against a real free-plan account: 7 of 8
+seeded platforms returned real data on the first run, which also caught
+four real gaps, all since fixed — Facebook's run succeeded but the single
+long-held HTTP call dropped before returning it (runs are now started,
+polled, then read, so a dropped connection just retries); Reddit's vote
+and comment counts only exist with `includeMediaLinks`, and without its
+`skip*` flags most paid items were community/comment records; Pinterest's
+`maxItems` turned out to be per keyword; and Pinterest search returns no
+repin counts, now stored as NULL engagement rather than a misleading 0.
 
 ## Slack setup
 

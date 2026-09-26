@@ -199,10 +199,17 @@ async def _run_apify_social() -> dict:
         return {"skipped_disabled": True, "reason": str(exc)}
 
     summary: dict[str, dict] = {}
-    for source, (signals, failed) in (await connector.fetch_all()).items():
-        summary[source] = {"inserted": await insert_raw_signals(signals), "failed": failed}
-        if failed:
-            logger.warning("%s: %s", source, failed)
+    total_cost = 0.0
+    for source, result in (await connector.fetch_all()).items():
+        summary[source] = {"inserted": await insert_raw_signals(result.signals), "failed": result.failed, "cost_usd": result.cost_usd}
+        total_cost += result.cost_usd
+        if result.failed:
+            logger.warning("%s: %s", source, result.failed)
+    # Real dollar cost (each run's settled usageTotalUsd) plus the account's
+    # authoritative monthly total, logged every run so spend stays visible.
+    logger.info("apify_social: cost $%.4f this run, $%s this billing month", total_cost, connector.monthly_usage_usd)
+    summary["total_cost_usd"] = round(total_cost, 4)
+    summary["monthly_usage_usd"] = connector.monthly_usage_usd
     return summary
 
 

@@ -1,7 +1,8 @@
 """Apify-backed social platform adapters — **Tier 2, vendor-mediated
 scraping** for Reddit, Instagram, TikTok, X, Facebook, YouTube, Pinterest,
-Threads and Snapchat, via public Apify Store Actors called through
-Apify's `run-sync-get-dataset-items` REST endpoint.
+Threads and Snapchat, via public Apify Store Actors (start a run, poll
+until it finishes, then read its dataset — see _run_actor for why not
+Apify's one-call `run-sync-get-dataset-items`).
 
 Built at the user's explicit request (2026-09-26) after most official
 social APIs proved unavailable to this project (Reddit's rejected
@@ -16,10 +17,19 @@ and Apify's API reference before writing this (not guessed): Actor ID,
 input field names, output field names, pay-per-result pricing (no
 monthly rentals — a $35/mo Pinterest Actor was passed over on cost), and
 that each works logged-out (the doc's rules 1 and 4 — no login walls, no
-session cookies — hold for every Actor below). What is NOT verified: a
-real run against a funded account. None exists in this environment yet;
-the first real run is the actual verification, as with every connector
-here built against docs rather than a sandbox.
+session cookies — hold for every Actor below).
+
+Live-verified 2026-09-26 against the user's real (free-plan) account:
+7 of 8 seeded platforms returned real data on the first run, and it
+caught four real gaps the docs alone didn't surface, all fixed here —
+Facebook's run SUCCEEDED but the long-held sync HTTP connection dropped
+before returning it (paid-for data lost; hence _run_actor's start/poll/
+fetch); Reddit's upVotes/numberOfComments only exist with
+`includeMediaLinks` on, and without `skip*` flags 6 of 10 paid items
+were community/comment records, not posts; Pinterest's `maxItems` is
+per keyword (58 items against a cap of 10); and Pinterest search mode
+returns `repin_count: null`, now stored as NULL engagement rather than a
+misleading 0.
 
 Two platforms can't do keyword/trend discovery logged-out at all, only
 fixed-account monitoring: Facebook (public page URLs only) and Snapchat
@@ -37,7 +47,8 @@ one platform among many; its SOURCE_NAME (`apify_reddit`) is unchanged.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from typing import Callable
 
 import httpx
@@ -47,15 +58,26 @@ from app.connectors.keyword_planner import SEED_KEYWORDS
 from app.connectors.reddit import SEED_SUBREDDITS
 from app.quota import try_reserve
 
-# Apify's path segment is `owner~name`, not the `owner/name` slug the
-# Store displays — a literal slash would split the URL path and 404.
-API_URL_TEMPLATE = "https://api.apify.com/v2/acts/{actor_path}/run-sync-get-dataset-items"
+API_BASE = "https://api.apify.com/v2"
 # One shared daily budget across every platform, so enabling more
 # platforms can't silently multiply spend past what the operator set.
 BUDGET_KEY = "apify"
-# Apify's sync endpoint returns 408 past 300s; slightly longer here so
-# that 408 (with its message) is what we see, not a bare client timeout.
-RUN_TIMEOUT_SECONDS = 310.0
+# Passed to Apify as the run's own timeout, so an Actor that hangs stops
+# on Apify's side (and stops billing) rather than only on ours. 600, not
+# 300: live, Reddit with includeMediaLinks (it opens each post for vote
+# counts) timed out at 300s on 13 of 14 pages. These Actors bill per
+# result, so a longer ceiling doesn't raise the per-item price.
+ACTOR_RUN_TIMEOUT_SECONDS = 600
+POLL_WAIT_SECONDS = 60  # Apify's own maximum for waitForFinish
+# Backstop past the Actor's own timeout — if a run still isn't terminal
+# by then, it's aborted so it can't keep billing unwatched.
+POLL_DEADLINE_SECONDS = ACTOR_RUN_TIMEOUT_SECONDS + 120
+MAX_READ_ATTEMPTS = 3
+_TERMINAL = {"SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED"}
+# Live-observed: a run's usageTotalUsd is understated at the moment it
+# goes terminal (Facebook read $0.001 at completion, $0.031 minutes
+# later) — charges settle afterwards. Costs are re-read after this wait.
+COST_SETTLE_SECONDS = 30
 # The doc's rules 2 and 5 (factual extraction, transform don't
 # reproduce): post bodies are creative text, so only a short snippet is
 # stored — same ~200-char scale as scraping/run.py's _article_to_signal.
@@ -67,8 +89,12 @@ def _snippet(text: str | None) -> str:
     return text if len(text) <= SNIPPET_CHARS else text[: SNIPPET_CHARS - 1].rstrip() + "…"
 
 
-def _sum(*values) -> int:
-    return sum(int(v or 0) for v in values)
+def _engagement(*values) -> int | None:
+    """None, not 0, when the platform gave no counts at all — raw_signals'
+    own convention ("Null where a source has no such number"). Negative
+    values are sentinels some Actors use for hidden counts, not real."""
+    counts = [int(v) for v in values if v is not None and int(v) >= 0]
+    return sum(counts) if counts else None
 
 
 def _per_seed(cap: int, seeds: list[str]) -> int:
@@ -79,8 +105,8 @@ def _csv(value: str) -> list[str]:
     return [part.strip() for part in value.split(",") if part.strip()]
 
 
-# (item id, raw_text, engagement) or None to drop the item.
-Parsed = tuple[str, str, int] | None
+# (item id, raw_text, engagement or None if unknown) or None to drop the item.
+Parsed = tuple[str, str, int | None] | None
 
 
 @dataclass(frozen=True)
@@ -101,13 +127,13 @@ def _parse_reddit(item: dict) -> Parsed:
     if item.get("dataType") != "post" or not item.get("id") or not item.get("title"):
         return None
     community = item.get("communityName") or "r/unknown"  # already "r/<name>"-shaped
-    return item["id"], f"{community}: {_snippet(item['title'])}", _sum(item.get("upVotes"), item.get("numberOfComments"))
+    return item["id"], f"{community}: {_snippet(item['title'])}", _engagement(item.get("upVotes"), item.get("numberOfComments"))
 
 
 def _parse_instagram(item: dict) -> Parsed:
     if not item.get("id") or not item.get("caption"):
         return None
-    return item["id"], f"Instagram post: {_snippet(item['caption'])}", _sum(item.get("likesCount"), item.get("commentsCount"))
+    return item["id"], f"Instagram post: {_snippet(item['caption'])}", _engagement(item.get("likesCount"), item.get("commentsCount"))
 
 
 def _parse_tiktok(item: dict) -> Parsed:
@@ -115,14 +141,14 @@ def _parse_tiktok(item: dict) -> Parsed:
         return None
     # Interactions only — playCount is views, orders of magnitude larger,
     # and would drown every other platform's engagement numbers.
-    engagement = _sum(item.get("diggCount"), item.get("commentCount"), item.get("shareCount"))
+    engagement = _engagement(item.get("diggCount"), item.get("commentCount"), item.get("shareCount"))
     return item["id"], f"TikTok: {_snippet(item['text'])}", engagement
 
 
 def _parse_x(item: dict) -> Parsed:
     if not item.get("id") or not item.get("text"):
         return None
-    engagement = _sum(item.get("likeCount"), item.get("retweetCount"), item.get("replyCount"))
+    engagement = _engagement(item.get("likeCount"), item.get("retweetCount"), item.get("replyCount"))
     return item["id"], f"X post: {_snippet(item['text'])}", engagement
 
 
@@ -130,7 +156,7 @@ def _parse_facebook(item: dict) -> Parsed:
     if not item.get("postId") or not item.get("text"):
         return None
     page = item.get("pageName") or "unknown page"
-    engagement = _sum(item.get("likes"), item.get("comments"), item.get("shares"))
+    engagement = _engagement(item.get("likes"), item.get("comments"), item.get("shares"))
     return item["postId"], f"Facebook ({page}): {_snippet(item['text'])}", engagement
 
 
@@ -138,20 +164,20 @@ def _parse_youtube(item: dict) -> Parsed:
     if not item.get("id") or not item.get("title"):
         return None
     channel = item.get("channelName") or "unknown channel"
-    return item["id"], f"YouTube ({channel}): {_snippet(item['title'])}", _sum(item.get("likes"), item.get("commentsCount"))
+    return item["id"], f"YouTube ({channel}): {_snippet(item['title'])}", _engagement(item.get("likes"), item.get("commentsCount"))
 
 
 def _parse_pinterest(item: dict) -> Parsed:
     text = item.get("title") or item.get("description")
     if not item.get("id") or not text:
         return None
-    return item["id"], f"Pinterest pin: {_snippet(text)}", _sum(item.get("repin_count"))
+    return item["id"], f"Pinterest pin: {_snippet(text)}", _engagement(item.get("repin_count"))
 
 
 def _parse_threads(item: dict) -> Parsed:
     if not item.get("post_id") or not item.get("text"):
         return None
-    engagement = _sum(item.get("like_count"), item.get("reply_count"), item.get("repost_count"))
+    engagement = _engagement(item.get("like_count"), item.get("reply_count"), item.get("repost_count"))
     return item["post_id"], f"Threads post: {_snippet(item['text'])}", engagement
 
 
@@ -160,7 +186,7 @@ def _parse_snapchat(item: dict) -> Parsed:
         return None
     username = (item.get("creator") or {}).get("username") or "unknown"
     stats = item.get("engagement") or {}
-    return item["videoId"], f"Snapchat Spotlight (@{username}): {_snippet(item['caption'])}", _sum(stats.get("shares"), stats.get("comments"))
+    return item["videoId"], f"Snapchat Spotlight (@{username}): {_snippet(item['caption'])}", _engagement(stats.get("shares"), stats.get("comments"))
 
 
 def _hashtags() -> list[str]:
@@ -175,11 +201,22 @@ PLATFORMS: dict[str, Platform] = {
             source="apify_reddit",
             actor_id="trudax/reddit-scraper-lite",
             seeds=lambda: SEED_SUBREDDITS,
+            # Field names from the Actor's own input schema (read live).
+            # `sort` only applies to its search mode, so "hot" goes in the
+            # URL instead. includeMediaLinks is what adds upVotes/
+            # numberOfComments; the skip* flags stop paid items being
+            # spent on community/comment/user records; NSFW off since
+            # this feeds client-facing trends.
             build_runs=lambda seeds, cap: [
                 {
-                    "startUrls": [{"url": f"https://www.reddit.com/r/{name}/"} for name in seeds],
+                    "startUrls": [{"url": f"https://www.reddit.com/r/{name}/hot/"} for name in seeds],
                     "maxItems": cap,
-                    "sort": "hot",
+                    "maxPostCount": _per_seed(cap, seeds),
+                    "skipComments": True,
+                    "skipCommunity": True,
+                    "skipUserPosts": True,
+                    "includeMediaLinks": True,
+                    "includeNSFW": False,
                     "proxy": {"useApifyProxy": True},
                 }
             ],
@@ -238,7 +275,9 @@ PLATFORMS: dict[str, Platform] = {
             source="apify_pinterest",
             actor_id="bovi/pinterest-scraper",
             seeds=lambda: SEED_KEYWORDS,
-            build_runs=lambda seeds, cap: [{"keywords": seeds, "maxItems": cap}],
+            # maxItems is per keyword, not total (live run: 58 items
+            # against a cap of 10) — split the cap like every other Actor.
+            build_runs=lambda seeds, cap: [{"keywords": seeds, "maxItems": _per_seed(cap, seeds)}],
             parse=_parse_pinterest,
         ),
         Platform(
@@ -268,8 +307,7 @@ class ApifyRunError(Exception):
     pass
 
 
-async def _call_actor(client: httpx.AsyncClient, actor_id: str, run_input: dict) -> list[dict]:
-    response = await client.post(API_URL_TEMPLATE.format(actor_path=actor_id.replace("/", "~")), json=run_input)
+def _checked(response: httpx.Response):
     if response.status_code >= 400:
         # Apify returns a structured {error: {type, message}} body on 4xx —
         # read it rather than surfacing only a bare status code.
@@ -278,10 +316,75 @@ async def _call_actor(client: httpx.AsyncClient, actor_id: str, run_input: dict)
         except ValueError:
             detail = response.text
         raise ApifyRunError(f"Apify {response.status_code}: {detail}")
-    items = response.json()
+    return response.json()
+
+
+async def _read(client: httpx.AsyncClient, url: str, params: dict | None = None):
+    """GETs are safe to retry (reading a run's status or its dataset
+    never starts or re-bills anything) — the POST that starts a run is
+    deliberately never retried, since a retry could start a second one."""
+    for attempt in range(MAX_READ_ATTEMPTS):
+        try:
+            return _checked(await client.get(url, params=params))
+        except httpx.TransportError:
+            if attempt == MAX_READ_ATTEMPTS - 1:
+                raise
+            await asyncio.sleep(2**attempt)
+
+
+@dataclass
+class RunOutcome:
+    run_id: str
+    items: list[dict]
+    cost_usd: float | None  # as of completion — provisional, see COST_SETTLE_SECONDS
+    problem: str | None  # None only for a clean SUCCEEDED run
+
+
+async def _run_actor(client: httpx.AsyncClient, actor_id: str, run_input: dict) -> RunOutcome:
+    """Start the run, poll until it's terminal, then read its dataset.
+
+    Not Apify's one-call `run-sync-get-dataset-items`: live-tested
+    2026-09-26, Facebook's run SUCCEEDED on Apify's side while that single
+    long-held HTTP connection was dropped before returning, so data that
+    had already been paid for was lost. Here the run's ID is known within
+    one short request, every later wait is a bounded, retryable poll, and
+    the finished run reports its real cost (usageTotalUsd) — which the
+    sync endpoint never exposed.
+    """
+    # `owner~name`, not the Store's `owner/name` — a slash splits the path.
+    actor_path = actor_id.replace("/", "~")
+    started = _checked(
+        await client.post(
+            f"{API_BASE}/acts/{actor_path}/runs",
+            params={"timeout": ACTOR_RUN_TIMEOUT_SECONDS, "waitForFinish": 0},
+            json=run_input,
+        )
+    )
+    run = started["data"]
+    deadline = time.monotonic() + POLL_DEADLINE_SECONDS
+    while run.get("status") not in _TERMINAL:
+        if time.monotonic() > deadline:
+            # Backstop only — the Actor's own timeout should have ended it.
+            await client.post(f"{API_BASE}/actor-runs/{run['id']}/abort")
+            run = (await _read(client, f"{API_BASE}/actor-runs/{run['id']}"))["data"]
+            break
+        run = (await _read(client, f"{API_BASE}/actor-runs/{run['id']}", {"waitForFinish": POLL_WAIT_SECONDS}))["data"]
+
+    # Read even a failed/timed-out run's dataset: whatever it did save was
+    # already billed, so discarding it would only waste the spend.
+    items = await _read(client, f"{API_BASE}/datasets/{run['defaultDatasetId']}/items", {"clean": "true"})
     if not isinstance(items, list):
-        raise ApifyRunError(f"Apify returned {type(items).__name__}, expected a dataset item list")
-    return items
+        raise ApifyRunError(f"Apify dataset returned {type(items).__name__}, expected a list")
+    problem = None if run.get("status") == "SUCCEEDED" else f"run {run.get('status')}: {run.get('statusMessage')}"
+    return RunOutcome(run_id=run["id"], items=items, cost_usd=run.get("usageTotalUsd"), problem=problem)
+
+
+@dataclass
+class PlatformResult:
+    signals: list[dict]
+    failed: list[str]
+    cost_usd: float = 0.0
+    run_ids: list[str] = field(default_factory=list)
 
 
 class ApifySocialConnector:
@@ -301,49 +404,78 @@ class ApifySocialConnector:
         if unknown:
             raise RuntimeError(f"Unknown apify_platforms {unknown} — valid: {sorted(PLATFORMS)}")
         self.platforms = [PLATFORMS[key] for key in keys]
+        self.monthly_usage_usd: float | None = None
 
-    async def fetch_all(self) -> dict[str, tuple[list[dict], list[str]]]:
-        """{source: (staged_raw_signals rows, failure messages)} — one
-        platform's failure never affects another's, same isolation as
-        every other connector here."""
+    async def fetch_all(self) -> dict[str, PlatformResult]:
+        """{source: PlatformResult} — one platform's failure never
+        affects another's, same isolation as every other connector here."""
         # Apify's free plan allows 5 concurrent Actor runs; exceeding the
         # account's limit fails runs rather than queueing them.
         semaphore = asyncio.Semaphore(settings.apify_max_concurrent_runs)
         headers = {"Authorization": f"Bearer {settings.apify_api_token}"}
-        async with httpx.AsyncClient(timeout=RUN_TIMEOUT_SECONDS, headers=headers) as client:
+        # Every request is short now (a poll waits at most 60s server-side).
+        async with httpx.AsyncClient(timeout=POLL_WAIT_SECONDS + 30, headers=headers) as client:
             results = await asyncio.gather(*(self._fetch_platform(client, semaphore, p) for p in self.platforms))
+            if any(r.run_ids for r in results):
+                await asyncio.sleep(COST_SETTLE_SECONDS)
+                for result in results:
+                    await self._settle_cost(client, result)
+            self.monthly_usage_usd = await self._monthly_usage(client)
         return {platform.source: result for platform, result in zip(self.platforms, results)}
 
-    async def _fetch_platform(
-        self, client: httpx.AsyncClient, semaphore: asyncio.Semaphore, platform: Platform
-    ) -> tuple[list[dict], list[str]]:
+    async def _settle_cost(self, client: httpx.AsyncClient, result: PlatformResult) -> None:
+        """Replace the at-completion cost with the settled one. Keeps the
+        provisional figure if a re-read fails — never blocks the data."""
+        settled = 0.0
+        for run_id in result.run_ids:
+            try:
+                settled += (await _read(client, f"{API_BASE}/actor-runs/{run_id}"))["data"].get("usageTotalUsd") or 0.0
+            except Exception:  # noqa: BLE001 — cost reporting is best-effort, the signals are what matter
+                return
+        result.cost_usd = settled
+
+    async def _monthly_usage(self, client: httpx.AsyncClient) -> float | None:
+        """The account's authoritative spend this billing cycle — doesn't
+        depend on per-run settlement timing at all."""
+        try:
+            usage = (await _read(client, f"{API_BASE}/users/me/usage/monthly"))["data"]
+            return usage.get("totalUsageCreditsUsdAfterVolumeDiscount")
+        except Exception:  # noqa: BLE001 — best-effort
+            return None
+
+    async def _fetch_platform(self, client: httpx.AsyncClient, semaphore: asyncio.Semaphore, platform: Platform) -> PlatformResult:
         seeds = platform.seeds()
         if not seeds:
-            return [], ["no seeds configured"]
+            return PlatformResult([], ["no seeds configured"])
 
         cap = max(settings.apify_max_items_per_platform, platform.min_items)
         # Reserved before any call, sized to the worst case (every
-        # requested item billed) — Apify's sync endpoint doesn't return
-        # per-run cost, so bounding requests is the only guard available.
-        # Costs differ across platforms on the shared key; quota.py's TTL
-        # check (count == cost) still only fires on a fresh key.
+        # requested item billed) — the real cost is only known after the
+        # run finishes, too late to stop it. Costs differ across platforms
+        # on the shared key; quota.py's TTL check (count == cost) still
+        # only fires on a fresh key.
         if not await try_reserve(BUDGET_KEY, settings.apify_daily_item_budget, period="day", cost=cap):
-            return [], ["daily Apify item budget exhausted"]
+            return PlatformResult([], ["daily Apify item budget exhausted"])
 
-        signals: list[dict] = []
-        failed: list[str] = []
+        result = PlatformResult([], [])
         for run_input in platform.build_runs(seeds, cap):
             try:
+                # Held for the whole run: Apify's concurrency limit counts
+                # running Actor runs, not open HTTP requests.
                 async with semaphore:
-                    items = await _call_actor(client, platform.actor_id, run_input)
+                    outcome = await _run_actor(client, platform.actor_id, run_input)
             except Exception as exc:  # noqa: BLE001 — one run's failure isolated from the platform's other runs
-                failed.append(str(exc) or type(exc).__name__)
+                result.failed.append(str(exc) or type(exc).__name__)
                 continue
-            for item in items:
+            result.run_ids.append(outcome.run_id)
+            result.cost_usd += outcome.cost_usd or 0.0
+            if outcome.problem:
+                result.failed.append(outcome.problem)
+            for item in outcome.items:
                 if (parsed := platform.parse(item)) is None:
                     continue
                 item_id, raw_text, engagement = parsed
-                signals.append(
+                result.signals.append(
                     {
                         "source": platform.source,
                         "external_id": f"{platform.source}-{item_id}",
@@ -351,4 +483,4 @@ class ApifySocialConnector:
                         "engagement": engagement,
                     }
                 )
-        return signals, failed
+        return result
