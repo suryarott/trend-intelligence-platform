@@ -9,9 +9,9 @@ empty (see each try/except below and the worker task's docstring).
 
 import uuid
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
@@ -107,13 +107,20 @@ async def _extract_attributes_best_effort(product: Product, text: str) -> None:
 
 @router.get("", response_model=list[ProductResponse])
 async def list_products(
+    response: Response,
+    limit: int = Query(500, ge=1, le=1000, description="Page size"),
+    offset: int = Query(0, ge=0, description="Pagination offset"),
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[ProductResponse]:
     # RLS already scopes this to current_user's org with no explicit WHERE —
     # the belt-and-suspenders check that write paths need isn't relevant to
     # a plain SELECT.
-    result = await db.execute(select(Product).order_by(Product.created_at.desc()))
+    total = (await db.execute(select(func.count()).select_from(Product))).scalar_one()
+    response.headers["X-Total-Count"] = str(total)
+    result = await db.execute(
+        select(Product).order_by(Product.created_at.desc()).offset(offset).limit(limit)
+    )
     return [ProductResponse.model_validate(p) for p in result.scalars().all()]
 
 

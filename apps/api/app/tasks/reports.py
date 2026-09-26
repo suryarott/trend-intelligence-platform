@@ -6,9 +6,10 @@ Only 'weekly' cadence is acted on (ScheduledReport.cadence's other
 possible values aren't interpreted yet — see that column's comment).
 `format` is honestly 'html': no PDF-rendering library is wired, so the
 "PDF/HTML" in the job's own description is read as "HTML, not PDF, this
-sprint" rather than faked. Email delivery is the same honest-stub pattern
-as app/tasks/alerts.py's email channel — the report is genuinely
-rendered and stored either way; only the "sent" half is unwired.
+sprint" rather than faked. Email delivery is real as of 2026-09-24 (via
+Resend, app/email.py) once configured — the report is genuinely rendered
+and stored either way; `email_status` reflects whichever actually
+happened, same honest-outcome pattern as app/tasks/alerts.py.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app.db import fresh_worker_session, set_tenant
+from app.email import EmailDeliveryError, EmailNotConfiguredError, org_notification_recipients, send_email
 from app.jobs import track_job
 from app.models import GeneratedReport, Opportunity, ScheduledReport, Trend, TrendRelevanceScore
 from app.worker import celery_app
@@ -90,6 +92,7 @@ async def _generate_and_record(organization_id: uuid.UUID | str, scheduled_repor
         ).all()
 
         content = _render_html(period_start, period_end, rows)
+        email_status = await _send_report_email(db, org_uuid, content)
         report = GeneratedReport(
             organization_id=org_uuid,
             scheduled_report_id=scheduled_report_id,
@@ -97,13 +100,26 @@ async def _generate_and_record(organization_id: uuid.UUID | str, scheduled_repor
             period_end=period_end,
             format="html",
             content=content,
-            # Same honest pattern as app/tasks/alerts.py's email channel —
-            # no SMTP integration exists yet.
-            email_status="failed",
+            email_status=email_status,
         )
         db.add(report)
         await db.commit()
         return report
+
+
+async def _send_report_email(db, organization_id: uuid.UUID, content: str) -> str:
+    """Returns 'sent' or 'failed' — never raises, same "one bad delivery
+    doesn't block the rest of the pipeline" convention as
+    app/tasks/alerts.py's webhook branch.
+    """
+    recipients = await org_notification_recipients(db, organization_id)
+    if not recipients:
+        return "failed"
+    try:
+        await send_email(recipients, subject="Your Trend Intelligence Digest", html=content)
+        return "sent"
+    except (EmailNotConfiguredError, EmailDeliveryError):
+        return "failed"
 
 
 def _render_html(period_start: datetime, period_end: datetime, rows: list) -> str:

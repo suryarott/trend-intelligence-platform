@@ -100,6 +100,30 @@ class Settings(BaseSettings):
     app_jwt_ttl_seconds: int = 86400
     environment: str = "local"
 
+    # Comma-separated list — CORSMiddleware needs a literal list, not a
+    # wildcard, since allow_credentials=True (browsers reject "*" combined
+    # with credentialed requests). Local dev's default covers the one
+    # origin that matters there; a real deployment sets this to its actual
+    # frontend origin(s) via env, not by editing this default.
+    cors_allowed_origins: str = "http://localhost:3000"
+
+    # slowapi limit strings ("N/interval") — see app/rate_limit.py. Applied
+    # per-client-IP (get_remote_address). The auth endpoints get a tighter
+    # limit than the API-wide default since they're the brute-force/
+    # credential-stuffing surface; everything else shares the default.
+    rate_limit_default: str = "200/minute"
+    rate_limit_auth: str = "20/minute"
+
+    # Resend (app/email.py) — real email delivery for alert/report
+    # channels, added 2026-09-24 to close the gap app/tasks/alerts.py and
+    # app/tasks/reports.py previously handled by honestly recording
+    # status="failed". Empty by default, same "fail loudly, don't fake
+    # success" pattern as every other unconfigured integration in this
+    # codebase (Shopify, Clerk) — email delivery stays a recorded failure,
+    # not silently skipped, until both of these are set.
+    resend_api_key: str = ""
+    email_from_address: str = ""
+
     # Shopify connector (§9) — feature-flagged off pending a Shopify Partner
     # account + API access/licensing check (not yet obtained as of Sprint 1-2).
     # See app/connectors/shopify.py module docstring. Flip this on only once

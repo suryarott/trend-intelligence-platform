@@ -8,9 +8,9 @@ explicit WHERE needed, same as products.py.
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
@@ -64,8 +64,10 @@ def _to_response(opp: Opportunity, trend_name: str, opportunity_score, confidenc
 
 @router.get("", response_model=list[OpportunityResponse])
 async def list_opportunities(
+    response: Response,
     top: bool = Query(False, description="§27.7 Dashboard — sorted by Opportunity desc, IGNORE excluded"),
     limit: int = Query(10, ge=1, le=100),
+    offset: int = Query(0, ge=0, description="Pagination offset"),
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[OpportunityResponse]:
@@ -86,7 +88,11 @@ async def list_opportunities(
         )
     else:
         query = query.order_by(Opportunity.created_at.desc())
-    rows = (await db.execute(query.limit(limit))).all()
+
+    total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
+    response.headers["X-Total-Count"] = str(total)
+
+    rows = (await db.execute(query.offset(offset).limit(limit))).all()
     return [_to_response(*row) for row in rows]
 
 

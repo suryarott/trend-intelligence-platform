@@ -13,9 +13,9 @@ WHERE organization_id here.
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CurrentUser, get_current_user
@@ -111,10 +111,13 @@ class RelevantTrendResponse(BaseModel):
 
 @router.get("", response_model=list[TrendResponse])
 async def list_trends(
+    response: Response,
     trend_type: str | None = Query(None, description="§27.8 Filters: Type[v] — matches any element"),
     category: str | None = Query(None, description="§27.8 Filters: Category[v] — matches any element"),
     lifecycle_stage: str | None = Query(None, description="§27.8 Filters: Lifecycle[v]"),
     search: str | None = Query(None, description="§27.8 Filters: Search — case-insensitive name match"),
+    limit: int = Query(200, ge=1, le=1000, description="Page size — platform-wide table, unbounded queries measured at 1776ms p95 at 5k rows"),
+    offset: int = Query(0, ge=0, description="Pagination offset"),
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[TrendResponse]:
@@ -127,7 +130,13 @@ async def list_trends(
         query = query.where(Trend.lifecycle_stage == lifecycle_stage)
     if search:
         query = query.where(Trend.name.ilike(f"%{search}%"))
-    trends = (await db.execute(query.order_by(Trend.signal_count.desc()))).scalars().all()
+
+    total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
+    response.headers["X-Total-Count"] = str(total)
+
+    trends = (
+        await db.execute(query.order_by(Trend.signal_count.desc()).offset(offset).limit(limit))
+    ).scalars().all()
 
     # TrendRelevanceScore is RLS-protected (unlike `trends`) — this
     # naturally scopes to the caller's own org, no explicit WHERE needed.
@@ -152,8 +161,11 @@ async def list_trends(
 
 @router.get("/relevant", response_model=list[RelevantTrendResponse])
 async def get_relevant_trends(
+    response: Response,
     action: str | None = Query(None, description="§27.9 Filters: Action[v]"),
     lifecycle_stage: str | None = Query(None, description="§27.9 Filters: Lifecycle[v]"),
+    limit: int = Query(200, ge=1, le=1000, description="Page size"),
+    offset: int = Query(0, ge=0, description="Pagination offset"),
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[RelevantTrendResponse]:
@@ -186,7 +198,13 @@ async def get_relevant_trends(
         query = query.where(Opportunity.action == action)
     if lifecycle_stage:
         query = query.where(TrendRelevanceScore.lifecycle_stage == lifecycle_stage)
-    rows = (await db.execute(query.order_by(TrendRelevanceScore.opportunity.desc()))).all()
+
+    total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
+    response.headers["X-Total-Count"] = str(total)
+
+    rows = (
+        await db.execute(query.order_by(TrendRelevanceScore.opportunity.desc()).offset(offset).limit(limit))
+    ).all()
     return [
         RelevantTrendResponse(
             trend_id=r[0],

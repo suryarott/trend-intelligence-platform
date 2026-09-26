@@ -9,7 +9,7 @@ endpoint (see app/auth/dependencies.py) expects as the bearer token.
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
@@ -21,9 +21,17 @@ from app.auth.session import issue_app_token
 from app.config import settings
 from app.db import get_db, set_current_identity, set_tenant
 from app.models import BusinessProfile, Organization, Role, User
+from app.rate_limit import limiter
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 bearer_scheme = HTTPBearer()
+
+# Tighter than the API-wide default (app.rate_limit.limiter's own
+# default_limits) — this is the credential-stuffing/brute-force surface,
+# the one place the platform default isn't tight enough on its own.
+# slowapi keys every one of these by client IP (get_remote_address),
+# independent from the per-user identity these routes are busy verifying.
+_AUTH_LIMIT = settings.rate_limit_auth
 
 
 # --- local-only stand-in for Clerk's hosted sign-in ------------------------
@@ -42,7 +50,8 @@ class DevLoginResponse(BaseModel):
     response_model=DevLoginResponse,
     include_in_schema=(settings.environment == "local"),
 )
-def dev_login(payload: DevLoginRequest) -> DevLoginResponse:
+@limiter.limit(_AUTH_LIMIT)
+def dev_login(request: Request, payload: DevLoginRequest) -> DevLoginResponse:
     """Stands in for Clerk's hosted sign-in UI so the rest of this scaffold
     is testable without a live Clerk application. 404s outside
     environment == "local" — see app/auth/identity.py::issue_dev_identity_token.
@@ -55,6 +64,14 @@ def dev_login(payload: DevLoginRequest) -> DevLoginResponse:
 
 class SignupRequest(BaseModel):
     organization_name: str
+    # Real Clerk session tokens don't reliably carry an email claim (no
+    # custom JWT template configured) — the frontend already has the real
+    # address via Clerk's own useUser() hook, so it's passed explicitly
+    # here rather than relying on VerifiedIdentity.email, which stays a
+    # best-effort fallback (see the identity.email-or-placeholder line
+    # below) for callers that don't have this instead (e.g. a script
+    # hitting this endpoint directly with a dev-login token).
+    email: EmailStr | None = None
 
 
 class SessionResponse(BaseModel):
@@ -68,7 +85,9 @@ async def _resolve_identity(credentials: HTTPAuthorizationCredentials) -> Verifi
 
 
 @router.post("/signup", response_model=SessionResponse)
+@limiter.limit(_AUTH_LIMIT)
 async def signup(
+    request: Request,
     payload: SignupRequest,
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     db: AsyncSession = Depends(get_db),
@@ -98,7 +117,7 @@ async def signup(
     db.add(BusinessProfile(organization_id=org.id))
     user = User(
         organization_id=org.id,
-        email=identity.email or f"{identity.external_auth_id}@unknown.local",
+        email=payload.email or identity.email or f"{identity.external_auth_id}@unknown.local",
         external_auth_id=identity.external_auth_id,
         role_id=role.id,
     )
@@ -121,7 +140,9 @@ class AdminSignupRequest(BaseModel):
     response_model=SessionResponse,
     include_in_schema=(settings.environment == "local"),
 )
+@limiter.limit(_AUTH_LIMIT)
 async def dev_admin_signup(
+    request: Request,
     payload: AdminSignupRequest,
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     db: AsyncSession = Depends(get_db),
@@ -172,7 +193,9 @@ async def dev_admin_signup(
 
 
 @router.post("/login", response_model=SessionResponse)
+@limiter.limit(_AUTH_LIMIT)
 async def login(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     db: AsyncSession = Depends(get_db),
 ) -> SessionResponse:

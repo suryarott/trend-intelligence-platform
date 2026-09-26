@@ -51,6 +51,11 @@ services:
       DATABASE_URL_PLATFORM_ADMIN: postgresql+asyncpg://app_admin:${APP_ADMIN_DB_PASSWORD}@${DB_HOST}:5432/trend_intel
       REDIS_URL: redis://redis:6379/0
       ENVIRONMENT: production
+      # No real frontend origin deployed yet — defaults to local dev's
+      # origin so this doesn't silently accept every origin. Set
+      # CORS_ALLOWED_ORIGINS in infra/.env (comma-separated) once a real
+      # frontend is deployed somewhere other than localhost:3000.
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
     ports:
       - "8000:8000"
     depends_on:

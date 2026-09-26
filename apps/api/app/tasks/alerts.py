@@ -13,19 +13,19 @@ opportunity, across any number of evaluate_alerts runs — enforced at the
 DB level, not just by an in-memory check that a retry or concurrent run
 could race past.
 
-Dispatch is real where real infrastructure exists and honest where it
-doesn't, same pattern as every other external integration in this
-codebase: webhook delivers via a genuine HTTP POST when a rule has a
-webhook_url; email has no SMTP integration wired (no credential/
-validation gate for it exists yet, same category of gap as Shopify/
-Google Trends) and is recorded as 'failed' with that reason, not faked
-as sent. Either way the row is written — "appears in Alert history" is
+Dispatch is real for both channels as of 2026-09-24: webhook delivers via
+a genuine HTTP POST when a rule has a webhook_url; email sends for real
+via Resend (app/email.py) once RESEND_API_KEY/EMAIL_FROM_ADDRESS are
+configured, honestly recorded as 'failed' with the reason otherwise (not
+faked as sent) — same pattern as every other integration in this
+codebase. Either way the row is written — "appears in Alert history" is
 about the notification being recorded, not about delivery succeeding.
 """
 
 from __future__ import annotations
 
 import asyncio
+import html
 import uuid
 
 import httpx
@@ -33,6 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.db import fresh_worker_session, set_tenant
+from app.email import EmailDeliveryError, EmailNotConfiguredError, org_notification_recipients, send_email
 from app.jobs import track_job
 from app.models import AlertHistory, AlertRule, Opportunity, Organization, Trend, TrendRelevanceScore
 from app.worker import celery_app
@@ -133,7 +134,7 @@ async def _dispatch(db, rule: AlertRule, opportunity_row: Opportunity, trend_nam
         return False
 
     message = f"{trend_name} — {rule.name} (opportunity={opportunity_score}, action={opportunity_row.action})"
-    status, message_suffix = await _attempt_channel_delivery(rule, message)
+    status, message_suffix = await _attempt_channel_delivery(db, rule, message)
 
     history_row = AlertHistory(
         alert_rule_id=rule.id,
@@ -155,7 +156,7 @@ async def _dispatch(db, rule: AlertRule, opportunity_row: Opportunity, trend_nam
     return True
 
 
-async def _attempt_channel_delivery(rule: AlertRule, message: str) -> tuple[str, str]:
+async def _attempt_channel_delivery(db, rule: AlertRule, message: str) -> tuple[str, str]:
     if rule.channel == "webhook" and rule.webhook_url:
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
@@ -166,7 +167,21 @@ async def _attempt_channel_delivery(rule: AlertRule, message: str) -> tuple[str,
             return "failed", f" (webhook delivery failed: {exc})"
     if rule.channel == "webhook":
         return "failed", " (no webhook_url configured on this rule)"
-    # 'email' — no SMTP integration wired yet, same category of gap as
-    # Shopify/Google Trends (app/connectors/): fails loudly/honestly
-    # rather than pretending to have sent anything.
-    return "failed", " (email delivery not yet wired — see app/tasks/alerts.py)"
+
+    # 'email' — real delivery via Resend (app/email.py) once configured;
+    # honestly recorded as failed with the reason otherwise, same as the
+    # webhook branch above never fakes success either.
+    recipients = await org_notification_recipients(db, rule.organization_id)
+    if not recipients:
+        return "failed", " (no active users to email in this organization)"
+    try:
+        await send_email(
+            recipients,
+            subject=f"Trend Intelligence alert — {rule.name}",
+            html=f"<p>{html.escape(message)}</p>",
+        )
+        return "sent", ""
+    except EmailNotConfiguredError:
+        return "failed", " (email delivery not configured — set RESEND_API_KEY/EMAIL_FROM_ADDRESS)"
+    except EmailDeliveryError as exc:
+        return "failed", f" (email delivery failed: {exc})"
