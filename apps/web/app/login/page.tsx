@@ -1,48 +1,95 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { devLogin, login, ApiError } from "@/lib/api";
+import { SignIn, useAuth, useUser } from "@clerk/nextjs";
+import { login, ApiError } from "@/lib/api";
 import { setSession } from "@/lib/session";
 import { GlassCard } from "@/components/GlassCard";
-import { ArrowRight, UserCheck, AlertCircle } from "lucide-react";
+import { AlertCircle } from "lucide-react";
+
+// Input background/text color is themed via ClerkProvider's `variables`
+// (components/Providers.tsx), not here — a Tailwind class on
+// `formFieldInput` doesn't reach the actual <input> node Clerk renders,
+// only a wrapper around it (confirmed 2026-09-26 chasing the white-on-
+// white input text bug), so this only covers elements that class
+// overrides genuinely do reach.
+const clerkAppearance = {
+  elements: {
+    rootBox: "w-full",
+    card: "bg-transparent shadow-none p-0 w-full",
+    headerTitle: "hidden",
+    headerSubtitle: "hidden",
+    socialButtonsBlockButton: "border border-white/[0.1] hover:bg-white/[0.06] text-white",
+    dividerLine: "bg-white/[0.1]",
+    dividerText: "text-white/40",
+    formButtonPrimary:
+      "bg-gradient-to-r from-teal-400 to-indigo-500 text-slate-950 hover:opacity-90 shadow-lg shadow-teal-500/20",
+    footerActionText: "text-white/40",
+    footerActionLink: "text-teal-400 hover:underline",
+    identityPreviewText: "text-white/70",
+    identityPreviewEditButton: "text-teal-400",
+  },
+};
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("");
+  const { isLoaded, isSignedIn, getToken, signOut } = useAuth();
+  const { user } = useUser();
   const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [bridging, setBridging] = useState(false);
+  const bridgedRef = useRef(false);
 
-  async function performLogin(targetEmail: string) {
-    setError(null);
-    setSubmitting(true);
-    try {
-      const { identity_token } = await devLogin(targetEmail);
-      const session = await login(identity_token);
-      setSession({
-        accessToken: session.access_token,
-        organizationId: session.organization_id,
-        role: session.role,
-        userEmail: targetEmail,
-      });
-      router.push("/");
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        setError("Account not registered. Please sign up to initialize your workspace.");
-      } else {
-        setError(err instanceof Error ? err.message : "Failed to sign in.");
+  // Resetting this the moment isSignedIn flips back to false — rather
+  // than optimistically inside the catch block below — is the fix for a
+  // real bug found 2026-09-26: signOut() is async, and isSignedIn can
+  // still read true for one or more renders while it's in flight. The
+  // effect below depends on isSignedIn, but getToken/signOut/user/router
+  // are new references from Clerk/Next on every render — so any
+  // re-render while still (transiently) signed in re-ran the effect,
+  // and resetting the ref eagerly let it re-enter and retry
+  // automatically, hammering POST /auth/login in a tight loop instead of
+  // making one attempt and waiting for the user's next real action.
+  useEffect(() => {
+    if (!isSignedIn) bridgedRef.current = false;
+  }, [isSignedIn]);
+
+  useEffect(() => {
+    if (!isLoaded || !isSignedIn || bridgedRef.current) return;
+    bridgedRef.current = true;
+
+    (async () => {
+      setBridging(true);
+      setError(null);
+      try {
+        const token = await getToken();
+        if (!token) throw new Error("Could not get a session token from Clerk");
+        const session = await login(token);
+        setSession({
+          accessToken: session.access_token,
+          organizationId: session.organization_id,
+          role: session.role,
+          userEmail: user?.primaryEmailAddress?.emailAddress,
+        });
+        router.push("/");
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          setError("No workspace found for this account yet. Please sign up to create one.");
+        } else {
+          setError(err instanceof Error ? err.message : "Failed to sign in.");
+        }
+        // Real Clerk session exists but has no matching workspace here —
+        // sign back out rather than leaving a signed-in-but-unusable
+        // state the user can't easily escape from this page. bridgedRef
+        // is deliberately NOT reset here — the effect above does that
+        // only once Clerk confirms isSignedIn is actually false.
+        await signOut();
+      } finally {
+        setBridging(false);
       }
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email) return;
-    performLogin(email);
-  };
+    })();
+  }, [isLoaded, isSignedIn, getToken, user, router, signOut]);
 
   return (
     <div className="min-h-screen animated-gradient-bg flex items-center justify-center p-4 relative overflow-hidden">
@@ -68,52 +115,37 @@ export default function LoginPage() {
 
         {/* Login Card */}
         <GlassCard variant="glow" className="p-8 border-white/[0.12] space-y-6">
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-mono uppercase tracking-wider text-white/60 mb-2">
-                Work Email
-              </label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="analyst@nexsys.ai"
-                className="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] px-4 py-2.5 text-sm text-white placeholder:text-white/30 focus:border-teal-400 focus:outline-none focus:ring-1 focus:ring-teal-400/40 transition-all font-mono"
-              />
+          {error && (
+            <div className="flex items-center gap-2 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-300">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
             </div>
+          )}
 
-            {error && (
-              <div className="flex items-center gap-2 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-300">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-400 to-indigo-500 px-4 py-3 text-sm font-bold text-slate-950 hover:opacity-90 disabled:opacity-50 transition-all shadow-lg shadow-teal-500/20 cursor-pointer"
-            >
-              <span>{submitting ? "Authenticating..." : "Continue to Platform"}</span>
-              <ArrowRight className="h-4 w-4" />
-            </button>
-          </form>
-
-          {/* Quick Demo Login (local dev only — apps/api/app/routers/auth.py) */}
-          <div className="pt-4 border-t border-white/[0.08] space-y-3">
-            <p className="text-[11px] font-mono text-white/40 uppercase tracking-wider text-center">
-              Quick Test Sign-In
-            </p>
-            <button
-              type="button"
-              onClick={() => performLogin("demo@trendline.local")}
-              className="w-full flex items-center justify-center gap-1.5 p-2 rounded-xl bg-white/[0.03] border border-white/[0.08] hover:border-indigo-500/40 hover:bg-white/[0.06] text-xs text-white/70 hover:text-white transition-all"
-            >
-              <UserCheck className="h-3.5 w-3.5 text-indigo-400" />
-              <span>Demo Client User</span>
-            </button>
-          </div>
+          {!isLoaded ? null : bridging || isSignedIn ? (
+            // The real, deeper bug found 2026-09-26, on top of the
+            // fallbackRedirectUrl issue: Clerk's <SignIn/> refuses to
+            // render at all while a session already exists ("The
+            // <SignIn/> component cannot render when a user is already
+            // signed in... redirecting to the afterSignIn URL instead"
+            // — logged by Clerk itself, dev-mode only). That redirect
+            // happens inside <SignIn/>'s OWN child-component effect,
+            // which React runs before this page's bridge effect above —
+            // so every time a stale Clerk session was already active on
+            // load (e.g. left over from a prior failed attempt), Clerk
+            // won that race and navigated away before our bridge effect
+            // ever got to call our backend at all. Zero real accounts
+            // had ever actually reached the backend because of this —
+            // confirmed by querying the database directly, not guessed.
+            // Fix: never mount <SignIn/> once isSignedIn is true, so its
+            // internal guard has nothing to trigger on — our own effect
+            // (unconditional, always present on this page regardless of
+            // what's rendered) is then the only thing driving the
+            // bridge, with nothing racing it.
+            <p className="text-center text-sm text-white/60 py-8">Signing you in…</p>
+          ) : (
+            <SignIn routing="hash" signUpUrl="/signup" appearance={clerkAppearance} />
+          )}
         </GlassCard>
 
         {/* Footer */}

@@ -74,10 +74,10 @@ export interface AuthSession {
   role: string;
 }
 
-export function signup(identityToken: string, organizationName: string) {
+export function signup(identityToken: string, organizationName: string, email?: string) {
   return request<AuthSession>("/auth/signup", {
     token: identityToken,
-    json: { organization_name: organizationName },
+    json: { organization_name: organizationName, email: email ?? null },
   });
 }
 

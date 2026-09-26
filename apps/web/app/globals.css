@@ -138,3 +138,54 @@ body {
 .animate-stagger > *:nth-child(4) { animation-delay: 180ms; }
 .animate-stagger > *:nth-child(5) { animation-delay: 240ms; }
 .animate-stagger > *:nth-child(6) { animation-delay: 300ms; }
+
+/* ── Clerk widget text contrast (app/login, app/signup) ──────────
+   Real bug, found 2026-09-26: Clerk's own component styles have
+   higher CSS specificity than the `elements` Tailwind class overrides
+   in each page's `clerkAppearance` — those classes DO land on the
+   right DOM nodes (confirmed via computed styles) but still lose the
+   cascade, so labels/divider/footer text kept rendering at Clerk's
+   light-theme near-black color against this app's dark card
+   (ClerkProvider's `variables.colorText` in components/Providers.tsx
+   didn't move these either — confirmed by the same computed-style
+   check). Result: near-black text on a near-black card, invisible
+   until selected. !important is deliberate here, not a lazy escape
+   hatch — it's the only thing that reliably wins against Clerk's own
+   specificity for these specific elements. */
+.cl-formFieldLabel,
+.cl-dividerText,
+.cl-footerActionText,
+.cl-identityPreviewText,
+.cl-formHeaderTitle,
+.cl-formHeaderSubtitle,
+.cl-socialButtonsBlockButtonText,
+.cl-formFieldHintText {
+  color: rgba(255, 255, 255, 0.75) !important;
+}
+/* .cl-formFieldErrorText was measured (2026-09-26, live "Enter code."
+   state) at rgb(239,68,68) on a dark background — already good
+   contrast, a real distinct token from the plain near-black body text
+   above, left alone deliberately. .cl-formFieldSuccessText ("Your
+   password meets all the necessary requirements") was reported by the
+   user as the same invisible near-black-on-dark problem — fixed here
+   with a light green (not plain white) so the success meaning survives
+   the contrast fix rather than getting flattened to neutral gray. */
+.cl-formFieldSuccessText {
+  color: #4ade80 !important;
+}
+
+/* The OTP verification-code boxes (email verification step) measured
+   (2026-09-26, live) with a fully transparent background and
+   near-black digit text (rgb(19,19,22)) — on the dark card, an empty
+   box is nearly impossible to tell apart from the surrounding
+   background at all, which is what the user reported ("should be
+   changed to recognize that there is a box on screen"). Clerk renders
+   its own border as a box-shadow, not an actual `border`, so adding a
+   real border here doesn't fight it — both are visible together, and
+   the real border is what guarantees the box reads as an input even
+   before Clerk's own focus/error box-shadow kicks in. */
+.cl-otpCodeFieldInput {
+  background-color: rgba(255, 255, 255, 0.05) !important;
+  border: 1px solid rgba(255, 255, 255, 0.25) !important;
+  color: rgba(255, 255, 255, 0.95) !important;
+}

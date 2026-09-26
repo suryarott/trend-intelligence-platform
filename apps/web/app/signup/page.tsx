@@ -3,25 +3,51 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { devLogin, signup, ApiError } from "@/lib/api";
+import { SignUp, useAuth, useUser } from "@clerk/nextjs";
+import { signup, ApiError } from "@/lib/api";
 import { setSession } from "@/lib/session";
 import { GlassCard } from "@/components/GlassCard";
-import { ArrowRight, AlertCircle, Building2, Mail } from "lucide-react";
+import { ArrowRight, AlertCircle, Building2 } from "lucide-react";
+
+// Input background/text color is themed via ClerkProvider's `variables`
+// (components/Providers.tsx), not here — a Tailwind class on
+// `formFieldInput` doesn't reach the actual <input> node Clerk renders,
+// only a wrapper around it (confirmed 2026-09-26 chasing the white-on-
+// white input text bug), so this only covers elements that class
+// overrides genuinely do reach.
+const clerkAppearance = {
+  elements: {
+    rootBox: "w-full",
+    card: "bg-transparent shadow-none p-0 w-full",
+    headerTitle: "hidden",
+    headerSubtitle: "hidden",
+    socialButtonsBlockButton: "border border-white/[0.1] hover:bg-white/[0.06] text-white",
+    dividerLine: "bg-white/[0.1]",
+    dividerText: "text-white/40",
+    formButtonPrimary:
+      "bg-gradient-to-r from-teal-400 to-indigo-500 text-slate-950 hover:opacity-90 shadow-lg shadow-teal-500/20",
+    footerActionText: "text-white/40",
+    footerActionLink: "text-teal-400 hover:underline",
+  },
+};
 
 export default function SignupPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("");
+  const { isLoaded, isSignedIn, getToken } = useAuth();
+  const { user } = useUser();
   const [organizationName, setOrganizationName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleCreateWorkspace(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setSubmitting(true);
     try {
-      const { identity_token } = await devLogin(email);
-      const session = await signup(identity_token, organizationName);
+      const token = await getToken();
+      if (!token) throw new Error("Could not get a session token from Clerk");
+      const email = user?.primaryEmailAddress?.emailAddress;
+      const session = await signup(token, organizationName, email);
       setSession({
         accessToken: session.access_token,
         organizationId: session.organization_id,
@@ -58,57 +84,59 @@ export default function SignupPage() {
         </div>
 
         <GlassCard variant="glow" className="p-8 border-white/[0.12] space-y-6">
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-mono uppercase tracking-wider text-white/60 mb-2">
-                Work Email
-              </label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-white/30" />
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="analyst@brand.com"
-                  className="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] pl-9 pr-4 py-2.5 text-sm text-white placeholder:text-white/30 focus:border-teal-400 focus:outline-none focus:ring-1 focus:ring-teal-400/40 transition-all font-mono"
-                />
+          {!isLoaded ? null : !isSignedIn ? (
+            // Step 1 — create the real account via Clerk. Organization
+            // name comes after (step 2 below), once we actually have a
+            // verified identity to attach it to. fallbackRedirectUrl
+            // (kept as this same page) is the fix for a real bug found
+            // 2026-09-26 — see app/login/page.tsx's identical comment:
+            // without it, Clerk's own default post-auth redirect to "/"
+            // fires immediately after email verification, unmounting
+            // this page before step 2 (the org-name form right below)
+            // ever gets a chance to render.
+            <SignUp routing="hash" signInUrl="/login" fallbackRedirectUrl="/signup" appearance={clerkAppearance} />
+          ) : (
+            // Step 2 — same identity Clerk just verified, now create this
+            // platform's own tenant (org) for it via POST /auth/signup.
+            <form onSubmit={handleCreateWorkspace} className="space-y-4">
+              <p className="text-xs text-white/50">
+                Signed in as{" "}
+                <span className="text-white/80 font-mono">{user?.primaryEmailAddress?.emailAddress}</span>
+              </p>
+              <div>
+                <label className="block text-xs font-mono uppercase tracking-wider text-white/60 mb-2">
+                  Organization Name
+                </label>
+                <div className="relative">
+                  <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-white/30" />
+                  <input
+                    type="text"
+                    required
+                    value={organizationName}
+                    onChange={(e) => setOrganizationName(e.target.value)}
+                    placeholder="Apex Consumer Brands"
+                    className="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] pl-9 pr-4 py-2.5 text-sm text-white placeholder:text-white/30 focus:border-teal-400 focus:outline-none focus:ring-1 focus:ring-teal-400/40 transition-all"
+                  />
+                </div>
               </div>
-            </div>
 
-            <div>
-              <label className="block text-xs font-mono uppercase tracking-wider text-white/60 mb-2">
-                Organization Name
-              </label>
-              <div className="relative">
-                <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-white/30" />
-                <input
-                  type="text"
-                  required
-                  value={organizationName}
-                  onChange={(e) => setOrganizationName(e.target.value)}
-                  placeholder="Apex Consumer Brands"
-                  className="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] pl-9 pr-4 py-2.5 text-sm text-white placeholder:text-white/30 focus:border-teal-400 focus:outline-none focus:ring-1 focus:ring-teal-400/40 transition-all"
-                />
-              </div>
-            </div>
+              {error && (
+                <div className="flex items-center gap-2 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-300">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
 
-            {error && (
-              <div className="flex items-center gap-2 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-300">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-400 to-indigo-500 px-4 py-3 text-sm font-bold text-slate-950 hover:opacity-90 disabled:opacity-50 transition-all shadow-lg shadow-teal-500/20 cursor-pointer"
-            >
-              <span>{submitting ? "Initializing..." : "Create Organization"}</span>
-              <ArrowRight className="h-4 w-4" />
-            </button>
-          </form>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-400 to-indigo-500 px-4 py-3 text-sm font-bold text-slate-950 hover:opacity-90 disabled:opacity-50 transition-all shadow-lg shadow-teal-500/20 cursor-pointer"
+              >
+                <span>{submitting ? "Initializing..." : "Create Organization"}</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </form>
+          )}
         </GlassCard>
 
         <p className="text-center text-xs text-white/40">
