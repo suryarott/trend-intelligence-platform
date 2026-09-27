@@ -1,0 +1,69 @@
+# Feature register
+
+The single source of truth for what works, what's partial, and what gates
+each feature. It replaces status prose scattered across the README, the
+sprint notes and the runbook; when those disagree with this file, this file
+wins. Update a row in the same change that alters the feature.
+
+**State:**
+- **Working**: runs in the local stack, with automated tests or live evidence.
+- **Partial**: runs, but a named gap limits trusting it.
+- **Built, off**: code exists and is off by default or needs credentials.
+- **Planned**: not built.
+
+**Owner:** set per row. The project review asks for three named roles:
+- a technical owner for release readiness;
+- a product owner for pilot outcomes;
+- an analyst for query quality and quarantine review.
+
+Rows marked *unassigned* need one.
+
+Last full review: 2026-09-27.
+
+## Platform
+
+| Feature | State | Evidence | Depends on | Next gate | Owner |
+|---|---|---|---|---|---|
+| Auth (Clerk sign-in/up → app JWT) | Working | Manual sign-up/sign-in verified 2026-09-26; `/auth/*` rate-limited | Clerk keys per environment | Configure Clerk production instance for the deployed domain | *unassigned* |
+| Tenant isolation (RLS, BR-009) | Working | `apps/api/tests/test_tenant_isolation.py` (CI, clean DB) | Migrations 0001+ | Keep green in CI | *unassigned* |
+| Pagination, rate limiting, CORS | Working | P0 commit 474a5a7; `X-Total-Count` on list routes | — | — | *unassigned* |
+| Email (alerts, reports) via Resend | Partial | Real send path; failures recorded honestly (`alerts_smoke_test`) | Resend domain verification (trendintel.org pending) | Domain verified, one real alert received | *unassigned* |
+| Web app (`apps/web`) | Working | Typecheck + lint in CI; screens wired to live API | API | Deployed frontend on HTTPS | *unassigned* |
+| Standalone `trend-intelligence-ui` repo | Archived | `ARCHIVED.md` in that repo | — | Archive on GitHub, delete local copy | *unassigned* |
+
+## Ingestion and detection
+
+| Feature | State | Evidence | Depends on | Next gate | Owner |
+|---|---|---|---|---|---|
+| Apify social collectors (9 platforms) | Built, off | Live run 2026-09-26: 7/8 platforms returned data, cost matched account delta; mock suite in CI | `APIFY_*` env + each `apify_*` source **enabled in Admin → Sources** (kill switch) | Pick pilot categories, enable 2–3 platforms, 14 days of pulls under budget | *unassigned* |
+| Slack (own workspace, official app) | Built, off | Mock suite in CI | Slack app + bot token + team id | Invite bot to 1–2 channels | *unassigned* |
+| Official Reddit / YouTube / Google Trends / Keyword Planner / DataForSEO / eBay / Etsy / web scraper | Built, off | Connector code; per-source docs in `apps/ingestion-engine/README.md` | Credentials; Reddit API access was rejected | Decide which to keep per useful-signals-per-dollar | *unassigned* |
+| Evidence contract (URL, published_at, query, metrics, run id) | Working | Migration 0037; `test_staged_evidence_reaches_raw_signals`; trend page links out | — | Use evidence in explanations/reports | *unassigned* |
+| Versioned query sets | Working (generic only) | `app/query_sets.py`, `tests/test_query_sets.py` | Pilot category decision | Review sets with design partners, set `INGESTION_QUERY_CATEGORIES` | *unassigned* (analyst) |
+| Producer-side kill switch | Working | `tests/test_db.py`, Apify platform filter test | Migration 0037 grant | — | *unassigned* |
+| Trend detection + BR-001 source families | Working | `test_same_platform_via_two_connectors_does_not_confirm_itself` | Embeddings, LLM (optional) | Tune thresholds on real pilot data | *unassigned* |
+| Lifecycle stages | Working | `apps/api/tests/test_lifecycle.py` (full days, publish-time, families) | Signal volume | Validate stages against analyst judgment on 20 trends | *unassigned* |
+| `staged_products` → catalog/market products | Planned | No consumer exists | Pilot needing competitor prices | Build only if a pilot category needs it | *unassigned* |
+| P1 agentic ingestion engine (separate repo) | Planned (decision) | Not integrated | Decision: port pieces or park | Owner decision | *unassigned* |
+
+## Scoring and forecasting
+
+| Feature | State | Evidence | Depends on | Next gate | Owner |
+|---|---|---|---|---|---|
+| Relevance / opportunity scoring, rules versioning | Working | Smoke tests (`relevance_`, `opportunity_`) | Trends + catalog | Precision@10 ≥ 70% in pilot | *unassigned* |
+| Opportunity feedback → historical_accuracy | Partial | Migration 0031; ratings in UI | Client ratings | Precision@10 report from ratings | *unassigned* (product) |
+| DemandSignal formula (weekly) | Working | `demand_signal_smoke_test`, snapshots test | DataForSEO (optional) | — | *unassigned* |
+| Forecast outcomes history | Working (since 2026-09-27) | `apps/forecasting-engine/tests/test_forecast_outcomes.py` | 8+ weeks sales per org | First real outcomes two weeks after an org qualifies | *unassigned* |
+| Readiness/backtesting, pooled model (Sprints 15–17) | Planned | — | Outcome history, BR-010 consent decision | Written consent policy before pooled training | *unassigned* |
+| Shopify orders sync | Partial | `shopify_sync_smoke_test` | One hard-coded store | Per-tenant Shopify OAuth before multi-brand pilot | *unassigned* |
+
+## Operations
+
+| Feature | State | Evidence | Depends on | Next gate | Owner |
+|---|---|---|---|---|---|
+| CI (web + api + both engines, clean Postgres) | Working | `.github/workflows/ci.yml` | — | Require green CI on `main` (branch protection) | *unassigned* |
+| AWS test deployment (EC2 + RDS) | Partial | Running api/worker/beat; plan shows only safe changes | Terraform (local state) | Apply hardening; move state to S3 | *unassigned* |
+| TLS | Built, off | Caddy profile + `enable_tls`; `caddy validate` | DNS record for API domain | HTTPS live, port 8000 closed | *unassigned* |
+| RDS deletion protection + final snapshot | Built, not applied | `terraform plan`: 2 in-place changes, 0 destroy | `terraform apply` | Apply, then run the restore drill (`infra/terraform/README.md`) | *unassigned* |
+| Ingestion/forecasting engines on AWS | Planned | — | Bigger instance (~+$12/mo) | Decision on hosting budget | *unassigned* |
+| Pilot (1–2 categories, small cohort, 14 days) | Planned | — | Categories, partners, Apify budget | Precision@10 ≥ 70%, adoption ≥ 25% | *unassigned* (product) |

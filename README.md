@@ -9,6 +9,10 @@ Decision Layer" doc (linked in project notes). Full product spec: see
 `Market_Trend_Intelligence_Product_Development_Document.pdf` one level up
 from this repo.
 
+**Current status of every feature:** [docs/FEATURE_REGISTER.md](docs/FEATURE_REGISTER.md).
+The sprint notes below are history; where they disagree with the register,
+the register is current.
+
 ## Structure
 
 - `apps/web` — Next.js 14 app (client + admin UI, role-gated routes)
@@ -183,7 +187,9 @@ since client-side navigation doesn't remount it and its session check only
 ran once on mount — fixed by re-checking on every route change.
 
 **Sprint 3–4 (Ingestion & Detection) — complete.** Pre-sprint gate
-resolved: Google Trends (no official API — pytrends carries ToS risk) and
+resolved: Google Trends (at the time no official API — pytrends carries
+ToS risk; Google has since opened a limited-access alpha, see
+docs/DATA_ACQUISITION_TIERS.md) and
 Reddit (plan explicitly gates it on a licensing check) are both
 feature-flagged stubs (`app/connectors/google_trends.py`,
 `app/connectors/reddit.py`), same "fail loudly, no fake data" pattern as

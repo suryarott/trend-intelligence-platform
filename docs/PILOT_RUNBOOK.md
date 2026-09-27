@@ -135,14 +135,18 @@ touched because there's been nowhere to deploy to yet:
 **Product gaps (real scope, not infra):**
 - **Team Management** (§26 screen 17) — no invite flow. See §2 step 4
   above.
-- **Feedback/outcomes loop** (§40's own "Feedback Loop" acceptance
-  criterion, §41's end-to-end workflow's last two steps) — no
-  `feedback`/`outcomes` tables or endpoints exist. `historical_accuracy`
-  (§21's Confidence input) is permanently the spec's own cold-start
-  default (0.5), never actually recalibrated from real outcomes.
-  Directly blocks §41's "What Must Be Validated" item 2 (do the scoring
-  weights correlate with client-judged relevance?) — there's currently no
-  mechanism to capture that judgment at all.
+- **Feedback/outcomes loop — partly built (updated 2026-09-27).**
+  - Clients can now rate an opportunity *accurate* or *inaccurate* on its
+    detail page. This uses `opportunity_feedback` (migration 0031) and
+    `GET`/`POST /opportunities/{id}/feedback`.
+  - Once an org has enough ratings, `historical_accuracy` (§21's Confidence
+    input) is computed from them. Until then it stays at 0.5.
+  - Forecast outcomes accumulate weekly for orgs with 8+ weeks of sales
+    (migration 0036).
+  - Still missing:
+    - a Precision@10 report built from those ratings;
+    - any use of the outcomes to retune weights. That's Phase 2 of the
+      forecasting plan, not built.
 - **Real PDF reports** — HTML only today (§2 step 6 above).
 - **Real-time/manual job triggers for clients** — a client still can't
   force a re-score after editing their catalog; they wait for the next
@@ -182,7 +186,7 @@ weights and the core positioning claim actually hold up.
 
 | Metric | Target | How to measure with what's built |
 |---|---|---|
-| Precision@Top-10 | `[ASSUMPTION]` ≥70% | Ask the client to judge their top-10 surfaced opportunities (Relevant Trends screen, sorted by Opportunity). No in-app capture mechanism exists yet (see Feedback Loop gap above) — track manually per pilot brand until that's built. |
+| Precision@Top-10 | `[ASSUMPTION]` ≥70% | Ask the client to judge their top-10 surfaced opportunities (Relevant Trends screen, sorted by Opportunity). Ratings are captured in-app (accurate/inaccurate on each opportunity), but no Precision@10 report is computed from them yet. Export `opportunity_feedback` per pilot brand weekly until one exists. |
 | Action adoption rate | `[ASSUMPTION]` ≥25% | `GET /admin/audit-logs` filtered to `action IN ('opportunity.act')` — [NOT YET IMPLEMENTED]: opportunity act/dismiss aren't currently written to `audit_logs` (Sprint 10 wired every *admin* mutation, not this client action) — until then, `Opportunity.status = 'acted'` rows, counted per org, is the same information. |
 | Retention / willingness-to-pay | pilot-to-paid conversion | Business metric, not a system one — track outside the app. |
 | Time-to-value | minutes from onboarding completion to first meaningful (non-cold-start) opportunity | `Organization.created_at` → the first `Opportunity.created_at` for that org where `action != 'IGNORE'`. Not currently a built report; a one-off query against `GET /admin/audit-logs`/direct DB access until it's worth a dedicated screen. |

@@ -15,25 +15,27 @@ no runtime HTTP coupling to `apps/api` — it reads/writes Postgres
 directly, through a role scoped to exactly the tables it needs (see
 `app/db.py`'s own docstring for exactly which).
 
-## What's here in Sprint 11 (foundations only)
+## What runs today (updated 2026-09-27)
 
-- `app/db.py` — thin Core table definitions for the tables this role can
-  read (trends, trend_metrics, trend_relevance_scores, opportunities,
-  trend_product_mapping, products, forecast_rules, sales_history) and
-  write (product_demand_signals, category_demand_signals,
-  forecast_outcomes). No forecasting math reads or writes any of these
-  yet.
-- `app/celery_app.py` / `app/tasks.py` — a real worker + beat schedule,
-  but only running a `ping` smoke-test task. Sprint 12 replaces this with
-  the weekly category-popularity rollup and the Phase-1 Demand Signal job.
-- `app/quota.py` — copied from `apps/ingestion-engine`'s identical module,
-  ahead of Sprint 12's DataForSEO client needing it.
+Weekly Celery Beat jobs (`app/celery_app.py`), all on Mondays, UTC:
 
-**No forecasting model exists yet.** Sprint 12 ships a transparent,
-versioned formula (not ML — there's no sales-history label to train
-against until Sprint 13's Shopify connector and Sprint 15's readiness
-checkpoint). See the plan doc's §3 for the full phased approach and why
-this isn't a standard time-series problem yet.
+| Time | Job | Writes |
+|---|---|---|
+| 01:30 | `product_keyword_refresh`: warms the DataForSEO keyword cache for each product | `keyword_search_volume` |
+| 02:00 | `category_popularity`: category rollup of trend velocity and search volume | `category_demand_signals` |
+| 02:30 | `demand_signal`: the Phase-1 DemandSignal formula (`forecast_rules`, versioned), with the product → category → neutral-prior fallback chain | `product_demand_signals` (live, overwritten) and `demand_signal_snapshots` (append-only, migration 0036) |
+| 03:00 | `forecast_outcomes`: for orgs with 8+ weeks of sales, scores each snapshot against actual units sold in the 7 days that followed, after a 2-day settle period | `forecast_outcomes` |
+
+Before 2026-09-27, `forecast_outcomes` was never written. The outcomes job
+measured windows from the live row's `computed_at`, and the demand-signal
+job had just reset that 30 minutes earlier. The snapshots table fixes this.
+`tests/test_forecast_outcomes.py` covers two consecutive weekly cycles.
+
+There is still **no trained model**. DemandSignal is a transparent,
+versioned formula. The pooled model and backtesting (Sprints 15–17 in
+`docs/FORECASTING_ENGINE_PLAN.md`) wait until outcome history has
+accumulated. The 8-week gate is an org-level date-span check. It doesn't
+prove complete per-SKU history.
 
 ## Why sales data isn't written here
 
@@ -43,7 +45,7 @@ this isn't a standard time-series problem yet.
 connector), never by this service. The forecasting engine is a reader of
 sales data, never its origin.
 
-## RLS note for whoever writes Sprint 12's jobs
+## RLS note for these jobs
 
 `app_forecasting` does **not** have `BYPASSRLS` (same restraint as
 `app_ingestion`) — any job that writes `product_demand_signals` or
