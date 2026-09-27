@@ -10,14 +10,16 @@ Sprint 13 onward.
 """
 
 import uuid
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from pydantic import BaseModel
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.db import get_db
-from app.models import SalesUpload
+from app.models import SalesHistory, SalesUpload
 from app.tasks.sales import parse_sales_csv
 
 router = APIRouter(prefix="/sales", tags=["sales"])
@@ -79,3 +81,77 @@ async def upload_sales_history(
     parse_sales_csv.delay(str(upload.id), str(current_user.organization_id), csv_text)
 
     return SalesUploadResponse.model_validate(upload)
+
+
+# Same threshold apps/forecasting-engine's forecast_outcomes job gates on.
+MINIMUM_WEEKS_FOR_FORECASTING = 8
+
+
+class SalesUploadSummary(BaseModel):
+    id: uuid.UUID
+    filename: str
+    status: str
+    success_count: int
+    error_count: int
+    created_at: datetime | None
+
+    class Config:
+        from_attributes = True
+
+
+class SalesSummaryResponse(BaseModel):
+    days_recorded: int  # distinct (sku, day, channel) rows
+    first_date: date | None
+    last_date: date | None
+    weeks_of_history: float
+    forecasting_ready: bool
+    weeks_until_ready: float
+    skus: int
+    matched_skus: int
+    unmatched_skus: list[str]  # up to 20, for the "add these to your catalog" hint
+    unmatched_sku_count: int
+    units_last_30_days: int
+    recent_uploads: list[SalesUploadSummary]
+
+
+@router.get("/summary", response_model=SalesSummaryResponse)
+async def get_sales_summary(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> SalesSummaryResponse:
+    """What the Sales Data screen shows: how much history exists, whether
+    it's enough for forecasting yet, and which SKUs don't match a product.
+    RLS scopes every query to the caller's org."""
+    first, last, rows = (
+        await db.execute(select(func.min(SalesHistory.sale_date), func.max(SalesHistory.sale_date), func.count()))
+    ).one()
+    weeks = round((last - first).days / 7, 1) if first and last else 0.0
+
+    sku_rows = (
+        await db.execute(
+            select(SalesHistory.sku, func.bool_or(SalesHistory.product_id.is_not(None))).group_by(SalesHistory.sku)
+        )
+    ).all()
+    unmatched = sorted(sku for sku, matched in sku_rows if not matched and sku)
+
+    since = (last or date.today()) - timedelta(days=30)
+    units_30 = await db.scalar(
+        select(func.coalesce(func.sum(SalesHistory.units_sold), 0)).where(SalesHistory.sale_date > since)
+    )
+    uploads = (
+        (await db.execute(select(SalesUpload).order_by(SalesUpload.created_at.desc()).limit(5))).scalars().all()
+    )
+    return SalesSummaryResponse(
+        days_recorded=rows,
+        first_date=first,
+        last_date=last,
+        weeks_of_history=weeks,
+        forecasting_ready=weeks >= MINIMUM_WEEKS_FOR_FORECASTING,
+        weeks_until_ready=max(0.0, round(MINIMUM_WEEKS_FOR_FORECASTING - weeks, 1)),
+        skus=len(sku_rows),
+        matched_skus=len(sku_rows) - len(unmatched),
+        unmatched_skus=unmatched[:20],
+        unmatched_sku_count=len(unmatched),
+        units_last_30_days=int(units_30 or 0),
+        recent_uploads=[SalesUploadSummary.model_validate(u) for u in uploads],
+    )

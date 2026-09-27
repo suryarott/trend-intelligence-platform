@@ -142,6 +142,23 @@ class Settings(BaseSettings):
     # a pilot's real sales data to the wrong tenant.
     shopify_organization_id: str = ""
 
+    # Per-client Shopify (migration 0040): our own Shopify app, installed by
+    # each client from the Sales Data screen via OAuth. Create the app in
+    # Shopify's Dev Dashboard (scopes read_orders, read_products; request
+    # read_all_orders for history older than 60 days), set its redirect URL
+    # to <web origin>/integrations/shopify/callback, and put its client
+    # id/secret here. Empty = the "Connect Shopify" button explains it isn't
+    # set up on this deployment.
+    shopify_app_client_id: str = ""
+    shopify_app_client_secret: str = ""
+    shopify_app_redirect_url: str = ""  # e.g. https://app.trendintel.org/integrations/shopify/callback
+    shopify_app_scopes: str = "read_orders,read_products"
+    shopify_api_version: str = "2026-07"
+    # Fernet key for integration tokens at rest (app/crypto.py). Generate with
+    #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    # Losing it means every client must reconnect; rotating it needs re-encryption.
+    integration_encryption_key: str = ""
+
     # Google Trends / Reddit connectors, and the Playwright/httpx web
     # scraper, moved out of this service entirely as of the ingestion-engine
     # split (§12) — see apps/ingestion-engine/. This service no longer holds

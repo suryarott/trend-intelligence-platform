@@ -25,14 +25,16 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.config import settings
+from app.connectors import shopify_app
+from app.crypto import decrypt, encrypt
 from app.db import fresh_worker_session, set_tenant
-from app.models import Product, SalesHistory
+from app.models import Organization, Product, SalesHistory, ShopifyConnection
 from app.worker import celery_app
 
 logger = logging.getLogger(__name__)
@@ -40,7 +42,79 @@ logger = logging.getLogger(__name__)
 
 @celery_app.task(name="app.tasks.shopify_sync.sync_shopify_orders_task")
 def sync_shopify_orders_task() -> dict:
-    return asyncio.run(_sync())
+    """Every 6h (app/worker.py): the env-configured pilot store, then every
+    client's own connected store (migration 0040)."""
+    return asyncio.run(_sync_all())
+
+
+@celery_app.task(name="app.tasks.shopify_sync.sync_shopify_org_task")
+def sync_shopify_org_task(organization_id: str) -> dict:
+    """One org's connected store — the Sales Data screen's "Sync now" and
+    the first sync right after connecting."""
+    return asyncio.run(sync_connection(uuid.UUID(organization_id)))
+
+
+async def _sync_all() -> dict:
+    legacy = await _sync()
+    async with fresh_worker_session() as db:
+        org_ids = (await db.execute(select(Organization.id))).scalars().all()
+    connections = {}
+    for org_id in org_ids:
+        result = await sync_connection(org_id)
+        if not result.get("no_connection"):
+            connections[str(org_id)] = result
+    return {"legacy": legacy, "connections": connections}
+
+
+async def sync_connection(organization_id: uuid.UUID, http_client=None) -> dict:
+    """Refresh the token if it's about to expire (storing the new pair —
+    Shopify retires the old one), pull orders since the last Shopify sale
+    on record, and record the outcome on the connection so the Sales Data
+    screen can show it. One org's failure never stops the others."""
+    async with fresh_worker_session() as db:
+        await set_tenant(db, organization_id)
+        conn = await db.scalar(select(ShopifyConnection).where(ShopifyConnection.organization_id == organization_id))
+        if conn is None or conn.status == "revoked":
+            return {"no_connection": True}
+        shop = conn.shop_domain
+        try:
+            access_token = decrypt(conn.access_token_encrypted)
+            if shopify_app.needs_refresh(conn.access_token_expires_at):
+                if not conn.refresh_token_encrypted:
+                    raise shopify_app.ShopifyAuthError("Access token expired and there's no refresh token — reconnect Shopify.")
+                tokens = await shopify_app.refresh(shop, decrypt(conn.refresh_token_encrypted), http_client)
+                conn.access_token_encrypted = encrypt(tokens.access_token)
+                conn.access_token_expires_at = tokens.access_token_expires_at
+                conn.refresh_token_encrypted = encrypt(tokens.refresh_token) if tokens.refresh_token else None
+                conn.refresh_token_expires_at = tokens.refresh_token_expires_at
+                await db.commit()
+                await set_tenant(db, organization_id)
+                access_token = tokens.access_token
+
+            cursor: date | None = await db.scalar(
+                select(func.max(SalesHistory.sale_date)).where(
+                    SalesHistory.organization_id == organization_id, SalesHistory.source == "shopify"
+                )
+            )
+            rows = await shopify_app.fetch_orders(shop, access_token, cursor.isoformat() if cursor else None, http_client)
+            inserted, unmatched = await _insert_sales_rows(db, organization_id, rows) if rows else (0, 0)
+            await set_tenant(db, organization_id)
+            conn = await db.get(ShopifyConnection, conn.id)
+            conn.status, conn.last_error = "active", None
+            conn.last_synced_at = datetime.now(timezone.utc)
+            await db.commit()
+            return {"shop": shop, "initial_sync": cursor is None, "fetched": len(rows), "inserted": inserted,
+                    "unmatched_sku_count": unmatched}
+        except Exception as exc:  # noqa: BLE001 — recorded on the connection, never crashes the batch
+            await db.rollback()
+            await set_tenant(db, organization_id)
+            conn = await db.scalar(select(ShopifyConnection).where(ShopifyConnection.organization_id == organization_id))
+            if conn is not None:
+                conn.status = "error"
+                conn.last_error = str(exc)[:500]
+                await db.commit()
+            logger.warning("shopify sync failed for org %s: %s", organization_id, exc)
+            return {"shop": shop, "error": str(exc)[:500]}
 
 
 async def _sync() -> dict:

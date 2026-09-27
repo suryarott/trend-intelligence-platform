@@ -328,7 +328,9 @@ async def _geography_fit_input(db, trend: Trend, profile: BusinessProfile | None
 
     trend_geo = set(trend.geography or ["US"])  # §12: MVP defaults to US when unknown
     client_geo = set((profile.geography if profile else None) or ["US"])
-    if trend_geo >= client_geo:
+    # Onboarding's "Global Multi-Region" market: a seller everywhere is in
+    # every trend's market.
+    if "GLOBAL" in client_geo or trend_geo >= client_geo:
         return 1.0
     # [ASSUMPTION] "else decayed" isn't given a formula — partial credit by
     # intersection share of the client's own markets, not an arbitrary flat value.

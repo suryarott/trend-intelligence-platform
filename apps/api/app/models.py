@@ -217,6 +217,9 @@ class Product(Base):
     # a sales row whose sku matches no product yet is kept with
     # product_id=NULL rather than dropped (SalesHistory's own docstring).
     sku: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Migration 0039 — optional picture for the catalog cards (http/https
+    # only, validated in app/routers/products.py).
+    image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -1353,3 +1356,31 @@ class DemandSignalSnapshot(Base):
     forecast_rules_version: Mapped[str] = mapped_column(String, nullable=False)
     snapshot_date: Mapped[date] = mapped_column(Date, nullable=False)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class ShopifyConnection(Base):
+    """Migration 0040 — the one Shopify store an organization has connected
+    through our app's OAuth install. Tokens are Fernet-encrypted
+    (app/crypto.py). Tenant-scoped (RLS)."""
+
+    __tablename__ = "shopify_connections"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False, unique=True
+    )
+    shop_domain: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    access_token_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    access_token_expires_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    refresh_token_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    refresh_token_expires_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    scopes: Mapped[str | None] = mapped_column(String, nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
+    last_synced_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    connected_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now())
+

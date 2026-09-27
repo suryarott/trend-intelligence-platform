@@ -8,7 +8,16 @@ sales_channel — matching the CSV schema docs/FORECASTING_ENGINE_PLAN.md's
 research source proposed (date/SKU/quantity/revenue). A row whose sku
 matches no product yet is still kept (product_id NULL) rather than
 rejected — the same graceful-degradation instinct as BR-014: the catalog
-upload that would resolve it might simply not have happened yet.
+upload that would resolve it might simply not have happened yet; it gets
+linked later by link_unmatched_sales() when a product with that SKU is
+added.
+
+A row is a day's total for (sku, date, sales_channel). Re-uploading a
+file that overlaps an earlier one REPLACES those days rather than adding
+them again (each key gets a stable external_id and is upserted) — before
+2026-09-27 a re-upload silently double-counted every overlapping day,
+which would have inflated every forecast. Several rows for the same key
+within one file (e.g. one row per order) are summed first.
 """
 
 from __future__ import annotations
@@ -19,7 +28,8 @@ import io
 import uuid
 from datetime import date, datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.db import fresh_worker_session, set_tenant
 from app.models import Product, SalesHistory, SalesUpload
@@ -103,6 +113,8 @@ async def _process_rows(db, upload: SalesUpload, organization_id: str, csv_conte
     entries: list[dict] = []
     row_errors = 0
     total_rows = 0
+    # (sku, date, channel) -> summed day totals; see module docstring.
+    daily: dict[tuple, dict] = {}
 
     for line_number, row in enumerate(reader, start=2):  # row 1 is the header
         total_rows += 1
@@ -166,29 +178,50 @@ async def _process_rows(db, upload: SalesUpload, organization_id: str, csv_conte
                 numeric_optional[col] = None
         del bad_optional  # recorded as a warning above, not a row-level error
 
+        channel = (row.get("sales_channel") or "").strip() or None
+        key = (sku, sale_date, channel)
+        agg = daily.setdefault(key, {"units_sold": 0, "revenue": None, "discount": None})
+        agg["units_sold"] += units_sold
+        for col in OPTIONAL_NUMERIC_COLUMNS:
+            if numeric_optional[col] is not None:
+                agg[col] = (agg[col] or 0.0) + numeric_optional[col]
+
+    unmatched: set[str] = set()
+    for (sku, sale_date, channel), agg in daily.items():
         product_id = sku_to_product_id.get(sku)
         if product_id is None:
-            entries.append(
-                {
-                    "row": line_number,
-                    "severity": "warning",
-                    "message": f"Row {line_number}: sku '{sku}' matches no product in the catalog yet — kept, unresolved",
-                }
+            unmatched.add(sku)
+        values = dict(
+            organization_id=uuid.UUID(organization_id),
+            product_id=product_id,
+            sku=sku,
+            sale_date=sale_date,
+            units_sold=agg["units_sold"],
+            revenue=agg["revenue"],
+            discount=agg["discount"],
+            sales_channel=channel,
+            source="csv_upload",
+            upload_id=upload.id,
+            external_id=f"{organization_id}:{sku}:{sale_date.isoformat()}:{channel or ''}",
+        )
+        await db.execute(
+            pg_insert(SalesHistory)
+            .values(**values)
+            .on_conflict_do_update(
+                index_elements=["source", "external_id"],
+                index_where=text("external_id IS NOT NULL"),
+                set_={k: values[k] for k in ("product_id", "units_sold", "revenue", "discount", "upload_id")},
             )
-
-        db.add(
-            SalesHistory(
-                organization_id=uuid.UUID(organization_id),
-                product_id=product_id,
-                sku=sku,
-                sale_date=sale_date,
-                units_sold=units_sold,
-                revenue=numeric_optional["revenue"],
-                discount=numeric_optional["discount"],
-                sales_channel=(row.get("sales_channel") or "").strip() or None,
-                source="csv_upload",
-                upload_id=upload.id,
-            )
+        )
+    if unmatched:
+        sample = ", ".join(sorted(unmatched)[:10]) + (" …" if len(unmatched) > 10 else "")
+        entries.append(
+            {
+                "row": 0,
+                "severity": "warning",
+                "message": f"{len(unmatched)} SKU(s) match no product in your catalog yet ({sample}). "
+                "Sales were kept and will link automatically once those SKUs are added.",
+            }
         )
 
     upload.status = "completed"
@@ -200,3 +233,28 @@ async def _process_rows(db, upload: SalesUpload, organization_id: str, csv_conte
     await db.commit()
 
     return {"success_count": upload.success_count, "error_count": row_errors}
+
+
+async def link_unmatched_sales(db, organization_id) -> int:
+    """Attach sales rows that arrived before their product did: any
+    sales_history row with no product_id whose SKU now matches a product
+    in the same org. Caller commits. Returns rows linked."""
+    org_uuid = organization_id if isinstance(organization_id, uuid.UUID) else uuid.UUID(str(organization_id))
+    products = (
+        await db.execute(
+            select(Product.sku, Product.id).where(Product.organization_id == org_uuid, Product.sku.is_not(None))
+        )
+    ).all()
+    linked = 0
+    for sku, product_id in products:
+        result = await db.execute(
+            update(SalesHistory)
+            .where(
+                SalesHistory.organization_id == org_uuid,
+                SalesHistory.product_id.is_(None),
+                SalesHistory.sku == sku,
+            )
+            .values(product_id=product_id)
+        )
+        linked += result.rowcount or 0
+    return linked

@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
@@ -18,9 +18,13 @@ from app.db import get_db, set_tenant
 from app.models import (
     Opportunity,
     OpportunityFeedback,
+    Product,
     PurchaseRecommendation,
+    RawSignal,
     Recommendation,
     Trend,
+    TrendAlias,
+    TrendProductMapping,
     TrendRelevanceScore,
 )
 
@@ -94,6 +98,136 @@ async def list_opportunities(
 
     rows = (await db.execute(query.offset(offset).limit(limit))).all()
     return [_to_response(*row) for row in rows]
+
+
+# --- manual exploration ------------------------------------------------------
+
+
+class ExploreProduct(BaseModel):
+    product_id: uuid.UUID
+    name: str
+    sku: str | None
+    similarity: float  # 0-1, trend vs product description embeddings
+    mapped: bool  # True = already matched by the pipeline (BR-005 threshold)
+
+
+class ExploreResult(BaseModel):
+    trend_id: uuid.UUID
+    name: str
+    lifecycle_stage: str | None
+    category: list[str] | None
+    signal_count: int
+    source_count: int
+    total_engagement: int
+    # This org's opportunity for the trend, when the pipeline created one.
+    opportunity_id: uuid.UUID | None = None
+    action: str | None = None
+    opportunity: float | None = None
+    opportunity_status: str | None = None
+    closest_products: list[ExploreProduct]
+
+
+# Registered before /{opportunity_id} so "explore" isn't parsed as an id.
+@router.get("/explore", response_model=list[ExploreResult])
+async def explore(
+    q: str = Query(..., min_length=2, max_length=100, description="Any product idea or trend, e.g. 'matcha'"),
+    limit: int = Query(12, ge=1, le=50),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[ExploreResult]:
+    """Manual opportunity search: find detected trends matching a phrase —
+    in the trend name, any alias, or the text of its signals — whether or
+    not they matched this client's catalog, then show how each relates to
+    the client: their opportunity if one exists, and their closest
+    products by meaning (trend centroid vs product description embedding,
+    both already computed), so an unmatched trend still shows what it
+    would apply to."""
+    pattern = f"%{q.strip().replace('%', '').replace('_', ' ')}%"
+    trends = (
+        (
+            await db.execute(
+                select(Trend)
+                .where(
+                    Trend.status != "merged",
+                    or_(
+                        Trend.name.ilike(pattern),
+                        exists().where(TrendAlias.trend_id == Trend.id, TrendAlias.alias_text.ilike(pattern)),
+                        exists().where(RawSignal.trend_id == Trend.id, RawSignal.raw_text.ilike(pattern)),
+                    ),
+                )
+                .order_by(Trend.signal_count.desc(), Trend.total_engagement.desc())
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not trends:
+        return []
+    trend_ids = [t.id for t in trends]
+
+    # Latest opportunity per trend for this org (RLS scopes to the caller's org).
+    opps: dict = {}
+    for opp, score in (
+        await db.execute(
+            select(Opportunity, TrendRelevanceScore.opportunity)
+            .join(TrendRelevanceScore, TrendRelevanceScore.id == Opportunity.trend_relevance_score_id)
+            .where(Opportunity.trend_id.in_(trend_ids))
+            .order_by(Opportunity.created_at.desc())
+        )
+    ).all():
+        opps.setdefault(opp.trend_id, (opp, score))
+    mapped = {
+        (t, p)
+        for t, p in (
+            await db.execute(
+                select(TrendProductMapping.trend_id, TrendProductMapping.product_id).where(
+                    TrendProductMapping.trend_id.in_(trend_ids)
+                )
+            )
+        ).all()
+    }
+
+    results = []
+    for trend in trends:
+        closest: list[ExploreProduct] = []
+        if trend.centroid_embedding is not None:
+            distance = Product.description_embedding.cosine_distance(trend.centroid_embedding)
+            for product, dist in (
+                await db.execute(
+                    select(Product, distance)
+                    .where(Product.description_embedding.is_not(None), Product.status == "active")
+                    .order_by(distance)
+                    .limit(3)
+                )
+            ).all():
+                closest.append(
+                    ExploreProduct(
+                        product_id=product.id,
+                        name=product.name,
+                        sku=product.sku,
+                        similarity=round(max(0.0, 1 - float(dist)), 3),
+                        mapped=(trend.id, product.id) in mapped,
+                    )
+                )
+        opp, score = opps.get(trend.id, (None, None))
+        results.append(
+            ExploreResult(
+                trend_id=trend.id,
+                name=trend.name,
+                lifecycle_stage=trend.lifecycle_stage,
+                category=trend.category,
+                signal_count=trend.signal_count,
+                source_count=trend.source_count,
+                total_engagement=trend.total_engagement,
+                opportunity_id=opp.id if opp else None,
+                action=opp.action if opp else None,
+                opportunity=score,
+                opportunity_status=opp.status if opp else None,
+                closest_products=closest,
+            )
+        )
+    return results
 
 
 @router.get("/{opportunity_id}", response_model=OpportunityDetailResponse)

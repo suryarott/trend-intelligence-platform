@@ -10,11 +10,12 @@ empty (see each try/except below and the worker task's docstring).
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
+from app.catalog_fields import clean_image_url, clean_sku
 from app.db import get_db
 from app.llm import get_llm_client
 from app.models import (
@@ -29,6 +30,7 @@ from app.models import (
     TrendRelevanceScore,
 )
 from app.tasks.catalog import parse_catalog_csv
+from app.tasks.sales import link_unmatched_sales
 
 router = APIRouter(prefix="/products", tags=["products"])
 
@@ -49,6 +51,7 @@ class ProductResponse(BaseModel):
     # sales_history, so a sales-upload row can be matched to a product by
     # SKU (app/tasks/sales.py). Optional, same as §10 specifies.
     sku: str | None
+    image_url: str | None = None  # migration 0039
 
     class Config:
         from_attributes = True
@@ -58,6 +61,17 @@ class ProductCreateRequest(BaseModel):
     name: str
     description: str | None = None
     sku: str | None = None
+    image_url: str | None = None
+
+    @field_validator("sku")
+    @classmethod
+    def _sku(cls, v):
+        return clean_sku(v)
+
+    @field_validator("image_url")
+    @classmethod
+    def _image_url(cls, v):
+        return clean_image_url(v)
 
 
 class ProductUpdateRequest(BaseModel):
@@ -67,6 +81,17 @@ class ProductUpdateRequest(BaseModel):
     tags: list[str] | None = None
     status: str | None = None
     sku: str | None = None
+    image_url: str | None = None
+
+    @field_validator("sku")
+    @classmethod
+    def _sku(cls, v):
+        return clean_sku(v)
+
+    @field_validator("image_url")
+    @classmethod
+    def _image_url(cls, v):
+        return clean_image_url(v)
 
 
 class CatalogUploadResponse(BaseModel):
@@ -136,11 +161,16 @@ async def create_product(
         name=payload.name,
         description=payload.description,
         sku=payload.sku,
+        image_url=payload.image_url,
         source="manual",
     )
     if payload.description:
         await _extract_attributes_best_effort(product, f"{payload.name}\n\n{payload.description}")
     db.add(product)
+    await db.flush()
+    if product.sku:
+        # Sales uploaded before this SKU existed get attached to it now.
+        await link_unmatched_sales(db, current_user.organization_id)
     await db.commit()
     # §16 "Update triggers: ... product added" — event-driven graph rebuild.
     _trigger_client_graph_rebuild(current_user.organization_id)
@@ -501,8 +531,12 @@ async def update_product(
     product = await db.get(Product, product_id)
     if product is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    for field, value in changes.items():
         setattr(product, field, value)
+    if changes.get("sku"):
+        await db.flush()
+        await link_unmatched_sales(db, current_user.organization_id)
     await db.commit()
     # §16 "Update triggers: ... product re-categorized" — category is the
     # field the graph groups by, but any edit is cheap enough to just

@@ -56,7 +56,11 @@ Last full review: 2026-09-27.
 | DemandSignal formula (weekly) | Working | `demand_signal_smoke_test`, snapshots test | DataForSEO (optional) | — | *unassigned* |
 | Forecast outcomes history | Working (since 2026-09-27) | `apps/forecasting-engine/tests/test_forecast_outcomes.py` | 8+ weeks sales per org | First real outcomes two weeks after an org qualifies | *unassigned* |
 | Readiness/backtesting, pooled model (Sprints 15–17) | Planned | — | Outcome history, BR-010 consent decision | Written consent policy before pooled training | *unassigned* |
-| Shopify orders sync | Partial | `shopify_sync_smoke_test` | One hard-coded store | Per-tenant Shopify OAuth before multi-brand pilot | *unassigned* |
+| Shopify orders sync (per client) | Built, off | Migration 0040; OAuth + expiring tokens + GraphQL; `tests/test_shopify_app.py` (mocked Shopify) | Our Shopify app in the Dev Dashboard + `SHOPIFY_APP_*`, `INTEGRATION_ENCRYPTION_KEY` | Create the app, connect one real store, confirm first sync; request `read_all_orders` | *unassigned* |
+| Sales CSV upload + Sales Data screen | Working | `/sales`; re-uploads replace days (no double counting); `tests/test_catalog_and_sales.py` | — | First client with 8 weeks of history | *unassigned* |
+| Onboarding (profile + products) | Working | 5-step wizard writes organization and business profile; product import step; browser-verified | — | — | *unassigned* |
+| Catalog cards (SKU, category, image) | Working | Migration 0039; CSV `sku`/`category`/`image_url`, update by SKU; generic per-category images | Product photos (client URLs today) | Evaluate DataForSEO Merchant API for images/specs | *unassigned* |
+| Manual opportunity search | Working | `GET /opportunities/explore`; `tests/test_explore.py` | Detected trends only | Add unmatched searches to query sets | *unassigned* |
 
 ## Operations
 

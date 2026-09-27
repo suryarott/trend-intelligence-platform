@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { GlassCard } from "@/components/GlassCard";
 import { StatusBadge, StatusVariant } from "@/components/StatusBadge";
+import { ProductImage, categoryLabel } from "@/components/ProductImage";
 import {
   ArrowLeft,
   Sparkles,
@@ -190,12 +191,20 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
           <>
             {/* Header */}
             <GlassCard variant="glow" className="p-6 lg:p-8 space-y-6">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="flex flex-col lg:flex-row lg:items-start gap-6">
+                <ProductImage
+                  src={product.image_url}
+                  category={product.category}
+                  alt={product.name}
+                  className="h-40 w-40 rounded-2xl shrink-0"
+                  iconClassName="h-14 w-14"
+                />
                 <div className="space-y-2">
                   <div className="flex items-center gap-3">
                     <span className="text-xs font-mono text-teal-400 uppercase tracking-wider">
-                      {product.category || "Unassigned"}
+                      {categoryLabel(product.category)}
                     </span>
+                    {product.sku && <span className="text-xs font-mono text-white/60">SKU {product.sku}</span>}
                     <StatusBadge label={product.status} variant={statusVariant(product.status)} />
                   </div>
                   <h1 className="text-2xl lg:text-3xl font-extrabold text-white">{product.name}</h1>
@@ -217,6 +226,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                       </>
                     )}
                   </div>
+                  <ProductAttributes attributes={product.attributes} />
                 </div>
               </div>
             </GlassCard>
@@ -485,5 +495,46 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
         )}
       </div>
     </AppShell>
+  );
+}
+
+const ATTRIBUTE_LABELS: [string, string][] = [
+  ["use_case", "Use case"],
+  ["material", "Material"],
+  ["occasion", "Occasion"],
+  ["target_activity", "Activity"],
+  ["style_tags", "Style"],
+];
+
+/** What attribute extraction worked out from the product's own name and
+ * description. These are what trend matching compares against. */
+function ProductAttributes({ attributes }: { attributes: Record<string, unknown> | null }) {
+  const rows = ATTRIBUTE_LABELS.map(([key, label]) => {
+    const value = attributes?.[key];
+    return [label, Array.isArray(value) ? value.map(String) : []] as const;
+  }).filter(([, values]) => values.length > 0);
+  const clientCategory = typeof attributes?.client_category === "string" ? attributes.client_category : null;
+  if (rows.length === 0 && !clientCategory) return null;
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 pt-2 text-xs">
+      {clientCategory && (
+        <>
+          <dt className="text-white/40">Your category</dt>
+          <dd className="text-white/70">{clientCategory}</dd>
+        </>
+      )}
+      {rows.map(([label, values]) => (
+        <React.Fragment key={label}>
+          <dt className="text-white/40">{label}</dt>
+          <dd className="flex flex-wrap gap-1">
+            {values.map((v) => (
+              <span key={v} className="px-1.5 py-0.5 rounded bg-white/[0.05] text-white/70">
+                {v}
+              </span>
+            ))}
+          </dd>
+        </React.Fragment>
+      ))}
+    </dl>
   );
 }

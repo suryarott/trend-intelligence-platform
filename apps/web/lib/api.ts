@@ -141,13 +141,18 @@ export interface Product {
   attributes: Record<string, unknown> | null;
   source: string;
   status: string;
+  sku: string | null;
+  image_url: string | null;
 }
 
 export function listProducts(token: string) {
   return request<Product[]>("/products", { token });
 }
 
-export function createProduct(token: string, payload: { name: string; description?: string }) {
+export function createProduct(
+  token: string,
+  payload: { name: string; description?: string; sku?: string; image_url?: string },
+) {
   return request<Product>("/products", { method: "POST", token, json: payload });
 }
 
@@ -166,7 +171,7 @@ export interface CatalogUpload {
   total_rows: number | null;
   success_count: number;
   error_count: number;
-  errors: { row: number; severity: "error" | "warning"; message: string }[] | null;
+  errors: { row: number; severity: "error" | "warning" | "info"; message: string }[] | null;
 }
 
 export function uploadCatalog(token: string, file: File) {
@@ -177,6 +182,78 @@ export function uploadCatalog(token: string, file: File) {
 
 export function getCatalogUpload(token: string, uploadId: string) {
   return request<CatalogUpload>(`/products/catalog/uploads/${uploadId}`, { token });
+}
+
+// --- sales history (feeds forecasting) -------------------------------------------
+
+export type SalesUpload = CatalogUpload;
+
+export interface SalesSummary {
+  days_recorded: number;
+  first_date: string | null;
+  last_date: string | null;
+  weeks_of_history: number;
+  forecasting_ready: boolean;
+  weeks_until_ready: number;
+  skus: number;
+  matched_skus: number;
+  unmatched_skus: string[];
+  unmatched_sku_count: number;
+  units_last_30_days: number;
+  recent_uploads: {
+    id: string;
+    filename: string;
+    status: string;
+    success_count: number;
+    error_count: number;
+    created_at: string | null;
+  }[];
+}
+
+export function uploadSales(token: string, file: File) {
+  const formData = new FormData();
+  formData.append("file", file);
+  return request<SalesUpload>("/sales/upload", { method: "POST", token, formData });
+}
+
+export function getSalesUpload(token: string, uploadId: string) {
+  return request<SalesUpload>(`/sales/uploads/${uploadId}`, { token });
+}
+
+export function getSalesSummary(token: string) {
+  return request<SalesSummary>("/sales/summary", { token });
+}
+
+// --- Shopify connection (per client) ---------------------------------------------
+
+export interface ShopifyStatus {
+  available: boolean;
+  connected: boolean;
+  shop_domain: string | null;
+  status: "active" | "error" | "revoked" | null;
+  last_synced_at: string | null;
+  last_error: string | null;
+  connected_at: string | null;
+}
+
+export function getShopifyStatus(token: string) {
+  return request<ShopifyStatus>("/integrations/shopify", { token });
+}
+
+export function startShopifyInstall(token: string, shop: string) {
+  return request<{ authorize_url: string }>("/integrations/shopify/install", { method: "POST", token, json: { shop } });
+}
+
+export function completeShopifyInstall(token: string, params: Record<string, string>) {
+  return request<ShopifyStatus>("/integrations/shopify/callback", { method: "POST", token, json: { params } });
+}
+
+export function syncShopifyNow(token: string) {
+  return request<{ queued: boolean }>("/integrations/shopify/sync", { method: "POST", token });
+}
+
+export function disconnectShopify(token: string) {
+  return request<void>("/integrations/shopify", { method: "DELETE", token });
 }
 
 export function getProduct(token: string, productId: string) {
@@ -824,4 +901,25 @@ export function getPilotMetrics(token: string, days = 14) {
 
 export function devAdminSignup(identityToken: string, role: "super_admin" | "platform_admin" = "platform_admin") {
   return request<AuthSession>("/auth/dev-admin-signup", { method: "POST", token: identityToken, json: { role } });
+}
+
+// --- manual opportunity search ------------------------------------------------------
+
+export interface ExploreResult {
+  trend_id: string;
+  name: string;
+  lifecycle_stage: string | null;
+  category: string[] | null;
+  signal_count: number;
+  source_count: number;
+  total_engagement: number;
+  opportunity_id: string | null;
+  action: "ACT_NOW" | "TEST" | "MARKET" | "MONITOR" | "IGNORE" | null;
+  opportunity: number | null;
+  opportunity_status: string | null;
+  closest_products: { product_id: string; name: string; sku: string | null; similarity: number; mapped: boolean }[];
+}
+
+export function exploreOpportunities(token: string, q: string) {
+  return request<ExploreResult[]>(`/opportunities/explore${query({ q })}`, { token });
 }

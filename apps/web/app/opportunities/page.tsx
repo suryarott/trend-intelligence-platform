@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { GlassCard } from "@/components/GlassCard";
 import { StatusBadge } from "@/components/StatusBadge";
+import { OpportunityExplorer } from "@/components/OpportunityExplorer";
 import { Sparkles, ChevronRight } from "lucide-react";
 import { ApiError, listOpportunities, actOnOpportunity, dismissOpportunity, OpportunitySummary } from "@/lib/api";
 import { ACTION_STYLES, formatPercent } from "@/lib/utils";
@@ -106,10 +107,12 @@ export default function OpportunitiesKanbanPage() {
               Opportunities Board
             </h1>
             <p className="text-xs text-white/50">
-              Actionable go-to-market workflows categorized by AI recommended action.
+              The board below is built from trends matched to the products you sell. Search to explore anything else.
             </p>
           </div>
         </div>
+
+        {session && <OpportunityExplorer token={session.accessToken} />}
 
         {error && (
           <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-4 py-3 text-sm text-rose-300">

@@ -1,5 +1,6 @@
 import {
   Activity,
+  BarChart3,
   Bell,
   Building2,
   Compass,
@@ -45,6 +46,7 @@ export const CLIENT_NAVIGATION: NavGroup[] = [
       { name: "Trends Explorer", href: "/trends", icon: Compass },
       { name: "Relevant Trends", href: "/trends/relevant", icon: Sparkles },
       { name: "Product Catalog", href: "/catalog", icon: Package },
+      { name: "Sales Data", href: "/sales", icon: BarChart3 },
     ],
   },
   {

@@ -20,6 +20,7 @@ from app.routers import (
     alerts,
     auth,
     business_profiles,
+    integrations_shopify,
     opportunities,
     organizations,
     products,
@@ -62,6 +63,7 @@ app.include_router(admin_data_sufficiency.router)
 app.include_router(admin_pilot_metrics.router)
 app.include_router(admin_monitoring.router)
 app.include_router(admin_monitoring.audit_router)
+app.include_router(integrations_shopify.router)
 
 
 @app.get("/health")

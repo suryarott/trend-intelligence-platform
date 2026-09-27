@@ -20,12 +20,19 @@ import io
 import uuid
 from datetime import datetime, timezone
 
+from sqlalchemy import select
+
+from app.catalog_fields import clean_image_url, clean_sku, split_category
 from app.db import fresh_worker_session, set_tenant
 from app.llm import get_llm_client
 from app.models import CatalogUpload, Product
 from app.worker import celery_app
 
 REQUIRED_COLUMNS = ("name", "description")
+# Optional: sku (re-uploading a SKU updates that product instead of adding
+# a duplicate — and it's how sales rows are matched to products),
+# category (a CATEGORY_TAXONOMY key, or the client's own label), image_url.
+OPTIONAL_COLUMNS = ("sku", "category", "image_url")
 
 
 @celery_app.task(name="app.tasks.catalog.parse_catalog_csv")
@@ -97,6 +104,8 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
     entries: list[dict] = []  # both hard errors and soft extraction warnings
     row_errors = 0
     total_rows = 0
+    updated = 0  # rows that matched an existing product by SKU
+    seen_skus: set[str] = set()
 
     for line_number, row in enumerate(reader, start=2):  # row 1 is the header
         total_rows += 1
@@ -115,12 +124,42 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
             )
             continue
 
-        product = Product(
-            organization_id=uuid.UUID(organization_id),
-            name=name,
-            description=description,
-            source="csv_upload",
-        )
+        try:
+            sku = clean_sku(row.get("sku"))
+            image_url = clean_image_url(row.get("image_url"))
+        except ValueError as exc:
+            row_errors += 1
+            entries.append({"row": line_number, "severity": "error", "message": f"Row {line_number}: {exc}"})
+            continue
+        taxonomy_category, client_category = split_category(row.get("category"))
+
+        existing = None
+        if sku is not None:
+            if sku in seen_skus:
+                row_errors += 1
+                entries.append(
+                    {"row": line_number, "severity": "error",
+                     "message": f"Row {line_number}: SKU {sku} appears more than once in this file"}
+                )
+                continue
+            seen_skus.add(sku)
+            existing = await db.scalar(
+                select(Product).where(Product.organization_id == uuid.UUID(organization_id), Product.sku == sku).limit(1)
+            )
+        if existing is not None:
+            product = existing
+            product.name, product.description = name, description
+            product.image_url = image_url or product.image_url
+            updated += 1
+        else:
+            product = Product(
+                organization_id=uuid.UUID(organization_id),
+                name=name,
+                description=description,
+                sku=sku,
+                image_url=image_url,
+                source="csv_upload",
+            )
 
         try:
             # Looked up per-row, not once before the loop: get_llm_client()
@@ -137,18 +176,33 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
                 {
                     "row": line_number,
                     "severity": "warning",
-                    "message": f"Row {line_number}: product created but attribute extraction failed: {exc}",
+                    "message": f"Row {line_number}: product saved but attribute extraction failed: {exc}",
                 }
             )
+        # A category the client states outright beats the model's guess.
+        if taxonomy_category:
+            product.category = taxonomy_category
+        if client_category:
+            product.attributes = {**(product.attributes or {}), "client_category": client_category}
 
-        db.add(product)
+        if existing is None:
+            db.add(product)
 
     upload.status = "completed"
     upload.total_rows = total_rows
     upload.success_count = total_rows - row_errors
     upload.error_count = row_errors
+    if updated:
+        entries.append({"row": 0, "severity": "info", "message": f"{updated} existing product(s) updated by SKU"})
     upload.errors = entries or None
     upload.completed_at = datetime.now(timezone.utc)
+    await db.commit()
+
+    # Sales uploaded before these SKUs existed get attached to them now.
+    from app.tasks.sales import link_unmatched_sales
+
+    await set_tenant(db, organization_id)
+    await link_unmatched_sales(db, organization_id)
     await db.commit()
 
     if upload.success_count > 0:
