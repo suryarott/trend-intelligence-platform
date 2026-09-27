@@ -48,7 +48,7 @@ async def main() -> None:
     try:
         await _run(created)
     finally:
-        await _cleanup(created.get("sufficient_org_id"), created.get("insufficient_org_id"))
+        await _cleanup(created.get("sufficient_org_id"), created.get("insufficient_org_id"), created.get("trend_id"))
 
 
 async def _run(created: dict) -> None:
@@ -85,16 +85,27 @@ async def _run(created: dict) -> None:
                 insufficient_org_id, date.today() - timedelta(days=offset),
             )
 
-        # A product-level DemandSignal computed 8 days ago — its 7-day
-        # outcome window has already finished, so this run should score it.
+        # The live product_demand_signals row, just overwritten by this
+        # week's demand_signal run (computed_at = now) — the exact state
+        # that used to make the job skip everything forever.
+        trend_id = await conn.fetchval("INSERT INTO trends (name) VALUES ('FO smoke trend') RETURNING id")
+        created["trend_id"] = trend_id
         signal_id = await conn.fetchval(
-            "INSERT INTO product_demand_signals (product_id, organization_id, demand_signal, signal_level, forecast_rules_version, computed_at) "
-            "VALUES ($1, $2, 72.5, 'product', 'v1', now() - interval '8 days') RETURNING id",
-            product_id, sufficient_org_id,
+            "INSERT INTO product_demand_signals (product_id, trend_id, organization_id, demand_signal, signal_level, forecast_rules_version) "
+            "VALUES ($1, $2, $3, 72.5, 'product', 'v1') RETURNING id",
+            product_id, trend_id, sufficient_org_id,
         )
+        # Three weekly snapshots (migration 0036): 21 and 14 days ago are
+        # past their window + settle period; today's is not.
+        for days_ago, value in ((21, 60.0), (14, 65.0), (0, 72.5)):
+            await conn.execute(
+                "INSERT INTO demand_signal_snapshots (organization_id, product_id, trend_id, product_demand_signal_id, "
+                "demand_signal, forecast_rules_version, snapshot_date) VALUES ($1, $2, $3, $4, $5, 'v1', $6)",
+                sufficient_org_id, product_id, trend_id, signal_id, value, date.today() - timedelta(days=days_ago),
+            )
     finally:
         await conn.close()
-    print("PASS: seeded a sufficient org (10 weeks of sales + a week-old signal) and an insufficient sibling org")
+    print("PASS: seeded a sufficient org (10 weeks of sales + 3 weekly snapshots) and an insufficient sibling org")
 
     # --- trigger the job (same dispatch pattern as demand_signal_smoke_test.py) ---
     result = _dispatch_app.send_task("app.tasks.run_forecast_outcomes")
@@ -111,17 +122,17 @@ async def _run(created: dict) -> None:
 
     conn = await asyncpg.connect(admin_dsn)
     try:
-        outcome = await conn.fetchrow(
-            "SELECT predicted_signal, actual_units_sold, period_start, period_end FROM forecast_outcomes WHERE product_demand_signal_id = $1",
-            signal_id,
+        outcomes = await conn.fetch(
+            "SELECT predicted_signal, actual_units_sold, period_start, period_end FROM forecast_outcomes "
+            "WHERE organization_id = $1 ORDER BY period_start",
+            sufficient_org_id,
         )
-        assert outcome is not None, "FAIL: no forecast_outcomes row written for the sufficient org's signal"
-        assert float(outcome["predicted_signal"]) == 72.5, f"FAIL: {dict(outcome)}"
-        # 8 days of the 7-day outcome window fall within our 10-week seed
-        # range at 5 units/day -> 8 rows *inclusive* of period_end land in
-        # [period_start, period_end], i.e. up to 8 days * 5 units.
-        assert outcome["actual_units_sold"] > 0, f"FAIL: expected a real non-zero summed total, got {dict(outcome)}"
-        print(f"PASS: forecast_outcomes row has the real summed actual demand: {dict(outcome)}")
+        assert len(outcomes) == 2, f"FAIL: expected 2 outcomes (two past weekly cycles), got {[dict(o) for o in outcomes]}"
+        assert [float(o["predicted_signal"]) for o in outcomes] == [60.0, 65.0], [dict(o) for o in outcomes]
+        for o in outcomes:
+            assert (o["period_end"] - o["period_start"]).days == 6, f"FAIL: window must be 7 days inclusive: {dict(o)}"
+            assert o["actual_units_sold"] == 35, f"FAIL: expected 7 days x 5 units = 35, got {dict(o)}"
+        print(f"PASS: two weekly cycles -> two distinct outcome rows, 7-day windows, exact actuals: {[dict(o) for o in outcomes]}")
 
         insufficient_rows = await conn.fetchval(
             "SELECT count(*) FROM forecast_outcomes WHERE organization_id = $1", insufficient_org_id
@@ -139,8 +150,8 @@ async def _run(created: dict) -> None:
     )
     conn = await asyncpg.connect(admin_dsn)
     try:
-        count = await conn.fetchval("SELECT count(*) FROM forecast_outcomes WHERE product_demand_signal_id = $1", signal_id)
-        assert count == 1, f"FAIL: expected exactly 1 forecast_outcomes row after re-running, got {count}"
+        count = await conn.fetchval("SELECT count(*) FROM forecast_outcomes WHERE organization_id = $1", sufficient_org_id)
+        assert count == 2, f"FAIL: expected exactly 2 forecast_outcomes rows after re-running, got {count}"
     finally:
         await conn.close()
     print("PASS: re-running the job is idempotent — no duplicate forecast_outcomes row")
@@ -148,7 +159,7 @@ async def _run(created: dict) -> None:
     print("\nAll forecast-outcomes (Sprint 13) smoke tests passed.")
 
 
-async def _cleanup(sufficient_org_id, insufficient_org_id) -> None:
+async def _cleanup(sufficient_org_id, insufficient_org_id, trend_id=None) -> None:
     admin_dsn = settings.database_url_admin.replace("postgresql+asyncpg://", "postgresql://")
     conn = await asyncpg.connect(admin_dsn)
     try:
@@ -156,10 +167,13 @@ async def _cleanup(sufficient_org_id, insufficient_org_id) -> None:
             if org_id is None:
                 continue
             await conn.execute("DELETE FROM forecast_outcomes WHERE organization_id = $1", org_id)
+            await conn.execute("DELETE FROM demand_signal_snapshots WHERE organization_id = $1", org_id)
             await conn.execute("DELETE FROM product_demand_signals WHERE organization_id = $1", org_id)
             await conn.execute("DELETE FROM sales_history WHERE organization_id = $1", org_id)
             await conn.execute("DELETE FROM products WHERE organization_id = $1", org_id)
             await conn.execute("DELETE FROM organizations WHERE id = $1", org_id)
+        if trend_id is not None:
+            await conn.execute("DELETE FROM trends WHERE id = $1", trend_id)
     finally:
         await conn.close()
 

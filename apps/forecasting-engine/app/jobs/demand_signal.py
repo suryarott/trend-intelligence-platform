@@ -26,12 +26,15 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import datetime, timezone
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.category_keywords import keywords_for_category
 from app.db import (
     category_demand_signals,
+    demand_signal_snapshots,
     forecast_rules,
     organizations,
     product_demand_signals,
@@ -134,7 +137,7 @@ def _demand_signal_formula(
 async def _upsert_signal(
     db, product_id: uuid.UUID, trend_id: uuid.UUID | None, organization_id: uuid.UUID, demand_signal: float,
     signal_level: str, contributions: dict, confidence: float, rules_version: str,
-) -> None:
+) -> uuid.UUID:
     """Manual SELECT-then-UPDATE-or-INSERT, not `ON CONFLICT` — copied from
     apps/api's purchase_recommendation.py::_upsert_purchase_recommendation
     for the same reason its own comment doesn't need to state but this one
@@ -167,10 +170,10 @@ async def _upsert_signal(
                 **contributions,
             )
         )
-        return
+        return existing.id
 
-    await db.execute(
-        product_demand_signals.insert().values(
+    return await db.scalar(
+        product_demand_signals.insert().returning(product_demand_signals.c.id).values(
             product_id=product_id,
             trend_id=trend_id,
             organization_id=organization_id,
@@ -180,6 +183,33 @@ async def _upsert_signal(
             forecast_rules_version=rules_version,
             **contributions,
         )
+    )
+
+
+async def _snapshot_signal(
+    db, signal_id: uuid.UUID, product_id: uuid.UUID, trend_id: uuid.UUID, organization_id: uuid.UUID,
+    demand_signal: float, confidence: float, rules_version: str,
+) -> None:
+    """Append this run's product-level prediction to demand_signal_snapshots
+    (migration 0036). _upsert_signal above overwrites product_demand_signals
+    every week, so without this there is no record of what was predicted
+    last week to score against what then sold — forecast_outcomes was never
+    written for exactly that reason. A same-day re-run keeps the first
+    snapshot rather than rewriting history.
+    """
+    await db.execute(
+        pg_insert(demand_signal_snapshots)
+        .values(
+            organization_id=organization_id,
+            product_id=product_id,
+            trend_id=trend_id,
+            product_demand_signal_id=signal_id,
+            demand_signal=demand_signal,
+            confidence=confidence,
+            forecast_rules_version=rules_version,
+            snapshot_date=datetime.now(timezone.utc).date(),
+        )
+        .on_conflict_do_nothing(constraint="uq_demand_signal_snapshots_product_trend_date")
     )
 
 
@@ -272,8 +302,11 @@ async def _compute_org(organization_id: str, rules_version: str, params: dict) -
                     demand_signal = _clamp(NEUTRAL_PRIOR + (demand_signal - NEUTRAL_PRIOR) * float(match_score))
                     confidence = 100.0 if opportunity is not None else 60.0
 
-                    await _upsert_signal(
+                    signal_id = await _upsert_signal(
                         db, product_id, trend_id, org_uuid, demand_signal, "product", contributions, confidence, rules_version,
+                    )
+                    await _snapshot_signal(
+                        db, signal_id, product_id, trend_id, org_uuid, demand_signal, confidence, rules_version,
                     )
                     product_level += 1
             else:

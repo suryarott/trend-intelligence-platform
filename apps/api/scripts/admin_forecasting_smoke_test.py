@@ -217,6 +217,7 @@ async def _cleanup(state: dict) -> None:
             if oid is None:
                 continue
             await conn.execute("DELETE FROM forecast_outcomes WHERE organization_id = $1", oid)
+            await conn.execute("DELETE FROM demand_signal_snapshots WHERE organization_id = $1", oid)
             await conn.execute("DELETE FROM product_demand_signals WHERE organization_id = $1", oid)
             await conn.execute("DELETE FROM sales_history WHERE organization_id = $1", oid)
             await conn.execute("DELETE FROM products WHERE organization_id = $1", oid)

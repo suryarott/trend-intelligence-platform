@@ -43,6 +43,7 @@ from app.category_classifier import classify_category_by_embedding
 from app.config import settings
 from app.db import fresh_worker_session
 from app.ingestion.seed_list import ingest_seed_signals
+from app.ingestion.sources import distinct_source_families
 from app.jobs import track_job
 from app.llm import CATEGORY_TAXONOMY, TREND_TYPE_TAXONOMY, get_llm_client
 from app.models import RawSignal, Trend, TrendAlias, TrendMergeQueue
@@ -191,7 +192,8 @@ async def _detect_trends() -> dict:
         promoted = 0
         promoted_signal_count = 0
         for cluster in clusters:
-            distinct_sources = {s.source for s in cluster}
+            # Families, not connector names — see SOURCE_FAMILIES.
+            distinct_sources = distinct_source_families(s.source for s in cluster)
             if len(distinct_sources) < settings.trend_min_sources or len(cluster) < settings.trend_min_signals:
                 continue
             centroid = _mean_embedding([s.embedding for s in cluster])
@@ -247,7 +249,7 @@ async def _recompute_trend_stats(db, trend: Trend) -> None:
     """
     members = (await db.execute(select(RawSignal).where(RawSignal.trend_id == trend.id))).scalars().all()
     trend.signal_count = len(members)
-    trend.source_count = len({m.source for m in members})
+    trend.source_count = len(distinct_source_families(m.source for m in members))
     trend.centroid_embedding = _mean_embedding([m.embedding for m in members])
     # §13's explicit merge rule: sum, don't average — averaging a viral
     # cluster into a quiet one dilutes the true velocity signal.

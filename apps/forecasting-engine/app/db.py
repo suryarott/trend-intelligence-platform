@@ -94,6 +94,25 @@ forecast_outcomes = Table(
     Column("period_end", Date, nullable=False),
     Column("forecast_rules_version", String, nullable=True),
     Column("recorded_at", TIMESTAMP(timezone=True), server_default=func.now()),
+    Column("demand_signal_snapshot_id", UUID(as_uuid=True), ForeignKey("demand_signal_snapshots.id"), nullable=True),
+)
+
+# Migration 0036 — append-only (INSERT+SELECT grant only). One row per
+# product-level prediction per demand_signal run; what forecast_outcomes
+# scores. See jobs/forecast_outcomes.py.
+demand_signal_snapshots = Table(
+    "demand_signal_snapshots",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()),
+    Column("organization_id", UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False),
+    Column("product_id", UUID(as_uuid=True), ForeignKey("products.id"), nullable=False),
+    Column("trend_id", UUID(as_uuid=True), ForeignKey("trends.id"), nullable=False),
+    Column("product_demand_signal_id", UUID(as_uuid=True), ForeignKey("product_demand_signals.id"), nullable=True),
+    Column("demand_signal", Numeric, nullable=False),
+    Column("confidence", Numeric, nullable=True),
+    Column("forecast_rules_version", String, nullable=False),
+    Column("snapshot_date", Date, nullable=False),
+    Column("created_at", TIMESTAMP(timezone=True), server_default=func.now()),
 )
 
 # --- reads (app_forecasting has SELECT only) --------------------------------

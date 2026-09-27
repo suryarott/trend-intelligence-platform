@@ -1289,3 +1289,40 @@ class ForecastOutcome(Base):
     period_end: Mapped[date] = mapped_column(Date, nullable=False)
     forecast_rules_version: Mapped[str | None] = mapped_column(String, nullable=True)
     recorded_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    # Migration 0036 — the immutable weekly prediction this outcome scores.
+    demand_signal_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("demand_signal_snapshots.id"), nullable=True, unique=True
+    )
+
+
+class DemandSignalSnapshot(Base):
+    """Migration 0036 — an append-only weekly copy of each product-level
+    ProductDemandSignal. product_demand_signals is overwritten every run,
+    so it can't be scored against the week that followed it; this can.
+    Written by apps/forecasting-engine's demand_signal job, read by its
+    forecast_outcomes job. Tenant-scoped (RLS).
+    """
+
+    __tablename__ = "demand_signal_snapshots"
+    __table_args__ = (
+        UniqueConstraint(
+            "product_id", "trend_id", "snapshot_date", name="uq_demand_signal_snapshots_product_trend_date"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=False)
+    trend_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("trends.id"), nullable=False)
+    product_demand_signal_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("product_demand_signals.id"), nullable=True
+    )
+    demand_signal: Mapped[float] = mapped_column(Numeric, nullable=False)
+    confidence: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    forecast_rules_version: Mapped[str] = mapped_column(String, nullable=False)
+    snapshot_date: Mapped[date] = mapped_column(Date, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())

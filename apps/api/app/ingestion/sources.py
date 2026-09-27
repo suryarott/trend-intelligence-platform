@@ -53,3 +53,25 @@ ENGINE_SOURCES = (
     SOURCE_APIFY_SNAPCHAT,
     SOURCE_SLACK,
 )
+
+# Several connectors observe the SAME underlying platform through a
+# different access path: the official Reddit API vs an Apify Reddit
+# scraper, the YouTube Data API vs an Apify YouTube scraper, Google Ads
+# Keyword Planner vs DataForSEO (which resells the same Google Ads search
+# volume). For BR-001's "confirmed by >= N sources" rule and for
+# source_count/source_breadth, those must count as ONE source — otherwise
+# a single Reddit thread picked up by both connectors would "confirm"
+# itself. Anything not listed here is its own family.
+SOURCE_FAMILIES = {
+    SOURCE_APIFY_REDDIT: SOURCE_REDDIT,
+    SOURCE_APIFY_YOUTUBE: SOURCE_YOUTUBE,
+    SOURCE_DATAFORSEO_KEYWORDS: SOURCE_KEYWORD_PLANNER,
+}
+
+
+def source_family(source: str) -> str:
+    return SOURCE_FAMILIES.get(source, source)
+
+
+def distinct_source_families(sources) -> set[str]:
+    return {source_family(s) for s in sources}

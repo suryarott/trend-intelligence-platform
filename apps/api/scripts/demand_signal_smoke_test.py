@@ -158,6 +158,25 @@ async def main() -> None:
         assert signal["lifecycle_contribution"] is not None, f"FAIL: missing lifecycle_contribution (evidence): {signal}"
         print(f"PASS: mapped product got a product-level DemandSignal with full evidence: {signal}")
 
+        # --- migration 0036: a re-run the same day keeps ONE immutable snapshot ---
+        _trigger_forecasting_task("app.tasks.run_demand_signal")
+        conn = await asyncpg.connect(admin_dsn)
+        try:
+            snapshots = await conn.fetch(
+                "SELECT demand_signal, snapshot_date FROM demand_signal_snapshots WHERE product_id = $1",
+                uuid.UUID(mapped_product_id),
+            )
+            unmapped_snapshots = await conn.fetchval(
+                "SELECT count(*) FROM demand_signal_snapshots WHERE product_id <> $1 AND organization_id = "
+                "(SELECT organization_id FROM products WHERE id = $1)",
+                uuid.UUID(mapped_product_id),
+            )
+        finally:
+            await conn.close()
+        assert len(snapshots) == 1, f"FAIL: expected one snapshot after two same-day runs, got {[dict(x) for x in snapshots]}"
+        assert unmapped_snapshots == 0, "FAIL: category/neutral_prior fallbacks must not be snapshotted"
+        print(f"PASS: product-level prediction snapshotted once (same-day re-run kept it): {dict(snapshots[0])}")
+
         # --- verify the unmapped-but-same-category product fell back to 'category' ---
         r = await client.get(f"/products/{unmapped_same_category_id}/demand-signal", headers=auth_headers)
         assert r.status_code == 200, r.text
@@ -190,6 +209,7 @@ async def main() -> None:
     # --- cleanup -------------------------------------------------------
     conn = await asyncpg.connect(admin_dsn)
     try:
+        await conn.execute("DELETE FROM demand_signal_snapshots WHERE organization_id IN (SELECT id FROM organizations WHERE name = $1)", ORG_NAME)
         await conn.execute("DELETE FROM product_demand_signals WHERE organization_id IN (SELECT id FROM organizations WHERE name = $1)", ORG_NAME)
         await conn.execute("DELETE FROM opportunities WHERE organization_id IN (SELECT id FROM organizations WHERE name = $1)", ORG_NAME)
         await conn.execute("DELETE FROM trend_relevance_scores WHERE organization_id IN (SELECT id FROM organizations WHERE name = $1)", ORG_NAME)

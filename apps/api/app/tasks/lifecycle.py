@@ -29,6 +29,21 @@ rather than silently picked:
    trend_lifecycle_events, since nothing changed) rather than forcing a
    classification the pseudocode doesn't actually specify.
 
+3. Which day gets classified. This job runs at 03:00 UTC. It used to
+   snapshot "today" — i.e. only the signals ingested between 00:00 and
+   03:00 — and never revisit that row, so every day's stored volume was a
+   ~3-hour slice (worse for sources that land later in the day, like the
+   07:30 Apify pull) and velocity compared a partial day against partial
+   days. Now each run re-counts a trailing window of recent days
+   (_FINALIZE_LOOKBACK_DAYS, so signals that detection attaches to a trend
+   a day or two after ingestion are still counted on the day they
+   arrived) and classifies the stage as of YESTERDAY — the most recent
+   COMPLETE UTC day. Today's partial row is still stored (the UI can show
+   it) but is never used for velocity.
+
+source_breadth counts source FAMILIES, not connector names — see
+app/ingestion/sources.py's SOURCE_FAMILIES.
+
 Same fresh_worker_session()/get_llm_client()-per-item patterns as
 app/tasks/detection.py.
 """
@@ -41,6 +56,7 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app.db import fresh_worker_session
+from app.ingestion.sources import distinct_source_families
 from app.jobs import track_job
 from app.models import RawSignal, Trend, TrendLifecycleEvent, TrendMetric
 from app.worker import celery_app
@@ -50,6 +66,8 @@ _PEAK_BAND_FRACTION = 0.10  # ±10% of rolling_max — see module docstring, poi
 _EMERGING_WINDOW_DAYS = 14
 _DORMANT_DECLINE_DAYS = 21
 _DORMANT_VOLUME_FRACTION = 0.10  # volume(t) < 10% of rolling_max
+# Days before today that every run re-counts — see module docstring, point 3.
+_FINALIZE_LOOKBACK_DAYS = 3
 
 
 @celery_app.task(name="app.tasks.lifecycle.compute_lifecycle_task")
@@ -60,24 +78,24 @@ def compute_lifecycle_task() -> dict:
 @track_job("compute_lifecycle")
 async def _compute_lifecycle() -> dict:
     today = datetime.now(timezone.utc).date()
+    # Classify on the last COMPLETE day — see module docstring, point 3.
+    as_of = today - timedelta(days=1)
     async with fresh_worker_session() as db:
         trends = (await db.execute(select(Trend).where(Trend.status != "merged"))).scalars().all()
 
-        snapshotted, computed, skipped_insufficient_data, transitioned = 0, 0, 0, 0
-        for trend in trends:
-            if await _snapshot_today(db, trend.id, today):
-                snapshotted += 1
+        snapshotted = await _snapshot_recent_days(db, [t.id for t in trends], today)
 
-            metrics_by_date = await _load_metrics(db, trend.id, today)
-            if today not in metrics_by_date:
-                # Nothing to snapshot means zero signals today — still a
-                # real data point (see module docstring on why volume can
-                # legitimately be zero), so this only fires if _snapshot_today
-                # itself couldn't run, which shouldn't happen; defensive.
+        computed, skipped_insufficient_data, transitioned = 0, 0, 0
+        for trend in trends:
+            metrics_by_date = await _load_metrics(db, trend.id, as_of)
+            if as_of not in metrics_by_date:
+                # _snapshot_recent_days writes a row (possibly zero) for
+                # every trend and every day in its window, so this only
+                # fires if that somehow didn't happen; defensive.
                 skipped_insufficient_data += 1
                 continue
 
-            stage = await _determine_stage(db, trend, today, metrics_by_date)
+            stage = await _determine_stage(db, trend, as_of, metrics_by_date)
             computed += 1
             if stage is not None and stage != trend.lifecycle_stage:
                 trend.lifecycle_stage = stage
@@ -86,6 +104,7 @@ async def _compute_lifecycle() -> dict:
 
         await db.commit()
         return {
+            "as_of": as_of.isoformat(),
             "snapshotted": snapshotted,
             "computed": computed,
             "transitioned": transitioned,
@@ -93,57 +112,78 @@ async def _compute_lifecycle() -> dict:
         }
 
 
-async def _snapshot_today(db, trend_id, today: date) -> bool:
-    """Upserts today's trend_metrics row from a fresh count of raw_signals
-    actually ingested today — idempotent within the same day (re-running
-    this job twice on the same day just recomputes the same row).
+async def _snapshot_recent_days(db, trend_ids: list, today: date) -> int:
+    """Upserts one trend_metrics row per trend per day for
+    today-_FINALIZE_LOOKBACK_DAYS .. today, from a fresh count of the
+    raw_signals attached to that trend and ingested on that UTC day.
+    Idempotent: re-running just recomputes the same rows, and days that
+    were partial on an earlier run are overwritten with their final count.
+    Returns the number of rows written.
     """
-    day_start = datetime.combine(today, datetime.min.time(), tzinfo=timezone.utc)
-    day_end = day_start + timedelta(days=1)
-    todays_signals = (
-        (
+    if not trend_ids:
+        return 0
+    days = [today - timedelta(days=n) for n in range(_FINALIZE_LOOKBACK_DAYS, -1, -1)]
+    window_start = datetime.combine(days[0], datetime.min.time(), tzinfo=timezone.utc)
+
+    rows = (
+        await db.execute(
+            select(RawSignal.trend_id, RawSignal.ingested_at, RawSignal.source).where(
+                RawSignal.trend_id.in_(trend_ids),
+                RawSignal.ingested_at >= window_start,
+            )
+        )
+    ).all()
+    volume: dict[tuple, int] = {}
+    sources: dict[tuple, list[str]] = {}
+    for trend_id, ingested_at, source in rows:
+        key = (trend_id, ingested_at.astimezone(timezone.utc).date())
+        volume[key] = volume.get(key, 0) + 1
+        sources.setdefault(key, []).append(source)
+
+    existing = {
+        (m.trend_id, m.period_date): m
+        for m in (
             await db.execute(
-                select(RawSignal).where(
-                    RawSignal.trend_id == trend_id,
-                    RawSignal.ingested_at >= day_start,
-                    RawSignal.ingested_at < day_end,
-                )
+                select(TrendMetric).where(TrendMetric.trend_id.in_(trend_ids), TrendMetric.period_date >= days[0])
             )
         )
         .scalars()
         .all()
-    )
-    signal_volume = len(todays_signals)
-    source_breadth = len({s.source for s in todays_signals})
+    }
 
-    existing = await db.scalar(
-        select(TrendMetric).where(TrendMetric.trend_id == trend_id, TrendMetric.period_date == today)
-    )
-    if existing is not None:
-        existing.signal_volume = signal_volume
-        existing.source_breadth = source_breadth
-    else:
-        db.add(
-            TrendMetric(
-                trend_id=trend_id,
-                period_date=today,
-                signal_volume=signal_volume,
-                source_breadth=source_breadth,
-            )
-        )
+    written = 0
+    for trend_id in trend_ids:
+        for day in days:
+            key = (trend_id, day)
+            signal_volume = volume.get(key, 0)
+            source_breadth = len(distinct_source_families(sources.get(key, [])))
+            row = existing.get(key)
+            if row is not None:
+                row.signal_volume = signal_volume
+                row.source_breadth = source_breadth
+            else:
+                db.add(
+                    TrendMetric(
+                        trend_id=trend_id,
+                        period_date=day,
+                        signal_volume=signal_volume,
+                        source_breadth=source_breadth,
+                    )
+                )
+            written += 1
     await db.flush()
-    return True
+    return written
 
 
-async def _load_metrics(db, trend_id, today: date) -> dict[date, TrendMetric]:
-    window_start = today - timedelta(days=_ROLLING_WINDOW_DAYS)
+async def _load_metrics(db, trend_id, as_of: date) -> dict[date, TrendMetric]:
+    window_start = as_of - timedelta(days=_ROLLING_WINDOW_DAYS)
     rows = (
         (
             await db.execute(
                 select(TrendMetric).where(
                     TrendMetric.trend_id == trend_id,
                     TrendMetric.period_date >= window_start,
-                    TrendMetric.period_date <= today,
+                    TrendMetric.period_date <= as_of,
                 )
             )
         )
@@ -160,17 +200,17 @@ def _volume_on(metrics_by_date: dict[date, TrendMetric], day: date) -> float:
     return float(row.signal_volume) if row is not None else 0.0
 
 
-async def _determine_stage(db, trend: Trend, today: date, metrics_by_date: dict[date, TrendMetric]) -> str | None:
-    volume_t = _volume_on(metrics_by_date, today)
-    volume_t7 = _volume_on(metrics_by_date, today - timedelta(days=7))
-    volume_t14 = _volume_on(metrics_by_date, today - timedelta(days=14))
+async def _determine_stage(db, trend: Trend, as_of: date, metrics_by_date: dict[date, TrendMetric]) -> str | None:
+    volume_t = _volume_on(metrics_by_date, as_of)
+    volume_t7 = _volume_on(metrics_by_date, as_of - timedelta(days=7))
+    volume_t14 = _volume_on(metrics_by_date, as_of - timedelta(days=14))
 
     velocity_7d = (volume_t - volume_t7) / 7
     velocity_prev7d = (volume_t7 - volume_t14) / 7
     acceleration = velocity_7d - velocity_prev7d
 
     rolling_max = max((m.signal_volume for m in metrics_by_date.values()), default=0.0)
-    days_since_first_detected = (today - trend.created_at.date()).days
+    days_since_first_detected = (as_of - trend.created_at.date()).days
 
     stage: str | None
     if days_since_first_detected < _EMERGING_WINDOW_DAYS and velocity_7d > 0:
@@ -189,14 +229,14 @@ async def _determine_stage(db, trend: Trend, today: date, metrics_by_date: dict[
         stage = trend.lifecycle_stage
 
     if stage == "DECLINING":
-        stage = await _apply_dormant_override(db, trend, today, volume_t, rolling_max)
+        stage = await _apply_dormant_override(db, trend, as_of, volume_t, rolling_max)
 
     return stage
 
 
-async def _apply_dormant_override(db, trend: Trend, today: date, volume_t: float, rolling_max: float) -> str:
+async def _apply_dormant_override(db, trend: Trend, as_of: date, volume_t: float, rolling_max: float) -> str:
     """DECLINING -> DORMANT once it's been continuously DECLINING for more
-    than 21 days AND today's volume has fallen under 10% of the trend's
+    than 21 days AND as_of's volume has fallen under 10% of the trend's
     own historical peak.
 
     "Continuously" is checked against trend_lifecycle_events. The trend's

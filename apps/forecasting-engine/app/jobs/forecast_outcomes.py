@@ -24,7 +24,7 @@ from datetime import date, timedelta
 
 from sqlalchemy import func, select
 
-from app.db import forecast_outcomes, organizations, product_demand_signals, sales_history, session, set_tenant
+from app.db import demand_signal_snapshots, forecast_outcomes, organizations, sales_history, session, set_tenant
 from app.jobs import track_job
 
 # §3.2's own threshold — "8-12 weeks of sales history" is the minimum the
@@ -35,10 +35,19 @@ from app.jobs import track_job
 # guessing a fresh one.
 MINIMUM_WEEKS_FOR_OUTCOME_TRACKING = 8
 
-# How far back a DemandSignal's "actual demand" is measured — matches the
-# weekly cadence both this job and demand_signal.py run on, not the longer
-# trend_window_weeks purchase_recommendation.py uses for purchase quantity.
+# How far forward from a prediction its "actual demand" is measured — the
+# 7 days starting on the snapshot date (inclusive bounds, so the window
+# ends on day 6; an earlier version used start + 7 with inclusive bounds
+# and silently measured 8 days). Matches the weekly cadence both this job
+# and demand_signal.py run on.
 OUTCOME_WINDOW_DAYS = 7
+
+# Sales for the last day of a window can land late (a CSV uploaded the
+# next morning, Shopify's 6-hourly sync), and an outcome row is written
+# once and never revised — so a window is only scored once this many full
+# days have passed after it ends. With both jobs on Monday, a prediction
+# is scored two weeks after it was made.
+SALES_SETTLE_DAYS = 2
 
 
 async def _weeks_of_history(db, organization_id: uuid.UUID) -> float:
@@ -77,38 +86,41 @@ async def _compute_org(organization_id: str) -> dict:
         if not sufficient:
             return {"weeks_of_history": round(weeks, 1), "sufficient": False, "outcomes_written": 0}
 
-        # Only product-level signals are worth checking against actual
-        # sales — a category/neutral_prior fallback row was never a
-        # per-product prediction to begin with (jobs/demand_signal.py's
-        # own signal_level distinction), so there's nothing to score it
-        # against.
-        signals = (
+        # Scores immutable weekly snapshots (migration 0036), not the live
+        # product_demand_signals row: that row is overwritten every week
+        # (and its computed_at reset), so measuring from it meant every
+        # window looked like it hadn't happened yet and nothing was ever
+        # written. Only product-level predictions are snapshotted — a
+        # category/neutral_prior fallback was never a per-product
+        # prediction, so there is nothing to score it against.
+        snapshots = (
             await db.execute(
                 select(
-                    product_demand_signals.c.id,
-                    product_demand_signals.c.product_id,
-                    product_demand_signals.c.demand_signal,
-                    product_demand_signals.c.forecast_rules_version,
-                    product_demand_signals.c.computed_at,
-                ).where(
-                    product_demand_signals.c.organization_id == org_uuid,
-                    product_demand_signals.c.signal_level == "product",
+                    demand_signal_snapshots.c.id,
+                    demand_signal_snapshots.c.product_id,
+                    demand_signal_snapshots.c.product_demand_signal_id,
+                    demand_signal_snapshots.c.demand_signal,
+                    demand_signal_snapshots.c.forecast_rules_version,
+                    demand_signal_snapshots.c.snapshot_date,
+                )
+                .outerjoin(
+                    forecast_outcomes,
+                    forecast_outcomes.c.demand_signal_snapshot_id == demand_signal_snapshots.c.id,
+                )
+                .where(
+                    demand_signal_snapshots.c.organization_id == org_uuid,
+                    forecast_outcomes.c.id.is_(None),  # idempotent — each snapshot scored once
                 )
             )
         ).all()
 
+        today = date.today()
         outcomes_written = 0
-        for signal_id, product_id, demand_signal, rules_version, computed_at in signals:
-            already_logged = await db.scalar(
-                select(forecast_outcomes.c.id).where(forecast_outcomes.c.product_demand_signal_id == signal_id)
-            )
-            if already_logged is not None:
-                continue  # idempotent — safe to re-run, same convention as dedup_trends
-
-            period_start = computed_at.date()
-            period_end = period_start + timedelta(days=OUTCOME_WINDOW_DAYS)
-            if period_end > date.today():
-                continue  # the outcome window hasn't finished yet — check again next run
+        for snapshot_id, product_id, signal_id, demand_signal, rules_version, snapshot_date in snapshots:
+            period_start = snapshot_date
+            period_end = period_start + timedelta(days=OUTCOME_WINDOW_DAYS - 1)
+            if today <= period_end + timedelta(days=SALES_SETTLE_DAYS):
+                continue  # window not finished (or its sales not settled) yet — next run
 
             actual_units = await _actual_units_sold(db, org_uuid, product_id, period_start, period_end)
 
@@ -117,6 +129,7 @@ async def _compute_org(organization_id: str) -> dict:
                     organization_id=org_uuid,
                     product_id=product_id,
                     product_demand_signal_id=signal_id,
+                    demand_signal_snapshot_id=snapshot_id,
                     predicted_signal=demand_signal,
                     actual_units_sold=actual_units,
                     period_start=period_start,
