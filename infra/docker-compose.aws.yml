@@ -86,9 +86,13 @@ services:
       migrate:
         condition: service_completed_successfully
     restart: unless-stopped
-    # --proxy-headers: behind Caddy, trust X-Forwarded-For so rate limiting
-    # (slowapi, keyed on client IP) sees the real client, not the proxy.
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips="*"
+    # Behind Caddy, rate limiting (slowapi, keyed on client IP) must read
+    # the real client from X-Forwarded-For. Trusting that header is only
+    # safe once nothing but Caddy can reach the API — otherwise any client
+    # could spoof it to dodge rate limits — so it stays at uvicorn's default
+    # (127.0.0.1 only) until FORWARDED_ALLOW_IPS="*" is set together with
+    # API_BIND_ADDRESS=127.0.0.1 (terraform/README.md, TLS step 5).
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=${FORWARDED_ALLOW_IPS:-127.0.0.1}
 
   worker:
     build:

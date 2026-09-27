@@ -258,7 +258,10 @@ What's already on by default:
 4. Check it: `curl -I https://api.trendintel.org/docs` should return 200.
 5. Close plain HTTP:
    - In `terraform.tfvars` set `api_port_cidr_blocks = []`, then apply.
-   - In `infra/.env` set `API_BIND_ADDRESS=127.0.0.1`, then re-run step 3.
+   - In `infra/.env` set `API_BIND_ADDRESS=127.0.0.1` and
+     `FORWARDED_ALLOW_IPS=*`, then re-run step 3. The second setting lets
+     rate limiting see real client IPs through Caddy. Only set it together
+     with the first, or clients could spoof their IP.
    - Point the frontend's `NEXT_PUBLIC_API_URL` at the https URL.
    - Add the frontend's origin to `CORS_ALLOWED_ORIGINS`.
 
