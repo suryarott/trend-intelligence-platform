@@ -224,3 +224,87 @@ updated/iterated on without replacing the instance.
 **To redeploy after a code change**: `git pull` on the instance, then
 re-run step 4's `up -d --build` — Compose only rebuilds layers that
 actually changed.
+Migrations run in the one-shot `migrate` service before `api`, `worker`
+and `beat` start (they wait for it to exit successfully). If a migration
+fails, `up` stops with "service \"migrate\" didn't complete successfully"
+and doesn't start the new api/worker/beat. Read why with
+`sudo docker-compose -f docker-compose.aws.yml logs migrate`.
+
+## Hardening (2026-09-27)
+
+What's already on by default:
+
+- **RDS deletion protection and a final snapshot.** `rds_deletion_protection`
+  and `rds_skip_final_snapshot`. To tear down a throwaway environment on
+  purpose, set `rds_deletion_protection = false` and
+  `rds_skip_final_snapshot = true` in `terraform.tfvars`, apply, then destroy.
+- **The app server is never replaced by accident.** `aws_instance.app` ignores
+  AMI and user_data drift. Before this, any `terraform apply` after a new
+  Amazon Linux release would have replaced the box and wiped the deployed
+  app. Rebuild deliberately with `terraform apply -replace=aws_instance.app`.
+
+### Turning on HTTPS (free, no load balancer)
+
+1. Pick a hostname, e.g. `api.trendintel.org`, and create a DNS **A record**
+   pointing at `terraform output -raw app_server_public_ip`.
+2. In `terraform.tfvars` set `enable_tls = true`, then `terraform apply`.
+   This opens ports 80 and 443.
+3. On the box, add `API_DOMAIN=api.trendintel.org` to `infra/.env`, then start
+   the stack with the proxy:
+   ```bash
+   cd ~/app/infra && sudo docker-compose -f docker-compose.aws.yml --profile tls up -d --build
+   ```
+   Caddy gets the Let's Encrypt certificate on first request and renews it.
+4. Check it: `curl -I https://api.trendintel.org/docs` should return 200.
+5. Close plain HTTP:
+   - In `terraform.tfvars` set `api_port_cidr_blocks = []`, then apply.
+   - In `infra/.env` set `API_BIND_ADDRESS=127.0.0.1`, then re-run step 3.
+   - Point the frontend's `NEXT_PUBLIC_API_URL` at the https URL.
+   - Add the frontend's origin to `CORS_ALLOWED_ORIGINS`.
+
+### Restore drill (do once before real client data, then quarterly)
+
+A backup is only proven by a restore. This drill costs roughly one
+`db.t4g.micro`-hour. It restores into a **new** instance and never touches
+the live one.
+
+```bash
+# 1. Restore the latest restorable time into a temporary instance.
+aws rds restore-db-instance-to-point-in-time \
+  --source-db-instance-identifier nexsys-pilot \
+  --target-db-instance-identifier nexsys-pilot-restore-drill \
+  --use-latest-restorable-time \
+  --db-instance-class db.t4g.micro \
+  --no-publicly-accessible \
+  --vpc-security-group-ids "$(terraform output -raw security_group_id)" \
+  --db-subnet-group-name nexsys-pilot-db-subnets
+aws rds wait db-instance-available --db-instance-identifier nexsys-pilot-restore-drill
+
+# 2. From the app server (inside the VPC), compare row counts.
+#    <restore-endpoint> comes from:
+#    aws rds describe-db-instances --db-instance-identifier nexsys-pilot-restore-drill \
+#      --query 'DBInstances[0].Endpoint.Address' --output text
+for host in <live-endpoint> <restore-endpoint>; do
+  PGPASSWORD=... psql -h "$host" -U postgres -d trend_intel -Atc \
+    "select 'orgs', count(*) from organizations union all
+     select 'products', count(*) from products union all
+     select 'raw_signals', count(*) from raw_signals union all
+     select 'alembic', version_num from alembic_version"
+done
+
+# 3. Delete the drill instance. It was never protected, and needs no snapshot.
+aws rds delete-db-instance --db-instance-identifier nexsys-pilot-restore-drill \
+  --skip-final-snapshot --delete-automated-backups
+```
+
+Record the date, the restore time taken and the counts in
+`docs/PILOT_RUNBOOK.md`.
+
+### Still open (needs a decision or money)
+
+- **Terraform state is local.** Move it to the S3 backend sketched in
+  `versions.tf` before a second person ever runs `apply`.
+- **Ingestion and forecasting engines are not on AWS.** This box runs
+  api/worker/beat only; the `t4g.small` has no headroom for two more
+  Celery services. Adding them needs a bigger instance (about +$12/month for
+  `t4g.medium`) plus their role passwords in `infra/.env`.

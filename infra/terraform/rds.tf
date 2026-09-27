@@ -37,14 +37,14 @@ resource "aws_db_instance" "postgres" {
   backup_window           = "07:00-08:00" # UTC, low-traffic window guess — revisit once there's real usage data
   maintenance_window      = "sun:08:30-sun:09:30"
 
-  # Pilot-stage, not yet a real customer-facing deployment (see
-  # docs/PILOT_RUNBOOK.md's own "no deployment target exists at all" —
-  # this Terraform module is what closes that) — skip_final_snapshot=true
-  # avoids an orphaned snapshot every time this gets torn down in testing.
-  # Flip to false (and set final_snapshot_identifier) before this holds
-  # any real client data.
-  skip_final_snapshot        = true
-  deletion_protection        = false
+  # Protected by default (2026-09-27, project review): deletion
+  # protection blocks an accidental `terraform destroy` or console delete,
+  # and a final snapshot is taken if the instance is ever deleted anyway.
+  # For a throwaway test environment set rds_deletion_protection=false
+  # and rds_skip_final_snapshot=true in terraform.tfvars.
+  skip_final_snapshot        = var.rds_skip_final_snapshot
+  final_snapshot_identifier  = var.rds_skip_final_snapshot ? null : "${var.project_name}-${var.environment}-final"
+  deletion_protection        = var.rds_deletion_protection
   copy_tags_to_snapshot      = true
   auto_minor_version_upgrade = true
 

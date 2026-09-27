@@ -29,6 +29,25 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
 
+  # One-shot migration job (2026-09-27, project review): schema changes run
+  # once, before api/worker/beat start, instead of inside the api
+  # container's own startup command — a failed migration now stops the
+  # deploy visibly (`docker-compose ps` shows migrate exited non-zero and
+  # api never starts) rather than crash-looping the API, and scaling or
+  # restarting the api never re-runs migrations.
+  migrate:
+    build:
+      context: ../apps/api
+    env_file:
+      - ../apps/api/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://app_user:${APP_USER_DB_PASSWORD}@${DB_HOST}:5432/trend_intel
+      DATABASE_URL_ADMIN: postgresql+asyncpg://postgres:${MASTER_DB_PASSWORD}@${DB_HOST}:5432/trend_intel
+      DATABASE_URL_PLATFORM_ADMIN: postgresql+asyncpg://app_admin:${APP_ADMIN_DB_PASSWORD}@${DB_HOST}:5432/trend_intel
+      ENVIRONMENT: production
+    restart: "no"
+    command: python -m alembic upgrade head
+
   api:
     build:
       context: ../apps/api
@@ -57,11 +76,19 @@ services:
       # frontend is deployed somewhere other than localhost:3000.
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
     ports:
-      - "8000:8000"
+      # Set API_BIND_ADDRESS=127.0.0.1 in infra/.env once the Caddy TLS
+      # proxy below is running, so plain HTTP isn't reachable even if the
+      # security group still allows 8000.
+      - "${API_BIND_ADDRESS:-0.0.0.0}:8000:8000"
     depends_on:
-      - redis
+      redis:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
-    command: sh -c "python -m alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    # --proxy-headers: behind Caddy, trust X-Forwarded-For so rate limiting
+    # (slowapi, keyed on client IP) sees the real client, not the proxy.
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips="*"
 
   worker:
     build:
@@ -73,8 +100,10 @@ services:
       REDIS_URL: redis://redis:6379/0
       ENVIRONMENT: production
     depends_on:
-      - redis
-      - api
+      redis:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
     command: celery -A app.worker worker --loglevel=info
 
@@ -88,7 +117,34 @@ services:
       REDIS_URL: redis://redis:6379/0
       ENVIRONMENT: production
     depends_on:
-      - redis
-      - api
+      redis:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
     command: celery -A app.worker beat --loglevel=info
+
+  # HTTPS (opt-in: `docker-compose --profile tls up -d`). Caddy obtains and
+  # renews a Let's Encrypt certificate for API_DOMAIN by itself. Needs:
+  # API_DOMAIN in infra/.env, a DNS A record for it pointing at the app
+  # server's Elastic IP, and enable_tls = true in terraform (ports 80/443).
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["tls"]
+    environment:
+      # Must be set in infra/.env; Caddy refuses to start with an empty site address.
+      API_DOMAIN: ${API_DOMAIN:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

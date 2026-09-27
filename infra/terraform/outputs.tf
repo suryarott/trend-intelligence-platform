@@ -30,7 +30,7 @@ output "security_group_id" {
 }
 
 output "app_server_public_ip" {
-  description = "Elastic IP of the app server (ec2.tf) — SSH here, and the API is reachable at http://<this>:8000."
+  description = "Elastic IP of the app server (ec2.tf) — SSH here. API at http://<this>:8000 (while api_port_cidr_blocks allows it), or https://<API_DOMAIN> once enable_tls is on and DNS points here."
   value       = aws_eip.app.public_ip
 }
 

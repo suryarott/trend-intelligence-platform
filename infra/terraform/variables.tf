@@ -103,3 +103,29 @@ variable "publicly_accessible" {
   type        = bool
   default     = false
 }
+
+# --- Hardening (2026-09-27, project review) ------------------------------------
+
+variable "rds_deletion_protection" {
+  description = "Blocks deleting the RDS instance (console, CLI or terraform destroy) until this is set false and applied. On by default; set false only for a throwaway test environment."
+  type        = bool
+  default     = true
+}
+
+variable "rds_skip_final_snapshot" {
+  description = "false (default) = RDS takes a final snapshot named <project>-<env>-final if the instance is ever deleted. true only for throwaway test environments."
+  type        = bool
+  default     = false
+}
+
+variable "enable_tls" {
+  description = "Open ports 80/443 for the Caddy TLS proxy (docker-compose.aws.yml profile 'tls'). Needs a DNS A record for API_DOMAIN pointing at the app server's Elastic IP before Caddy can get a certificate."
+  type        = bool
+  default     = false
+}
+
+variable "api_port_cidr_blocks" {
+  description = "Who may reach the plain-HTTP API port 8000. Defaults to everyone so the current testing endpoint keeps working; set [] once enable_tls is on and HTTPS works."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}

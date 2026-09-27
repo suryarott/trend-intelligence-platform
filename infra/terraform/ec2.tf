@@ -66,18 +66,52 @@ resource "aws_security_group_rule" "ec2_ssh_from_admin" {
   description       = "SSH, admin_cidr_blocks only, never opened to 0.0.0.0/0"
 }
 
-# API port open broadly during the testing phase, per the user's own
-# "just get it reachable, keep it cheap" call (2026-09-23) — no ALB in
-# front of it yet. Tighten to admin_cidr_blocks (or put a real ALB in
-# front) before this is anything other than a personal testing endpoint.
+# Plain-HTTP API port. Open to the world by default only to keep the
+# existing testing endpoint working; once TLS is up (enable_tls below),
+# set api_port_cidr_blocks = [] (or your own /32) so the API is reachable
+# only over HTTPS. Creates no rule at all when the list is empty.
 resource "aws_security_group_rule" "ec2_api_public" {
+  count             = length(var.api_port_cidr_blocks) > 0 ? 1 : 0
   type              = "ingress"
   from_port         = 8000
   to_port           = 8000
   protocol          = "tcp"
+  cidr_blocks       = var.api_port_cidr_blocks
+  security_group_id = aws_security_group.ec2.id
+  description       = "Plain-HTTP API port, close once TLS is enabled"
+}
+
+# The rule above gained `count`; keep the existing rule instead of
+# destroying and recreating it.
+moved {
+  from = aws_security_group_rule.ec2_api_public
+  to   = aws_security_group_rule.ec2_api_public[0]
+}
+
+# HTTPS via the Caddy container in infra/docker-compose.aws.yml (profile
+# "tls"), which gets and renews a free Let's Encrypt certificate itself —
+# no ALB (~$16-20/month) needed for a single box. Port 80 is required for
+# the ACME HTTP-01 challenge and for redirecting http -> https.
+resource "aws_security_group_rule" "ec2_http" {
+  count             = var.enable_tls ? 1 : 0
+  type              = "ingress"
+  from_port         = 80
+  to_port           = 80
+  protocol          = "tcp"
   cidr_blocks       = ["0.0.0.0/0"]
   security_group_id = aws_security_group.ec2.id
-  description       = "API, open during testing phase, put behind an ALB before real use"
+  description       = "HTTP, ACME challenge and redirect to HTTPS"
+}
+
+resource "aws_security_group_rule" "ec2_https" {
+  count             = var.enable_tls ? 1 : 0
+  type              = "ingress"
+  from_port         = 443
+  to_port           = 443
+  protocol          = "tcp"
+  cidr_blocks       = ["0.0.0.0/0"]
+  security_group_id = aws_security_group.ec2.id
+  description       = "HTTPS, Caddy reverse proxy to the API"
 }
 
 resource "aws_security_group_rule" "ec2_egress_all" {
@@ -151,6 +185,16 @@ resource "aws_instance" "app" {
     Project     = var.project_name
     Environment = var.environment
     Name        = "${var.project_name}-${var.environment}-app"
+  }
+
+  # The AMI lookup above is `most_recent`, so every new Amazon Linux
+  # release changed `ami` and made the next `terraform apply` REPLACE this
+  # instance — wiping the deployed app, its .env files and local Redis
+  # (found in a read-only plan, 2026-09-27). Patch the OS in place
+  # (`sudo dnf upgrade`) instead; to rebuild on a new AMI deliberately,
+  # use `terraform apply -replace=aws_instance.app`.
+  lifecycle {
+    ignore_changes = [ami, user_data]
   }
 }
 
