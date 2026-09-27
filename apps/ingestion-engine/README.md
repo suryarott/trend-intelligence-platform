@@ -246,13 +246,23 @@ the user explicitly chose to proceed after that precedent was explained.
    [console.apify.com/settings/integrations](https://console.apify.com/settings/integrations).
 3. Set `APIFY_CONNECTOR_ENABLED=true` and `APIFY_API_TOKEN=...`.
 4. **Enable each source in Admin → Sources** (`apify_instagram`,
-   `apify_tiktok`, …). The engine stages rows either way, but the main
-   app only consumes sources an admin has enabled.
+   `apify_tiktok`, …). Required: the engine checks the admin toggle
+   before every pull and skips (and doesn't pay for) any platform that
+   is disabled there (`RESPECT_ADMIN_SOURCE_TOGGLE`, default true).
+
+Each stored item carries its evidence (migration 0037): post URL,
+`published_at`, the query/hashtag/subreddit that found it, separate
+metrics (likes, comments, shares, views…), the Actor and run id, and the
+query-set version. Items published more than `APIFY_MAX_ITEM_AGE_DAYS`
+(default 30) ago are dropped — "top" searches return years-old posts.
+What gets searched comes from versioned query sets in `app/query_sets.py`,
+selected with `INGESTION_QUERY_CATEGORIES` (default `generic`, the
+original six seeds).
 
 | Platform | Actor | Mode | ~$/1,000 results |
 |---|---|---|---|
-| Reddit | `trudax/reddit-scraper-lite` | seed subreddits (`reddit.py`'s list) | 3.40 |
-| Instagram | `apify/instagram-hashtag-scraper` | hashtags derived from `SEED_KEYWORDS` | 1.90–2.60 |
+| Reddit | `trudax/reddit-scraper-lite` | subreddits from the active query sets | 3.40 |
+| Instagram | `apify/instagram-hashtag-scraper` | hashtags derived from the active query sets | 1.90–2.60 |
 | TikTok | `clockworks/tiktok-scraper` | keyword search | 1.70 |
 | X | `apidojo/tweet-scraper` | keyword search, 50-tweet minimum per run | 0.40 |
 | Facebook | `apify/facebook-posts-scraper` | public page URLs only (`APIFY_FACEBOOK_PAGES`) | 2.00 |

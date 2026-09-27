@@ -12,6 +12,18 @@ import { LIFECYCLE_STYLES, formatNumber } from "@/lib/utils";
 import { useRequireSession } from "@/lib/session";
 import { getTrend, TrendDetail, ApiError } from "@/lib/api";
 
+// Signal URLs come from scraped third-party data — only ever link out to
+// http(s), never a javascript:/data: URL.
+function safeExternalUrl(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function TrendDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = use(params);
   const router = useRouter();
@@ -190,18 +202,42 @@ export default function TrendDetailPage({ params }: { params: Promise<{ id: stri
                   <p className="text-sm text-white/40 text-center py-8">No signals captured yet.</p>
                 ) : (
                   <div>
-                    {trend.signals.map((sig, idx) => (
-                      <TimelineItem
-                        key={sig.id}
-                        title={sig.source}
-                        timestamp={
-                          sig.engagement !== null ? `${formatNumber(sig.engagement)} engagement` : "Engagement: n/a"
-                        }
-                        description={sig.raw_text}
-                        tags={sig.language ? [sig.language] : undefined}
-                        isLast={idx === trend.signals.length - 1}
-                      />
-                    ))}
+                    {trend.signals.map((sig, idx) => {
+                      const href = safeExternalUrl(sig.url);
+                      const when = sig.published_at ?? sig.ingested_at;
+                      const tags = [
+                        ...(sig.query ? [`query: ${sig.query}`] : []),
+                        ...Object.entries(sig.metrics ?? {}).map(([k, v]) => `${k}: ${formatNumber(v)}`),
+                        ...(sig.language ? [sig.language] : []),
+                      ];
+                      return (
+                        <TimelineItem
+                          key={sig.id}
+                          title={sig.source}
+                          badge={
+                            href ? (
+                              <a
+                                href={href}
+                                target="_blank"
+                                rel="noopener noreferrer nofollow"
+                                className="inline-flex items-center gap-1 text-[11px] text-teal-300 hover:text-teal-200"
+                              >
+                                View post <ExternalLink className="h-3 w-3" />
+                              </a>
+                            ) : undefined
+                          }
+                          timestamp={[
+                            when ? `${sig.published_at ? "posted" : "seen"} ${new Date(when).toLocaleDateString()}` : null,
+                            sig.engagement !== null ? `${formatNumber(sig.engagement)} engagement` : "engagement n/a",
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                          description={sig.raw_text}
+                          tags={tags.length ? tags : undefined}
+                          isLast={idx === trend.signals.length - 1}
+                        />
+                      );
+                    })}
                   </div>
                 )}
               </GlassCard>

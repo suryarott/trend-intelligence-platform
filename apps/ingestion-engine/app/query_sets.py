@@ -1,0 +1,108 @@
+"""Versioned, per-category query sets — what the social collectors search
+for. Replaces six hard-coded generic keywords as the only thing any social
+collector ever looked for (the project review's "category-blind seeds").
+
+Which sets are active is config (INGESTION_QUERY_CATEGORIES, CSV of keys
+below); the default is `generic` — exactly the old seeds — so nothing
+changes until pilot categories are chosen. Keys match apps/api's
+CATEGORY_TAXONOMY (app/llm.py).
+
+Every signal a collector stores is stamped with QUERY_SET_VERSION and the
+query that found it (migration 0037), so a result can be traced back to
+the exact set that produced it. Change the version whenever any set's
+contents change.
+
+Subreddits are real, public, SFW communities. Keywords are plain shopper
+phrasing; hashtags are derived from them (spaces removed), the same way
+apify_social.py always derived Instagram hashtags. Review and extend these
+with the pilot's design partners before relying on any one category.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from app.config import settings
+
+QUERY_SET_VERSION = "2026-09-27.1"
+
+
+@dataclass(frozen=True)
+class QuerySet:
+    keywords: tuple[str, ...]
+    subreddits: tuple[str, ...]
+
+
+QUERY_SETS: dict[str, QuerySet] = {
+    # The pre-2026-09-27 seeds, unchanged (keyword_planner.SEED_KEYWORDS,
+    # reddit.SEED_SUBREDDITS).
+    "generic": QuerySet(
+        keywords=("running shoes", "recovery sandals", "skincare routine", "protein powder", "hiking gear", "wireless earbuds"),
+        subreddits=("streetwear", "sneakers", "Fitness", "SkincareAddiction", "BuyItForLife", "CampingGear", "gadgets"),
+    ),
+    "apparel": QuerySet(
+        keywords=("streetwear outfit", "capsule wardrobe", "athleisure", "linen pants", "oversized hoodie", "workwear jacket"),
+        subreddits=("streetwear", "femalefashionadvice", "malefashionadvice"),
+    ),
+    "footwear": QuerySet(
+        keywords=("running shoes", "recovery sandals", "trail running shoes", "retro sneakers", "barefoot shoes", "platform sneakers"),
+        subreddits=("Sneakers", "RunningShoeGeeks", "goodyearwelt"),
+    ),
+    "fitness_wellness": QuerySet(
+        keywords=("protein powder", "creatine", "pilates at home", "walking pad", "recovery tools", "electrolyte drink"),
+        subreddits=("Fitness", "running", "xxfitness", "Supplements"),
+    ),
+    "beauty_personal_care": QuerySet(
+        keywords=("skincare routine", "sunscreen", "retinol serum", "lip oil", "hair oil", "korean skincare"),
+        subreddits=("SkincareAddiction", "MakeupAddiction", "AsianBeauty", "HaircareScience"),
+    ),
+    "home": QuerySet(
+        keywords=("home decor", "cozy bedroom", "storage organization", "linen bedding", "air purifier", "desk setup"),
+        subreddits=("HomeDecorating", "CozyPlaces", "malelivingspace", "BuyItForLife"),
+    ),
+    "food_beverage": QuerySet(
+        keywords=("matcha", "cold brew", "high protein snacks", "hot sauce", "sourdough", "mocktails"),
+        subreddits=("Cooking", "Coffee", "EatCheapAndHealthy", "tea"),
+    ),
+    "accessories": QuerySet(
+        keywords=("crossbody bag", "minimalist watch", "gold jewelry", "tote bag", "sunglasses", "claw clip"),
+        subreddits=("Watches", "handbags", "jewelry"),
+    ),
+    "outdoor": QuerySet(
+        keywords=("hiking gear", "camping gear", "ultralight backpack", "trail running vest", "water bottle", "rain jacket"),
+        subreddits=("CampingGear", "Ultralight", "hiking", "CampingandHiking"),
+    ),
+    "tech_accessories": QuerySet(
+        keywords=("wireless earbuds", "phone case", "mechanical keyboard", "portable charger", "smart ring", "desk gadgets"),
+        subreddits=("gadgets", "headphones", "MechanicalKeyboards"),
+    ),
+}
+
+
+def _active() -> list[QuerySet]:
+    keys = [k.strip() for k in settings.ingestion_query_categories.split(",") if k.strip()] or ["generic"]
+    unknown = [k for k in keys if k not in QUERY_SETS]
+    if unknown:
+        raise RuntimeError(f"Unknown INGESTION_QUERY_CATEGORIES {unknown} — valid: {sorted(QUERY_SETS)}")
+    return [QUERY_SETS[k] for k in keys]
+
+
+def _dedupe(values) -> list[str]:
+    seen, out = set(), []
+    for v in values:
+        if v.lower() not in seen:
+            seen.add(v.lower())
+            out.append(v)
+    return out
+
+
+def active_keywords() -> list[str]:
+    return _dedupe(k for qs in _active() for k in qs.keywords)
+
+
+def active_subreddits() -> list[str]:
+    return _dedupe(s for qs in _active() for s in qs.subreddits)
+
+
+def active_hashtags() -> list[str]:
+    return _dedupe(k.replace(" ", "").lower() for k in active_keywords())

@@ -47,15 +47,23 @@ async def is_source_enabled(db: AsyncSession, source_name: str) -> bool:
     return True if row is None else row
 
 
-async def ingest_raw_signals(db: AsyncSession, items: list[tuple[str, str, str, int | None]]) -> dict:
+# Migration 0037's optional evidence columns — passed through verbatim when
+# a caller supplies them (see ingest_raw_signals' `items` shape).
+EVIDENCE_FIELDS = (
+    "url", "published_at", "query", "metrics", "collector", "collector_run_id", "query_set_version", "observed_at",
+)
+
+
+async def ingest_raw_signals(db: AsyncSession, items: list[tuple]) -> dict:
     """Schema validation, spam/language filter, then embedding — in that
     order, so a filtered-out signal never pays for an embedding call it'll
     never use. Idempotent: re-running this only inserts genuinely new
     (source, external_id) pairs (see migration 0006's partial unique index).
 
-    `items` is (source, external_id, raw_text, engagement) — the same
-    shape every source adapter's own ingest wrapper builds before calling
-    this. Does NOT check trend_sources.enabled itself (callers do that per
+    `items` is (source, external_id, raw_text, engagement), optionally
+    with a 5th element: a dict of EVIDENCE_FIELDS (migration 0037) —
+    staged_ingestion passes the ingestion engine's URL/publish time/
+    metrics/provenance through this way; seed_list has none. Does NOT check trend_sources.enabled itself (callers do that per
     source before building `items`, since "is this source enabled" is a
     per-source question, not a per-item one — see is_source_enabled()
     above and each source's own ingest_*() wrapper).
@@ -72,7 +80,9 @@ async def ingest_raw_signals(db: AsyncSession, items: list[tuple[str, str, str, 
     filtered_spam = 0
     filtered_language = 0
 
-    for source, external_id, raw_text, engagement in items:
+    for item in items:
+        source, external_id, raw_text, engagement = item[:4]
+        evidence = {k: v for k, v in (item[4] if len(item) > 4 else {}).items() if k in EVIDENCE_FIELDS}
         existing = await db.scalar(
             select(RawSignal.id).where(RawSignal.source == source, RawSignal.external_id == external_id)
         )
@@ -108,6 +118,7 @@ async def ingest_raw_signals(db: AsyncSession, items: list[tuple[str, str, str, 
                 is_spam=is_spam,
                 embedding=embedding,
                 engagement=engagement,
+                **evidence,
             )
             # index_where must mirror the migration's partial unique index
             # exactly (WHERE external_id IS NOT NULL) — Postgres won't match

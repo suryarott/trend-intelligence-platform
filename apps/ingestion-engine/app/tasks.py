@@ -10,9 +10,13 @@ import logging
 
 from app.celery_app import celery_app
 from app.config import settings
-from app.db import insert_products, insert_raw_signals
+from app.db import insert_products, insert_raw_signals, is_enabled_in_admin
 
 logger = logging.getLogger(__name__)
+
+# Returned when an admin has disabled the source (Admin -> Sources) — the
+# producer-side kill switch, see app/db.py::enabled_in_admin.
+_DISABLED_IN_ADMIN = {"skipped_disabled": True, "reason": "disabled in Admin -> Sources"}
 
 
 @celery_app.task(name="app.tasks.run_google_trends")
@@ -23,6 +27,8 @@ def run_google_trends() -> dict:
 async def _run_google_trends() -> dict:
     if not settings.google_trends_connector_enabled:
         return {"skipped_disabled": True}
+    if not await is_enabled_in_admin("google_trends"):
+        return _DISABLED_IN_ADMIN
     from app.connectors.google_trends import GoogleTrendsConnector
 
     try:
@@ -44,6 +50,8 @@ def run_reddit() -> dict:
 async def _run_reddit() -> dict:
     if not settings.reddit_connector_enabled:
         return {"skipped_disabled": True}
+    if not await is_enabled_in_admin("reddit"):
+        return _DISABLED_IN_ADMIN
     from app.connectors.reddit import RedditConnector
 
     try:
@@ -65,6 +73,8 @@ def run_scrape() -> dict:
 async def _run_scrape() -> dict:
     if not settings.scrape_connector_enabled:
         return {"skipped_disabled": True}
+    if not await is_enabled_in_admin("web_scraping"):
+        return _DISABLED_IN_ADMIN
 
     from app.scraping.run import run_target
 
@@ -101,6 +111,8 @@ def run_ebay() -> dict:
 async def _run_ebay() -> dict:
     if not settings.ebay_connector_enabled:
         return {"skipped_disabled": True}
+    if not await is_enabled_in_admin("ebay"):
+        return _DISABLED_IN_ADMIN
     from app.connectors.ebay import EbayConnector
 
     try:
@@ -123,6 +135,8 @@ def run_etsy() -> dict:
 async def _run_etsy() -> dict:
     if not settings.etsy_connector_enabled:
         return {"skipped_disabled": True}
+    if not await is_enabled_in_admin("etsy"):
+        return _DISABLED_IN_ADMIN
     from app.connectors.etsy import EtsyConnector
 
     try:
@@ -145,6 +159,8 @@ def run_youtube() -> dict:
 async def _run_youtube() -> dict:
     if not settings.youtube_connector_enabled:
         return {"skipped_disabled": True}
+    if not await is_enabled_in_admin("youtube"):
+        return _DISABLED_IN_ADMIN
     from app.connectors.youtube import YouTubeConnector
 
     try:
@@ -166,6 +182,8 @@ def run_dataforseo_keywords() -> dict:
 async def _run_dataforseo_keywords() -> dict:
     if not settings.dataforseo_connector_enabled:
         return {"skipped_disabled": True}
+    if not await is_enabled_in_admin("dataforseo_keywords"):
+        return _DISABLED_IN_ADMIN
     from app.connectors.dataforseo_keywords import DataForSeoKeywordsConnector
 
     try:
@@ -198,10 +216,20 @@ async def _run_apify_social() -> dict:
         logger.info("apify_social: %s", exc)
         return {"skipped_disabled": True, "reason": str(exc)}
 
-    summary: dict[str, dict] = {}
+    # Kill switch per platform: only platforms enabled in Admin -> Sources run.
+    skipped = await connector.drop_disabled_platforms()
+    summary: dict[str, dict] = {source: _DISABLED_IN_ADMIN for source in skipped}
+    if not connector.platforms:
+        return summary
     total_cost = 0.0
     for source, result in (await connector.fetch_all()).items():
-        summary[source] = {"inserted": await insert_raw_signals(result.signals), "failed": result.failed, "cost_usd": result.cost_usd}
+        summary[source] = {
+            "fetched": len(result.signals),
+            "inserted": await insert_raw_signals(result.signals),
+            "stale_dropped": result.stale_dropped,
+            "failed": result.failed,
+            "cost_usd": result.cost_usd,
+        }
         total_cost += result.cost_usd
         if result.failed:
             logger.warning("%s: %s", source, result.failed)
@@ -221,6 +249,8 @@ def run_slack() -> dict:
 async def _run_slack() -> dict:
     if not settings.slack_connector_enabled:
         return {"skipped_disabled": True}
+    if not await is_enabled_in_admin("slack"):
+        return _DISABLED_IN_ADMIN
     from app.connectors.slack import SlackConnector
 
     try:
@@ -244,6 +274,8 @@ def run_keyword_planner() -> dict:
 async def _run_keyword_planner() -> dict:
     if not settings.keyword_planner_connector_enabled:
         return {"skipped_disabled": True}
+    if not await is_enabled_in_admin("keyword_planner"):
+        return _DISABLED_IN_ADMIN
     from app.connectors.keyword_planner import KeywordPlannerConnector
 
     try:

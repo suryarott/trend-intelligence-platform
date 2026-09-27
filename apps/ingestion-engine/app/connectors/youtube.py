@@ -34,6 +34,8 @@ hit on their first live runs.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import httpx
 
 from app.config import settings
@@ -103,4 +105,16 @@ def _video_to_signal(video: dict) -> dict | None:
         "external_id": video_id,
         "raw_text": f"Trending on YouTube ({TRENDING_REGION}): \"{title}\"",
         "engagement": views,
+        # Evidence (migration 0037).
+        "url": f"https://www.youtube.com/watch?v={video_id}",
+        "published_at": _published(snippet.get("publishedAt")),
+        "metrics": {k: int(stats[f"{k}Count"]) for k in ("view", "like", "comment") if stats.get(f"{k}Count") is not None} or None,
+        "collector": "youtube-data-api",
     }
+
+
+def _published(value: str | None) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
+    except ValueError:
+        return None

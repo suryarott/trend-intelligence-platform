@@ -101,6 +101,9 @@ class GoogleTrendsConnector:
                     "raw_text": f"Search interest in \"{keyword}\" is at {latest}/100 relative to its own "
                     f"trailing 7 days (Google Trends, US).",
                     "engagement": latest * INTEREST_ENGAGEMENT_SCALE,
+                    "query": keyword,
+                    "metrics": {"interest": latest},
+                    "collector": "pytrends",
                 }
             )
 
@@ -118,6 +121,9 @@ class GoogleTrendsConnector:
                         "raw_text": f"\"{query_text}\" is a rising search query related to \"{keyword}\" "
                         f"(Google Trends, US) — up {growth}% relative to the prior period.",
                         "engagement": growth,
+                        "query": keyword,
+                        "metrics": {"growth_pct": growth},
+                        "collector": "pytrends",
                     }
                 )
         return results

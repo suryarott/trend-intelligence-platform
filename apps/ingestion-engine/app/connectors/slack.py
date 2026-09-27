@@ -40,6 +40,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from datetime import datetime, timezone
 
 import httpx
 
@@ -181,4 +182,9 @@ def _message_to_signal(channel: dict, message: dict) -> dict | None:
         "external_id": f"slack-{channel['id']}-{message['ts']}",
         "raw_text": f"Slack #{channel.get('name', channel['id'])}: {_snippet(text)}",
         "engagement": engagement,
+        # Evidence (migration 0037). No URL: a private-workspace permalink
+        # would only work for workspace members anyway.
+        "published_at": datetime.fromtimestamp(float(message["ts"]), tz=timezone.utc),
+        "query": f"#{channel.get('name', channel['id'])}",
+        "collector": "slack-web-api",
     }

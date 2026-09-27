@@ -50,14 +50,15 @@ import asyncio
 import math
 import time
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from typing import Callable
 
 import httpx
 
 from app.config import settings
-from app.connectors.keyword_planner import SEED_KEYWORDS
-from app.connectors.reddit import SEED_SUBREDDITS
+from app.db import enabled_in_admin
+from app.query_sets import QUERY_SET_VERSION, active_hashtags, active_keywords, active_subreddits
 from app.quota import try_reserve
 
 API_BASE = "https://api.apify.com/v2"
@@ -121,8 +122,51 @@ def _csv(value: str) -> list[str]:
     return [part.strip() for part in value.split(",") if part.strip()]
 
 
-# (item id, raw_text, engagement or None if unknown) or None to drop the item.
-Parsed = tuple[str, str, int | None] | None
+def _ts(value) -> datetime | None:
+    """A platform timestamp -> aware UTC datetime. Formats seen live: ISO
+    8601 with Z or an offset, epoch seconds (int or numeric string), and
+    X's "Sun Mar 31 16:15:28 +0000 2024". Unparseable -> None, never a guess."""
+    if value in (None, ""):
+        return None
+    try:
+        if isinstance(value, (int, float)) or (isinstance(value, str) and value.isdigit()):
+            return datetime.fromtimestamp(int(value), tz=timezone.utc)
+        text = str(value)
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            parsed = parsedate_to_datetime(text)
+        return (parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+
+
+def _metrics(**counts) -> dict[str, int] | None:
+    """Named counts, kept separate (migration 0037) instead of only being
+    summed into one engagement number. Same None/negative rules as
+    _engagement."""
+    kept = {k: int(v) for k, v in counts.items() if v is not None and int(v) >= 0}
+    return kept or None
+
+
+def _last_path_part(url: str | None) -> str | None:
+    parts = [p for p in (url or "").split("?")[0].split("/") if p]
+    return parts[-1] if parts else None
+
+
+@dataclass
+class Item:
+    id: str
+    text: str
+    engagement: int | None
+    url: str | None = None
+    published_at: datetime | None = None
+    query: str | None = None  # the seed that found it, when the Actor says
+    metrics: dict | None = None
+
+
+# An Item, or None to drop the item.
+Parsed = Item | None
 
 
 @dataclass(frozen=True)
@@ -146,29 +190,53 @@ def _parse_reddit(item: dict) -> Parsed:
     if item.get("dataType") != "post" or not item.get("id") or not item.get("title"):
         return None
     community = item.get("communityName") or "r/unknown"  # already "r/<name>"-shaped
-    return item["id"], f"{community}: {_snippet(item['title'])}", _engagement(item.get("upVotes"), item.get("numberOfComments"))
+    return Item(
+        item["id"], f"{community}: {_snippet(item['title'])}",
+        _engagement(item.get("upVotes"), item.get("numberOfComments")),
+        url=item.get("url"), published_at=_ts(item.get("createdAt")),
+        query=community.removeprefix("r/") if item.get("communityName") else None,
+        metrics=_metrics(upvotes=item.get("upVotes"), comments=item.get("numberOfComments")),
+    )
 
 
 def _parse_instagram(item: dict) -> Parsed:
     if not item.get("id") or not item.get("caption"):
         return None
-    return item["id"], f"Instagram post: {_snippet(item['caption'])}", _engagement(item.get("likesCount"), item.get("commentsCount"))
+    return Item(
+        item["id"], f"Instagram post: {_snippet(item['caption'])}",
+        _engagement(item.get("likesCount"), item.get("commentsCount")),
+        url=item.get("url"), published_at=_ts(item.get("timestamp")),
+        query=_last_path_part(item.get("inputUrl")),  # .../explore/tags/<hashtag>
+        metrics=_metrics(likes=item.get("likesCount"), comments=item.get("commentsCount")),
+    )
 
 
 def _parse_tiktok(item: dict) -> Parsed:
     if not item.get("id") or not item.get("text"):
         return None
     # Interactions only — playCount is views, orders of magnitude larger,
-    # and would drown every other platform's engagement numbers.
+    # and would drown every other platform's engagement numbers. Views are
+    # still kept, separately, in metrics.
     engagement = _engagement(item.get("diggCount"), item.get("commentCount"), item.get("shareCount"))
-    return item["id"], f"TikTok: {_snippet(item['text'])}", engagement
+    return Item(
+        item["id"], f"TikTok: {_snippet(item['text'])}", engagement,
+        url=item.get("webVideoUrl"), published_at=_ts(item.get("createTimeISO") or item.get("createTime")),
+        query=item.get("searchQuery"),
+        metrics=_metrics(likes=item.get("diggCount"), comments=item.get("commentCount"), shares=item.get("shareCount"),
+                         views=item.get("playCount"), saves=item.get("collectCount")),
+    )
 
 
 def _parse_x(item: dict) -> Parsed:
     if not item.get("id") or not item.get("text"):
         return None
     engagement = _engagement(item.get("likeCount"), item.get("retweetCount"), item.get("replyCount"))
-    return item["id"], f"X post: {_snippet(item['text'])}", engagement
+    return Item(
+        item["id"], f"X post: {_snippet(item['text'])}", engagement,
+        url=item.get("url"), published_at=_ts(item.get("createdAt")),
+        metrics=_metrics(likes=item.get("likeCount"), reposts=item.get("retweetCount"), replies=item.get("replyCount"),
+                         quotes=item.get("quoteCount"), views=item.get("viewCount"), bookmarks=item.get("bookmarkCount")),
+    )
 
 
 def _parse_facebook(item: dict) -> Parsed:
@@ -176,28 +244,47 @@ def _parse_facebook(item: dict) -> Parsed:
         return None
     page = item.get("pageName") or "unknown page"
     engagement = _engagement(item.get("likes"), item.get("comments"), item.get("shares"))
-    return item["postId"], f"Facebook ({page}): {_snippet(item['text'])}", engagement
+    return Item(
+        item["postId"], f"Facebook ({page}): {_snippet(item['text'])}", engagement,
+        url=item.get("url"), published_at=_ts(item.get("time") or item.get("timestamp")),
+        query=_last_path_part(item.get("inputUrl")),  # the seeded page slug
+        metrics=_metrics(likes=item.get("likes"), comments=item.get("comments"), shares=item.get("shares")),
+    )
 
 
 def _parse_youtube(item: dict) -> Parsed:
     if not item.get("id") or not item.get("title"):
         return None
     channel = item.get("channelName") or "unknown channel"
-    return item["id"], f"YouTube ({channel}): {_snippet(item['title'])}", _engagement(item.get("likes"), item.get("commentsCount"))
+    return Item(
+        item["id"], f"YouTube ({channel}): {_snippet(item['title'])}",
+        _engagement(item.get("likes"), item.get("commentsCount")),
+        url=item.get("url"), published_at=_ts(item.get("date")), query=item.get("input"),
+        metrics=_metrics(views=item.get("viewCount"), likes=item.get("likes"), comments=item.get("commentsCount")),
+    )
 
 
 def _parse_pinterest(item: dict) -> Parsed:
     text = item.get("title") or item.get("description")
     if not item.get("id") or not text:
         return None
-    return item["id"], f"Pinterest pin: {_snippet(text)}", _engagement(item.get("repin_count"))
+    return Item(
+        item["id"], f"Pinterest pin: {_snippet(text)}", _engagement(item.get("repin_count")),
+        url=item.get("pin_url"), published_at=_ts(item.get("created_at")),
+        metrics=_metrics(repins=item.get("repin_count")),
+    )
 
 
 def _parse_threads(item: dict) -> Parsed:
     if not item.get("post_id") or not item.get("text"):
         return None
     engagement = _engagement(item.get("like_count"), item.get("reply_count"), item.get("repost_count"))
-    return item["post_id"], f"Threads post: {_snippet(item['text'])}", engagement
+    return Item(
+        item["post_id"], f"Threads post: {_snippet(item['text'])}", engagement,
+        url=item.get("url"), published_at=_ts(item.get("posted_at")),
+        metrics=_metrics(likes=item.get("like_count"), replies=item.get("reply_count"),
+                         reposts=item.get("repost_count"), quotes=item.get("quote_count")),
+    )
 
 
 def _parse_snapchat(item: dict) -> Parsed:
@@ -205,11 +292,11 @@ def _parse_snapchat(item: dict) -> Parsed:
         return None
     username = (item.get("creator") or {}).get("username") or "unknown"
     stats = item.get("engagement") or {}
-    return item["videoId"], f"Snapchat Spotlight (@{username}): {_snippet(item['caption'])}", _engagement(stats.get("shares"), stats.get("comments"))
-
-
-def _hashtags() -> list[str]:
-    return [keyword.replace(" ", "").lower() for keyword in SEED_KEYWORDS]
+    return Item(
+        item["videoId"], f"Snapchat Spotlight (@{username}): {_snippet(item['caption'])}",
+        _engagement(stats.get("shares"), stats.get("comments")),
+        metrics=_metrics(shares=stats.get("shares"), comments=stats.get("comments")),
+    )
 
 
 PLATFORMS: dict[str, Platform] = {
@@ -219,7 +306,7 @@ PLATFORMS: dict[str, Platform] = {
             key="reddit",
             source="apify_reddit",
             actor_id="trudax/reddit-scraper-lite",
-            seeds=lambda: SEED_SUBREDDITS,
+            seeds=active_subreddits,
             # Field names from the Actor's own input schema (read live).
             # `sort` only applies to its search mode, so "hot" goes in the
             # URL instead. includeMediaLinks is what adds upVotes/
@@ -245,7 +332,7 @@ PLATFORMS: dict[str, Platform] = {
             key="instagram",
             source="apify_instagram",
             actor_id="apify/instagram-hashtag-scraper",
-            seeds=_hashtags,
+            seeds=active_hashtags,
             build_runs=lambda seeds, cap: [{"hashtags": seeds, "resultsType": "posts", "resultsLimit": _per_seed(cap, seeds)}],
             parse=_parse_instagram,
         ),
@@ -253,7 +340,7 @@ PLATFORMS: dict[str, Platform] = {
             key="tiktok",
             source="apify_tiktok",
             actor_id="clockworks/tiktok-scraper",
-            seeds=lambda: SEED_KEYWORDS,
+            seeds=active_keywords,
             build_runs=lambda seeds, cap: [{"searchQueries": seeds, "resultsPerPage": _per_seed(cap, seeds)}],
             parse=_parse_tiktok,
         ),
@@ -261,7 +348,7 @@ PLATFORMS: dict[str, Platform] = {
             key="x",
             source="apify_x",
             actor_id="apidojo/tweet-scraper",
-            seeds=lambda: SEED_KEYWORDS,
+            seeds=active_keywords,
             build_runs=lambda seeds, cap: [{"searchTerms": seeds, "maxItems": cap, "sort": "Top", "tweetLanguage": "en"}],
             parse=_parse_x,
             min_items=50,
@@ -284,7 +371,7 @@ PLATFORMS: dict[str, Platform] = {
             key="youtube",
             source="apify_youtube",
             actor_id="streamers/youtube-scraper",
-            seeds=lambda: SEED_KEYWORDS,
+            seeds=active_keywords,
             build_runs=lambda seeds, cap: [
                 {"searchQueries": seeds, "maxResults": _per_seed(cap, seeds), "maxResultsShorts": 0, "maxResultStreams": 0}
             ],
@@ -294,7 +381,7 @@ PLATFORMS: dict[str, Platform] = {
             key="pinterest",
             source="apify_pinterest",
             actor_id="bovi/pinterest-scraper",
-            seeds=lambda: SEED_KEYWORDS,
+            seeds=active_keywords,
             # maxItems is per keyword, not total (live run: 58 items
             # against a cap of 10) — split the cap like every other Actor.
             build_runs=lambda seeds, cap: [{"keywords": seeds, "maxItems": _per_seed(cap, seeds)}],
@@ -304,7 +391,7 @@ PLATFORMS: dict[str, Platform] = {
             key="threads",
             source="apify_threads",
             actor_id="themineworks/threads-scraper",
-            seeds=lambda: SEED_KEYWORDS,
+            seeds=active_keywords,
             build_runs=lambda seeds, cap: [
                 {"mode": "search", "searchQuery": query, "maxPosts": _per_seed(cap, seeds), "resultType": "top"}
                 for query in seeds
@@ -416,6 +503,7 @@ class PlatformResult:
     failed: list[str]
     cost_usd: float = 0.0
     run_ids: list[str] = field(default_factory=list)
+    stale_dropped: int = 0  # older than apify_max_item_age_days
 
 
 class ApifySocialConnector:
@@ -436,6 +524,15 @@ class ApifySocialConnector:
             raise RuntimeError(f"Unknown apify_platforms {unknown} — valid: {sorted(PLATFORMS)}")
         self.platforms = [PLATFORMS[key] for key in keys]
         self.monthly_usage_usd: float | None = None
+
+    async def drop_disabled_platforms(self) -> list[str]:
+        """Producer-side kill switch: remove platforms whose source is
+        disabled in Admin -> Sources, so they are neither run nor billed.
+        Returns the dropped sources."""
+        allowed = await enabled_in_admin(p.source for p in self.platforms)
+        dropped = [p.source for p in self.platforms if p.source not in allowed]
+        self.platforms = [p for p in self.platforms if p.source in allowed]
+        return dropped
 
     async def fetch_all(self) -> dict[str, PlatformResult]:
         """{source: PlatformResult} — one platform's failure never
@@ -514,33 +611,47 @@ class ApifySocialConnector:
             result.cost_usd += outcome.cost_usd or 0.0
             if outcome.problem:
                 result.failed.append(outcome.problem)
-            result.signals.extend(self._parse_items(platform, outcome.items, result.failed))
+            result.signals.extend(self._parse_items(platform, outcome, run_input, result))
         return result
 
     @staticmethod
-    def _parse_items(platform: Platform, items: list, failed: list[str]) -> list[dict]:
+    def _parse_items(platform: Platform, outcome: RunOutcome, run_input: dict, result: PlatformResult) -> list[dict]:
         """Per-item isolation: one malformed item (a non-dict, a
         non-numeric count) is skipped and reported instead of raising out
         of the platform, which used to throw away the whole platform's
         already-paid-for results (and, via gather, every other platform's)."""
+        max_age = settings.apify_max_item_age_days
+        cutoff = datetime.now(timezone.utc) - timedelta(days=max_age) if max_age > 0 else None
+        # A single-query run (Threads) knows its query even when the Actor
+        # doesn't echo it back per item.
+        run_query = run_input.get("searchQuery")
         signals, bad, first_error = [], 0, None
-        for item in items:
+        for raw in outcome.items:
             try:
-                if not isinstance(item, dict) or (parsed := platform.parse(item)) is None:
+                if not isinstance(raw, dict) or (item := platform.parse(raw)) is None:
                     continue
-                item_id, raw_text, engagement = parsed
             except Exception as exc:  # noqa: BLE001
                 bad += 1
                 first_error = first_error or f"{type(exc).__name__}: {exc}"
                 continue
+            if cutoff is not None and item.published_at is not None and item.published_at < cutoff:
+                result.stale_dropped += 1
+                continue
             signals.append(
                 {
                     "source": platform.source,
-                    "external_id": f"{platform.source}-{item_id}",
-                    "raw_text": raw_text,
-                    "engagement": engagement,
+                    "external_id": f"{platform.source}-{item.id}",
+                    "raw_text": item.text,
+                    "engagement": item.engagement,
+                    "url": item.url,
+                    "published_at": item.published_at,
+                    "query": item.query or run_query,
+                    "metrics": item.metrics,
+                    "collector": platform.actor_id,
+                    "collector_run_id": outcome.run_id,
+                    "query_set_version": QUERY_SET_VERSION,
                 }
             )
         if bad:
-            failed.append(f"{bad} item(s) failed to parse, first: {first_error}")
+            result.failed.append(f"{bad} item(s) failed to parse, first: {first_error}")
         return signals

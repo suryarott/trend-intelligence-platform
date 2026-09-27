@@ -80,11 +80,14 @@ def test_happy_path(fake):
     assert {p["channel"] for m, p, _ in fake.calls if m == "conversations.history"} == {"C1", "C2"}  # C9 never read
     assert len(signals) == 2
     first, second = signals
-    assert first == {
+    assert {k: first[k] for k in ("source", "external_id", "raw_text", "engagement")} == {
         "source": "slack", "external_id": "slack-C1-1.1",
         "raw_text": "Slack #trend-watch: @someone saw recovery sandals blowing up in #sneakers & stores",
         "engagement": 9,
     }
+    # Evidence (migration 0037): posting time from ts, channel as the query, no URL.
+    assert first["published_at"].timestamp() == 1.1 and first["query"] == "#trend-watch"
+    assert "url" not in first
     assert "U999" not in str(signals) and "U123" not in str(signals)
     assert second["external_id"] == "slack-C1-1.5" and second["raw_text"].endswith("…")
     assert len(second["raw_text"]) <= len("Slack #trend-watch: ") + 200

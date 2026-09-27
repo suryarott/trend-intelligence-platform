@@ -112,11 +112,22 @@ def _article_to_signal(html: str, page_url: str) -> dict | None:
         "source": SOURCE_NAME,
         "external_id": f"article-{page_url}-{today}",
         "raw_text": raw_text[:500],  # hard ceiling regardless of title length — this is a snippet, not the page
+        "url": page_url,
+        "published_at": _article_date(data.get("date")),
+        "collector": "web-scraper",
         # No page-view/engagement metric available from a scraped
         # article — left null rather than invented, same as any
         # source with no real volume number (RawSignal's own docstring).
         "engagement": None,
     }
+
+
+def _article_date(value: str | None) -> datetime | None:
+    """trafilatura's metadata date (YYYY-MM-DD) when the page states one."""
+    try:
+        return datetime.fromisoformat(value).replace(tzinfo=timezone.utc) if value else None
+    except ValueError:
+        return None
 
 
 def _product_to_signal(product: dict) -> dict:
@@ -127,6 +138,8 @@ def _product_to_signal(product: dict) -> dict:
         "source": SOURCE_NAME,
         "external_id": product.get("product_url") or f"{product['category']}-{product['name']}",
         "raw_text": f"\"{product['name']}\" is listed in the {product['category']} category{price_note} (web scrape).",
+        "url": product.get("product_url"),
+        "collector": "web-scraper",
         # No bestseller-rank/review-count available from these targets —
         # left null rather than invented (same reasoning as the article
         # path above). A real production target with a genuine popularity

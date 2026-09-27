@@ -184,9 +184,17 @@ async def main() -> None:
             (await db.execute(select(AlertHistory).where(AlertHistory.alert_rule_id == uuid.UUID(rule1_id)))).scalars().all()
         )
     assert len(history_rows) == 1, f"FAIL: expected exactly 1 history row for rule1, got {len(history_rows)}"
-    assert history_rows[0].status == "failed" and "not yet wired" in history_rows[0].message, (
-        f"FAIL: email channel should record an honest 'not yet wired' failure, got status={history_rows[0].status!r} "
-        f"message={history_rows[0].message!r}"
+    # Email is real since the P0 work (app/email.py, Resend). This test's
+    # users have example.com addresses, which Resend rejects, and a stack
+    # without RESEND_API_KEY can't send at all — so either an honest
+    # 'failed' naming the reason, or 'sent' if pointed at a real inbox.
+    row = history_rows[0]
+    honest_failure = row.status == "failed" and (
+        "email delivery failed" in row.message or "email delivery not configured" in row.message
+    )
+    assert honest_failure or row.status == "sent", (
+        f"FAIL: email channel should record 'sent' or an honest failure reason, got status={row.status!r} "
+        f"message={row.message!r}"
     )
     print(f"PASS: alert_history row recorded honestly — status='{history_rows[0].status}' ({history_rows[0].message})")
 

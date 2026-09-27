@@ -295,6 +295,12 @@ export interface TrendSignal {
   raw_text: string;
   language: string | null;
   engagement: number | null;
+  // Evidence (migration 0037) — null where the source doesn't provide it.
+  url: string | null;
+  published_at: string | null;
+  ingested_at: string | null;
+  query: string | null;
+  metrics: Record<string, number> | null;
 }
 
 export interface MappedProduct {

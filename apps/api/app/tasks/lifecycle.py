@@ -36,10 +36,17 @@ rather than silently picked:
    07:30 Apify pull) and velocity compared a partial day against partial
    days. Now each run re-counts a trailing window of recent days
    (_FINALIZE_LOOKBACK_DAYS, so signals that detection attaches to a trend
-   a day or two after ingestion are still counted on the day they
-   arrived) and classifies the stage as of YESTERDAY — the most recent
+   a day or two after ingestion, and posts that arrive days after they
+   were published, are still counted on the right day) and classifies the stage as of YESTERDAY — the most recent
    COMPLETE UTC day. Today's partial row is still stored (the UI can show
    it) but is never used for velocity.
+
+4. Which timestamp a signal counts on (migration 0037): its
+   published_at when the platform gave one, else ingested_at — and never
+   later than ingested_at (a clock-skewed "future" post counts on arrival).
+   Bucketing purely by ingestion time made an old post picked up today
+   (live: a 2022 YouTube video, a 2024 tweet) look like a new mention
+   today, so any backfill read as a spike.
 
 source_breadth counts source FAMILIES, not connector names — see
 app/ingestion/sources.py's SOURCE_FAMILIES.
@@ -53,7 +60,7 @@ from __future__ import annotations
 import asyncio
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.db import fresh_worker_session
 from app.ingestion.sources import distinct_source_families
@@ -67,7 +74,10 @@ _EMERGING_WINDOW_DAYS = 14
 _DORMANT_DECLINE_DAYS = 21
 _DORMANT_VOLUME_FRACTION = 0.10  # volume(t) < 10% of rolling_max
 # Days before today that every run re-counts — see module docstring, point 3.
-_FINALIZE_LOOKBACK_DAYS = 3
+# 14 = the oldest day velocity/acceleration read (t-14), so all three of
+# their inputs are always counted the same way, including posts that
+# arrive days after they were published.
+_FINALIZE_LOOKBACK_DAYS = 14
 
 
 @celery_app.task(name="app.tasks.lifecycle.compute_lifecycle_task")
@@ -115,7 +125,8 @@ async def _compute_lifecycle() -> dict:
 async def _snapshot_recent_days(db, trend_ids: list, today: date) -> int:
     """Upserts one trend_metrics row per trend per day for
     today-_FINALIZE_LOOKBACK_DAYS .. today, from a fresh count of the
-    raw_signals attached to that trend and ingested on that UTC day.
+    raw_signals attached to that trend whose event time (module docstring,
+    point 4) falls on that UTC day.
     Idempotent: re-running just recomputes the same rows, and days that
     were partial on an earlier run are overwritten with their final count.
     Returns the number of rows written.
@@ -125,18 +136,21 @@ async def _snapshot_recent_days(db, trend_ids: list, today: date) -> int:
     days = [today - timedelta(days=n) for n in range(_FINALIZE_LOOKBACK_DAYS, -1, -1)]
     window_start = datetime.combine(days[0], datetime.min.time(), tzinfo=timezone.utc)
 
+    # LEAST ignores NULLs: published_at when present and not in the
+    # future relative to ingestion, else ingested_at.
+    event_time = func.least(RawSignal.published_at, RawSignal.ingested_at)
     rows = (
         await db.execute(
-            select(RawSignal.trend_id, RawSignal.ingested_at, RawSignal.source).where(
+            select(RawSignal.trend_id, event_time, RawSignal.source).where(
                 RawSignal.trend_id.in_(trend_ids),
-                RawSignal.ingested_at >= window_start,
+                event_time >= window_start,
             )
         )
     ).all()
     volume: dict[tuple, int] = {}
     sources: dict[tuple, list[str]] = {}
-    for trend_id, ingested_at, source in rows:
-        key = (trend_id, ingested_at.astimezone(timezone.utc).date())
+    for trend_id, happened_at, source in rows:
+        key = (trend_id, happened_at.astimezone(timezone.utc).date())
         volume[key] = volume.get(key, 0) + 1
         sources.setdefault(key, []).append(source)
 

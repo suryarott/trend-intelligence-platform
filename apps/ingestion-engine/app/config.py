@@ -143,6 +143,10 @@ class Settings(BaseSettings):
     # not actual spend (Apify's sync endpoint returns no billing data).
     apify_daily_item_budget: int = 500
     apify_max_concurrent_runs: int = 4  # Apify's free plan caps concurrent runs at 5
+    # Items the platform says were published longer ago than this are
+    # dropped (already paid for, but kept out of trend detection): live,
+    # "top" searches returned a 2022 YouTube video and a 2024 tweet. 0 = keep all.
+    apify_max_item_age_days: int = 30
     # Hard dollar ceiling per Actor run, enforced by Apify (maxTotalChargeUsd).
     # Live, 10 Reddit items cost $0.068, so $0.50 covers ~50 items on the
     # priciest Actor while still stopping a runaway run.
@@ -192,6 +196,16 @@ class Settings(BaseSettings):
         ]
     )
     scrape_request_delay_seconds: float = 2.0
+
+    # --- cross-connector ----------------------------------------------------
+    # Which versioned query sets the social collectors search (app/query_sets.py).
+    # CSV of category keys; "generic" = the original six seeds.
+    ingestion_query_categories: str = "generic"
+    # Producer-side kill switch: skip collecting any source an admin has
+    # disabled in Admin -> Sources (trend_sources.enabled), so disabling a
+    # paid source stops the spend, not just the consumption. Set False only
+    # to collect regardless of the admin toggle.
+    respect_admin_source_toggle: bool = True
 
     def scrape_targets(self) -> list[ScrapeTarget]:
         return [ScrapeTarget(**t) for t in json.loads(self.scrape_targets_json)]

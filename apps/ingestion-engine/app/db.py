@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import Column, Integer, MetaData, Numeric, String, Table, Text, TIMESTAMP, func
-from sqlalchemy.dialects.postgresql import UUID, insert as pg_insert
+from sqlalchemy import Boolean, Column, Integer, MetaData, Numeric, String, Table, Text, TIMESTAMP, func, select
+from sqlalchemy.dialects.postgresql import JSONB, UUID, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -32,6 +32,27 @@ staged_raw_signals = Table(
     Column("engagement", Integer, nullable=True),
     Column("scraped_at", TIMESTAMP(timezone=True), server_default=func.now()),
     Column("processed_at", TIMESTAMP(timezone=True), nullable=True),
+    # Migration 0037 — evidence/provenance, all optional per connector.
+    Column("url", Text, nullable=True),
+    Column("published_at", TIMESTAMP(timezone=True), nullable=True),
+    Column("query", Text, nullable=True),
+    Column("metrics", JSONB, nullable=True),
+    Column("collector", String, nullable=True),
+    Column("collector_run_id", String, nullable=True),
+    Column("query_set_version", String, nullable=True),
+)
+
+# SELECT-only (migration 0037) — read for the admin kill switch below.
+trend_sources = Table(
+    "trend_sources",
+    metadata,
+    Column("name", String, nullable=False),
+    Column("enabled", Boolean, nullable=False),
+)
+
+_SIGNAL_COLUMNS = (
+    "source", "external_id", "raw_text", "engagement",
+    "url", "published_at", "query", "metrics", "collector", "collector_run_id", "query_set_version",
 )
 
 staged_products = Table(
@@ -69,16 +90,21 @@ def session() -> AsyncSession:
 
 
 async def insert_raw_signals(rows: list[dict]) -> int:
-    """rows: [{source, external_id, raw_text, engagement}]. Idempotent —
+    """rows: [{source, external_id, raw_text, engagement}, plus any of
+    migration 0037's evidence keys (url, published_at, query, metrics,
+    collector, collector_run_id, query_set_version)]. Idempotent —
     mirrors raw_signals' own partial unique index (migration 0017), so
     re-running a scrape/pull only ever adds genuinely new items. Returns
     the number of rows actually inserted."""
     if not rows:
         return 0
     async with session() as db:
+        # Every row gets every column (missing -> NULL): a multi-row
+        # INSERT needs identical keys, and connectors differ in which
+        # evidence fields they can supply.
         stmt = (
             pg_insert(staged_raw_signals)
-            .values([{**r, "id": uuid.uuid4()} for r in rows])
+            .values([{**{c: r.get(c) for c in _SIGNAL_COLUMNS}, "id": uuid.uuid4()} for r in rows])
             .on_conflict_do_nothing(
                 index_elements=["source", "external_id"],
                 index_where=staged_raw_signals.c.external_id.is_not(None),
@@ -112,3 +138,24 @@ async def insert_products(rows: list[dict]) -> int:
     # Rows skipped as duplicates are NOT counted — this used to return
     # len(rows), so a re-pull of the same posts reported them as new.
     return inserted
+
+
+async def enabled_in_admin(source_names) -> set[str]:
+    """The subset of `source_names` an admin has NOT disabled in Admin ->
+    Sources. Before this the toggle only paused consumption on the API
+    side — this service kept collecting (and Apify kept billing) for a
+    disabled source. A source with no trend_sources row counts as enabled
+    (same fail-open as apps/api's is_source_enabled); a database error
+    propagates, so a task that can't check doesn't collect.
+    """
+    names = set(source_names)
+    if not settings.respect_admin_source_toggle or not names:
+        return names
+    async with session() as db:
+        rows = (await db.execute(select(trend_sources.c.name, trend_sources.c.enabled).where(trend_sources.c.name.in_(names)))).all()
+    disabled = {name for name, enabled in rows if not enabled}
+    return names - disabled
+
+
+async def is_enabled_in_admin(source_name: str) -> bool:
+    return source_name in await enabled_in_admin([source_name])

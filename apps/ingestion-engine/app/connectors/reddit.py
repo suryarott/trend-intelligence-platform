@@ -26,6 +26,7 @@ sandbox.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 
 import httpx
 
@@ -128,6 +129,12 @@ def _parse_listing(subreddit: str, payload: dict) -> list[dict]:
                 "external_id": f"reddit-{post_id}",
                 "raw_text": f"r/{subreddit}: {title}",
                 "engagement": engagement,
+                # Evidence (migration 0037).
+                "url": f"https://www.reddit.com{post['permalink']}" if post.get("permalink") else None,
+                "published_at": datetime.fromtimestamp(post["created_utc"], tz=timezone.utc) if post.get("created_utc") else None,
+                "query": subreddit,
+                "metrics": {"score": int(post.get("score") or 0), "comments": int(post.get("num_comments") or 0)},
+                "collector": "reddit-api",
             }
         )
     return items

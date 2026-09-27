@@ -23,13 +23,10 @@ _ADMIN_ROLES = ("super_admin", "platform_admin")
 # app's own code; google_trends/reddit/web_scraping/youtube/
 # keyword_planner/ebay/etsy run in the separate apps/ingestion-engine/
 # service (the ingestion-engine split) and this app never talks to any of
-# them directly. Toggling
-# `enabled=True` for one of the engine sources doesn't turn anything on
-# or off inside that service (this app has no channel to reach it) — it
-# controls whether app/tasks/staged_ingestion.py *consumes* that source's
-# staged rows into raw_signals, or leaves them staged/paused. The engine
-# keeps producing regardless; disabling here only stops this app from
-# acting on what it produces.
+# them directly. The toggle still reaches it through the database: the
+# engine reads trend_sources.enabled before collecting each source
+# (migration 0037), so disabling one here stops collection and spend, and
+# app/tasks/staged_ingestion.py leaves anything already staged paused.
 _TOGGLEABLE = {SOURCE_EDITORIAL, SOURCE_INDUSTRY_NEWSLETTER, *ENGINE_SOURCES}
 
 

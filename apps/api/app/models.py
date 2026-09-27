@@ -306,6 +306,21 @@ class RawSignal(Base):
     )
     ingested_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
+    # Migration 0037 — evidence and provenance, all nullable (seed_list and
+    # the keyword sources have no URL/publish time; older rows predate it).
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # When the platform says the item was posted — NOT when we saw it.
+    # Lifecycle buckets by this when present, so an old post picked up
+    # today doesn't count as a new mention today.
+    published_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    query: Mapped[str | None] = mapped_column(Text, nullable=True)  # the search term/hashtag/page that found it
+    metrics: Mapped[dict | None] = mapped_column(JSONB, nullable=True)  # separate likes/comments/shares/views/...
+    collector: Mapped[str | None] = mapped_column(String, nullable=True)  # e.g. the Apify Actor id
+    collector_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    query_set_version: Mapped[str | None] = mapped_column(String, nullable=True)
+    # When the collector saw the item (the staged row's scraped_at).
+    observed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
     trend: Mapped["Trend | None"] = relationship(back_populates="signals", foreign_keys=[trend_id])
 
 
@@ -332,6 +347,18 @@ class StagedRawSignal(Base):
     engagement: Mapped[int | None] = mapped_column(Integer, nullable=True)
     scraped_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
     processed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    # Migration 0037 — evidence and provenance, all nullable (seed_list and
+    # the keyword sources have no URL/publish time; older rows predate it).
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # When the platform says the item was posted — NOT when we saw it.
+    # Lifecycle buckets by this when present, so an old post picked up
+    # today doesn't count as a new mention today.
+    published_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    query: Mapped[str | None] = mapped_column(Text, nullable=True)  # the search term/hashtag/page that found it
+    metrics: Mapped[dict | None] = mapped_column(JSONB, nullable=True)  # separate likes/comments/shares/views/...
+    collector: Mapped[str | None] = mapped_column(String, nullable=True)  # e.g. the Apify Actor id
+    collector_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    query_set_version: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class StagedProduct(Base):
@@ -888,11 +915,11 @@ class TrendSource(Base):
     ingestion (app/ingestion/seed_list.py). For google_trends/reddit/
     web_scraping/youtube/keyword_planner/ebay/etsy — which run in the
     separate ingestion-engine service (migrations 0017, 0019, 0020, 0021)
-    this app has no channel to reach — it instead gates
-    *consumption*: app/tasks/staged_ingestion.py checks this before
-    picking up that source's staged rows into raw_signals, so the engine
-    keeps producing regardless, but a disabled source's output just sits
-    staged rather than flowing further. `legal_basis` is shown in the UI
+    gates both sides: the engine reads it before collecting (migration
+    0037's SELECT grant; apps/ingestion-engine/app/db.py::enabled_in_admin),
+    so a disabled source is neither fetched nor — for Apify — billed; and
+    app/tasks/staged_ingestion.py checks it before picking up staged rows
+    into raw_signals, so anything already staged stays paused. `legal_basis` is shown in the UI
     explaining each source's own ToS/licensing situation.
     """
 

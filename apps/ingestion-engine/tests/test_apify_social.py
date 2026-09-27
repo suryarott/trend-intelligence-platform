@@ -7,7 +7,7 @@ sentinel counts, null repin counts)."""
 import asyncio
 import itertools
 import json
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -16,9 +16,11 @@ from app.config import settings
 from app.connectors import apify_social as mod
 
 LONG = "word " * 100
+RECENT = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat().replace("+00:00", "Z")
 DATASETS = {
     "trudax~reddit-scraper-lite": [
-        {"id": "t3_abc", "title": "Best trail shoes?", "communityName": "r/Fitness", "upVotes": 100, "numberOfComments": 20, "dataType": "post"},
+        {"id": "t3_abc", "title": "Best trail shoes?", "communityName": "r/Fitness", "upVotes": 100, "numberOfComments": 20, "dataType": "post",
+         "url": "https://www.reddit.com/r/Fitness/comments/abc/best_trail_shoes/", "createdAt": RECENT},
         {"id": "t5_x", "dataType": "community", "title": "Fitness"},
     ],
     "apify~instagram-hashtag-scraper": [{"id": "ig1", "caption": LONG, "likesCount": -1, "commentsCount": 5}],
@@ -28,6 +30,8 @@ DATASETS = {
         {"id": "yt1", "title": "hiking gear review", "channelName": "OutdoorGuy", "likes": 300, "commentsCount": 40},
         # Malformed: a non-numeric count must skip THIS item only.
         {"id": "yt2", "title": "broken counts", "likes": "lots", "commentsCount": 1},
+        # Live: a "top" search returned a 2022 video — dropped as stale.
+        {"id": "yt3", "title": "old but popular", "likes": 5, "date": "2022-04-07T14:59:56.000Z"},
         "not-a-dict",
     ],
     "bovi~pinterest-scraper": [{"id": "pin1", "title": "", "description": "skincare shelf ideas", "repin_count": None}],
@@ -136,8 +140,21 @@ def test_full_pull(fake):
     # 402 isolated to Facebook; Snapchat skipped with no seeds.
     assert results["apify_facebook"].signals == [] and "Not enough usage credit" in results["apify_facebook"].failed[0]
     assert results["apify_snapchat"].failed == ["no seeds configured"]
-    assert results["apify_reddit"].signals == [{"source": "apify_reddit", "external_id": "apify_reddit-t3_abc",
-                                                "raw_text": "r/Fitness: Best trail shoes?", "engagement": 120}]
+    reddit = results["apify_reddit"].signals
+    assert len(reddit) == 1
+    r = reddit[0]
+    assert (r["source"], r["external_id"], r["raw_text"], r["engagement"]) == (
+        "apify_reddit", "apify_reddit-t3_abc", "r/Fitness: Best trail shoes?", 120)
+    # Migration 0037 evidence: link, publish time, the seed that found it,
+    # separate metrics, and which Actor run collected it.
+    assert r["url"] == "https://www.reddit.com/r/Fitness/comments/abc/best_trail_shoes/"
+    assert r["published_at"].tzinfo is not None and r["published_at"] < datetime.now(timezone.utc)
+    assert r["query"] == "Fitness" and r["metrics"] == {"upvotes": 100, "comments": 20}
+    assert r["collector"] == "trudax/reddit-scraper-lite" and r["collector_run_id"].startswith("r")
+    assert r["query_set_version"] == mod.QUERY_SET_VERSION
+    assert results["apify_youtube"].stale_dropped == 1
+    # Threads' single-query runs stamp the run's query on each item.
+    assert results["apify_threads"].signals[0]["query"]
     assert results["apify_pinterest"].signals[0]["engagement"] is None  # null -> NULL, not 0
     assert results["apify_instagram"].signals[0]["engagement"] == 5  # -1 sentinel ignored
     # Malformed YouTube item skipped and reported; the good one kept.
@@ -161,8 +178,7 @@ def test_small_cap_never_over_requests(fake, monkeypatch):
 
 def test_x_capped_at_five_queries(fake, monkeypatch):
     monkeypatch.setattr(settings, "apify_platforms", "x")
-    # PLATFORMS' seed lambdas read the module global at call time.
-    monkeypatch.setattr(mod, "SEED_KEYWORDS", [f"kw{i}" for i in range(8)])
+    monkeypatch.setattr(settings, "ingestion_query_categories", "footwear,outdoor")  # 12 keywords
     _fetch()
     x_input = next(i for a, _, i in fake.starts if a.startswith("apidojo"))
     assert len(x_input["searchTerms"]) <= 5
@@ -202,3 +218,33 @@ def test_stuck_run_is_aborted(fake, monkeypatch):
     _, results = _fetch()
     stuck = results["apify_x"]
     assert fake.aborted and stuck.failed == ["run ABORTED: aborted"] and len(stuck.signals) == 1
+
+
+def test_timestamp_formats():
+    assert mod._ts("2026-09-27T16:00:33.000Z") == datetime(2026, 9, 27, 16, 0, 33, tzinfo=timezone.utc)
+    assert mod._ts("2026-09-15T11:23:27+00:00") == datetime(2026, 9, 15, 11, 23, 27, tzinfo=timezone.utc)
+    assert mod._ts("Sun Mar 31 16:15:28 +0000 2024") == datetime(2024, 3, 31, 16, 15, 28, tzinfo=timezone.utc)
+    assert mod._ts("1790469542") == mod._ts(1790469542) == datetime.fromtimestamp(1790469542, tz=timezone.utc)
+    assert mod._ts("not a date") is None and mod._ts(None) is None
+
+
+def test_stale_filter_can_be_disabled(fake, monkeypatch):
+    monkeypatch.setattr(settings, "apify_max_item_age_days", 0)
+    monkeypatch.setattr(settings, "apify_platforms", "youtube")
+    _, results = _fetch()
+    assert results["apify_youtube"].stale_dropped == 0 and len(results["apify_youtube"].signals) == 2
+
+
+def test_admin_kill_switch_drops_platforms(fake, monkeypatch):
+    monkeypatch.setattr(settings, "apify_platforms", "reddit,tiktok,x")
+
+    async def only_reddit(names):
+        return {n for n in names if n == "apify_reddit"}
+
+    monkeypatch.setattr(mod, "enabled_in_admin", only_reddit)
+    connector = mod.ApifySocialConnector()
+    dropped = asyncio.run(connector.drop_disabled_platforms())
+    assert sorted(dropped) == ["apify_tiktok", "apify_x"]
+    results = asyncio.run(connector.fetch_all())
+    assert list(results) == ["apify_reddit"]
+    assert {a for a, _, _ in fake.starts} == {"trudax~reddit-scraper-lite"}  # disabled ones never started/billed

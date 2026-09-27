@@ -12,6 +12,7 @@ WHERE organization_id here.
 """
 
 import uuid
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
@@ -61,6 +62,12 @@ class SignalResponse(BaseModel):
     raw_text: str
     language: str | None
     engagement: int | None
+    # Migration 0037 evidence — null for sources/rows that don't have it.
+    url: str | None = None
+    published_at: datetime | None = None
+    ingested_at: datetime | None = None
+    query: str | None = None
+    metrics: dict | None = None
 
     class Config:
         from_attributes = True
@@ -232,7 +239,18 @@ async def get_trend(
     trend = await db.get(Trend, trend_id)
     if trend is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trend not found")
-    signals = (await db.execute(select(RawSignal).where(RawSignal.trend_id == trend_id))).scalars().all()
+    # Newest evidence first, by when it was posted (else when it arrived).
+    signals = (
+        (
+            await db.execute(
+                select(RawSignal)
+                .where(RawSignal.trend_id == trend_id)
+                .order_by(func.coalesce(RawSignal.published_at, RawSignal.ingested_at).desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
     aliases = (await db.execute(select(TrendAlias).where(TrendAlias.trend_id == trend_id))).scalars().all()
     mappings = (
         (

@@ -81,7 +81,7 @@ async def ingest_staged_signals(db: AsyncSession) -> dict:
             # read) would close this; nothing here should pretend to.
             continue
 
-        items = [(source, r.external_id, r.raw_text, r.engagement) for r in rows]
+        items = [(source, r.external_id, r.raw_text, r.engagement, _evidence(r)) for r in rows]
         result = await ingest_raw_signals(db, items)
         result["skipped_disabled"] = False
         results[source] = result
@@ -95,6 +95,21 @@ async def ingest_staged_signals(db: AsyncSession) -> dict:
         await _record_run(db, source, all_failed=False)
 
     return results
+
+
+def _evidence(row: StagedRawSignal) -> dict:
+    """Migration 0037's evidence columns, carried from the staged row onto
+    raw_signals unchanged; scraped_at becomes observed_at."""
+    return {
+        "url": row.url,
+        "published_at": row.published_at,
+        "query": row.query,
+        "metrics": row.metrics,
+        "collector": row.collector,
+        "collector_run_id": row.collector_run_id,
+        "query_set_version": row.query_set_version,
+        "observed_at": row.scraped_at,
+    }
 
 
 async def _record_run(db: AsyncSession, source: str, all_failed: bool) -> None:
