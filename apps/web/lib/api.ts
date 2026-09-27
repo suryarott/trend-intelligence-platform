@@ -794,6 +794,32 @@ export function listDataSufficiency(token: string) {
   return request<AdminDataSufficiencyRow[]>("/admin/data-sufficiency", { token });
 }
 
+// --- admin pilot metrics (Precision@10, adoption) --------------------------------
+
+export interface AdminPilotMetricsRow {
+  organization_id: string;
+  organization_name: string;
+  surfaced: number;
+  acted: number;
+  adoption_rate: number | null;
+  top10_rated: number;
+  top10_accurate: number;
+  precision_at_10: number | null;
+  meets_precision_target: boolean | null;
+  meets_adoption_target: boolean | null;
+}
+
+export interface AdminPilotMetrics {
+  window_days: number;
+  precision_target: number;
+  adoption_target: number;
+  organizations: AdminPilotMetricsRow[];
+}
+
+export function getPilotMetrics(token: string, days = 14) {
+  return request<AdminPilotMetrics>(`/admin/pilot-metrics?days=${days}`, { token });
+}
+
 // --- admin auth (local-only bootstrap) ------------------------------------------
 
 export function devAdminSignup(identityToken: string, role: "super_admin" | "platform_admin" = "platform_admin") {

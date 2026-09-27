@@ -11,6 +11,7 @@ import {
   Settings,
   Sliders,
   Sparkles,
+  Target,
 } from "lucide-react";
 import type { ComponentType } from "react";
 
@@ -66,6 +67,7 @@ export const ADMIN_NAVIGATION: NavGroup[] = [
       { name: "Sources", href: "/admin/sources", icon: ExternalLink },
       { name: "Scoring & Forecast Rules", href: "/admin/scoring-rules", icon: Sliders },
       { name: "Data Sufficiency", href: "/admin/data-sufficiency", icon: LineChart },
+      { name: "Pilot Metrics", href: "/admin/pilot-metrics", icon: Target },
       { name: "Telemetry & Jobs", href: "/admin/monitoring", icon: Activity },
     ],
   },

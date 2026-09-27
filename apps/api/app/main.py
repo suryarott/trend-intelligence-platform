@@ -13,6 +13,7 @@ from app.routers import (
     admin_ingestion,
     admin_monitoring,
     admin_organizations,
+    admin_pilot_metrics,
     admin_scoring_rules,
     admin_sources,
     admin_trends,
@@ -58,6 +59,7 @@ app.include_router(admin_ingestion.router)
 app.include_router(admin_scoring_rules.router)
 app.include_router(admin_forecast_rules.router)
 app.include_router(admin_data_sufficiency.router)
+app.include_router(admin_pilot_metrics.router)
 app.include_router(admin_monitoring.router)
 app.include_router(admin_monitoring.audit_router)
 

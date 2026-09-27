@@ -14,6 +14,7 @@ import uuid
 
 import asyncpg
 import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.config import settings
 
@@ -47,6 +48,19 @@ async def admin_conn():
         yield conn
     finally:
         await conn.close()
+
+
+@pytest.fixture
+async def admin_db():
+    """An app_admin (BYPASSRLS, SELECT-only) session on its own engine —
+    app.db's module-level admin pool binds to the first event loop that
+    uses it, and every test gets a new loop."""
+    engine = create_async_engine(settings.database_url_platform_admin)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False, autoflush=False)() as session:
+            yield session
+    finally:
+        await engine.dispose()
 
 
 @pytest.fixture

@@ -51,7 +51,8 @@ Last full review: 2026-09-27.
 | Feature | State | Evidence | Depends on | Next gate | Owner |
 |---|---|---|---|---|---|
 | Relevance / opportunity scoring, rules versioning | Working | Smoke tests (`relevance_`, `opportunity_`) | Trends + catalog | Precision@10 ≥ 70% in pilot | *unassigned* |
-| Opportunity feedback → historical_accuracy | Partial | Migration 0031; ratings in UI | Client ratings | Precision@10 report from ratings | *unassigned* (product) |
+| Opportunity feedback → historical_accuracy | Working | Migration 0031; ratings in UI | Client ratings | Enough ratings per pilot org to trust the ratio | *unassigned* (product) |
+| Pilot metrics (Precision@10, adoption) | Working | `/admin/pilot-metrics` + Admin → Pilot Metrics; `apps/api/tests/test_pilot_metrics.py`; migration 0038 | Client ratings and acted/dismissed actions | Review weekly during the pilot | *unassigned* (product) |
 | DemandSignal formula (weekly) | Working | `demand_signal_smoke_test`, snapshots test | DataForSEO (optional) | — | *unassigned* |
 | Forecast outcomes history | Working (since 2026-09-27) | `apps/forecasting-engine/tests/test_forecast_outcomes.py` | 8+ weeks sales per org | First real outcomes two weeks after an org qualifies | *unassigned* |
 | Readiness/backtesting, pooled model (Sprints 15–17) | Planned | — | Outcome history, BR-010 consent decision | Written consent policy before pooled training | *unassigned* |
@@ -66,4 +67,4 @@ Last full review: 2026-09-27.
 | TLS | Built, off | Caddy profile + `enable_tls`; `caddy validate` | DNS record for API domain | HTTPS live, port 8000 closed | *unassigned* |
 | RDS deletion protection + final snapshot | Built, not applied | `terraform plan`: 2 in-place changes, 0 destroy | `terraform apply` | Apply, then run the restore drill (`infra/terraform/README.md`) | *unassigned* |
 | Ingestion/forecasting engines on AWS | Planned | — | Bigger instance (~+$12/mo) | Decision on hosting budget | *unassigned* |
-| Pilot (1–2 categories, small cohort, 14 days) | Planned | — | Categories, partners, Apify budget | Precision@10 ≥ 70%, adoption ≥ 25% | *unassigned* (product) |
+| Pilot (1–2 categories, small cohort, 14 days) | Planned | Measurement ready (Pilot Metrics) | Categories, partners, Apify budget | Precision@10 ≥ 70%, adoption ≥ 25% on Admin → Pilot Metrics | *unassigned* (product) |

@@ -143,10 +143,10 @@ touched because there's been nowhere to deploy to yet:
     input) is computed from them. Until then it stays at 0.5.
   - Forecast outcomes accumulate weekly for orgs with 8+ weeks of sales
     (migration 0036).
-  - Still missing:
-    - a Precision@10 report built from those ratings;
-    - any use of the outcomes to retune weights. That's Phase 2 of the
-      forecasting plan, not built.
+  - Admin → Pilot Metrics (`/admin/pilot-metrics`) reports Precision@10
+    and adoption per org against the pilot targets.
+  - Still missing: any use of the outcomes to retune weights. That's Phase
+    2 of the forecasting plan, not built.
 - **Real PDF reports** — HTML only today (§2 step 6 above).
 - **Real-time/manual job triggers for clients** — a client still can't
   force a re-score after editing their catalog; they wait for the next
@@ -186,8 +186,8 @@ weights and the core positioning claim actually hold up.
 
 | Metric | Target | How to measure with what's built |
 |---|---|---|
-| Precision@Top-10 | `[ASSUMPTION]` ≥70% | Ask the client to judge their top-10 surfaced opportunities (Relevant Trends screen, sorted by Opportunity). Ratings are captured in-app (accurate/inaccurate on each opportunity), but no Precision@10 report is computed from them yet. Export `opportunity_feedback` per pilot brand weekly until one exists. |
-| Action adoption rate | `[ASSUMPTION]` ≥25% | `GET /admin/audit-logs` filtered to `action IN ('opportunity.act')` — [NOT YET IMPLEMENTED]: opportunity act/dismiss aren't currently written to `audit_logs` (Sprint 10 wired every *admin* mutation, not this client action) — until then, `Opportunity.status = 'acted'` rows, counted per org, is the same information. |
+| Precision@Top-10 | `[ASSUMPTION]` ≥70% | Ask the client to judge their top-10 surfaced opportunities (Relevant Trends screen, sorted by Opportunity). Clients rate each opportunity accurate/inaccurate in-app; Admin → Pilot Metrics computes Precision@10 over each org's top 10 (last 14 days, ranked by Opportunity). Check the "rated" count before trusting a percentage. |
+| Action adoption rate | `[ASSUMPTION]` ≥25% | Admin → Pilot Metrics: acted / surfaced (non-IGNORE) opportunities per org, over the selected window. Opportunity act/dismiss still aren't written to `audit_logs`; the report counts `Opportunity.status = 'acted'` directly. |
 | Retention / willingness-to-pay | pilot-to-paid conversion | Business metric, not a system one — track outside the app. |
 | Time-to-value | minutes from onboarding completion to first meaningful (non-cold-start) opportunity | `Organization.created_at` → the first `Opportunity.created_at` for that org where `action != 'IGNORE'`. Not currently a built report; a one-off query against `GET /admin/audit-logs`/direct DB access until it's worth a dedicated screen. |
 
