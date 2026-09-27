@@ -1,0 +1,204 @@
+"""Apify connector against a mocked Apify API (httpx.MockTransport) — no
+network, no token, no spend. Each Actor's canned dataset reproduces a
+behaviour seen in the 2026-09-26 live runs (dropped poll connection,
+failed run with partial data, 402, provisional-then-settled cost, -1
+sentinel counts, null repin counts)."""
+
+import asyncio
+import itertools
+import json
+from datetime import date
+
+import httpx
+import pytest
+
+from app.config import settings
+from app.connectors import apify_social as mod
+
+LONG = "word " * 100
+DATASETS = {
+    "trudax~reddit-scraper-lite": [
+        {"id": "t3_abc", "title": "Best trail shoes?", "communityName": "r/Fitness", "upVotes": 100, "numberOfComments": 20, "dataType": "post"},
+        {"id": "t5_x", "dataType": "community", "title": "Fitness"},
+    ],
+    "apify~instagram-hashtag-scraper": [{"id": "ig1", "caption": LONG, "likesCount": -1, "commentsCount": 5}],
+    "clockworks~tiktok-scraper": [{"id": "tt1", "text": "sandals haul", "diggCount": 1000, "commentCount": 10, "shareCount": 5, "playCount": 999999}],
+    "apidojo~tweet-scraper": [{"id": "x1", "text": "new earbuds drop", "likeCount": 7, "retweetCount": 2, "replyCount": 1}],
+    "streamers~youtube-scraper": [
+        {"id": "yt1", "title": "hiking gear review", "channelName": "OutdoorGuy", "likes": 300, "commentsCount": 40},
+        # Malformed: a non-numeric count must skip THIS item only.
+        {"id": "yt2", "title": "broken counts", "likes": "lots", "commentsCount": 1},
+        "not-a-dict",
+    ],
+    "bovi~pinterest-scraper": [{"id": "pin1", "title": "", "description": "skincare shelf ideas", "repin_count": None}],
+    "themineworks~threads-scraper": [{"post_id": "th1", "text": "protein powder tier list", "like_count": 3, "reply_count": 1, "repost_count": 0}],
+}
+
+
+class FakeApify:
+    def __init__(self):
+        self.run_ids = itertools.count()
+        self.runs = {}
+        self.starts = []  # (actor, params, input)
+        self.dropped_instagram_poll = False
+        self.aborted = []
+        self.stuck = False
+        self.completed = set()
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        assert request.headers.get("authorization") == "Bearer test-token"
+        if request.method == "POST" and path.endswith("/runs"):
+            actor = path.split("/acts/")[1].split("/")[0]
+            assert "/" not in actor and "~" in actor, actor
+            self.starts.append((actor, dict(request.url.params), json.loads(request.content)))
+            if actor == "apify~facebook-posts-scraper":
+                return httpx.Response(402, json={"error": {"type": "payment-required", "message": "Not enough usage credit"}})
+            rid = f"r{next(self.run_ids)}"
+            self.runs[rid] = actor
+            return httpx.Response(201, json={"data": {"id": rid, "status": "READY", "defaultDatasetId": f"ds-{rid}"}})
+        if request.method == "POST" and path.endswith("/abort"):
+            self.aborted.append(path)
+            return httpx.Response(200, json={"data": {}})
+        if path.startswith("/v2/actor-runs/"):
+            rid = path.rsplit("/", 1)[1]
+            actor = self.runs[rid]
+            if actor.startswith("apify~insta") and not self.dropped_instagram_poll:
+                self.dropped_instagram_poll = True
+                raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+            if self.stuck and not self.aborted:
+                return httpx.Response(200, json={"data": {"id": rid, "status": "RUNNING", "defaultDatasetId": f"ds-{rid}"}})
+            status, msg = ("FAILED", "Actor crashed") if actor.startswith("clockworks") else ("SUCCEEDED", "ok")
+            if self.aborted:
+                status, msg = "ABORTED", "aborted"
+            usage = 0.03 if rid in self.completed else 0.01  # provisional first, settled later
+            self.completed.add(rid)
+            return httpx.Response(200, json={"data": {"id": rid, "status": status, "statusMessage": msg,
+                                                      "defaultDatasetId": f"ds-{rid}", "usageTotalUsd": usage}})
+        if path == "/v2/users/me/usage/monthly":
+            return httpx.Response(200, json={"data": {"totalUsageCreditsUsdAfterVolumeDiscount": 0.5}})
+        if path.startswith("/v2/datasets/"):
+            rid = path.split("/")[3][3:]
+            return httpx.Response(200, json=DATASETS[self.runs[rid]])
+        raise AssertionError(f"unexpected {request.method} {path}")
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    api = FakeApify()
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(mod.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(api), **kw))
+
+    async def always(*a, **k):
+        return True
+
+    monkeypatch.setattr(mod, "try_reserve", always)
+    monkeypatch.setattr(mod, "COST_SETTLE_SECONDS", 0)
+    monkeypatch.setattr(settings, "apify_connector_enabled", True)
+    monkeypatch.setattr(settings, "apify_api_token", "test-token")
+    monkeypatch.setattr(settings, "apify_max_items_per_platform", 10)
+    monkeypatch.setattr(settings, "apify_max_charge_usd_per_run", 0.5)
+    monkeypatch.setattr(settings, "apify_platforms", "reddit,instagram,tiktok,x,facebook,youtube,pinterest,threads,snapchat")
+    return api
+
+
+def _fetch():
+    connector = mod.ApifySocialConnector()
+    return connector, asyncio.run(connector.fetch_all())
+
+
+def test_refuses_when_disabled(monkeypatch):
+    monkeypatch.setattr(settings, "apify_connector_enabled", False)
+    with pytest.raises(RuntimeError):
+        mod.ApifySocialConnector()
+
+
+def test_full_pull(fake):
+    connector, results = _fetch()
+
+    reddit_actor, reddit_params, reddit_input = next(s for s in fake.starts if s[0].startswith("trudax"))
+    assert reddit_input["skipComments"] and reddit_input["skipCommunity"] and reddit_input["skipUserPosts"]
+    assert reddit_input["includeMediaLinks"] and reddit_input["includeNSFW"] is False
+    assert reddit_input["startUrls"][0]["url"].endswith("/hot/")
+    # Apify-enforced hard caps on every run start.
+    for _, params, _ in fake.starts:
+        assert params["timeout"] == "600" and params["waitForFinish"] == "0"
+        assert float(params["maxTotalChargeUsd"]) == 0.5
+        assert int(params["maxItems"]) >= 1
+    assert reddit_params["maxItems"] == "10"
+
+    # Dropped poll connection retried, data kept.
+    assert fake.dropped_instagram_poll and len(results["apify_instagram"].signals) == 1
+    assert not results["apify_instagram"].failed
+    # Failed run's already-billed partial data kept, failure still reported.
+    tt = results["apify_tiktok"]
+    assert len(tt.signals) == 1 and tt.failed == ["run FAILED: Actor crashed"] and tt.signals[0]["engagement"] == 1015
+    # 402 isolated to Facebook; Snapchat skipped with no seeds.
+    assert results["apify_facebook"].signals == [] and "Not enough usage credit" in results["apify_facebook"].failed[0]
+    assert results["apify_snapchat"].failed == ["no seeds configured"]
+    assert results["apify_reddit"].signals == [{"source": "apify_reddit", "external_id": "apify_reddit-t3_abc",
+                                                "raw_text": "r/Fitness: Best trail shoes?", "engagement": 120}]
+    assert results["apify_pinterest"].signals[0]["engagement"] is None  # null -> NULL, not 0
+    assert results["apify_instagram"].signals[0]["engagement"] == 5  # -1 sentinel ignored
+    # Malformed YouTube item skipped and reported; the good one kept.
+    yt = results["apify_youtube"]
+    assert [s["external_id"] for s in yt.signals] == ["apify_youtube-yt1"]
+    assert len(yt.failed) == 1 and yt.failed[0].startswith("1 item(s) failed to parse")
+    # Settled (0.03), not provisional (0.01), costs; monthly total read.
+    assert abs(results["apify_threads"].cost_usd - 0.18) < 1e-9  # 6 runs x $0.03
+    assert connector.monthly_usage_usd == 0.5
+
+
+def test_small_cap_never_over_requests(fake, monkeypatch):
+    monkeypatch.setattr(settings, "apify_max_items_per_platform", 3)
+    monkeypatch.setattr(settings, "apify_platforms", "pinterest,threads")
+    _fetch()
+    pin_input = next(i for a, _, i in fake.starts if a.startswith("bovi"))
+    assert len(pin_input["keywords"]) * pin_input["maxItems"] <= 3
+    threads_runs = [i for a, _, i in fake.starts if a.startswith("themineworks")]
+    assert sum(r["maxPosts"] for r in threads_runs) <= 3
+
+
+def test_x_capped_at_five_queries(fake, monkeypatch):
+    monkeypatch.setattr(settings, "apify_platforms", "x")
+    # PLATFORMS' seed lambdas read the module global at call time.
+    monkeypatch.setattr(mod, "SEED_KEYWORDS", [f"kw{i}" for i in range(8)])
+    _fetch()
+    x_input = next(i for a, _, i in fake.starts if a.startswith("apidojo"))
+    assert len(x_input["searchTerms"]) <= 5
+
+
+def test_fit_seeds_rotates_daily():
+    seeds = list("abcdef")
+    day1 = mod._fit_seeds(seeds, 4, date(2026, 9, 27))
+    day2 = mod._fit_seeds(seeds, 4, date(2026, 9, 28))
+    assert len(day1) == len(day2) == 4 and day1 != day2
+    assert mod._fit_seeds(seeds, 10) == seeds
+    covered = set()
+    for d in range(1, 4):
+        covered |= set(mod._fit_seeds(seeds, 4, date(2026, 10, d)))
+    assert covered == set(seeds)
+
+
+def test_one_platform_crash_does_not_lose_others(fake, monkeypatch):
+    monkeypatch.setattr(settings, "apify_platforms", "reddit,tiktok")
+    real = mod.ApifySocialConnector._fetch_platform
+
+    async def boom(self, client, semaphore, platform):
+        if platform.key == "tiktok":
+            raise ValueError("unexpected")
+        return await real(self, client, semaphore, platform)
+
+    monkeypatch.setattr(mod.ApifySocialConnector, "_fetch_platform", boom)
+    _, results = _fetch()
+    assert len(results["apify_reddit"].signals) == 1
+    assert results["apify_tiktok"].failed == ["ValueError: unexpected"]
+
+
+def test_stuck_run_is_aborted(fake, monkeypatch):
+    fake.stuck = True
+    monkeypatch.setattr(mod, "POLL_DEADLINE_SECONDS", -1)
+    monkeypatch.setattr(settings, "apify_platforms", "x")
+    _, results = _fetch()
+    stuck = results["apify_x"]
+    assert fake.aborted and stuck.failed == ["run ABORTED: aborted"] and len(stuck.signals) == 1

@@ -16,6 +16,7 @@ import uuid
 from sqlalchemy import Column, Integer, MetaData, Numeric, String, Table, Text, TIMESTAMP, func
 from sqlalchemy.dialects.postgresql import UUID, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.config import settings
 
@@ -50,7 +51,16 @@ staged_products = Table(
     Column("processed_at", TIMESTAMP(timezone=True), nullable=True),
 )
 
-_engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+# NullPool: every Celery task body runs under its own asyncio.run(), i.e. a
+# brand-new event loop per task. A pooled asyncpg connection is bound to the
+# loop that opened it, so reusing one in the next task raised "attached to
+# a different loop" / "Event loop is closed" — seen live on run_scrape, and
+# the same code path saves every paid Apify pull. With NullPool each
+# session opens its own connection in the current loop and closes it at
+# the end; a handful of inserts per task makes the pooling loss irrelevant.
+# (apps/api solves the same problem with fresh_worker_session(); app/quota.py
+# here does the same for Redis.)
+_engine = create_async_engine(settings.database_url, poolclass=NullPool)
 _session_factory = async_sessionmaker(_engine, expire_on_commit=False)
 
 
@@ -61,7 +71,8 @@ def session() -> AsyncSession:
 async def insert_raw_signals(rows: list[dict]) -> int:
     """rows: [{source, external_id, raw_text, engagement}]. Idempotent —
     mirrors raw_signals' own partial unique index (migration 0017), so
-    re-running a scrape/pull only ever adds genuinely new items."""
+    re-running a scrape/pull only ever adds genuinely new items. Returns
+    the number of rows actually inserted."""
     if not rows:
         return 0
     async with session() as db:
@@ -72,10 +83,13 @@ async def insert_raw_signals(rows: list[dict]) -> int:
                 index_elements=["source", "external_id"],
                 index_where=staged_raw_signals.c.external_id.is_not(None),
             )
+            .returning(staged_raw_signals.c.id)
         )
-        await db.execute(stmt)
+        inserted = len((await db.execute(stmt)).all())
         await db.commit()
-    return len(rows)
+    # Rows skipped as duplicates are NOT counted — this used to return
+    # len(rows), so a re-pull of the same posts reported them as new.
+    return inserted
 
 
 async def insert_products(rows: list[dict]) -> int:
@@ -91,7 +105,10 @@ async def insert_products(rows: list[dict]) -> int:
                 index_elements=["source", "external_id"],
                 index_where=staged_products.c.external_id.is_not(None),
             )
+            .returning(staged_products.c.id)
         )
-        await db.execute(stmt)
+        inserted = len((await db.execute(stmt)).all())
         await db.commit()
-    return len(rows)
+    # Rows skipped as duplicates are NOT counted — this used to return
+    # len(rows), so a re-pull of the same posts reported them as new.
+    return inserted

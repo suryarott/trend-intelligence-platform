@@ -47,8 +47,10 @@ one platform among many; its SOURCE_NAME (`apify_reddit`) is unchanged.
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Callable
 
 import httpx
@@ -98,7 +100,21 @@ def _engagement(*values) -> int | None:
 
 
 def _per_seed(cap: int, seeds: list[str]) -> int:
+    """Callers pass seeds already trimmed by _fit_seeds, so len(seeds) <=
+    cap and per-seed x seeds never exceeds the cap."""
     return max(1, cap // max(len(seeds), 1))
+
+
+def _fit_seeds(seeds: list[str], limit: int, today: date | None = None) -> list[str]:
+    """At most `limit` seeds. Before this, a cap smaller than the seed
+    count still requested 1 item per seed (cap 3 with 6 keywords asked for
+    6 items). When seeds have to be dropped, a different window is taken
+    each day (rotating by date) so every seed is still covered over a few
+    days instead of the same tail always being skipped."""
+    if limit <= 0 or len(seeds) <= limit:
+        return seeds
+    offset = ((today or date.today()).toordinal() * limit) % len(seeds)
+    return [seeds[(offset + i) % len(seeds)] for i in range(limit)]
 
 
 def _csv(value: str) -> list[str]:
@@ -121,6 +137,9 @@ class Platform:
     parse: Callable[[dict], Parsed]
     # Some Actors refuse or bill a minimum per run (X: 50 tweets).
     min_items: int = 1
+    # Cap on queries per pull, for Actors that bill per query as well as
+    # per item (X). None = as many as the item cap allows.
+    max_queries: int | None = None
 
 
 def _parse_reddit(item: dict) -> Parsed:
@@ -246,6 +265,7 @@ PLATFORMS: dict[str, Platform] = {
             build_runs=lambda seeds, cap: [{"searchTerms": seeds, "maxItems": cap, "sort": "Top", "tweetLanguage": "en"}],
             parse=_parse_x,
             min_items=50,
+            max_queries=5,
         ),
         Platform(
             key="facebook",
@@ -340,7 +360,7 @@ class RunOutcome:
     problem: str | None  # None only for a clean SUCCEEDED run
 
 
-async def _run_actor(client: httpx.AsyncClient, actor_id: str, run_input: dict) -> RunOutcome:
+async def _run_actor(client: httpx.AsyncClient, actor_id: str, run_input: dict, max_items: int) -> RunOutcome:
     """Start the run, poll until it's terminal, then read its dataset.
 
     Not Apify's one-call `run-sync-get-dataset-items`: live-tested
@@ -350,13 +370,24 @@ async def _run_actor(client: httpx.AsyncClient, actor_id: str, run_input: dict) 
     one short request, every later wait is a bounded, retryable poll, and
     the finished run reports its real cost (usageTotalUsd) — which the
     sync endpoint never exposed.
+
+    Two hard caps are enforced by Apify itself, not just by our inputs (an
+    Actor can misread its own input fields, as Pinterest did): `maxItems`
+    caps how many results a pay-per-result Actor may bill, and
+    `maxTotalChargeUsd` caps the run's total dollar charge under any
+    pricing model.
     """
     # `owner~name`, not the Store's `owner/name` — a slash splits the path.
     actor_path = actor_id.replace("/", "~")
     started = _checked(
         await client.post(
             f"{API_BASE}/acts/{actor_path}/runs",
-            params={"timeout": ACTOR_RUN_TIMEOUT_SECONDS, "waitForFinish": 0},
+            params={
+                "timeout": ACTOR_RUN_TIMEOUT_SECONDS,
+                "waitForFinish": 0,
+                "maxItems": max_items,
+                "maxTotalChargeUsd": settings.apify_max_charge_usd_per_run,
+            },
             json=run_input,
         )
     )
@@ -415,7 +446,16 @@ class ApifySocialConnector:
         headers = {"Authorization": f"Bearer {settings.apify_api_token}"}
         # Every request is short now (a poll waits at most 60s server-side).
         async with httpx.AsyncClient(timeout=POLL_WAIT_SECONDS + 30, headers=headers) as client:
-            results = await asyncio.gather(*(self._fetch_platform(client, semaphore, p) for p in self.platforms))
+            gathered = await asyncio.gather(
+                *(self._fetch_platform(client, semaphore, p) for p in self.platforms), return_exceptions=True
+            )
+            # return_exceptions: an unexpected error in one platform (a bug,
+            # a Redis outage in try_reserve) must not discard the results
+            # other platforms already paid for.
+            results = [
+                r if isinstance(r, PlatformResult) else PlatformResult([], [f"{type(r).__name__}: {r}"])
+                for r in gathered
+            ]
             if any(r.run_ids for r in results):
                 await asyncio.sleep(COST_SETTLE_SECONDS)
                 for result in results:
@@ -449,6 +489,7 @@ class ApifySocialConnector:
             return PlatformResult([], ["no seeds configured"])
 
         cap = max(settings.apify_max_items_per_platform, platform.min_items)
+        seeds = _fit_seeds(seeds, min(cap, platform.max_queries or cap))
         # Reserved before any call, sized to the worst case (every
         # requested item billed) — the real cost is only known after the
         # run finishes, too late to stop it. Costs differ across platforms
@@ -458,12 +499,14 @@ class ApifySocialConnector:
             return PlatformResult([], ["daily Apify item budget exhausted"])
 
         result = PlatformResult([], [])
-        for run_input in platform.build_runs(seeds, cap):
+        runs = platform.build_runs(seeds, cap)
+        max_items_per_run = max(1, math.ceil(cap / max(len(runs), 1)))
+        for run_input in runs:
             try:
                 # Held for the whole run: Apify's concurrency limit counts
                 # running Actor runs, not open HTTP requests.
                 async with semaphore:
-                    outcome = await _run_actor(client, platform.actor_id, run_input)
+                    outcome = await _run_actor(client, platform.actor_id, run_input, max_items_per_run)
             except Exception as exc:  # noqa: BLE001 — one run's failure isolated from the platform's other runs
                 result.failed.append(str(exc) or type(exc).__name__)
                 continue
@@ -471,16 +514,33 @@ class ApifySocialConnector:
             result.cost_usd += outcome.cost_usd or 0.0
             if outcome.problem:
                 result.failed.append(outcome.problem)
-            for item in outcome.items:
-                if (parsed := platform.parse(item)) is None:
+            result.signals.extend(self._parse_items(platform, outcome.items, result.failed))
+        return result
+
+    @staticmethod
+    def _parse_items(platform: Platform, items: list, failed: list[str]) -> list[dict]:
+        """Per-item isolation: one malformed item (a non-dict, a
+        non-numeric count) is skipped and reported instead of raising out
+        of the platform, which used to throw away the whole platform's
+        already-paid-for results (and, via gather, every other platform's)."""
+        signals, bad, first_error = [], 0, None
+        for item in items:
+            try:
+                if not isinstance(item, dict) or (parsed := platform.parse(item)) is None:
                     continue
                 item_id, raw_text, engagement = parsed
-                result.signals.append(
-                    {
-                        "source": platform.source,
-                        "external_id": f"{platform.source}-{item_id}",
-                        "raw_text": raw_text,
-                        "engagement": engagement,
-                    }
-                )
-        return result
+            except Exception as exc:  # noqa: BLE001
+                bad += 1
+                first_error = first_error or f"{type(exc).__name__}: {exc}"
+                continue
+            signals.append(
+                {
+                    "source": platform.source,
+                    "external_id": f"{platform.source}-{item_id}",
+                    "raw_text": raw_text,
+                    "engagement": engagement,
+                }
+            )
+        if bad:
+            failed.append(f"{bad} item(s) failed to parse, first: {first_error}")
+        return signals

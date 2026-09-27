@@ -143,6 +143,10 @@ class Settings(BaseSettings):
     # not actual spend (Apify's sync endpoint returns no billing data).
     apify_daily_item_budget: int = 500
     apify_max_concurrent_runs: int = 4  # Apify's free plan caps concurrent runs at 5
+    # Hard dollar ceiling per Actor run, enforced by Apify (maxTotalChargeUsd).
+    # Live, 10 Reddit items cost $0.068, so $0.50 covers ~50 items on the
+    # priciest Actor while still stopping a runaway run.
+    apify_max_charge_usd_per_run: float = 0.50
     # Facebook's Actor only reads public page URLs (no keyword search
     # logged-out) — page slugs, one per seed category. Real, large public
     # brand pages: brand signal, not open trend discovery. Tune per pilot.
