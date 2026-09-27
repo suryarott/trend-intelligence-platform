@@ -1,0 +1,95 @@
+"""Shared fixtures for the API test suite.
+
+These tests run against a REAL Postgres (pgvector) with every migration
+applied from an empty database — in CI a throwaway service container, and
+locally a separate database (see tests/README.md). They write and delete
+rows, so the suite refuses to start unless every configured database's
+name ends in `_ci` or `_test`: pointing it at the dev or production
+database by mistake must fail loudly, not delete data.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import asyncpg
+import pytest
+
+from app.config import settings
+
+_SAFE_SUFFIXES = ("_ci", "_test")
+
+
+def _db_name(url: str) -> str:
+    return url.rsplit("/", 1)[-1].split("?", 1)[0]
+
+
+def pytest_configure(config):
+    for url in (settings.database_url, settings.database_url_admin, settings.database_url_platform_admin):
+        name = _db_name(url)
+        if not name.endswith(_SAFE_SUFFIXES):
+            raise pytest.UsageError(
+                f"Refusing to run: database '{name}' doesn't end in {_SAFE_SUFFIXES}. These tests write and "
+                "delete rows — point DATABASE_URL, DATABASE_URL_ADMIN and DATABASE_URL_PLATFORM_ADMIN at a "
+                "throwaway database (tests/README.md)."
+            )
+
+
+def _plain(url: str) -> str:
+    return url.replace("postgresql+asyncpg://", "postgresql://")
+
+
+@pytest.fixture
+async def admin_conn():
+    """Superuser connection — bypasses RLS, for seeding and cleanup only."""
+    conn = await asyncpg.connect(_plain(settings.database_url_admin))
+    try:
+        yield conn
+    finally:
+        await conn.close()
+
+
+@pytest.fixture
+async def make_org(admin_conn):
+    """Creates organizations and deletes them (and their tenant rows)
+    afterwards, even if the test fails."""
+    created: list[uuid.UUID] = []
+
+    async def _make(name: str | None = None) -> uuid.UUID:
+        org_id = await admin_conn.fetchval(
+            "INSERT INTO organizations (name) VALUES ($1) RETURNING id", name or f"test-org-{uuid.uuid4()}"
+        )
+        created.append(org_id)
+        return org_id
+
+    yield _make
+    for org_id in created:
+        for table in ("forecast_outcomes", "demand_signal_snapshots", "product_demand_signals", "sales_history", "products"):
+            await admin_conn.execute(f"DELETE FROM {table} WHERE organization_id = $1", org_id)
+        await admin_conn.execute("DELETE FROM organizations WHERE id = $1", org_id)
+
+
+@pytest.fixture
+async def make_trend(admin_conn):
+    created: list[uuid.UUID] = []
+
+    async def _make(name: str | None = None, **columns) -> uuid.UUID:
+        cols = {"name": name or f"test-trend-{uuid.uuid4()}", **columns}
+        keys = ", ".join(cols)
+        params = ", ".join(f"${i}" for i in range(1, len(cols) + 1))
+        trend_id = await admin_conn.fetchval(f"INSERT INTO trends ({keys}) VALUES ({params}) RETURNING id", *cols.values())
+        created.append(trend_id)
+        return trend_id
+
+    yield _make
+    for trend_id in created:
+        # Tenant rows pointing at this trend may outlive make_org's own
+        # cleanup (fixture teardown order), so clear them here first.
+        await admin_conn.execute(
+            "DELETE FROM forecast_outcomes WHERE demand_signal_snapshot_id IN "
+            "(SELECT id FROM demand_signal_snapshots WHERE trend_id = $1)", trend_id)
+        for table in ("demand_signal_snapshots", "product_demand_signals",
+                      "trend_lifecycle_events", "trend_metrics", "trend_aliases"):
+            await admin_conn.execute(f"DELETE FROM {table} WHERE trend_id = $1", trend_id)
+        await admin_conn.execute("UPDATE raw_signals SET trend_id = NULL WHERE trend_id = $1", trend_id)
+        await admin_conn.execute("DELETE FROM trends WHERE id = $1", trend_id)

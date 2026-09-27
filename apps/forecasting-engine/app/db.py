@@ -262,10 +262,9 @@ async def session():
     to whichever loop first touches it, so a shared engine reused across
     two invocations of the same long-lived worker process raises "Future
     attached to a different loop" on the second one — apps/api hit this
-    for real before fixing it this way (see that module's own docstring);
-    apps/ingestion-engine's own db.py predates that fix and doesn't have
-    it, which is a latent version of the same bug there, not a pattern
-    worth copying here. The extra connection-pool spin-up per call doesn't
+    for real before fixing it this way (see that module's own docstring),
+    and apps/ingestion-engine hit it live too before switching to NullPool
+    (2026-09-27). The extra connection-pool spin-up per call doesn't
     matter at the volumes these weekly jobs run at.
     """
     engine = create_async_engine(settings.database_url, pool_pre_ping=True)

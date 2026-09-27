@@ -5,6 +5,16 @@ on:
   push:
     branches: [main]
 
+# Every backend job runs against a real, empty Postgres (pgvector) with
+# every migration applied from scratch — the same way a new environment is
+# built — so schema, RLS policies and role grants are tested, not mocked.
+# Test databases are named *_ci; the suites refuse any other name.
+
+env:
+  # Migrations need only these (apps/api/migrations/env.py imports
+  # app.config and app.models); pinned to apps/api/requirements.txt.
+  MIGRATION_DEPS: alembic==1.13.2 sqlalchemy==2.0.35 asyncpg==0.29.0 pgvector==0.3.4 pydantic==2.9.2 pydantic-settings==2.5.2 python-dotenv==1.0.1
+
 jobs:
   web:
     runs-on: ubuntu-latest
@@ -24,6 +34,19 @@ jobs:
 
   api:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: trend_intel_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://app_user:app_user_local_pw@localhost:5432/trend_intel_ci
+      DATABASE_URL_ADMIN: postgresql+asyncpg://postgres:postgres@localhost:5432/trend_intel_ci
+      DATABASE_URL_PLATFORM_ADMIN: postgresql+asyncpg://app_admin:app_admin_local_pw@localhost:5432/trend_intel_ci
     defaults:
       run:
         working-directory: apps/api
@@ -32,5 +55,71 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt
-      - run: python -c "import app.main"
+          cache: pip
+          cache-dependency-path: apps/api/requirements*.txt
+      # CPU-only torch first — PyPI's default torch is the ~2GB CUDA build
+      # (see apps/api/Dockerfile for the full story).
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -r requirements-dev.txt
+      - run: python -c "import app.main, app.worker"
+      - name: Migrations from an empty database
+        run: python -m alembic upgrade head
+      - name: Newest migrations downgrade and re-apply cleanly
+        run: python -m alembic downgrade -3 && python -m alembic upgrade head
+      - run: python -m pytest -q
+
+  forecasting-engine:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: trend_intel_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://app_forecasting:app_forecasting_local_pw@localhost:5432/trend_intel_ci
+      TEST_ADMIN_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/trend_intel_ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Apply apps/api migrations
+        working-directory: apps/api
+        env:
+          DATABASE_URL_ADMIN: postgresql+asyncpg://postgres:postgres@localhost:5432/trend_intel_ci
+        run: pip install $MIGRATION_DEPS && python -m alembic upgrade head
+      - working-directory: apps/forecasting-engine
+        run: pip install -r requirements-dev.txt && python -m pytest -q
+
+  ingestion-engine:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: trend_intel_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://app_ingestion:app_ingestion_local_pw@localhost:5432/trend_intel_ci
+      TEST_ADMIN_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/trend_intel_ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Apply apps/api migrations
+        working-directory: apps/api
+        env:
+          DATABASE_URL_ADMIN: postgresql+asyncpg://postgres:postgres@localhost:5432/trend_intel_ci
+        run: pip install $MIGRATION_DEPS && python -m alembic upgrade head
+      # Mock-transport tests (Apify, Slack, query sets) plus DB tests
+      # (repeated task runs, admin kill switch). No network, no tokens.
+      - working-directory: apps/ingestion-engine
+        run: pip install -r requirements-dev.txt && python -m pytest -q
