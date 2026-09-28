@@ -6,6 +6,7 @@ import { AppShell } from "@/components/AppShell";
 import { GlassCard } from "@/components/GlassCard";
 import { StatusBadge, StatusVariant } from "@/components/StatusBadge";
 import { ProductImage, categoryLabel } from "@/components/ProductImage";
+import { ProductEnrichmentCard } from "@/components/ProductEnrichmentCard";
 import {
   ArrowLeft,
   Sparkles,
@@ -230,6 +231,15 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                 </div>
               </div>
             </GlassCard>
+
+            {session && (
+              <ProductEnrichmentCard
+                token={session.accessToken}
+                productId={product.id}
+                productName={product.name}
+                onApplied={load}
+              />
+            )}
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {/* Demand signal + purchase recommendations */}

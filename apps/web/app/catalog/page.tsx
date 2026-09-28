@@ -8,8 +8,8 @@ import { GlassCard } from "@/components/GlassCard";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ProductImage, categoryLabel } from "@/components/ProductImage";
 import { ProductImport } from "@/components/ProductImport";
-import { AlertCircle, LayoutGrid, List, Package, Plus, Search, X } from "lucide-react";
-import { ApiError, Product, listProducts } from "@/lib/api";
+import { AlertCircle, ImagePlus, LayoutGrid, List, Loader2, Package, Plus, Search, X } from "lucide-react";
+import { ApiError, Product, listProducts, startEnrichmentBatch } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
 
 function statusVariant(status: string): "emerald" | "neutral" | "amber" | "rose" {
@@ -45,6 +45,26 @@ export default function CatalogPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string | null>(null);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchNote, setBatchNote] = useState<string | null>(null);
+
+  async function findPictures() {
+    if (!session) return;
+    setBatchBusy(true);
+    setBatchNote(null);
+    try {
+      const started = await startEnrichmentBatch(session.accessToken, 10);
+      setBatchNote(
+        started.length
+          ? `Looking up ${started.length} product${started.length === 1 ? "" : "s"} on Google Shopping. Open each one in a minute to confirm its match.`
+          : "Every product without a picture already has a lookup. Open a product to see its matches.",
+      );
+    } catch (err) {
+      setBatchNote(err instanceof ApiError ? err.message : "Couldn't start the lookups.");
+    } finally {
+      setBatchBusy(false);
+    }
+  }
 
   const fetchProducts = useCallback(async () => {
     if (!session) return;
@@ -161,6 +181,17 @@ export default function CatalogPage() {
                 <List className="h-4 w-4" />
               </button>
             </div>
+            {all.some((p) => !p.image_url) && (
+              <button
+                onClick={findPictures}
+                disabled={batchBusy}
+                title="Search Google Shopping for products without a picture; you confirm each match"
+                className="flex items-center gap-2 px-4 py-2 rounded-xl border border-amber-400/30 text-amber-300 text-xs font-medium hover:bg-amber-500/10 disabled:opacity-50"
+              >
+                {batchBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5" />}
+                <span>Find pictures &amp; specs</span>
+              </button>
+            )}
             <button
               onClick={() => setAddOpen(true)}
               className="flex items-center gap-2 px-4 py-2 rounded-xl bg-teal-400 text-slate-950 text-xs font-bold hover:bg-teal-300"
@@ -170,6 +201,10 @@ export default function CatalogPage() {
             </button>
           </div>
         </div>
+
+        {batchNote && (
+          <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">{batchNote}</div>
+        )}
 
         {error && !loading && (
           <GlassCard className="p-6 flex items-center justify-between gap-4">

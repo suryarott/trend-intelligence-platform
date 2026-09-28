@@ -1384,3 +1384,32 @@ class ShopifyConnection(Base):
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now())
 
+
+class ProductEnrichment(Base):
+    """Migration 0041 — matching a product to its Google Shopping listing
+    (DataForSEO Merchant API): searching -> candidates_ready -> (client
+    picks) -> fetching_details -> done, or dismissed/failed. See
+    app/tasks/product_enrichment.py. Tenant-scoped (RLS)."""
+
+    __tablename__ = "product_enrichments"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    search_keyword: Mapped[str] = mapped_column(String, nullable=False)
+    search_task_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    candidates: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
+    selected_listing_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    info_task_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    details: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    cost_usd: Mapped[float] = mapped_column(Numeric(10, 4), nullable=False, server_default="0")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    requested_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now())
+

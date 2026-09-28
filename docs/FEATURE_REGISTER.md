@@ -59,7 +59,8 @@ Last full review: 2026-09-27.
 | Shopify orders sync (per client) | Built, off | Migration 0040; OAuth + expiring tokens + GraphQL; `tests/test_shopify_app.py` (mocked Shopify) | Our Shopify app in the Dev Dashboard + `SHOPIFY_APP_*`, `INTEGRATION_ENCRYPTION_KEY` | Create the app, connect one real store, confirm first sync; request `read_all_orders` | *unassigned* |
 | Sales CSV upload + Sales Data screen | Working | `/sales`; re-uploads replace days (no double counting); `tests/test_catalog_and_sales.py` | — | First client with 8 weeks of history | *unassigned* |
 | Onboarding (profile + products) | Working | 5-step wizard writes organization and business profile; product import step; browser-verified | — | — | *unassigned* |
-| Catalog cards (SKU, category, image) | Working | Migration 0039; CSV `sku`/`category`/`image_url`, update by SKU; generic per-category images | Product photos (client URLs today) | Evaluate DataForSEO Merchant API for images/specs | *unassigned* |
+| Catalog cards (SKU, category, image) | Working | Migration 0039; CSV `sku`/`category`/`image_url`, update by SKU; generic per-category images | — | — | *unassigned* |
+| Product enrichment (Google Shopping via DataForSEO Merchant API) | Working | Migration 0041; search → client confirms listing → specs, images, prices across sellers; `tests/test_dataforseo_merchant.py`; live run 2026-09-27 ($0.004 per product) | DataForSEO credentials | Review listing image usage rights before showing photos outside the client's own workspace | *unassigned* |
 | Manual opportunity search | Working | `GET /opportunities/explore`; `tests/test_explore.py` | Detected trends only | Add unmatched searches to query sets | *unassigned* |
 
 ## Operations

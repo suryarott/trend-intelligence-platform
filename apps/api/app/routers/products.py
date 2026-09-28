@@ -8,6 +8,7 @@ empty (see each try/except below and the worker task's docstring).
 """
 
 import uuid
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field, field_validator
@@ -16,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.catalog_fields import clean_image_url, clean_sku
+from app.connectors.dataforseo_merchant import MerchantAPI, MerchantNotConfiguredError
 from app.db import get_db
 from app.llm import get_llm_client
 from app.models import (
@@ -23,6 +25,7 @@ from app.models import (
     Opportunity,
     Product,
     ProductDemandSignal,
+    ProductEnrichment,
     ProductInventory,
     PurchaseRecommendation,
     Trend,
@@ -31,6 +34,12 @@ from app.models import (
 )
 from app.tasks.catalog import parse_catalog_csv
 from app.tasks.sales import link_unmatched_sales
+from app.tasks.product_enrichment import (
+    EnrichmentLimitError,
+    advance as advance_enrichment,
+    select_listing,
+    start_enrichment,
+)
 
 router = APIRouter(prefix="/products", tags=["products"])
 
@@ -224,6 +233,163 @@ async def upload_catalog(
     parse_catalog_csv.delay(str(upload.id), str(current_user.organization_id), csv_text)
 
     return CatalogUploadResponse.model_validate(upload)
+
+
+# --- enrichment from Google Shopping (DataForSEO Merchant API) ---------------
+
+
+class EnrichmentResponse(BaseModel):
+    id: uuid.UUID
+    product_id: uuid.UUID
+    status: str  # searching | candidates_ready | fetching_details | done | dismissed | failed
+    search_keyword: str
+    candidates: list[dict] | None
+    selected_listing_id: str | None
+    details: dict | None
+    error: str | None
+    cost_usd: float
+    created_at: datetime | None
+
+    class Config:
+        from_attributes = True
+
+
+class EnrichmentStartRequest(BaseModel):
+    keyword: str | None = Field(None, max_length=200, description="Search text; defaults to the product name")
+
+
+class EnrichmentSelectRequest(BaseModel):
+    listing_id: str
+
+
+class EnrichmentBatchRequest(BaseModel):
+    limit: int = Field(10, ge=1, le=25)
+
+
+def _merchant_errors(exc: Exception) -> HTTPException:
+    if isinstance(exc, MerchantNotConfiguredError):
+        return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    if isinstance(exc, EnrichmentLimitError):
+        return HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"DataForSEO: {exc}")
+
+
+async def _latest_enrichment(db: AsyncSession, product_id: uuid.UUID) -> ProductEnrichment | None:
+    return await db.scalar(
+        select(ProductEnrichment)
+        .where(ProductEnrichment.product_id == product_id)
+        .order_by(ProductEnrichment.created_at.desc())
+        .limit(1)
+    )
+
+
+@router.post("/enrichment/batch", response_model=list[EnrichmentResponse], status_code=status.HTTP_202_ACCEPTED)
+async def start_enrichment_batch(
+    payload: EnrichmentBatchRequest,
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
+    db: AsyncSession = Depends(get_db),
+) -> list[EnrichmentResponse]:
+    """Start Google Shopping lookups for products that have no picture and
+    no lookup yet — each still needs the client to confirm its match."""
+    already = select(ProductEnrichment.product_id)
+    products = (
+        (
+            await db.execute(
+                select(Product)
+                .where(Product.image_url.is_(None), Product.status == "active", Product.id.not_in(already))
+                .order_by(Product.created_at)
+                .limit(payload.limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    started = []
+    try:
+        api = MerchantAPI()
+        for product in products:
+            started.append(await start_enrichment(db, product, None, current_user.user_id, api))
+    except Exception as exc:  # noqa: BLE001
+        if not started:
+            raise _merchant_errors(exc) from exc
+        # Partial batch (e.g. hit the daily limit): keep what started.
+    await db.commit()
+    return [EnrichmentResponse.model_validate(e) for e in started]
+
+
+@router.get("/{product_id}/enrichment", response_model=EnrichmentResponse | None)
+async def get_enrichment(
+    product_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> EnrichmentResponse | None:
+    """The product's latest lookup. If a DataForSEO task is outstanding,
+    check it now (free) so results appear without waiting for the
+    once-a-minute poller."""
+    enrichment = await _latest_enrichment(db, product_id)
+    if enrichment is None:
+        return None
+    if enrichment.status in ("searching", "fetching_details"):
+        try:
+            await advance_enrichment(db, enrichment, MerchantAPI())
+            await db.commit()
+        except Exception:  # noqa: BLE001 — the poller retries; never fail a status read
+            await db.rollback()
+            enrichment = await _latest_enrichment(db, product_id)
+    return EnrichmentResponse.model_validate(enrichment)
+
+
+@router.post("/{product_id}/enrichment", response_model=EnrichmentResponse, status_code=status.HTTP_202_ACCEPTED)
+async def start_product_enrichment(
+    product_id: uuid.UUID,
+    payload: EnrichmentStartRequest,
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
+    db: AsyncSession = Depends(get_db),
+) -> EnrichmentResponse:
+    product = await db.get(Product, product_id)
+    if product is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+    try:
+        enrichment = await start_enrichment(db, product, payload.keyword, current_user.user_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _merchant_errors(exc) from exc
+    await db.commit()
+    return EnrichmentResponse.model_validate(enrichment)
+
+
+@router.post("/{product_id}/enrichment/select", response_model=EnrichmentResponse)
+async def select_product_listing(
+    product_id: uuid.UUID,
+    payload: EnrichmentSelectRequest,
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
+    db: AsyncSession = Depends(get_db),
+) -> EnrichmentResponse:
+    enrichment = await _latest_enrichment(db, product_id)
+    if enrichment is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No lookup for this product")
+    try:
+        await select_listing(db, enrichment, payload.listing_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _merchant_errors(exc) from exc
+    await db.commit()
+    return EnrichmentResponse.model_validate(enrichment)
+
+
+@router.post("/{product_id}/enrichment/dismiss", response_model=EnrichmentResponse)
+async def dismiss_product_enrichment(
+    product_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
+    db: AsyncSession = Depends(get_db),
+) -> EnrichmentResponse:
+    """None of the suggested listings is this product."""
+    enrichment = await _latest_enrichment(db, product_id)
+    if enrichment is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No lookup for this product")
+    enrichment.status = "dismissed"
+    await db.commit()
+    return EnrichmentResponse.model_validate(enrichment)
 
 
 @router.get("/{product_id}", response_model=ProductResponse)

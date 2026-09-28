@@ -923,3 +923,71 @@ export interface ExploreResult {
 export function exploreOpportunities(token: string, q: string) {
   return request<ExploreResult[]>(`/opportunities/explore${query({ q })}`, { token });
 }
+
+// --- product enrichment (Google Shopping via DataForSEO Merchant API) ---------------
+
+export interface EnrichmentCandidate {
+  listing_id: string;
+  title: string;
+  price: number | null;
+  currency: string | null;
+  seller: string | null;
+  rating: { value: number; votes: number | null; max: number | null } | null;
+  image_url: string | null;
+  shopping_url: string | null;
+}
+
+export interface EnrichmentDetails {
+  listing_id: string;
+  title: string | null;
+  description: string | null;
+  images: string[];
+  features: string[];
+  specifications: { group: string | null; name: string; value: string }[];
+  sellers: { name: string | null; url: string | null; price: number | null; currency: string | null; availability: string | null }[];
+  price_min: number | null;
+  price_max: number | null;
+  currency: string | null;
+}
+
+export interface ProductEnrichment {
+  id: string;
+  product_id: string;
+  status: "searching" | "candidates_ready" | "fetching_details" | "done" | "dismissed" | "failed";
+  search_keyword: string;
+  candidates: EnrichmentCandidate[] | null;
+  selected_listing_id: string | null;
+  details: EnrichmentDetails | null;
+  error: string | null;
+  cost_usd: number;
+  created_at: string | null;
+}
+
+export function getProductEnrichment(token: string, productId: string) {
+  return request<ProductEnrichment | null>(`/products/${productId}/enrichment`, { token });
+}
+
+export function startProductEnrichment(token: string, productId: string, keyword?: string) {
+  return request<ProductEnrichment>(`/products/${productId}/enrichment`, {
+    method: "POST",
+    token,
+    json: { keyword: keyword || null },
+  });
+}
+
+export function selectEnrichmentListing(token: string, productId: string, listingId: string) {
+  return request<ProductEnrichment>(`/products/${productId}/enrichment/select`, {
+    method: "POST",
+    token,
+    json: { listing_id: listingId },
+  });
+}
+
+export function dismissProductEnrichment(token: string, productId: string) {
+  return request<ProductEnrichment>(`/products/${productId}/enrichment/dismiss`, { method: "POST", token });
+}
+
+export function startEnrichmentBatch(token: string, limit = 10) {
+  return request<ProductEnrichment[]>("/products/enrichment/batch", { method: "POST", token, json: { limit } });
+}
+

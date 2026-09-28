@@ -159,6 +159,20 @@ class Settings(BaseSettings):
     # Losing it means every client must reconnect; rotating it needs re-encryption.
     integration_encryption_key: str = ""
 
+    # DataForSEO Merchant API — product enrichment (pictures, specs, market
+    # prices from Google Shopping; app/connectors/dataforseo_merchant.py).
+    # Same account as apps/forecasting-engine. Empty = the "Find on Google
+    # Shopping" button explains it isn't set up.
+    dataforseo_login: str = ""
+    dataforseo_password: str = ""
+    dataforseo_merchant_location_code: int = 2840  # United States
+    dataforseo_merchant_language_code: str = "en"
+    # 2 = ~1 minute, $0.002/task (seen live); 1 = up to ~45 minutes, half price.
+    dataforseo_merchant_priority: int = 2
+    # Each enrichment is at most 2 tasks (search + details), so 50/day caps
+    # one org at ~$0.20/day at priority 2.
+    dataforseo_merchant_enrichments_per_org_per_day: int = 50
+
     # Google Trends / Reddit connectors, and the Playwright/httpx web
     # scraper, moved out of this service entirely as of the ingestion-engine
     # split (§12) — see apps/ingestion-engine/. This service no longer holds

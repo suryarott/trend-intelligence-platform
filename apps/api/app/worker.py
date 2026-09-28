@@ -88,6 +88,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.sources.source_health_check_task",
         "schedule": 600.0,  # 10 min, per §32
     },
+    "poll-product-enrichments": {
+        # DataForSEO Merchant tasks (app/tasks/product_enrichment.py) —
+        # priority-2 tasks finish in ~1 minute; a no-op when nothing is pending.
+        "task": "app.tasks.product_enrichment.poll_product_enrichments_task",
+        "schedule": 60.0,
+    },
     "sync-shopify-orders": {
         # Sprint 13 — independent of the 2h relevance/opportunity chain
         # above (nothing in that chain reads sales_history; only
@@ -125,6 +131,7 @@ from app.tasks import detection  # noqa: E402,F401 — registers the ingestion/d
 from app.tasks import lifecycle  # noqa: E402,F401 — registers compute_lifecycle_task
 from app.tasks import mapping  # noqa: E402,F401 — registers map_products_to_trends_task
 from app.tasks import opportunity  # noqa: E402,F401 — registers score_opportunities_task
+from app.tasks import product_enrichment  # noqa: E402,F401 — registers poll_product_enrichments_task
 from app.tasks import purchase_recommendation  # noqa: E402,F401 — registers compute_purchase_recommendations_task
 from app.tasks import relevance  # noqa: E402,F401 — registers score_trend_relevance_task
 from app.tasks import reports  # noqa: E402,F401 — registers send_scheduled_reports_task
