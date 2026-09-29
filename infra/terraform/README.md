@@ -266,11 +266,13 @@ One-time go-live, in this order:
      ]
    }
    ```
-2. **Add your current IP** to `admin_cidr_blocks` in `terraform.tfvars`
-   (`curl -s https://checkip.amazonaws.com`, then append `/32`). SSH is
-   refused from anywhere else.
+2. **Edit `terraform.tfvars`:** add your current IP to `admin_cidr_blocks`
+   (`curl -s https://checkip.amazonaws.com`, then append `/32`; SSH is
+   refused from anywhere else), and set `enable_tls = true` once the
+   `api` DNS record exists ("Web app on Vercel, API on HTTPS" below).
 3. **`terraform apply`.** Expected plan: 10 to add (both buckets and their
-   settings, role, policy, instance profile), 3 to change in place (RDS
+   settings, role, policy, instance profile; 12 with `enable_tls`, for the
+   ports 80/443 rules), 3 to change in place (RDS
    deletion protection + final snapshot, the instance type and role, the
    API port rule's address), 0 to destroy. The resize stops and starts the
    box for a few minutes. Elastic IP and disk stay. Local Redis restarts
@@ -363,6 +365,51 @@ What's already on by default:
      with the first, or clients could spoof their IP.
    - Point the frontend's `NEXT_PUBLIC_API_URL` at the https URL.
    - Add the frontend's origin to `CORS_ALLOWED_ORIGINS`.
+
+### Web app on Vercel, API on HTTPS (2026-09-28)
+
+Decided: the web app runs on Vercel's free plan, for admin use only
+(managing sources and the pilot). Vercel's free plan is for non-commercial
+use, so move to Pro ($20/month) before any client logs in. GoDaddy keeps
+the DNS (`domaincontrol.com` nameservers); `trendintel.org` itself stays on
+GitHub Pages. GoDaddy's web hosting can't run this app: it has
+server-rendered pages and Clerk middleware, which need a Node server.
+
+A browser blocks an HTTPS page from calling a plain-HTTP API, so the API
+goes on HTTPS first. Do steps 1–2 together with the go-live above.
+
+1. **GoDaddy → DNS → Add record:** type `A`, name `api`, value
+   `18.217.85.229` (`terraform output -raw app_server_public_ip`; the
+   Elastic IP survives the resize), TTL 1 hour.
+2. **`enable_tls = true`** in `terraform.tfvars`, applied in the same
+   `terraform apply` as go-live step 3.
+3. **On the box:** in `infra/.env` add `API_DOMAIN=api.trendintel.org` and
+   `CORS_ALLOWED_ORIGINS=https://app.trendintel.org`; in `apps/api/.env`
+   set `SHOPIFY_APP_REDIRECT_URL=https://app.trendintel.org/integrations/shopify/callback`.
+   Start the stack with `--profile tls` ("Turning on HTTPS", step 3), then
+   `curl -I https://api.trendintel.org/docs` should return 200.
+4. **Vercel:** sign up with GitHub (free plan) → Add New → Project → import
+   `suryarott/trend-intelligence-platform` → Root Directory `apps/web` →
+   Environment Variables:
+   - `NEXT_PUBLIC_API_URL=https://api.trendintel.org`
+   - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`: the same
+     development keys as `apps/web/.env.local`
+   
+   → Deploy. Every push to `main` redeploys it from then on.
+5. **Vercel → the project → Settings → Domains → add `app.trendintel.org`.**
+   Vercel shows a CNAME value; in GoDaddy add type `CNAME`, name `app`,
+   that value. Vercel issues the certificate itself.
+6. **Sign in** at https://app.trendintel.org as a platform admin → Admin →
+   Sources → enable the sources you chose (go-live step 7).
+7. **Close plain HTTP** ("Turning on HTTPS", step 5).
+8. **Shopify:** add
+   `https://app.trendintel.org/integrations/shopify/callback` as an allowed
+   redirect URL in the Shopify Dev Dashboard app.
+
+Sign-in stays on Clerk's development instance for now (a "development
+mode" badge shows). Before clients sign up: create the Clerk production
+instance, add the DNS records Clerk lists in GoDaddy, and replace the keys
+in Vercel and in `apps/api/.env` (`CLERK_SECRET_KEY`, `CLERK_ISSUER`).
 
 ### Restore drill (do once before real client data, then quarterly)
 

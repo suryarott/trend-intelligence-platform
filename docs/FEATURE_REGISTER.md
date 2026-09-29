@@ -28,7 +28,7 @@ Last full review: 2026-09-27.
 | Tenant isolation (RLS, BR-009) | Working | `apps/api/tests/test_tenant_isolation.py` (CI, clean DB) | Migrations 0001+ | Keep green in CI | *unassigned* |
 | Pagination, rate limiting, CORS | Working | P0 commit 474a5a7; `X-Total-Count` on list routes | — | — | *unassigned* |
 | Email (alerts, reports) via Resend | Partial | Real send path; failures recorded honestly (`alerts_smoke_test`) | Resend domain verification (trendintel.org pending) | Domain verified, one real alert received | *unassigned* |
-| Web app (`apps/web`) | Working | Typecheck + lint in CI; screens wired to live API | API | Deployed frontend on HTTPS | *unassigned* |
+| Web app (`apps/web`) | Working (local) | Typecheck + lint in CI; production build passes (2026-09-28) | API on HTTPS | Vercel free plan, admin-only, at app.trendintel.org (`infra/terraform/README.md`, "Web app on Vercel"); Vercel Pro before clients log in | *unassigned* |
 | Standalone `trend-intelligence-ui` repo | Archived | `ARCHIVED.md` in that repo | — | Archive on GitHub, delete local copy | *unassigned* |
 
 ## Ingestion and detection
@@ -70,7 +70,7 @@ Last full review: 2026-09-27.
 |---|---|---|---|---|---|
 | CI (web + api + both engines, clean Postgres) | Working | `.github/workflows/ci.yml` | — | Require green CI on `main` (branch protection) | *unassigned* |
 | AWS test deployment (EC2 + RDS) | Partial | Running api/worker/beat; plan shows only safe changes | Terraform (local state) | Apply hardening; move state to S3 | *unassigned* |
-| TLS | Built, off | Caddy profile + `enable_tls`; `caddy validate` | DNS record for API domain | HTTPS live, port 8000 closed | *unassigned* |
+| TLS | Built, off | Caddy profile + `enable_tls`; `caddy validate` | GoDaddy A record `api.trendintel.org` → Elastic IP | HTTPS live, port 8000 closed | *unassigned* |
 | RDS deletion protection + final snapshot | Built, not applied | `terraform plan`: 2 in-place changes, 0 destroy | `terraform apply` | Apply, then run the restore drill (`infra/terraform/README.md`) | *unassigned* |
 | Ingestion/forecasting engines on AWS | Built, not applied | Both engines + beats in `infra/docker-compose.aws.yml`; `t4g.medium` in Terraform (plan: in-place resize) | `terraform apply`, engine `.env` files on the box, role passwords in `infra/.env` | Go-live steps in `infra/terraform/README.md`; first collectors run the day of the redeploy, weekly jobs the next Monday | *unassigned* |
 | Raw data archive (S3) | Built, not applied | `apps/*/app/raw_archive.py` + `tests/test_raw_archive.py` in all three services; bucket and write-only server role in `infra/terraform/s3.tf` | `terraform apply` (needs new IAM permissions for `terraform-cli`), `RAW_ARCHIVE_BUCKET` on the box | Step 8 of the go-live: a deploy-check object lands in the bucket | *unassigned* |
