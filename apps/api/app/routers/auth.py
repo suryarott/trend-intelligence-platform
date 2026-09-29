@@ -163,15 +163,24 @@ async def dev_admin_signup(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="role must be super_admin or platform_admin")
 
     identity = await _resolve_identity(credentials)
+    user = await create_platform_user(db, identity.external_auth_id, identity.email, payload.role)
 
-    await set_current_identity(db, identity.external_auth_id)
-    existing = await db.scalar(select(User).where(User.external_auth_id == identity.external_auth_id))
+    token = issue_app_token(user.id, user.organization_id, payload.role)
+    return SessionResponse(access_token=token, organization_id=user.organization_id, role=payload.role)
+
+
+async def create_platform_user(db: AsyncSession, external_auth_id: str, email: str | None, role_name: str) -> User:
+    """A platform-scope user under the reserved platform pseudo-org. Shared
+    by /auth/dev-admin-signup (local) and scripts/create_platform_admin.py
+    (real deployments, where that endpoint 404s)."""
+    await set_current_identity(db, external_auth_id)
+    existing = await db.scalar(select(User).where(User.external_auth_id == external_auth_id))
     if existing is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Account already exists — use /auth/login")
 
-    role = await db.scalar(select(Role).where(Role.name == payload.role))
+    role = await db.scalar(select(Role).where(Role.name == role_name))
     if role is None:
-        raise HTTPException(status_code=500, detail=f"{payload.role} role not seeded — check migrations")
+        raise HTTPException(status_code=500, detail=f"{role_name} role not seeded — check migrations")
 
     platform_org = await db.scalar(select(Organization).where(Organization.status == "platform"))
     if platform_org is None:
@@ -180,16 +189,14 @@ async def dev_admin_signup(
     await set_tenant(db, platform_org.id)
     user = User(
         organization_id=platform_org.id,
-        email=identity.email or f"{identity.external_auth_id}@unknown.local",
-        external_auth_id=identity.external_auth_id,
+        email=email or f"{external_auth_id}@unknown.local",
+        external_auth_id=external_auth_id,
         role_id=role.id,
     )
     db.add(user)
     await db.flush()
     await db.commit()
-
-    token = issue_app_token(user.id, platform_org.id, role.name)
-    return SessionResponse(access_token=token, organization_id=platform_org.id, role=role.name)
+    return user
 
 
 @router.post("/login", response_model=SessionResponse)

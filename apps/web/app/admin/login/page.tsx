@@ -62,6 +62,13 @@ export default function AdminLoginPage() {
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-white">Platform Admin</h1>
           <p className="text-xs text-white/50">Local dev sign-in for the Nexsys platform admin console</p>
+          <p className="text-xs text-white/50">
+            On the live site, admins sign in at{" "}
+            <Link href="/login" className="text-teal-400 hover:underline font-medium">
+              /login
+            </Link>
+            .
+          </p>
         </div>
 
         <GlassCard variant="active" className="p-8 border-white/[0.12] space-y-6">

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { SignIn, useAuth, useUser } from "@clerk/nextjs";
 import { login, ApiError } from "@/lib/api";
 import { setSession } from "@/lib/session";
+import { ADMIN_ROLES } from "@/lib/nav";
 import { GlassCard } from "@/components/GlassCard";
 import { AlertCircle } from "lucide-react";
 
@@ -72,7 +73,9 @@ export default function LoginPage() {
           role: session.role,
           userEmail: user?.primaryEmailAddress?.emailAddress,
         });
-        router.push("/");
+        // Platform admins (created by apps/api/scripts/create_platform_admin.py)
+        // sign in here too on real deployments; /admin/login is local-only.
+        router.push(ADMIN_ROLES.has(session.role) ? "/admin" : "/");
       } catch (err) {
         if (err instanceof ApiError && err.status === 404) {
           setError("No workspace found for this account yet. Please sign up to create one.");
