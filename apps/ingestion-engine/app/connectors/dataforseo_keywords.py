@@ -65,6 +65,7 @@ from __future__ import annotations
 import httpx
 
 from app.config import settings
+from app.raw_archive import archive
 from app.quota import try_reserve
 
 API_URL = "https://api.dataforseo.com/v3/keywords_data/google_ads/search_volume/live"
@@ -126,6 +127,7 @@ class DataForSeoKeywordsConnector:
                 except ValueError:
                     response.raise_for_status()
                     raise  # unreachable if raise_for_status already threw; keeps type-checkers happy
+                await archive("api", SOURCE_NAME, body)
                 if body.get("status_code") != 20000:
                     return [], [f"DataForSEO error {body.get('status_code')}: {body.get('status_message')}"]
 

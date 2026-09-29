@@ -175,20 +175,26 @@ updated/iterated on without replacing the instance.
    git clone git@github.com:<org>/<repo>.git ~/app
    ```
 
-2. **Copy the app's own `.env`** (LLM provider config, DataForSEO, etc.
-   — exactly what local dev uses):
+2. **Copy each service's own `.env`** (LLM provider config, DataForSEO,
+   Apify, etc. — exactly what local dev uses). Compose refuses to start if
+   any of the three is missing:
    ```bash
    scp -i nexsys-pilot-ec2.pem apps/api/.env ec2-user@<ip>:~/app/apps/api/.env
+   scp -i nexsys-pilot-ec2.pem apps/ingestion-engine/.env ec2-user@<ip>:~/app/apps/ingestion-engine/.env
+   scp -i nexsys-pilot-ec2.pem apps/forecasting-engine/.env ec2-user@<ip>:~/app/apps/forecasting-engine/.env
    ```
 
 3. **Write the DB connection env file** (`infra/.env` on the instance —
    `docker-compose.aws.yml` auto-loads a file literally named `.env` in
-   its own directory). Three values, all URL-encoded where needed:
+   its own directory). All passwords URL-encoded where needed:
    ```
    DB_HOST=<terraform output -raw db_address>
    APP_USER_DB_PASSWORD=<from rds-role-passwords.local.env>
    APP_ADMIN_DB_PASSWORD=<from rds-role-passwords.local.env>
+   APP_INGESTION_DB_PASSWORD=<from rds-role-passwords.local.env>
+   APP_FORECASTING_DB_PASSWORD=<from rds-role-passwords.local.env>
    MASTER_DB_PASSWORD=<URL-encoded master password, from Secrets Manager>
+   RAW_ARCHIVE_BUCKET=<terraform output -raw raw_archive_bucket>
    ```
    `MASTER_DB_PASSWORD` (not `APP_USER_DB_PASSWORD`) backs
    `DATABASE_URL_ADMIN` in `docker-compose.aws.yml` — matching local
@@ -229,6 +235,99 @@ and `beat` start (they wait for it to exit successfully). If a migration
 fails, `up` stops with "service \"migrate\" didn't complete successfully"
 and doesn't start the new api/worker/beat. Read why with
 `sudo docker-compose -f docker-compose.aws.yml logs migrate`.
+
+## Batch jobs and the raw data archive (2026-09-28)
+
+Before this, AWS ran only api/worker/beat: none of the collectors or the
+weekly forecasting jobs had ever run there. This change adds both engines
+to `docker-compose.aws.yml`, resizes the box to `t4g.medium`, saves every
+API response to a private S3 bucket (`s3.tf`), and moves Terraform state
+to its own S3 bucket. RDS keeps client data and derived results.
+
+One-time go-live, in this order:
+
+1. **Give `terraform-cli` the new permissions** (AWS console → IAM → Users
+   → terraform-cli → Add permissions → Create inline policy → JSON). It
+   can't create S3 buckets or IAM roles today. Scoped to this project's
+   names only:
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {"Effect": "Allow", "Action": "s3:*",
+        "Resource": ["arn:aws:s3:::nexsys-pilot-raw-*", "arn:aws:s3:::nexsys-pilot-raw-*/*",
+                     "arn:aws:s3:::nexsys-pilot-tfstate-*", "arn:aws:s3:::nexsys-pilot-tfstate-*/*"]},
+       {"Effect": "Allow", "Action": "iam:*",
+        "Resource": ["arn:aws:iam::875699231251:role/nexsys-pilot-app",
+                     "arn:aws:iam::875699231251:instance-profile/nexsys-pilot-app"]},
+       {"Effect": "Allow",
+        "Action": ["ec2:AssociateIamInstanceProfile", "ec2:DescribeIamInstanceProfileAssociations"],
+        "Resource": "*"}
+     ]
+   }
+   ```
+2. **Add your current IP** to `admin_cidr_blocks` in `terraform.tfvars`
+   (`curl -s https://checkip.amazonaws.com`, then append `/32`). SSH is
+   refused from anywhere else.
+3. **`terraform apply`.** Expected plan: 10 to add (both buckets and their
+   settings, role, policy, instance profile), 3 to change in place (RDS
+   deletion protection + final snapshot, the instance type and role, the
+   API port rule's address), 0 to destroy. The resize stops and starts the
+   box for a few minutes. Elastic IP and disk stay. Local Redis restarts
+   empty, which also resets that day's API budget counters.
+4. **Move Terraform state to S3.** Uncomment the `backend "s3"` block in
+   `versions.tf`, then:
+   ```bash
+   terraform init -migrate-state   # answer "yes" to copy the local state up
+   terraform plan                  # should report no changes
+   ```
+   Keep the local `terraform.tfstate*` files as a backup until the next
+   apply works, then delete them. From here on, anyone with the same
+   permissions can run Terraform without clobbering each other's state.
+5. **Add a 2 GB swap file** (once; new boxes get it from `user_data`):
+   ```bash
+   sudo dd if=/dev/zero of=/swapfile bs=1M count=2048 && sudo chmod 600 /swapfile
+   sudo mkswap /swapfile && sudo swapon /swapfile
+   echo '/swapfile swap swap defaults 0 0' | sudo tee -a /etc/fstab
+   ```
+6. **Redeploy** ("Deploying the app", steps 2–4: the two engine `.env`
+   files and the new `infra/.env` values are required). The `migrate`
+   service brings RDS up to the latest migration first.
+7. **Turn sources on.** Each needs its switch in its service's `.env` AND
+   must be enabled in Admin → Sources on this deployment (every source
+   starts disabled):
+   - DataForSEO: `DATAFORSEO_CONNECTOR_ENABLED=true` in both engine `.env`
+     files (plus login/password).
+   - YouTube / eBay / Etsy / Google Trends: `YOUTUBE_CONNECTOR_ENABLED`,
+     `EBAY_CONNECTOR_ENABLED`, `ETSY_CONNECTOR_ENABLED`,
+     `GOOGLE_TRENDS_CONNECTOR_ENABLED` plus each one's keys.
+   - Apify: `APIFY_CONNECTOR_ENABLED=true` + `APIFY_API_TOKEN`. At the
+     defaults (9 platforms, 500 items/day) spend can reach ~$29/month, past
+     the free plan's $5 credit in about a week. Set `APIFY_PLATFORMS` and
+     `APIFY_DAILY_ITEM_BUDGET` to match the budget you've chosen.
+8. **Check S3 writes work** (prints the new object's key, or `None` if
+   anything is wrong):
+   ```bash
+   cd ~/app/infra && sudo docker-compose -f docker-compose.aws.yml exec forecasting-engine \
+     python -c "import asyncio; from app.raw_archive import archive; print(asyncio.run(archive('test', 'deploy-check', {'ok': True})))"
+   ```
+
+What lands in S3, under `<kind>/<source>/dt=<UTC date>/`:
+- `api/…`: untouched response bodies from DataForSEO (keywords,
+  clickstream, Merchant), YouTube, eBay and Etsy.
+- `staged-signals/…`, `staged-products/…`: every row handed to RDS
+  staging, for every source. For Apify and the scraper this is the only
+  copy: a ~200-character snippet plus metrics and links, never full post
+  text (`docs/DATA_ACQUISITION_TIERS.md` rules 2 and 5).
+- Not archived: Shopify orders and sales uploads (client data with
+  shoppers' personal details; `sales_history` in RDS is the record) and LLM
+  calls (derived).
+
+The server's role can only add objects. Read the bucket from the AWS
+console, or with an admin user.
+
+Schedules (UTC): collectors run daily or every few hours from the moment
+they're enabled; the weekly forecasting jobs run Mondays 01:30–03:00.
 
 ## Hardening (2026-09-27)
 
@@ -305,9 +404,8 @@ Record the date, the restore time taken and the counts in
 
 ### Still open (needs a decision or money)
 
-- **Terraform state is local.** Move it to the S3 backend sketched in
-  `versions.tf` before a second person ever runs `apply`.
-- **Ingestion and forecasting engines are not on AWS.** This box runs
-  api/worker/beat only; the `t4g.small` has no headroom for two more
-  Celery services. Adding them needs a bigger instance (about +$12/month for
-  `t4g.medium`) plus their role passwords in `infra/.env`.
+- **RDS keeps every raw signal.** S3 now has the full record, but pruning
+  isn't safe as a blanket rule: opportunity, relevance, detection and
+  lifecycle all read every signal a trend has, so deleting old ones would
+  quietly change scores of long-running trends. Decide what to keep per
+  live trend before building it. Nothing is 90 days old before January 2027.

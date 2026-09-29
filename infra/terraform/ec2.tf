@@ -135,6 +135,8 @@ resource "aws_instance" "app" {
   instance_type          = var.ec2_instance_type
   key_name               = aws_key_pair.ec2.key_name
   vpc_security_group_ids = [aws_security_group.ec2.id]
+  # Write-only access to the raw data bucket (s3.tf). Attached in place.
+  iam_instance_profile = aws_iam_instance_profile.app.name
 
   # Public subnet + a public IP, same NAT-Gateway-avoidance reasoning as
   # network.tf's own comment: this box needs outbound internet (pulling
@@ -179,6 +181,11 @@ resource "aws_instance" "app" {
     mkdir -p /usr/local/lib/docker/cli-plugins
     curl -SL https://github.com/docker/buildx/releases/download/v0.37.1/buildx-v0.37.1.linux-arm64 -o /usr/local/lib/docker/cli-plugins/docker-buildx
     chmod +x /usr/local/lib/docker/cli-plugins/docker-buildx
+    # 2 GB swap: headroom for a memory spike (the full stack uses ~3.2 GB
+    # of a t4g.medium's 4 GB). The running box got this by hand (README).
+    dd if=/dev/zero of=/swapfile bs=1M count=2048
+    chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+    echo '/swapfile swap swap defaults 0 0' >> /etc/fstab
   EOF
 
   tags = {

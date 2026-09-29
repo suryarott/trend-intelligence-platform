@@ -31,6 +31,7 @@ from dataclasses import dataclass
 import httpx
 
 from app.config import settings
+from app.raw_archive import archive
 
 API_BASE = "https://api.dataforseo.com/v3/merchant/google"
 READY = 20000
@@ -120,6 +121,7 @@ class MerchantAPI:
             return TaskResult("pending")
         if code != READY:
             return TaskResult("error", message=f"{code}: {task.get('status_message')}")
+        await archive("api", f"dataforseo_merchant_{kind}", body, task_id=task_id)
         return TaskResult("done", result=(task.get("result") or [None])[0] or {})
 
 

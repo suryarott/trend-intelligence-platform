@@ -49,3 +49,5 @@ pytrends==4.9.2
 # only other urllib3 consumer) works fine against the 1.26.x line, so
 # capping here is safe rather than a compromise.
 urllib3<2.0
+# S3 raw data archive (app/raw_archive.py). botocore accepts the urllib3<2 cap above.
+boto3==1.43.104

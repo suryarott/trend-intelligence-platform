@@ -36,6 +36,7 @@ import asyncio
 import httpx
 
 from app.config import settings
+from app.raw_archive import archive
 
 TOKEN_URL = "https://api.ebay.com/identity/v1/oauth2/token"
 API_BASE = "https://api.ebay.com/buy/browse/v1"
@@ -106,7 +107,9 @@ class EbayConnector:
                         headers=headers,
                     )
                     response.raise_for_status()
-                    items = response.json().get("itemSummaries", [])
+                    body = response.json()
+                    await archive("api", SOURCE_NAME, body, term=term)
+                    items = body.get("itemSummaries", [])
                 except Exception:  # noqa: BLE001 — one term's failure isolated
                     failed.append(term)
                     continue

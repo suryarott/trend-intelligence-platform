@@ -83,8 +83,15 @@ Two data quirks to design around:
 
 `app/keyword_cache.py` stores only the latest volume and one growth
 percentage per keyword. The weekly Clickstream call already returns 12
-months of history per keyword, and we throw it away every week. Step 1
-fixes that before any new spend.
+months of history per keyword, and we threw it away every week.
+**Fixed 2026-09-28:** every DataForSEO response is now saved whole to S3
+(`apps/*/app/raw_archive.py`, bucket from `infra/terraform/s3.tf`), so
+from the first AWS run onward nothing we pay for is lost.
+
+**Where training data lives (decided 2026-09-28):** S3, not RDS. RDS holds
+client data and derived results only. Search history is fetched data, so
+it stays as files in the raw bucket and the training step reads them from
+there. No new RDS tables for this plan.
 
 ## Steps
 
@@ -96,18 +103,14 @@ Each step lists what gets built, what it costs, and how we know it worked.
 - Approve a hard spend cap for steps 2–3. Suggested: $25. Current DataForSEO
   balance: $50.38.
 
-### 1. Keep what we pay for (code, no spend)
-- Migration `0042`: `market_keywords` (keyword, location, language,
-  category, how it was discovered, intent, CPC, competition) and
-  `market_keyword_monthly` (keyword id, month, search volume, source), with
-  one row per keyword per month per source. No RLS: search volume isn't any
-  client's data (same reasoning as `keyword_search_volume`, migration 0025).
-  Grants for `app_forecasting`.
-- The weekly Clickstream refresh also writes its 12-month series there,
-  tagged `source = clickstream`. Series from different sources are never
-  mixed in one training row.
-- **Done when:** a test proves re-running an upsert of the same months
-  doesn't duplicate rows, and one real weekly run lands monthly rows.
+### 1. Keep what we pay for (done 2026-09-28, goes live with the AWS redeploy)
+- Every DataForSEO response is saved untouched to S3 under
+  `api/<source>/dt=<date>/`. The weekly Clickstream refresh lands there as
+  `api/dataforseo_clickstream_bulk/…`.
+- Series from different sources are never mixed in one training row: the
+  source is in the path.
+- **Done when:** the first Monday run after the redeploy leaves objects
+  under that path.
 
 ### 2. Build the keyword list (~$3 for pilot categories, ~$13 for all nine)
 - One script, `apps/forecasting-engine/scripts/build_keyword_universe.py`.
@@ -122,7 +125,9 @@ Each step lists what gets built, what it costs, and how we know it worked.
 - Category assignment and off-topic removal reuse the embedding classifier
   that already exists (`apps/api/app/category_classifier.py`'s approach);
   anything below a similarity threshold is dropped.
-- Target ~5,000 keywords per category.
+- Target ~5,000 keywords per category. The raw responses go to S3 through
+  the same `archive()` helper, and the final list is saved there as one
+  file (`keyword-universe/<date>.json.gz`).
 - **Hard dollar cap:** every response carries its real `cost`; the script
   stops when the running total reaches the cap, and checks the account
   balance (`appendix/user_data`, free) before and after. Off unless
@@ -132,12 +137,17 @@ Each step lists what gets built, what it costs, and how we know it worked.
 
 ### 3. Backfill history (~$1.40 per 10,000 keywords; ~$7 for 50,000)
 - `historical_search_volume`, 700 keywords per call ($0.096 per call).
-- Resumable: skips keywords already fetched this month, so a crash
+- Responses go to S3 under `api/dataforseo_historical_search_volume/…`.
+- Resumable: skips keywords already in this month's objects, so a crash
   halfway doesn't pay twice. Same dollar cap as step 2.
-- **Done when:** `market_keyword_monthly` holds ~90 months for most
-  keywords, and the run's reported cost matches the balance change.
+- **Done when:** S3 holds ~90 months for most keywords, and the run's
+  reported cost matches the balance change.
 
 ### 4. Training set and baselines (code, no spend)
+- Reads the history files from S3 (the app server's role can't read the
+  bucket; run this with an admin user, e.g. `terraform-cli`). If reading
+  thousands of small JSON files gets slow, convert them once to a single
+  Parquet file; not before.
 - One row per keyword per month. Inputs: the last 12 months (log scale),
   3/6/12-month growth, same month last year (seasonality), how volatile the
   keyword is, how new it is, category, CPC, competition, intent, and the

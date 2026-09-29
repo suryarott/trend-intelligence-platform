@@ -46,6 +46,7 @@ import asyncio
 import httpx
 
 from app.config import settings
+from app.raw_archive import archive
 from app.quota import try_reserve
 
 API_BASE = "https://openapi.etsy.com/v3/application"
@@ -105,7 +106,9 @@ class EtsyConnector:
                         params={"keywords": term, "limit": LISTINGS_PER_TERM},
                     )
                     response.raise_for_status()
-                    results = response.json().get("results", [])
+                    body = response.json()
+                    await archive("api", SOURCE_NAME, body, term=term)
+                    results = body.get("results", [])
                 except Exception:  # noqa: BLE001 — one term's failure isolated
                     failed.append(term)
                     continue

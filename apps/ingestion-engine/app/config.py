@@ -206,6 +206,8 @@ class Settings(BaseSettings):
     # paid source stops the spend, not just the consumption. Set False only
     # to collect regardless of the admin toggle.
     respect_admin_source_toggle: bool = True
+    # S3 bucket for the raw data archive (app/raw_archive.py). Empty = off.
+    raw_archive_bucket: str = ""
 
     def scrape_targets(self) -> list[ScrapeTarget]:
         return [ScrapeTarget(**t) for t in json.loads(self.scrape_targets_json)]

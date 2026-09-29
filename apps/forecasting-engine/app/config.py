@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     # generous margin for per-product keyword sets stays comfortably under
     # the ~$50/month budget the plan doc costed out in §4.
     dataforseo_daily_keyword_budget: int = 2000
+    # S3 bucket for the raw data archive (app/raw_archive.py). Empty = off.
+    raw_archive_bucket: str = ""
 
 
 settings = Settings()

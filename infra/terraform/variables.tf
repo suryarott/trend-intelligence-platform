@@ -93,9 +93,14 @@ variable "ec2_instance_type" {
     testing (2026-09-22 session) — 1GB would OOM before the app even
     finishes starting up. Not sized for real production load, only for
     getting a real reachable deployment up during end-to-end testing.
+    2026-09-28: t4g.medium (4GB, ~+$12/month) so the ingestion and
+    forecasting engines run on the same box. Measured locally: worker
+    ~2.0GB, api ~0.4GB, beat ~0.35GB, each engine ~0.2GB, ~3.2GB total.
+    Changing this stops and starts the instance (a few minutes of
+    downtime); the Elastic IP and disk are kept.
   EOT
   type        = string
-  default     = "t4g.small"
+  default     = "t4g.medium"
 }
 
 variable "publicly_accessible" {

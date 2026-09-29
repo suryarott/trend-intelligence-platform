@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from app.config import settings
+from app.raw_archive import archive
 
 metadata = MetaData()
 
@@ -98,6 +99,7 @@ async def insert_raw_signals(rows: list[dict]) -> int:
     the number of rows actually inserted."""
     if not rows:
         return 0
+    await _archive_by_source("staged-signals", rows)
     async with session() as db:
         # Every row gets every column (missing -> NULL): a multi-row
         # INSERT needs identical keys, and connectors differ in which
@@ -123,6 +125,7 @@ async def insert_products(rows: list[dict]) -> int:
     category, product_url, image_url}]."""
     if not rows:
         return 0
+    await _archive_by_source("staged-products", rows)
     async with session() as db:
         stmt = (
             pg_insert(staged_products)
@@ -138,6 +141,16 @@ async def insert_products(rows: list[dict]) -> int:
     # Rows skipped as duplicates are NOT counted — this used to return
     # len(rows), so a re-pull of the same posts reported them as new.
     return inserted
+
+
+async def _archive_by_source(kind: str, rows: list[dict]) -> None:
+    """S3 copy of every staged row, before the insert — the full record
+    once RDS drops old signals (app/raw_archive.py)."""
+    by_source: dict[str, list[dict]] = {}
+    for r in rows:
+        by_source.setdefault(r["source"], []).append(r)
+    for source, source_rows in by_source.items():
+        await archive(kind, source, source_rows)
 
 
 async def enabled_in_admin(source_names) -> set[str]:

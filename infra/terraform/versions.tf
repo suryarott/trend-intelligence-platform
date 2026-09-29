@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.6"
+  required_version = ">= 1.11"
 
   required_providers {
     aws = {
@@ -16,18 +16,18 @@ terraform {
     }
   }
 
-  # Local state to start — this is the very first piece of real
-  # infrastructure this project has (see docs/PILOT_RUNBOOK.md's own
-  # "no deployment target exists at all" gap). Move to an S3 backend
-  # (with DynamoDB state locking) before more than one person ever runs
-  # `terraform apply` against this, or state gets clobbered.
+  # State lives locally until the tfstate bucket (s3.tf) exists. Then
+  # uncomment this block and run `terraform init -migrate-state` once
+  # (README.md, "Moving state to S3"). use_lockfile is S3's own locking
+  # (Terraform >= 1.11), so no DynamoDB table is needed. Backend blocks
+  # can't use variables, hence the literal names.
   #
   # backend "s3" {
-  #   bucket         = "nexsys-terraform-state"
-  #   key            = "rds/terraform.tfstate"
-  #   region         = "us-east-2"
-  #   dynamodb_table = "nexsys-terraform-locks"
-  #   encrypt        = true
+  #   bucket       = "nexsys-pilot-tfstate-875699231251"
+  #   key          = "nexsys-pilot/terraform.tfstate"
+  #   region       = "us-east-2"
+  #   encrypt      = true
+  #   use_lockfile = true
   # }
 }
 

@@ -172,6 +172,8 @@ class Settings(BaseSettings):
     # Each enrichment is at most 2 tasks (search + details), so 50/day caps
     # one org at ~$0.20/day at priority 2.
     dataforseo_merchant_enrichments_per_org_per_day: int = 50
+    # S3 bucket for the raw data archive (app/raw_archive.py). Empty = off.
+    raw_archive_bucket: str = ""
 
     # Google Trends / Reddit connectors, and the Playwright/httpx web
     # scraper, moved out of this service entirely as of the ingestion-engine

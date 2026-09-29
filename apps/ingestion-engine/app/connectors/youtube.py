@@ -39,6 +39,7 @@ from datetime import datetime, timezone
 import httpx
 
 from app.config import settings
+from app.raw_archive import archive
 from app.quota import try_reserve
 
 API_BASE = "https://www.googleapis.com/youtube/v3"
@@ -81,7 +82,9 @@ class YouTubeConnector:
                     },
                 )
                 response.raise_for_status()
-                videos = response.json().get("items", [])
+                body = response.json()
+                await archive("api", SOURCE_NAME, body)
+                videos = body.get("items", [])
             except Exception as exc:  # noqa: BLE001 — the one call this connector makes; isolate its failure like every other connector does per-item
                 return [], [str(exc)]
 

@@ -38,3 +38,8 @@ output "app_server_ssh_key_path" {
   description = "Local path to the SSH private key for the app server. Gitignored — the only copy AWS doesn't also hold in Terraform state."
   value       = local_file.ec2_private_key.filename
 }
+
+output "raw_archive_bucket" {
+  description = "Put in infra/.env as RAW_ARCHIVE_BUCKET on the app server."
+  value       = aws_s3_bucket.raw.bucket
+}

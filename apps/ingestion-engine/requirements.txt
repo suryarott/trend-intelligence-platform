@@ -20,3 +20,5 @@ sqlalchemy==2.0.35
 asyncpg==0.29.0
 pydantic-settings==2.5.2
 python-dotenv==1.0.1
+# S3 raw data archive (app/raw_archive.py).
+boto3==1.43.104

@@ -29,6 +29,7 @@ import httpx
 
 from app.config import settings
 from app.quota import try_reserve
+from app.raw_archive import archive
 
 API_URL = "https://api.dataforseo.com/v3/keywords_data/clickstream_data/bulk_search_volume/live"
 SOURCE_NAME = "dataforseo_clickstream_bulk"
@@ -93,6 +94,7 @@ class DataForSeoClickstreamConnector:
                 except ValueError:
                     response.raise_for_status()
                     raise  # unreachable if raise_for_status already threw
+                await archive("api", SOURCE_NAME, body)
                 if body.get("status_code") != 20000:
                     return {}, [f"DataForSEO error {body.get('status_code')}: {body.get('status_message')}"]
 
