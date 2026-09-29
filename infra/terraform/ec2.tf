@@ -34,9 +34,12 @@ data "aws_ami" "amazon_linux" {
   # — mismatching these two is a hard RunInstances error, hit for real
   # provisioning this (2026-09-23): AWS won't run an x86_64 AMI on an
   # arm64 instance type or vice versa.
+  # "2023.*" excludes the ECS-optimized variant (al2023-ami-ecs-hvm-*),
+  # which the old "al2023-ami-*" pattern picked and which runs an idle ECS
+  # agent. The running box keeps its AMI (ignore_changes below).
   filter {
     name   = "name"
-    values = ["al2023-ami-*-arm64"]
+    values = ["al2023-ami-2023.*-arm64"]
   }
   filter {
     name   = "virtualization-type"
