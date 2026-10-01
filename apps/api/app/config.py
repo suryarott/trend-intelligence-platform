@@ -8,6 +8,11 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://app_user:app_user_local_pw@localhost:5432/trend_intel"
     # Migration-only connection — elevated privileges (CREATE EXTENSION/ROLE, RLS setup).
     database_url_admin: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/trend_intel"
+    # AWS only: the RDS-managed master secret (Secrets Manager). RDS rotates
+    # that password every 7 days, so a copy in infra/.env goes stale (it did,
+    # 2026-09-30, and migrations failed). When set, migrations read the
+    # current one at run time instead — see migration_database_url().
+    master_db_secret_arn: str = ""
     # Sprint 9: a THIRD, narrowly-scoped connection for the small number of
     # genuinely cross-tenant admin reads (e.g. every org's product count for
     # Admin Client Management) — see app/models.py's module docstring and
@@ -239,3 +244,21 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def migration_database_url() -> str:
+    """The connection migrations use. With master_db_secret_arn set: the
+    master user and current password from Secrets Manager, on the host and
+    database of database_url. Otherwise database_url_admin (local, CI)."""
+    if not settings.master_db_secret_arn:
+        return settings.database_url_admin
+    import json
+
+    import boto3
+    from sqlalchemy.engine import make_url
+
+    secret = json.loads(
+        boto3.client("secretsmanager").get_secret_value(SecretId=settings.master_db_secret_arn)["SecretString"]
+    )
+    url = make_url(settings.database_url).set(username=secret["username"], password=secret["password"])
+    return url.render_as_string(hide_password=False)

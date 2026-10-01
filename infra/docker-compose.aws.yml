@@ -44,8 +44,13 @@ services:
       - ../apps/api/.env
     environment:
       DATABASE_URL: postgresql+asyncpg://app_user:${APP_USER_DB_PASSWORD}@${DB_HOST}:5432/trend_intel
-      DATABASE_URL_ADMIN: postgresql+asyncpg://postgres:${MASTER_DB_PASSWORD}@${DB_HOST}:5432/trend_intel
       DATABASE_URL_PLATFORM_ADMIN: postgresql+asyncpg://app_admin:${APP_ADMIN_DB_PASSWORD}@${DB_HOST}:5432/trend_intel
+      # The master password is RDS-managed and rotated weekly, so it's read
+      # from Secrets Manager at run time (app/config.py::migration_database_url)
+      # through the server's role, never stored here. A stale copy broke
+      # migrations on 2026-09-30.
+      MASTER_DB_SECRET_ARN: ${MASTER_DB_SECRET_ARN}
+      AWS_DEFAULT_REGION: us-east-2
       ENVIRONMENT: production
     restart: "no"
     command: python -m alembic upgrade head
@@ -57,18 +62,6 @@ services:
       - ../apps/api/.env
     environment:
       DATABASE_URL: postgresql+asyncpg://app_user:${APP_USER_DB_PASSWORD}@${DB_HOST}:5432/trend_intel
-      # The master (postgres) user, not app_user — matches local dev's
-      # own DATABASE_URL_ADMIN (infra/docker-compose.yml), which is
-      # always the superuser, never the RLS-bound runtime role (BR-009).
-      # app_user has no ownership/grant on alembic_version at all (only
-      # whoever ran the migrations does) — confirmed live: pointing
-      # DATABASE_URL_ADMIN at app_user crash-looped the api container on
-      # "permission denied for table alembic_version" the very first
-      # startup. MASTER_DB_PASSWORD must already be URL-encoded (RDS's
-      # generated password can contain characters like '@' that break
-      # raw interpolation into a connection string) — see
-      # infra/terraform/README.md's deploy section for how it's derived.
-      DATABASE_URL_ADMIN: postgresql+asyncpg://postgres:${MASTER_DB_PASSWORD}@${DB_HOST}:5432/trend_intel
       DATABASE_URL_PLATFORM_ADMIN: postgresql+asyncpg://app_admin:${APP_ADMIN_DB_PASSWORD}@${DB_HOST}:5432/trend_intel
       REDIS_URL: redis://redis:6379/0
       ENVIRONMENT: production

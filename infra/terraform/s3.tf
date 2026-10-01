@@ -127,3 +127,21 @@ resource "aws_s3_bucket_versioning" "tfstate" {
     status = "Enabled"
   }
 }
+
+# Lets the migrate container read the CURRENT RDS master password at run
+# time (apps/api/app/config.py::migration_database_url). RDS rotates it
+# every 7 days, and a copy in infra/.env broke migrations on 2026-09-30.
+# This replaces that copy, so the password no longer sits on disk or in
+# the api container's environment. This one secret only.
+resource "aws_iam_role_policy" "app_master_secret_read" {
+  name = "rds-master-secret-read"
+  role = aws_iam_role.app.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "secretsmanager:GetSecretValue"
+      Resource = aws_db_instance.postgres.master_user_secret[0].secret_arn
+    }]
+  })
+}

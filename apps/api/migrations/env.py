@@ -5,7 +5,7 @@ from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-from app.config import settings
+from app.config import migration_database_url
 from app.models import Base
 
 config = context.config
@@ -19,7 +19,7 @@ def get_url() -> str:
     # Migrations run with elevated privileges (CREATE EXTENSION, CREATE ROLE,
     # ENABLE ROW LEVEL SECURITY) — the app runtime uses a separate, RLS-bound
     # role. See app/config.py and migrations/versions/0001_initial.py.
-    return settings.database_url_admin
+    return migration_database_url()
 
 
 def run_migrations_offline() -> None:

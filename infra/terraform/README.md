@@ -193,16 +193,17 @@ updated/iterated on without replacing the instance.
    APP_ADMIN_DB_PASSWORD=<from rds-role-passwords.local.env>
    APP_INGESTION_DB_PASSWORD=<from rds-role-passwords.local.env>
    APP_FORECASTING_DB_PASSWORD=<from rds-role-passwords.local.env>
-   MASTER_DB_PASSWORD=<URL-encoded master password, from Secrets Manager>
+   MASTER_DB_SECRET_ARN=<terraform output -raw master_user_secret_arn>
    RAW_ARCHIVE_BUCKET=<terraform output -raw raw_archive_bucket>
    ```
-   `MASTER_DB_PASSWORD` (not `APP_USER_DB_PASSWORD`) backs
-   `DATABASE_URL_ADMIN` in `docker-compose.aws.yml` — matching local
-   dev's own convention, `DATABASE_URL_ADMIN` is always the superuser,
-   never the RLS-bound runtime role. Getting this wrong crash-loops the
-   `api` container on "permission denied for table alembic_version" —
-   `app_user` has no ownership/grant on that table at all, only whoever
-   actually ran the migrations does.
+   Never put the master password itself here. RDS rotates it every 7 days
+   (the RDS event log shows "Reset master credentials"), so a copy goes
+   stale: on 2026-09-30 one did, `migrate` failed with a misleading
+   "no pg_hba.conf entry … no encryption" (asyncpg's non-SSL retry after
+   the real auth failure), and the api never started. The `migrate`
+   service reads the current password from Secrets Manager through the
+   server's role (`aws_iam_role_policy.app_master_secret_read`). Only
+   migrations use the master user; the running app never does.
 
 4. **Build and run**:
    ```bash
