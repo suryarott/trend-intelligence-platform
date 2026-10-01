@@ -78,15 +78,19 @@ export default function LoginPage() {
         router.push(ADMIN_ROLES.has(session.role) ? "/admin" : "/");
       } catch (err) {
         if (err instanceof ApiError && err.status === 404) {
-          setError("No workspace found for this account yet. Please sign up to create one.");
-        } else {
-          setError(err instanceof Error ? err.message : "Failed to sign in.");
+          // A real Clerk account with no workspace on this deployment yet
+          // (e.g. first used on another environment sharing the Clerk
+          // app). Signing out here was a dead end: /signup then rejected
+          // the email as taken. /signup's step 2 creates the workspace
+          // for this same signed-in identity.
+          router.push("/signup");
+          return;
         }
-        // Real Clerk session exists but has no matching workspace here —
-        // sign back out rather than leaving a signed-in-but-unusable
-        // state the user can't easily escape from this page. bridgedRef
-        // is deliberately NOT reset here — the effect above does that
-        // only once Clerk confirms isSignedIn is actually false.
+        setError(err instanceof Error ? err.message : "Failed to sign in.");
+        // Any other failure: sign back out rather than leaving a
+        // signed-in-but-unusable state. bridgedRef is deliberately NOT
+        // reset here — the effect above does that only once Clerk
+        // confirms isSignedIn is actually false.
         await signOut();
       } finally {
         setBridging(false);
