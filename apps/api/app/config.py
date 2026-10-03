@@ -177,6 +177,11 @@ class Settings(BaseSettings):
     # Each enrichment is at most 2 tasks (search + details), so 50/day caps
     # one org at ~$0.20/day at priority 2.
     dataforseo_merchant_enrichments_per_org_per_day: int = 50
+    # Market Research (Google Trends via DataForSEO, $0.011 per report): the
+    # same search by the same org inside the cache window is read back free;
+    # 20 new reports a day caps one org at ~$0.22/day.
+    research_reports_per_org_per_day: int = 20
+    research_cache_hours: int = 24
     # S3 bucket for the raw data archive (app/raw_archive.py). Empty = off.
     raw_archive_bucket: str = ""
 

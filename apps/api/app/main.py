@@ -25,6 +25,7 @@ from app.routers import (
     organizations,
     products,
     reports,
+    research,
     sales,
     trends,
 )
@@ -51,6 +52,7 @@ app.include_router(trends.router)
 app.include_router(opportunities.router)
 app.include_router(alerts.router)
 app.include_router(reports.router)
+app.include_router(research.router)
 app.include_router(sales.router)
 app.include_router(admin_dashboard.router)
 app.include_router(admin_organizations.router)

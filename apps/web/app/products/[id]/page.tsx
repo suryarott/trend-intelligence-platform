@@ -1,6 +1,7 @@
 "use client";
 
 import React, { use, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { GlassCard } from "@/components/GlassCard";
@@ -13,6 +14,7 @@ import {
   Boxes,
   Gauge,
   ShoppingCart,
+  Search,
   AlertCircle,
   Loader2,
 } from "lucide-react";
@@ -228,6 +230,12 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                     )}
                   </div>
                   <ProductAttributes attributes={product.attributes} />
+                  <Link
+                    href={`/research?q=${encodeURIComponent(product.name)}`}
+                    className="inline-flex items-center gap-1.5 text-xs text-teal-400 hover:text-teal-300"
+                  >
+                    <Search className="h-3.5 w-3.5" /> Research this product&apos;s market
+                  </Link>
                 </div>
               </div>
             </GlassCard>

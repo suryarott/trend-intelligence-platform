@@ -992,3 +992,70 @@ export function startEnrichmentBatch(token: string, limit = 10) {
   return request<ProductEnrichment[]>("/products/enrichment/batch", { method: "POST", token, json: { limit } });
 }
 
+
+// --- market research (Google Trends via DataForSEO; apps/api/app/routers/research.py) ---
+
+export type ResearchLocation = "worldwide" | "US" | "GB" | "CA" | "AU" | "IN" | "DE";
+export type ResearchRange = "past_90_days" | "past_12_months" | "past_5_years";
+
+export interface ResearchKeywordSummary {
+  keyword: string;
+  latest: number;
+  change_pct: number | null;
+  direction: "rising" | "steady" | "falling";
+  average: number;
+  peak_date: string;
+  peak_value: number;
+  peak_month: string | null;
+  headline: string;
+}
+
+export interface ResearchRelatedItem {
+  name: string;
+  kind?: string;
+  value: number;
+}
+
+export interface ResearchRelated {
+  top: ResearchRelatedItem[];
+  rising: ResearchRelatedItem[];
+}
+
+export interface ResearchReportData {
+  keywords: string[];
+  series: { date: string; values: Record<string, number> }[];
+  summary: ResearchKeywordSummary[];
+  regions: { region: string; values: Record<string, number> }[];
+  // Only present when a single keyword was researched.
+  related_queries: ResearchRelated | null;
+  related_topics: ResearchRelated | null;
+  check_url: string | null;
+}
+
+export interface ResearchReportSummary {
+  id: string;
+  keywords: string[];
+  location: ResearchLocation;
+  time_range: ResearchRange;
+  created_at: string;
+}
+
+export interface ResearchReport extends ResearchReportSummary {
+  report: ResearchReportData;
+  cached: boolean;
+}
+
+export function createResearchReport(
+  token: string,
+  payload: { keywords: string[]; location: ResearchLocation; time_range: ResearchRange },
+) {
+  return request<ResearchReport>("/research/reports", { method: "POST", token, json: payload });
+}
+
+export function listResearchReports(token: string) {
+  return request<ResearchReportSummary[]>("/research/reports", { token });
+}
+
+export function getResearchReport(token: string, reportId: string) {
+  return request<ResearchReport>(`/research/reports/${reportId}`, { token });
+}
