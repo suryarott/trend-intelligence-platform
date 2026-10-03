@@ -112,6 +112,8 @@ async def _compute_org(
     lifecycle_adjustment = pr_params["lifecycle_adjustment"]
     trend_window_weeks = pr_params["trend_window_weeks"]
     trend_driven_threshold = pr_params["trend_driven_threshold"]
+    # Rule versions without the flag (v3) keep the original quantity maths.
+    lead_time_aware = bool(pr_params.get("lead_time_aware", False))
 
     async with fresh_worker_session() as db:
         await set_tenant(db, organization_id)
@@ -155,7 +157,7 @@ async def _compute_org(
                 # attribution."
                 rec = _compute_recommendation(
                     inv, demand_uplift_multiplier=1.0, trend_window_weeks=trend_window_weeks,
-                    trend_driven_threshold=trend_driven_threshold,
+                    trend_driven_threshold=trend_driven_threshold, lead_time_aware=lead_time_aware,
                 )
                 await _upsert_purchase_recommendation(db, inv.product_id, None, org_uuid, rec, rules_version)
                 routine_written += 1
@@ -202,6 +204,7 @@ async def _compute_org(
                 rec = _compute_recommendation(
                     inv, demand_uplift_multiplier=demand_uplift_multiplier,
                     trend_window_weeks=trend_window_weeks, trend_driven_threshold=trend_driven_threshold,
+                    lead_time_aware=lead_time_aware,
                 )
                 await _upsert_purchase_recommendation(db, inv.product_id, trend.id, org_uuid, rec, rules_version)
                 trend_driven_written += 1
@@ -288,6 +291,7 @@ def _apply_external_market_adjustment(
 
 def _compute_recommendation(
     inv: ProductInventory, demand_uplift_multiplier: float, trend_window_weeks: int, trend_driven_threshold: float,
+    lead_time_aware: bool = False,
 ) -> dict:
     """§42.2 steps 2-4. `inv` supplies current_stock/avg_weekly_sell_through/
     lead_time_days/safety_stock_days/moq — caller already checked the
@@ -297,7 +301,12 @@ def _compute_recommendation(
     avg_weekly_sell_through = float(inv.avg_weekly_sell_through)
     lead_time_weeks = inv.lead_time_days / 7
     safety_stock_units = round((inv.safety_stock_days / 7) * avg_weekly_sell_through)
-    projected_demand_units = round(avg_weekly_sell_through * demand_uplift_multiplier * trend_window_weeks)
+    # Lead-time aware: the order only lands lead_time_days from now, so it
+    # must also cover what sells while it is on the water (order-up-to level
+    # = demand over lead time + cover window + safety, minus stock on hand).
+    # Otherwise the quantity covers the window alone and arrives late.
+    demand_weeks = trend_window_weeks + (lead_time_weeks if lead_time_aware else 0)
+    projected_demand_units = round(avg_weekly_sell_through * demand_uplift_multiplier * demand_weeks)
 
     adjusted_demand_rate = avg_weekly_sell_through * demand_uplift_multiplier
     adjusted_coverage_weeks = current_stock / adjusted_demand_rate if adjusted_demand_rate > 0 else float("inf")

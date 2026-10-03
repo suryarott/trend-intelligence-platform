@@ -72,10 +72,12 @@ async def test_commercial_intent_is_neutral_when_the_ai_fails(admin_conn, make_t
         assert await _commercial_intent_input(db, trend) == pytest.approx(2 / 3)
 
 
-async def test_v3_1_is_an_inactive_draft_that_only_adds_calibration(admin_conn):
+async def test_v3_1_is_an_inactive_draft_that_only_adds_calibration_and_lead_time_awareness(admin_conn):
     rows = {r["version"]: r for r in await admin_conn.fetch("SELECT version, active, params_json FROM scoring_rules WHERE version IN ('v3', 'v3.1')")}
     v3, v31 = (json.loads(rows[v]["params_json"]) if isinstance(rows[v]["params_json"], str) else rows[v]["params_json"] for v in ("v3", "v3.1"))
     assert rows["v3.1"]["active"] is False
     assert "calibration" not in v3
     assert v31.pop("calibration") == {"velocity_reference": 5, "persistence_days": 90, "max_expected_sources": 3, "signal_recency_days": 21}
+    assert v31["purchase_recommendation"].pop("lead_time_aware") is True
+    assert "lead_time_aware" not in v3["purchase_recommendation"]  # v3 keeps the original quantity maths
     assert v31 == v3
