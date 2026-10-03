@@ -23,9 +23,10 @@ celery_app.conf.timezone = "UTC"
 celery_app.conf.imports = ("app.tasks",)
 
 celery_app.conf.beat_schedule = {
-    # Google Trends (free, unofficial): every 30 min, like apps/api's own
-    # 30-min pickup cycle, so a staged row is never more than ~30 min stale.
-    "run-google-trends": {"task": "app.tasks.run_google_trends", "schedule": 30 * 60},
+    # Google Trends (free, unofficial): every 6 hours. Search interest doesn't
+    # move faster than that, and from a cloud address Google answers rapid
+    # repeat requests with HTTP 429 (2026-10-03: 4 of 6 keywords refused).
+    "run-google-trends": {"task": "app.tasks.run_google_trends", "schedule": crontab(minute=20, hour="*/6")},
     # Scraping is heavier (a real page fetch, sometimes a real browser)
     # and the whole point of a target list is that it's operator-curated,
     # not urgent breaking-news polling — a slower, gentler cadence.

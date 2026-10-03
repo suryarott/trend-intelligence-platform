@@ -46,7 +46,9 @@ SEED_KEYWORDS: list[str] = [
 ]
 
 RISING_PER_KEYWORD = 5
-REQUEST_DELAY_SECONDS = 2.0
+# 2026-10-03: from 2s. From an AWS address Google refused 4 of 6 keywords asked
+# 2s apart (HTTP 429). Runs are every 6 hours now, so a slow run costs nothing.
+REQUEST_DELAY_SECONDS = 15.0
 # §12's "signal_engagement" is source-relative; Google Trends' own scale is
 # 0-100, which would be dwarfed by Reddit's upvote counts if summed
 # unscaled — this multiplier brings it into a comparable order of
@@ -67,7 +69,7 @@ class GoogleTrendsConnector:
             )
         from pytrends.request import TrendReq
 
-        self._client = TrendReq(hl="en-US", tz=360, retries=2, backoff_factor=0.5)
+        self._client = TrendReq(hl="en-US", tz=360, retries=2, backoff_factor=5)
 
     async def fetch_signals(self) -> tuple[list[dict], list[str]]:
         """Returns (staged_raw_signals-shaped dicts, keywords that
