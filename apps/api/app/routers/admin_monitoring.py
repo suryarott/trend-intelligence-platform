@@ -91,7 +91,7 @@ _INGESTION_BROKER = "redis://redis:6379/1"
 _ingestion_dispatch_app = Celery("admin_monitoring_ingestion_dispatch", broker=_INGESTION_BROKER, backend=_INGESTION_BROKER)
 _INGESTION_RETRY_DISPATCH = {
     f"collect_{name}": f"app.tasks.run_{name}"
-    for name in ("google_trends", "scrape", "ebay", "dataforseo_keywords", "apify_social")
+    for name in ("google_trends", "scrape", "dataforseo_keywords", "apify_social")
 }
 
 

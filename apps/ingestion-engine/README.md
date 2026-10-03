@@ -21,22 +21,16 @@ also need to know about independently.
   cleaning. Used to be a three-tier fetch with a Botasaurus-driven
   anti-detect tier for bot-walled targets — removed 2026-09-09, see "The
   Router Agent" below for what a bot-walled target does instead now.
-- **eBay** (`app/connectors/ebay.py`) — the official Browse API
-  (OAuth2 `client_credentials`): free, real marketplace listings and
-  prices, and not a vendor scraping a platform on our behalf. It replaced
-  the omkarcloud-hosted Amazon/TikTok connectors (removed 2026-09-09, same
-  day as Botasaurus; see `docs/DATA_ACQUISITION_TIERS.md` at the repo
-  root). See "Turning sources on" below for setup.
 - **DataForSEO Keywords** (`app/connectors/dataforseo_keywords.py`) and
   **Apify social** (`app/connectors/apify_social.py`) — see their
   sections below.
 
 **Removed 2026-10-03** (unused, or unable to work; all recoverable from
-git history): Reddit's official API (access was rejected), Etsy, YouTube's
-Data API, Keyword Planner (DataForSEO sells the same data), Slack, and
-Apify's Facebook and Snapchat platforms. What stays is what gets us free
-or cheap e-commerce data: Google Trends, eBay, the web scraper,
-DataForSEO, and Apify's keyword-search platforms.
+git history): Reddit's official API (access was rejected), Etsy, eBay (no developer
+account), YouTube's Data API, Keyword Planner (DataForSEO sells the same
+data), Slack, and Apify's Facebook and Snapchat platforms. What stays is
+what gets us free or cheap e-commerce data: Google Trends, the web
+scraper, DataForSEO, and Apify's keyword-search platforms.
 
 ## Bot-walled targets: no anti-detect tier any more
 
@@ -132,10 +126,6 @@ every request failing) shows up as a failed job in Admin → Monitoring.
   `SCRAPE_TARGETS_JSON` — each URL you add is your own robots.txt/ToS
   decision. The two shipped targets pin `"needs_js": false` explicitly;
   omit it on a target you add to let the Router Agent (see above) decide.
-- **eBay**: register a free app at
-  [developer.ebay.com/my/keys](https://developer.ebay.com/my/keys)
-  (instant, no approval wait) for an "App ID"/"Cert ID" pair, then
-  `EBAY_CONNECTOR_ENABLED=true`, `EBAY_CLIENT_ID=...`, `EBAY_CLIENT_SECRET=...`.
 - **DataForSEO Keywords**: pay-as-you-go account at
   [app.dataforseo.com](https://app.dataforseo.com), then
   `DATAFORSEO_CONNECTOR_ENABLED=true`, `DATAFORSEO_LOGIN`,
@@ -233,20 +223,15 @@ repin counts, now stored as NULL engagement rather than a misleading 0.
 day (or month), that a connector checks *before* spending a call. Once the
 budget is claimed the connector stops and says so in its task result,
 rather than erroring. It currently guards DataForSEO's daily keyword
-budget (`DATAFORSEO_DAILY_KEYWORD_BUDGET`, default 500). eBay's Browse API
-is quota'd by eBay at a number far above this service's handful of calls a
-day, so `ebay.py` has no guard of its own.
+budget (`DATAFORSEO_DAILY_KEYWORD_BUDGET`, default 500).
 
-The shipped beat schedule (`app/celery_app.py`): Google Trends every 30
-minutes, the scraper every 2 hours, eBay, DataForSEO and Apify once a day
-each (marketplace listings and monthly search volumes don't shift hour to
-hour, and Apify is pay-per-result).
+The shipped beat schedule (`app/celery_app.py`): Google Trends every 6
+hours (Google refuses rapid repeat requests from a cloud address), the
+scraper every 2 hours, DataForSEO and Apify once a day each (monthly
+search volumes don't shift hour to hour, and Apify is pay-per-result).
 
-**Known gap, not introduced here**: eBay's results land in
-`staged_products` the same way a scraped product-listing page's do, but
-nothing on `apps/api`'s side yet promotes `staged_products` rows into the
-real product catalog or trend/product mapping — they're visible on
-`/admin/ingestion` (staged, recent) and nothing further. Pre-existing gap
-from the `web_scraping` connector; `ebay.py` is just a producer hitting
-the same dead end.
+**Known gap, not introduced here**: the web scraper's product listings
+land in `staged_products`, but nothing on `apps/api`'s side yet promotes
+those rows into the real product catalog or trend/product mapping — they're
+visible on `/admin/ingestion` (staged, recent) and nothing further.
 

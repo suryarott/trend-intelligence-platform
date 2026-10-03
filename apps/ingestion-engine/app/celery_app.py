@@ -31,10 +31,6 @@ celery_app.conf.beat_schedule = {
     # and the whole point of a target list is that it's operator-curated,
     # not urgent breaking-news polling — a slower, gentler cadence.
     "run-scrape": {"task": "app.tasks.run_scrape", "schedule": crontab(minute=0, hour="*/2")},
-    # eBay (app/connectors/ebay.py) — once/day: marketplace listings don't
-    # shift meaningfully hour to hour, and freshness, not quota, is the
-    # constraint.
-    "run-ebay": {"task": "app.tasks.run_ebay", "schedule": crontab(minute=0, hour=6)},
     # DataForSEO Keywords (app/connectors/dataforseo_keywords.py) — once/day:
     # search-volume data is monthly buckets, nothing to gain from polling.
     "run-dataforseo-keywords": {"task": "app.tasks.run_dataforseo_keywords", "schedule": crontab(minute=15, hour=7)},

@@ -6,7 +6,7 @@ Honest, not fabricated: the two seed-list feeds are real, deterministic,
 in-process data (app/ingestion/seed_list.py) — a genuine 'UP' when
 enabled, since there's nothing external to fail against.
 
-google_trends/web_scraping/ebay/dataforseo_keywords/apify_* run in
+google_trends/web_scraping/dataforseo_keywords/apify_* run in
 the separate apps/ingestion-engine/ service now (the ingestion-engine split) — this
 app can't ping them directly even if it wanted to, and wouldn't want to
 anyway for the same rate-limit-pacing reason as before. For these, this

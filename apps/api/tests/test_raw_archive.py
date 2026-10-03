@@ -25,18 +25,18 @@ def test_raw_archive(monkeypatch):
     monkeypatch.setattr(raw_archive, "_client", lambda: s3)
 
     monkeypatch.setattr(settings, "raw_archive_bucket", "")
-    assert asyncio.run(raw_archive.archive("api", "ebay", {"a": 1})) is None
+    assert asyncio.run(raw_archive.archive("api", "dataforseo_keywords", {"a": 1})) is None
     assert s3.calls == []
 
     monkeypatch.setattr(settings, "raw_archive_bucket", "test-bucket")
     when = datetime(2026, 10, 3, tzinfo=timezone.utc)
-    key = asyncio.run(raw_archive.archive("api", "ebay", {"published": when}, term="yoga mat"))
-    assert key.startswith("api/ebay/dt=") and key.endswith(".json.gz")
+    key = asyncio.run(raw_archive.archive("api", "dataforseo_keywords", {"published": when}, term="yoga mat"))
+    assert key.startswith("api/dataforseo_keywords/dt=") and key.endswith(".json.gz")
     (call,) = s3.calls
     assert call["Bucket"] == "test-bucket" and call["Key"] == key
     doc = json.loads(gzip.decompress(call["Body"]))
-    assert doc["source"] == "ebay" and doc["term"] == "yoga mat"
+    assert doc["source"] == "dataforseo_keywords" and doc["term"] == "yoga mat"
     assert doc["data"] == {"published": str(when)}
 
     monkeypatch.setattr(raw_archive, "_client", lambda: FakeS3(fail=True))
-    assert asyncio.run(raw_archive.archive("api", "ebay", {})) is None
+    assert asyncio.run(raw_archive.archive("api", "dataforseo_keywords", {})) is None

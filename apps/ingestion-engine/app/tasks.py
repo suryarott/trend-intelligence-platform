@@ -81,30 +81,6 @@ async def _run_scrape() -> dict:
     }
 
 
-@celery_app.task(name="app.tasks.run_ebay")
-def run_ebay() -> dict:
-    return asyncio.run(track_run("collect_ebay", _run_ebay()))
-
-
-async def _run_ebay() -> dict:
-    if not settings.ebay_connector_enabled:
-        return {"skipped_disabled": True}
-    if not await is_enabled_in_admin("ebay"):
-        return _DISABLED_IN_ADMIN
-    from app.connectors.ebay import EbayConnector
-
-    try:
-        connector = EbayConnector()
-    except RuntimeError as exc:
-        logger.info("ebay: %s", exc)
-        return {"skipped_disabled": True, "reason": str(exc)}
-
-    signals, products, failed = await connector.fetch_signals()
-    inserted_signals = await insert_raw_signals(signals)
-    inserted_products = await insert_products(products)
-    return {"inserted_signals": inserted_signals, "inserted_products": inserted_products, "failed_terms": failed}
-
-
 @celery_app.task(name="app.tasks.run_dataforseo_keywords")
 def run_dataforseo_keywords() -> dict:
     return asyncio.run(track_run("collect_dataforseo_keywords", _run_dataforseo_keywords()))

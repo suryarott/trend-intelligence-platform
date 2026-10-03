@@ -916,7 +916,7 @@ class TrendSource(Base):
     real for all nine sources now (app/routers/admin_sources.py's
     _TOGGLEABLE). For the two seed-list feeds it directly gates
     ingestion (app/ingestion/seed_list.py). For google_trends/web_scraping/
-    ebay/dataforseo_keywords/apify_* — which run in the
+    dataforseo_keywords/apify_* — which run in the
     separate ingestion-engine service (migrations 0017, 0019, 0020, 0021)
     gates both sides: the engine reads it before collecting (migration
     0037's SELECT grant; apps/ingestion-engine/app/db.py::enabled_in_admin),

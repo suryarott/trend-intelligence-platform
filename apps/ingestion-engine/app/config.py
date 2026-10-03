@@ -48,13 +48,6 @@ class Settings(BaseSettings):
     # (pytrends), defaults off.
     google_trends_connector_enabled: bool = False
 
-    # eBay (app/connectors/ebay.py) — the official Browse API: free,
-    # Tier 1 (docs/DATA_ACQUISITION_TIERS.md), real marketplace listings
-    # and prices. Same off-by-default, operator's-own-key pattern as every
-    # connector here.
-    ebay_connector_enabled: bool = False
-    ebay_client_id: str = ""  # "App ID", from developer.ebay.com
-    ebay_client_secret: str = ""  # "Cert ID"
     # DataForSEO Keywords (app/connectors/dataforseo_keywords.py) — a paid
     # reseller of Google Ads API search-volume data (their own docs:
     # "We use Google Ads API as a data source" — a real licensed

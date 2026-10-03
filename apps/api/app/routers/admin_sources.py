@@ -20,7 +20,7 @@ from app.models import TrendSource
 router = APIRouter(prefix="/admin/sources", tags=["admin"])
 _ADMIN_ROLES = ("super_admin", "platform_admin")
 # Every source is toggleable — the two seed-list feeds live in this
-# app's own code; google_trends/web_scraping/ebay/dataforseo_keywords/
+# app's own code; google_trends/web_scraping/dataforseo_keywords/
 # apify_* run in the separate apps/ingestion-engine/
 # service (the ingestion-engine split) and this app never talks to any of
 # them directly. The toggle still reaches it through the database: the

@@ -4,11 +4,11 @@ working copy of signals. Copied, not imported, into each service that
 calls external APIs (same no-coupling reasoning as app/quota.py).
 
 Two kinds of object, under `<kind>/<source>/dt=<UTC date>/`:
-- `api`: the untouched response body of a licensed API (DataForSEO,
-  YouTube, eBay, Etsy) — everything the provider returned.
+- `api`: the untouched response body of a licensed API (DataForSEO) —
+  everything the provider returned.
 - `staged`: the rows written to staging, i.e. exactly what reached RDS.
-  This is the only copy for scraped sources (Apify, web scraper) and
-  Slack, which keep a snippet rather than full post text by design
+  This is the only copy for scraped sources (Apify, web scraper, Google
+  Trends), which keep a snippet rather than full post text by design
   (docs/DATA_ACQUISITION_TIERS.md, rules 2 and 5).
 
 Off when RAW_ARCHIVE_BUCKET is empty (local dev, CI). On EC2 the

@@ -301,8 +301,7 @@ One-time go-live, in this order:
    starts disabled):
    - DataForSEO: `DATAFORSEO_CONNECTOR_ENABLED=true` in both engine `.env`
      files (plus login/password).
-   - eBay / Google Trends: `EBAY_CONNECTOR_ENABLED`,
-     `GOOGLE_TRENDS_CONNECTOR_ENABLED` plus eBay's keys.
+   - Google Trends: `GOOGLE_TRENDS_CONNECTOR_ENABLED` (no key needed).
    - Apify: `APIFY_CONNECTOR_ENABLED=true` + `APIFY_API_TOKEN`. At the
      defaults (9 platforms, 500 items/day) spend can reach ~$29/month, past
      the free plan's $5 credit in about a week. Set `APIFY_PLATFORMS` and
@@ -316,7 +315,7 @@ One-time go-live, in this order:
 
 What lands in S3, under `<kind>/<source>/dt=<UTC date>/`:
 - `api/…`: untouched response bodies from DataForSEO (keywords,
-  clickstream, Merchant) and eBay.
+  clickstream, Merchant).
 - `staged-signals/…`, `staged-products/…`: every row handed to RDS
   staging, for every source. For Apify and the scraper this is the only
   copy: a ~200-character snippet plus metrics and links, never full post

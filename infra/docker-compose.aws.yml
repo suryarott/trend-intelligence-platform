@@ -127,8 +127,7 @@ services:
     restart: unless-stopped
     command: celery -A app.worker beat --loglevel=info
 
-  # Collectors (Apify, DataForSEO keywords, eBay, Google Trends, web
-  # scraper). Own DB role (INSERT into staging only) and own Redis index,
+  # Collectors (Apify, DataForSEO keywords, Google Trends, web scraper). Own DB role (INSERT into staging only) and own Redis index,
   # same isolation as local dev (infra/docker-compose.yml). Which sources
   # actually run is set by apps/ingestion-engine/.env (*_CONNECTOR_ENABLED)
   # and by Admin -> Sources.

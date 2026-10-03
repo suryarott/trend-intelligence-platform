@@ -28,7 +28,7 @@ The PDF's own tier assignments don't all survive contact with what these sources
 | ~~Reddit~~ *(removed 2026-10-03)* | `apps/ingestion-engine/app/connectors/reddit.py` | Tier 1 | **Tier 1** ✅ | Official OAuth2 `client_credentials` API, no scraping. Application access submitted 2026-09-09 (Reddit's Responsible Builder Policy manual review), pending. |
 | ~~YouTube~~ *(removed 2026-10-03)* | `apps/ingestion-engine/app/connectors/youtube.py` | Tier 1 | **Tier 1** ✅ | Official YouTube Data API v3 (`videos.list`), Google's own sanctioned endpoint. **New 2026-09-08.** |
 | ~~Keyword Planner~~ *(removed 2026-10-03)* | `apps/ingestion-engine/app/connectors/keyword_planner.py` | (the user proposed this *for* Tier 3) | **Tier 1** ⚠️ | Official Google Ads API (`KeywordPlanIdeaService`) — real search-volume/trend data, not first-party or curated content. Reclassified on request: the user asked about this for "our Tier 3 approach"; it's actually Tier 1, same category as Reddit/YouTube. **New 2026-09-08.** Also: rejected wrapping `github.com/iamaris/kwplanner` (dead since 2021, built against the now-decommissioned legacy AdWords API) — built fresh against Google's current client library instead. Live-verified 2026-09-09: OAuth/auth chain works end to end, blocked only on Google's pending Basic Access review. |
-| eBay | `apps/ingestion-engine/app/connectors/ebay.py` | — | **Tier 1** ✅ | Official Browse API, OAuth2 `client_credentials`. **New 2026-09-09**, replacing Amazon (below). |
+| ~~eBay~~ *(removed 2026-10-03)* | `apps/ingestion-engine/app/connectors/ebay.py` | — | **Tier 1** ✅ | Official Browse API, OAuth2 `client_credentials`. **New 2026-09-09**, replacing Amazon (below). |
 | ~~Etsy~~ *(removed 2026-10-03)* | `apps/ingestion-engine/app/connectors/etsy.py` | — | **Tier 1** ✅ | Official Open API v3, `x-api-key` auth. **New 2026-09-09**, replacing TikTok (below) — not a like-for-like swap (no free official TikTok read API exists), a substitution of *role* (a second real marketplace signal). |
 | Shopify | `apps/api/app/connectors/shopify.py` | Tier 3 (client OAuth) | **Tier 3** ✅ | Correctly scaffolded, blocked on a real Partner account (a business step, not a code gap). |
 | Google Trends | `apps/ingestion-engine/app/connectors/google_trends.py` | (implied Tier 1 — "Official Google Trends") | **Tier 2** ⚠️ | `pytrends` is an *unofficial* client scraping `trends.google.com`'s public frontend. Reclassified here, not moved — the connector itself is unaffected. **Update 2026-09-27:** Google announced an official Trends API in limited-access alpha (July 2025, developers.google.com/search/blog/2025/07/trends-api). Applying for access is the path to moving this signal to Tier 1. |
@@ -102,12 +102,14 @@ commit that introduced this section).
 | Slack | reads our own workspace only, and we have none |
 | YouTube (Data API) | a generic "most popular videos" chart, not e-commerce data; `apify_youtube` searches by keyword |
 | Apify Facebook, Snapchat | public pages / usernames only, no trend discovery |
+| eBay | we have no eBay developer account (removed later the same day, migration 0044) |
 
-Kept: **eBay** (free official marketplace listings and prices), **Google
-Trends** (free demand curves), the **web scraper** (free product pages),
+Kept: **Google Trends** (free demand curves; Google refuses some keywords
+from a cloud address, so coverage is partial), the **web scraper** (free
+product pages),
 **DataForSEO** (keywords, clickstream, merchant), the seed lists, Shopify,
 and Apify's seven keyword-search platforms (none switched on yet).
-Migration 0043 deletes the removed sources' rows from Admin → Sources.
+Migrations 0043 and 0044 delete the removed sources' rows from Admin → Sources.
 
 ## Open gaps (not closed in this pass)
 
