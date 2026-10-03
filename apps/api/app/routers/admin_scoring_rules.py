@@ -176,7 +176,9 @@ async def simulate_version(
             if p.category
         }
 
-        simulated_strength = await _compute_trend_strength(admin_db, trend, draft.params_json["trend_strength"])
+        simulated_strength = await _compute_trend_strength(
+            admin_db, trend, draft.params_json["trend_strength"], draft.params_json.get("calibration")
+        )
         simulated_relevance = await _compute_client_relevance(
             admin_db, trend, score.organization_id, profile, org_categories, draft.params_json["client_relevance"]
         )

@@ -51,6 +51,7 @@ from app.models import (
     TrendProductMapping,
     TrendRelevanceScore,
 )
+from app.scoring_calibration import calibration_value
 from app.worker import celery_app
 
 
@@ -84,6 +85,7 @@ async def _score_all_orgs() -> dict:
 async def _score_org(organization_id: str, rules_version: str, params: dict) -> dict:
     opportunity_params = params["opportunity"]
     confidence_weights = params["confidence"]
+    calibration = params.get("calibration")
     thresholds = params["recommendation_thresholds"]
 
     async with fresh_worker_session() as db:
@@ -108,7 +110,7 @@ async def _score_org(organization_id: str, rules_version: str, params: dict) -> 
             if not mapping_count:
                 continue
 
-            confidence = await _compute_confidence(db, trend, profile, org_uuid, confidence_weights)
+            confidence = await _compute_confidence(db, trend, profile, org_uuid, confidence_weights, calibration)
             opportunity = await _compute_opportunity(db, trend, score_row, opportunity_params)
             action = _decide_action(
                 opportunity, confidence, trend.lifecycle_stage, score_row.client_relevance, thresholds
@@ -162,10 +164,10 @@ async def _latest_relevance_scores(db, org_uuid: uuid.UUID) -> list[TrendRelevan
 
 
 async def _compute_confidence(
-    db, trend: Trend, profile: BusinessProfile | None, org_uuid: uuid.UUID, weights: dict
+    db, trend: Trend, profile: BusinessProfile | None, org_uuid: uuid.UUID, weights: dict, calibration: dict | None = None
 ) -> float:
-    source_confirmation = min(trend.source_count / settings.trend_strength_max_expected_sources, 1.0)
-    signal_recency = await _signal_recency_input(db, trend)
+    source_confirmation = min(trend.source_count / calibration_value(calibration, "max_expected_sources"), 1.0)
+    signal_recency = await _signal_recency_input(db, trend, calibration)
     # §14's output, reused directly — no separate computation needed.
     classification_confidence = trend.classification_confidence if trend.classification_confidence is not None else 0.5
     profile_completeness = _profile_completeness_input(profile)
@@ -226,7 +228,7 @@ async def _historical_accuracy_input(db, org_uuid: uuid.UUID) -> float:
     return accurate / total
 
 
-async def _signal_recency_input(db, trend: Trend) -> float:
+async def _signal_recency_input(db, trend: Trend, calibration: dict | None = None) -> float:
     """§21: "how fresh is the most recent signal, decays over 14 days" —
     linear decay to 0 at 14 days, [ASSUMPTION] since the spec names the
     input but not this specific decay shape.
@@ -235,7 +237,7 @@ async def _signal_recency_input(db, trend: Trend) -> float:
     if latest_signal_at is None:
         return 0.0
     days_since = (datetime.now(timezone.utc) - latest_signal_at).days
-    return _clamp01(1 - days_since / 14)
+    return _clamp01(1 - days_since / calibration_value(calibration, "signal_recency_days"))
 
 
 def _profile_completeness_input(profile: BusinessProfile | None) -> float:

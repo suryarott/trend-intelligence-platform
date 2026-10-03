@@ -51,7 +51,7 @@ Last full review: 2026-09-27.
 
 | Feature | State | Evidence | Depends on | Next gate | Owner |
 |---|---|---|---|---|---|
-| Relevance / opportunity scoring, rules versioning | Working | Smoke tests (`relevance_`, `opportunity_`) | Trends + catalog | Precision@10 ≥ 70% in pilot | *unassigned* |
+| Relevance / opportunity scoring, rules versioning | Working; v3 live, v3.1 draft ready (2026-10-04) | Smoke tests (`relevance_`, `opportunity_`); `apps/api/tests/test_scoring_calibration.py`. v3.1 (migration 0045) = v3 + a `calibration` group (source count 3, recency window 21 days, velocity ref 5, persistence 90 days), inactive until an admin runs Simulate and Publishes. Live server has 47 signals, 3 trends, **0 products**, so no opportunity can exist yet | Trends + a client catalog | Client uploads products; admin Simulates and publishes v3.1; Precision@10 ≥ 70% in pilot | *unassigned* |
 | Opportunity feedback → historical_accuracy | Working | Migration 0031; ratings in UI | Client ratings | Enough ratings per pilot org to trust the ratio | *unassigned* (product) |
 | Pilot metrics (Precision@10, adoption) | Working | `/admin/pilot-metrics` + Admin → Pilot Metrics; `apps/api/tests/test_pilot_metrics.py`; migration 0038 | Client ratings and acted/dismissed actions | Review weekly during the pilot | *unassigned* (product) |
 | DemandSignal formula (weekly) | Working | `demand_signal_smoke_test`, snapshots test | DataForSEO (optional) | — | *unassigned* |

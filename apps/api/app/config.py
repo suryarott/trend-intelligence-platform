@@ -221,6 +221,8 @@ class Settings(BaseSettings):
     # capped at 1. The spec names this input but never gives a value for
     # max_expected_sources — chosen here as a documented assumption, not
     # given by the source document.
+    # Since scoring_rules v3.1 this is the DEFAULT only: a rule version's
+    # "calibration" group overrides it (versioned, set in Admin -> Scoring Rules).
     trend_strength_max_expected_sources: int = 5
     # §18's velocity input is spec'd as "0-1 normalized" but the source
     # document gives no normalization formula — velocity_7d itself is a

@@ -54,6 +54,7 @@ from app.models import (
     TrendProductMapping,
     TrendRelevanceScore,
 )
+from app.scoring_calibration import calibration_value
 from app.worker import celery_app
 
 
@@ -94,6 +95,7 @@ async def _score_all_orgs() -> dict:
 async def _score_org(organization_id: str, rules_version: str, params: dict) -> dict:
     strength_weights = params["trend_strength"]
     relevance_weights = params["client_relevance"]
+    calibration = params.get("calibration")
 
     async with fresh_worker_session() as db:
         await set_tenant(db, organization_id)
@@ -121,7 +123,7 @@ async def _score_org(organization_id: str, rules_version: str, params: dict) -> 
             if trend is None or trend.status == "merged":
                 continue
 
-            trend_strength = await _compute_trend_strength(db, trend, strength_weights)
+            trend_strength = await _compute_trend_strength(db, trend, strength_weights, calibration)
             client_relevance = await _compute_client_relevance(
                 db, trend, org_uuid, profile, org_categories, relevance_weights
             )
@@ -145,10 +147,10 @@ async def _score_org(organization_id: str, rules_version: str, params: dict) -> 
 # --- TrendStrength (§18) -----------------------------------------------------
 
 
-async def _compute_trend_strength(db, trend: Trend, weights: dict) -> float:
-    velocity = await _velocity_input(db, trend)
-    persistence = _persistence_input(trend)
-    source_confirmation = min(trend.source_count / settings.trend_strength_max_expected_sources, 1.0)
+async def _compute_trend_strength(db, trend: Trend, weights: dict, calibration: dict | None = None) -> float:
+    velocity = await _velocity_input(db, trend, calibration)
+    persistence = _persistence_input(trend, calibration)
+    source_confirmation = min(trend.source_count / calibration_value(calibration, "max_expected_sources"), 1.0)
     commercial_intent = await _commercial_intent_input(db, trend)
     novelty = await _novelty_input(trend)
     volatility_penalty = await _volatility_penalty_input(db, trend)
@@ -164,7 +166,7 @@ async def _compute_trend_strength(db, trend: Trend, weights: dict) -> float:
     return 100 * _clamp01(raw)
 
 
-async def _velocity_input(db, trend: Trend) -> float:
+async def _velocity_input(db, trend: Trend, calibration: dict | None = None) -> float:
     today = date.today()
     latest = await db.scalar(
         select(TrendMetric)
@@ -175,18 +177,18 @@ async def _velocity_input(db, trend: Trend) -> float:
     if latest is None or latest.velocity is None:
         return 0.0
     # [ASSUMPTION] see settings.trend_strength_velocity_reference's comment.
-    return _clamp01(latest.velocity / settings.trend_strength_velocity_reference)
+    return _clamp01(latest.velocity / calibration_value(calibration, "velocity_reference"))
 
 
-def _persistence_input(trend: Trend) -> float:
+def _persistence_input(trend: Trend, calibration: dict | None = None) -> float:
     days = (date.today() - trend.created_at.date()).days
-    return _clamp01(days / 90)
+    return _clamp01(days / calibration_value(calibration, "persistence_days"))
 
 
 async def _commercial_intent_input(db, trend: Trend) -> float:
     signals = (await db.execute(select(RawSignal).where(RawSignal.trend_id == trend.id))).scalars().all()
     if not signals:
-        return 0.0
+        return 0.5  # unknown, not "no intent": neutral, like novelty/audience/price
     for signal in signals:
         if signal.has_purchase_intent is None:
             try:
@@ -197,7 +199,9 @@ async def _commercial_intent_input(db, trend: Trend) -> float:
             except Exception:  # noqa: BLE001 — leave unknown, excluded from the ratio below
                 pass
     known = [s.has_purchase_intent for s in signals if s.has_purchase_intent is not None]
-    return (sum(known) / len(known)) if known else 0.0
+    # Neutral 0.5 when the AI classification failed for every signal (was 0.0,
+    # which silently scored an unknown as "no buying intent").
+    return (sum(known) / len(known)) if known else 0.5
 
 
 async def _novelty_input(trend: Trend) -> float:
