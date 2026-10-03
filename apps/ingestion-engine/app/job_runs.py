@@ -18,6 +18,7 @@ import json
 import logging
 import time
 import traceback
+import uuid
 from datetime import datetime, timezone
 
 from app.db import job_runs, session
@@ -60,7 +61,10 @@ async def _record(job_name: str, started: datetime, t0: float, status: str, erro
     try:
         async with session() as db:
             await db.execute(
+                # id generated here: app_ingestion can INSERT but not SELECT, and
+                # letting the database generate it makes SQLAlchemy add RETURNING id.
                 job_runs.insert().values(
+                    id=uuid.uuid4(),
                     job_name=job_name,
                     started_at=started,
                     finished_at=datetime.now(timezone.utc),
