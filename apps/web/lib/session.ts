@@ -52,6 +52,11 @@ export function useRequireSession(opts: { adminOnly?: boolean } = {}): { session
       router.push(signInPath);
       return;
     }
+    // An admin session has no client workspace: keep it out of client pages.
+    if (!opts.adminOnly && ADMIN_ROLES.has(s.role)) {
+      router.push("/admin");
+      return;
+    }
     setSessionState(s);
     setReady(true);
      

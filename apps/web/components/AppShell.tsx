@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { useClerk } from "@clerk/nextjs";
 import { Menu, X, Search, LogOut } from "lucide-react";
 import { getSession, clearSession, Session } from "@/lib/session";
 import { navForRole, ADMIN_ROLES } from "@/lib/nav";
@@ -10,6 +11,7 @@ import { CommandPalette } from "./CommandPalette";
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const { signOut } = useClerk();
   // Server has no access to localStorage, so the initial render must assume
   // signed-out on both server and client (matching) — the real session is
   // only read in the effect below, after hydration. Reading it eagerly in
@@ -35,8 +37,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isAdmin = session !== null && ADMIN_ROLES.has(session.role);
   const navigation = navForRole(session?.role);
 
-  const handleLogout = () => {
+  // Ends the Clerk session too: clearing only our own session left Clerk
+  // signed in, so the next visit to a sign-in page logged the same account
+  // straight back in (an admin could never test as a client).
+  const handleLogout = async () => {
     clearSession();
+    await signOut();
     router.push(isAdmin ? "/admin/login" : "/login");
   };
 

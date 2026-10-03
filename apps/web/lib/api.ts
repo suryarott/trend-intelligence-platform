@@ -64,10 +64,6 @@ async function handleResponse<T>(res: Response): Promise<T> {
 
 // --- auth --------------------------------------------------------------
 
-export function devLogin(email: string) {
-  return request<{ identity_token: string }>("/auth/dev-login", { json: { email } });
-}
-
 export interface AuthSession {
   access_token: string;
   organization_id: string;
@@ -895,12 +891,6 @@ export interface AdminPilotMetrics {
 
 export function getPilotMetrics(token: string, days = 14) {
   return request<AdminPilotMetrics>(`/admin/pilot-metrics?days=${days}`, { token });
-}
-
-// --- admin auth (local-only bootstrap) ------------------------------------------
-
-export function devAdminSignup(identityToken: string, role: "super_admin" | "platform_admin" = "platform_admin") {
-  return request<AuthSession>("/auth/dev-admin-signup", { method: "POST", token: identityToken, json: { role } });
 }
 
 // --- manual opportunity search ------------------------------------------------------
