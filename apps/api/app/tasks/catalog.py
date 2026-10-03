@@ -49,6 +49,10 @@ INVENTORY_FIELDS = ("current_stock", "avg_weekly_sell_through", "lead_time_days"
 # Headers are matched ignoring case, spacing and punctuation, so the
 # onboarding sheet's own wording works as-is: "SKU", "Product Name",
 # "Avg Wkly Sell-Through", "Lead Time", "MOQ"...
+# AI attribute calls in flight at once during an import: 10 products took ~4
+# minutes one by one on a free model. Few enough not to trip provider rate limits.
+_EXTRACTION_CONCURRENCY = 4
+
 _HEADER_ALIASES = {
     "product_name": "name",
     "product_title": "name",
@@ -176,6 +180,7 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
     total_rows = 0
     updated = 0  # rows that matched an existing product by SKU
     seen_skus: set[str] = set()
+    pending: list[tuple] = []  # valid rows waiting for their attribute extraction
 
     for line_number, row in enumerate(reader, start=2):  # row 1 is the header
         total_rows += 1
@@ -237,24 +242,53 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
                 source="csv_upload",
             )
 
-        try:
-            # Looked up per-row, not once before the loop: get_llm_client()
-            # itself can raise (no ANTHROPIC_API_KEY — see app/llm.py) and
-            # that must be caught right here, same as any other extraction
-            # failure, not left to blow up the whole task before any row —
-            # including this one — gets processed.
-            attrs = await get_llm_client().extract_attributes(f"{name}\n\n{description}")
-            product.category = attrs["category"][0] if attrs.get("category") else None
-            product.tags = attrs.get("tags") or None
-            product.attributes = attrs
-        except Exception as exc:  # noqa: BLE001 — extraction failure must not drop the row
+        # The AI attribute call is the slow part (about 20s a product on a free
+        # model), so rows are only collected here and extracted together below.
+        pending.append((line_number, product, name, description, taxonomy_category, client_category, inventory, existing))
+
+    # At most _EXTRACTION_CONCURRENCY calls in flight. get_llm_client() is
+    # looked up per call, not once before: it can itself raise (no API key —
+    # see app/llm.py) and that must be caught as any other extraction failure,
+    # not blow up the whole task before any row gets processed.
+    gate = asyncio.Semaphore(_EXTRACTION_CONCURRENCY)
+
+    async def extract(name: str, description: str):
+        async with gate:
+            try:
+                return await get_llm_client().extract_attributes(f"{name}\n\n{description}")
+            except Exception as exc:  # noqa: BLE001 — extraction failure must not drop the row
+                return exc
+
+    # Progress while the AI calls run (the screen shows "Processing… 4 of 10"):
+    # total_rows is the number of rows being processed until the final tally.
+    # Only this coroutine touches the session; the calls themselves don't.
+    upload.total_rows = len(pending)
+    upload.success_count = 0
+    await db.commit()
+    await set_tenant(db, organization_id)
+    tasks = [asyncio.ensure_future(extract(name, description)) for _, _, name, description, *_ in pending]
+    for done, finished in enumerate(asyncio.as_completed(tasks), start=1):
+        await finished
+        upload.success_count = done
+        await db.commit()
+        await set_tenant(db, organization_id)
+    extracted = [task.result() for task in tasks]
+
+    for (line_number, product, _name, _description, taxonomy_category, client_category, inventory, existing), attrs in zip(
+        pending, extracted
+    ):
+        if isinstance(attrs, Exception):
             entries.append(
                 {
                     "row": line_number,
                     "severity": "warning",
-                    "message": f"Row {line_number}: product saved but attribute extraction failed: {exc}",
+                    "message": f"Row {line_number}: product saved but attribute extraction failed: {attrs}",
                 }
             )
+        else:
+            product.category = attrs["category"][0] if attrs.get("category") else None
+            product.tags = attrs.get("tags") or None
+            product.attributes = attrs
         # A category the client states outright beats the model's guess.
         if taxonomy_category:
             product.category = taxonomy_category

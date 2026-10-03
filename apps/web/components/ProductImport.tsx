@@ -126,7 +126,15 @@ export function ProductImport({ token, onChange }: { token: string; onChange?: (
             className="flex items-center gap-2 rounded-xl bg-teal-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50"
           >
             {uploading || inFlight ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-            <span>{uploading ? "Uploading…" : inFlight ? "Processing…" : "Choose CSV"}</span>
+            <span>
+              {uploading
+                ? "Uploading…"
+                : inFlight
+                  ? upload?.total_rows
+                    ? `Processing… ${upload.success_count} of ${upload.total_rows}`
+                    : "Processing…"
+                  : "Choose CSV"}
+            </span>
           </button>
           <button
             type="button"

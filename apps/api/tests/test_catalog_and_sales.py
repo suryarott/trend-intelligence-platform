@@ -170,3 +170,47 @@ async def test_catalog_csv_takes_the_onboarding_sheet_columns_as_written(admin_c
         assert (again["n"], again["price"], again["current_stock"], again["lead_time_days"]) == (1, Decimal("24.50"), 300, 21)
     finally:
         await admin_conn.execute("DELETE FROM catalog_uploads WHERE organization_id = $1", org_id)
+
+
+async def test_catalog_import_extracts_attributes_in_parallel_without_mixing_up_rows(admin_conn, make_org, monkeypatch):
+    """The AI call per product is slow, so a CSV runs a few at once (never more
+    than the limit); each product still gets its OWN result, and a product whose
+    extraction fails is saved with a warning instead of being dropped."""
+    import asyncio
+
+    state = {"now": 0, "peak": 0}
+    seen = []  # what the upload screen would see while the AI calls are running
+    one_query_at_a_time = asyncio.Lock()  # admin_conn is a single connection
+
+    class FakeLLM:
+        async def extract_attributes(self, text):
+            state["now"] += 1
+            state["peak"] = max(state["peak"], state["now"])
+            await asyncio.sleep(0.15)
+            state["now"] -= 1
+            async with one_query_at_a_time:
+                seen.append(await admin_conn.fetchrow(
+                    "SELECT status, total_rows, success_count FROM catalog_uploads WHERE organization_id = $1", org_id))
+            if "Broken" in text:
+                raise RuntimeError("model unavailable")
+            name = text.split("\n")[0]
+            return {"category": ["home"], "tags": [name.lower()], "use_case": []}
+
+    monkeypatch.setattr(catalog_task, "get_llm_client", lambda: FakeLLM())
+    org_id = await make_org()
+    names = [f"Item {i}" for i in range(9)] + ["Broken one"]
+    csv_text = "name,description,sku\n" + "".join(f"{n},About {n},SKU-{i}\n" for i, n in enumerate(names))
+    try:
+        up = await _upload(admin_conn, "catalog_uploads", org_id, csv_text, catalog_task._parse_catalog_csv)
+        assert (up["status"], up["success_count"], up["error_count"]) == ("completed", 10, 0)
+        assert 1 < state["peak"] <= catalog_task._EXTRACTION_CONCURRENCY
+        # progress was visible while running: "N of 10", counting up
+        assert {(s["status"], s["total_rows"]) for s in seen} == {("processing", 10)}
+        assert max(s["success_count"] for s in seen) > 0
+        rows = {r["name"]: r for r in await admin_conn.fetch(
+            "SELECT name, category, tags FROM products WHERE organization_id = $1", org_id)}
+        assert len(rows) == 10
+        assert all(rows[n]["tags"] == [n.lower()] and rows[n]["category"] == "home" for n in names[:9])  # own result each
+        assert rows["Broken one"]["category"] is None and "attribute extraction failed" in up["errors"]
+    finally:
+        await admin_conn.execute("DELETE FROM catalog_uploads WHERE organization_id = $1", org_id)
