@@ -85,12 +85,14 @@ export default function AdminOverviewPage() {
             <>
               <KPICard
                 title="Active Clients"
+                href="/admin/clients"
                 value={overview ? overview.active_clients : "—"}
                 subtitle="Organizations currently active"
                 icon={<Building2 className="h-5 w-5 text-indigo-400" />}
               />
               <KPICard
                 title="Trends Tracked"
+                href="/admin/trends"
                 value={overview ? overview.trends_tracked : "—"}
                 subtitle="Signal volume, last 7 days"
                 sparklineData={signalSparkline && signalSparkline.length > 1 ? signalSparkline : undefined}
@@ -98,12 +100,14 @@ export default function AdminOverviewPage() {
               />
               <KPICard
                 title="Jobs Failing"
+                href="/admin/monitoring"
                 value={overview ? overview.jobs_failing : "—"}
                 subtitle={overview && overview.jobs_failing > 0 ? "Needs attention" : "All jobs healthy"}
                 icon={<ShieldAlert className={`h-5 w-5 ${overview && overview.jobs_failing > 0 ? "text-rose-400" : "text-emerald-400"}`} />}
               />
               <KPICard
                 title="Avg Score Latency"
+                href="/admin/monitoring"
                 value={overview && overview.avg_score_latency_seconds !== null ? `${overview.avg_score_latency_seconds.toFixed(2)}s` : "—"}
                 subtitle="Trend relevance scoring"
                 icon={<Activity className="h-5 w-5 text-emerald-400" />}

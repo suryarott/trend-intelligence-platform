@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { GlassCard } from "./GlassCard";
 import { ArrowUpRight, ArrowDownRight, Minus } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -17,6 +18,8 @@ interface KPICardProps {
   icon?: React.ReactNode;
   sparklineData?: number[];
   variant?: "default" | "glow" | "active";
+  // When set, the whole card opens this screen.
+  href?: string;
 }
 
 export function KPICard({
@@ -27,8 +30,9 @@ export function KPICard({
   icon,
   sparklineData,
   variant = "default",
+  href,
 }: KPICardProps) {
-  return (
+  const card = (
     <GlassCard variant={variant} hoverEffect className="p-5 flex flex-col justify-between">
       <div className="flex items-start justify-between">
         <div>
@@ -92,5 +96,17 @@ export function KPICard({
         )}
       </div>
     </GlassCard>
+  );
+
+  return href ? (
+    <Link
+      href={href}
+      aria-label={`${title}: open details`}
+      className="block rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/60"
+    >
+      {card}
+    </Link>
+  ) : (
+    card
   );
 }
