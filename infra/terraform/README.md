@@ -365,7 +365,10 @@ One-time setup, in this order:
      --query "InstanceInformationList[].[InstanceId,PingStatus]" --output text
    ```
    Still empty after 10 minutes: reboot the server once from the EC2
-   console so the agent picks up its new role.
+   console so the agent picks up its new role. (The AWS console opens in
+   N. Virginia by default; this server is in **Ohio, us-east-2**. That's
+   where it was needed on 2026-10-03: one reboot, then `Online` within
+   15 seconds.)
 4. **Close SSH.** In `terraform.tfvars` set `admin_cidr_blocks = []` and
    `terraform apply` (removes the port 22 rule and the old database
    bootstrap rule). Only do this after step 3 shows `Online`.
