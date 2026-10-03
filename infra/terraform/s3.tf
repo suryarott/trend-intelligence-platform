@@ -145,3 +145,11 @@ resource "aws_iam_role_policy" "app_master_secret_read" {
     }]
   })
 }
+
+# Session Manager: a shell on the server through AWS, with no SSH, no key
+# file and no IP allow-list. A rotating VPN address locked us out of SSH
+# repeatedly. Once it works, admin_cidr_blocks goes empty and port 22 closes.
+resource "aws_iam_role_policy_attachment" "app_ssm" {
+  role       = aws_iam_role.app.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}

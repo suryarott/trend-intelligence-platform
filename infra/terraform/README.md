@@ -332,6 +332,58 @@ console, or with an admin user.
 Schedules (UTC): collectors run daily or every few hours from the moment
 they're enabled; the weekly forecasting jobs run Mondays 01:30–03:00.
 
+## Reaching the server: Session Manager (2026-10-03)
+
+SSH needs your current IP in `admin_cidr_blocks`, and a rotating VPN
+address locked us out four times in four days. Session Manager reaches the
+server through AWS instead: no open port, no key file, any network.
+
+One-time setup, in this order:
+
+1. **Let `terraform-cli` run commands through SSM** (IAM → Users →
+   terraform-cli → Add permissions → Create inline policy → JSON; name it
+   `nexsys-pilot-terraform-ssm`). This is what lets Claude run read-only
+   checks. It's root on that one server, the same power the SSH key has:
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {"Effect": "Allow", "Action": "ssm:SendCommand",
+        "Resource": ["arn:aws:ec2:us-east-2:875699231251:instance/i-077f31760dd0f9a4a",
+                     "arn:aws:ssm:us-east-2::document/AWS-RunShellScript"]},
+       {"Effect": "Allow",
+        "Action": ["ssm:GetCommandInvocation", "ssm:ListCommandInvocations", "ssm:DescribeInstanceInformation"],
+        "Resource": "*"}
+     ]
+   }
+   ```
+2. **`terraform apply`** (expected: 1 to add, the policy that lets the
+   server register with Session Manager).
+3. **Wait up to 10 minutes**, then check the server shows as `Online`:
+   ```bash
+   aws ssm describe-instance-information --region us-east-2 \
+     --query "InstanceInformationList[].[InstanceId,PingStatus]" --output text
+   ```
+   Still empty after 10 minutes: reboot the server once from the EC2
+   console so the agent picks up its new role.
+4. **Close SSH.** In `terraform.tfvars` set `admin_cidr_blocks = []` and
+   `terraform apply` (removes the port 22 rule and the old database
+   bootstrap rule). Only do this after step 3 shows `Online`.
+
+Using it:
+- **You:** AWS console → Systems Manager → Session Manager → Start session →
+  pick the server → a terminal opens in the browser. Run `sudo -i`, then
+  `cd /home/ec2-user/app/infra`. Docker commands are
+  `docker-compose -f docker-compose.aws.yml …` as before.
+- **Claude (read-only checks):**
+  ```bash
+  id=$(aws ssm send-command --region us-east-2 --instance-ids i-077f31760dd0f9a4a \
+    --document-name AWS-RunShellScript --parameters 'commands=["docker ps"]' \
+    --query Command.CommandId --output text)
+  aws ssm get-command-invocation --region us-east-2 --command-id $id \
+    --instance-id i-077f31760dd0f9a4a --query "[Status,StandardOutputContent,StandardErrorContent]" --output text
+  ```
+
 ## Hardening (2026-09-27)
 
 What's already on by default:
