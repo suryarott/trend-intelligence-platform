@@ -13,7 +13,6 @@ trafilatura==1.12.2
 # internally, unlike the abandoned kwplanner project this replaced (see
 # that connector's own docstring) which hardcoded a version that's since
 # been fully decommissioned.
-google-ads==31.4.0
 celery==5.4.0
 redis==5.0.8
 sqlalchemy==2.0.35

@@ -119,7 +119,7 @@ jobs:
         env:
           DATABASE_URL_ADMIN: postgresql+asyncpg://postgres:postgres@localhost:5432/trend_intel_ci
         run: pip install $MIGRATION_DEPS && python -m alembic upgrade head
-      # Mock-transport tests (Apify, Slack, query sets) plus DB tests
+      # Mock-transport tests (Apify, query sets) plus DB tests
       # (repeated task runs, admin kill switch). No network, no tokens.
       - working-directory: apps/ingestion-engine
         run: pip install -r requirements-dev.txt && python -m pytest -q

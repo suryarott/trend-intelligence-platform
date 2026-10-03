@@ -44,70 +44,17 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://app_ingestion:app_ingestion_local_pw@localhost:5432/trend_intel"
     redis_url: str = "redis://localhost:6379/1"
 
-    # Google Trends / Reddit — relocated here as-is from apps/api's
-    # app/connectors/ (the ingestion-engine split). Same real connectors,
-    # same reasoning for defaulting off — see each module's own docstring.
+    # Google Trends (app/connectors/google_trends.py) — free, unofficial
+    # (pytrends), defaults off.
     google_trends_connector_enabled: bool = False
-    reddit_connector_enabled: bool = False
-    reddit_client_id: str = ""
-    reddit_client_secret: str = ""
-    reddit_user_agent: str = "trend-intelligence-platform-ingestion/0.1"
 
-    # eBay (app/connectors/ebay.py) / Etsy (app/connectors/etsy.py) —
-    # 2026-09-09: replaced amazon.py/tiktok.py (omkarcloud-hosted vendor
-    # APIs, removed the same day as Botasaurus — see router.py's
-    # docstring) with genuinely official marketplace APIs instead. Both
-    # are Tier 1 (docs/DATA_ACQUISITION_TIERS.md) — no vendor scraping a
-    # platform on our behalf, no bot-detection risk, just a sanctioned
-    # API. Same off-by-default, operator's-own-key pattern as every
+    # eBay (app/connectors/ebay.py) — the official Browse API: free,
+    # Tier 1 (docs/DATA_ACQUISITION_TIERS.md), real marketplace listings
+    # and prices. Same off-by-default, operator's-own-key pattern as every
     # connector here.
     ebay_connector_enabled: bool = False
     ebay_client_id: str = ""  # "App ID", from developer.ebay.com
     ebay_client_secret: str = ""  # "Cert ID"
-    etsy_connector_enabled: bool = False
-    etsy_api_key: str = ""  # the "keystring" from etsy.com/developers/your-apps
-    # 2026-09-11: live-verified this is actually required — Etsy's real
-    # API rejects a keystring-only x-api-key header with "Shared secret
-    # is required," contrary to what the ping-endpoint example in their
-    # docs implied. The "shared secret" from the same app page, joined to
-    # the keystring with a colon in the header (see etsy.py) — not a
-    # separate OAuth flow, this endpoint is still a plain API-key call.
-    etsy_api_secret: str = ""
-    etsy_daily_quota: int = 10000  # Etsy's own published default: 10,000 requests/24h, 10/sec — app/quota.py enforces it
-
-    # YouTube (app/connectors/youtube.py) — the official YouTube Data API
-    # v3, not a scrape or a vendor intermediary (genuinely Tier 1 in
-    # docs/DATA_ACQUISITION_TIERS.md, unlike amazon/tiktok above). Same
-    # off-by-default, operator's-own-key pattern. Quota resets *daily*
-    # (10,000 units/day per Google Cloud project), not monthly — see
-    # app/quota.py's period="day" support, added for this connector.
-    youtube_connector_enabled: bool = False
-    youtube_api_key: str = ""
-    youtube_daily_unit_budget: int = 500  # well under the 10,000/day free cap; raise if you add search.list (100 units/call) usage
-
-    # Google Keyword Planner (app/connectors/keyword_planner.py) — the
-    # official Google Ads API's KeywordPlanIdeaService, genuinely Tier 1
-    # (docs/DATA_ACQUISITION_TIERS.md), not a scrape. More setup than any
-    # other connector here: a developer token (manual Google review for
-    # real/"Basic" access, not instant) plus a one-time OAuth consent flow
-    # for the refresh token — see scripts/generate_google_ads_refresh_token.py
-    # and the ingestion-engine README's own walkthrough. All five fields
-    # below are required together; the connector refuses to run with any
-    # of them blank, same as amazon.py/tiktok.py refusing on a missing key.
-    keyword_planner_connector_enabled: bool = False
-    keyword_planner_developer_token: str = ""
-    keyword_planner_client_id: str = ""
-    keyword_planner_client_secret: str = ""
-    keyword_planner_refresh_token: str = ""
-    # The manager (MCC) account's customer ID, digits only, no dashes —
-    # authenticates *as* this account (Google Ads API's login-customer-id
-    # header). keyword_planner_customer_id is the account the keyword-idea
-    # query actually runs *against*; left blank, it defaults to the same
-    # manager account, the common case for a solo/individual developer
-    # setup where there's only the one account.
-    keyword_planner_login_customer_id: str = ""
-    keyword_planner_customer_id: str = ""
-
     # DataForSEO Keywords (app/connectors/dataforseo_keywords.py) — a paid
     # reseller of Google Ads API search-volume data (their own docs:
     # "We use Google Ads API as a data source" — a real licensed
@@ -126,16 +73,16 @@ class Settings(BaseSettings):
     dataforseo_daily_keyword_budget: int = 500
 
     # Apify social (app/connectors/apify_social.py) — Tier 2, vendor-
-    # mediated scraping of Reddit/Instagram/TikTok/X/Facebook/YouTube/
-    # Pinterest/Threads/Snapchat. The SAME risk category this codebase
+    # mediated scraping of Reddit/Instagram/TikTok/X/YouTube/
+    # Pinterest/Threads. The SAME risk category this codebase
     # removed amazon.py/tiktok.py over on 2026-09-09 — read that module's
     # docstring and docs/DATA_ACQUISITION_TIERS.md before enabling.
     # Pay-per-result, not a free quota: at the defaults below (50 items x
-    # 8 seeded platforms, once/day) worst case is roughly $29/month —
+    # 7 platforms, once/day) worst case is roughly $25/month —
     # beyond Apify's $5/month free credit.
     apify_connector_enabled: bool = False
     apify_api_token: str = ""  # from https://console.apify.com/settings/integrations
-    apify_platforms: str = "reddit,instagram,tiktok,x,facebook,youtube,pinterest,threads,snapchat"
+    apify_platforms: str = "reddit,instagram,tiktok,x,youtube,pinterest,threads"
     # Per platform per run. X's Actor enforces a 50-tweet minimum, so it
     # uses max(this, 50) regardless.
     apify_max_items_per_platform: int = 50
@@ -151,28 +98,6 @@ class Settings(BaseSettings):
     # Live, 10 Reddit items cost $0.068, so $0.50 covers ~50 items on the
     # priciest Actor while still stopping a runaway run.
     apify_max_charge_usd_per_run: float = 0.50
-    # Facebook's Actor only reads public page URLs (no keyword search
-    # logged-out) — page slugs, one per seed category. Real, large public
-    # brand pages: brand signal, not open trend discovery. Tune per pilot.
-    apify_facebook_pages: str = "nike,sephora,REI,Gymshark,hypebeast,engadget"
-    # Snapchat's Actor only reads public usernames — deliberately empty
-    # (platform skipped) until an operator adds real creator usernames.
-    apify_snapchat_profiles: str = ""
-
-    # Slack (app/connectors/slack.py) — official Web API, read-only bot
-    # token, OPERATOR'S OWN WORKSPACE ONLY: Slack's API terms forbid
-    # persistently storing, or benefiting other organizations with,
-    # another organization's data. slack_team_id is that guard — the
-    # connector refuses any token whose workspace (auth.test) differs.
-    slack_connector_enabled: bool = False
-    slack_bot_token: str = ""  # xoxb-..., from your app's "OAuth & Permissions" page
-    slack_team_id: str = ""  # your own workspace's ID (T...), from auth.test
-    # 12h lookback on a 6-hour schedule: overlap survives one missed run;
-    # re-fetched messages dedupe on external_id at insert.
-    slack_lookback_hours: int = 12
-    slack_max_channels: int = 20
-    slack_max_pages_per_channel: int = 5
-
     # The generic web scraper (Playwright + httpx). Off by default in the
     # sense that matters — SCRAPE_TARGETS_JSON ships pointed at two pages
     # on books.toscrape.com (a real site built specifically for scraping

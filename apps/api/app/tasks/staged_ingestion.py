@@ -5,8 +5,8 @@ tiktok, removed the same day as apps/ingestion-engine's Botasaurus
 anti-detect tier, see that migration's own docstring — to the source
 vocabulary) and hands the raw signals to the exact same app/ingestion/
 common.py::ingest_raw_signals() every other source already goes through
-— a staged row from google_trends/reddit/web_scraping/youtube/
-keyword_planner/ebay/etsy gets identical spam/language/dedup/embed
+— a staged row from google_trends/web_scraping/ebay/
+dataforseo_keywords/apify_* gets identical spam/language/dedup/embed
 treatment to seed_list's, regardless of which service produced it.
 
 NOTE — staged_products has no equivalent pickup here: web_scraping's and

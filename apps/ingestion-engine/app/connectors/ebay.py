@@ -4,7 +4,7 @@
 connector. Genuinely Tier 1 (docs/DATA_ACQUISITION_TIERS.md): eBay's own
 sanctioned endpoint, not a vendor scraping the platform on our behalf.
 
-2026-09-09: added alongside etsy.py to replace amazon.py (removed the
+2026-09-09: added to replace amazon.py (removed the
 same day — omkarcloud's hosted, vendor-scraped Amazon API). Not the same
 marketplace, deliberately: scraping Amazon directly ourselves would trade
 one vendor-scraping risk for another (Amazon's own anti-bot is exactly

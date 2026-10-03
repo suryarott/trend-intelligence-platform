@@ -1,8 +1,6 @@
-"""Free-tier request budget guard for connectors (youtube.py, etsy.py)
-whose free plans cap total requests at a number small enough (10,000
-units/day, 10,000 requests/day respectively — see each connector's own
-docstring) that a bug or an over-eager beat schedule could burn the whole
-budget in one run. Same "bounded, explicit budget" reasoning the
+"""Request budget guard for connectors whose plans cap total requests at
+a number small enough that a bug or an over-eager beat schedule could burn
+the whole budget in one run. Same "bounded, explicit budget" reasoning the
 architecture doc's NFR1 Cost Governor applies to LLM spend, applied here
 to a different metered resource.
 
@@ -35,7 +33,7 @@ def _key(source: str, period: str) -> str:
 
 async def try_reserve(source: str, limit: int, period: str = "month", cost: int = 1) -> bool:
     """Atomically claims `cost` against `source`'s free-tier budget for
-    this period ("month" or "day" — youtube.py's quota resets daily,
+    this period ("month" or "day" — e.g. a daily keyword budget,
     amazon.py's/tiktok.py's reset monthly) and returns whether that claim
     fits under `limit`. Call this *before* the actual API request, not
     after — an exhausted budget then costs zero real calls instead of one
@@ -54,7 +52,7 @@ async def try_reserve(source: str, limit: int, period: str = "month", cost: int 
     back-to-back in the same worker process, since a cached client binds
     to whichever asyncio event loop first touched it and every task here
     runs inside its own asyncio.run(). Same latent bug here — this
-    module's connectors (youtube.py, etsy.py) run as separate Celery
+    module's connectors run as separate Celery
     tasks too, just never happened to be exercised twice in one process
     before. A quota check is once per connector run, not a hot path, so a
     fresh connection each time costs nothing worth optimizing for."""

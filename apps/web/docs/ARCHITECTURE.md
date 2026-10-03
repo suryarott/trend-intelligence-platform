@@ -26,7 +26,7 @@ flowchart LR
 
     subgraph external["External Sources"]
         GT["Google Trends"]
-        RD["Reddit API"]
+        EB["eBay API"]
         WWW["Web (httpx/Playwright)"]
     end
 
@@ -37,7 +37,7 @@ flowchart LR
     IE --> REDIS
     BEAT --> REDIS
     IE --> GT
-    IE --> RD
+    IE --> EB
     IE --> WWW
 ```
 
@@ -45,7 +45,7 @@ flowchart LR
 
 ### Ingestion Pipeline (every 30min–2hr)
 
-1. **Celery Beat** triggers `run_google_trends`, `run_reddit`, `run_scrape`
+1. **Celery Beat** triggers `run_google_trends`, `run_scrape`, `run_ebay`
 2. **Router Agent** classifies each scrape target (static vs JS, known parser vs LLM)
 3. **Fetch** retrieves HTML (httpx/Playwright per routing decision)
 4. **Extract** parses products (named parser or Crawl4AI + LLM fallback)

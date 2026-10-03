@@ -45,6 +45,7 @@ class FakeApify:
         self.runs = {}
         self.starts = []  # (actor, params, input)
         self.dropped_instagram_poll = False
+        self.payment_required = set()  # actors answered with 402 at run start
         self.aborted = []
         self.stuck = False
         self.completed = set()
@@ -56,7 +57,7 @@ class FakeApify:
             actor = path.split("/acts/")[1].split("/")[0]
             assert "/" not in actor and "~" in actor, actor
             self.starts.append((actor, dict(request.url.params), json.loads(request.content)))
-            if actor == "apify~facebook-posts-scraper":
+            if actor in self.payment_required:
                 return httpx.Response(402, json={"error": {"type": "payment-required", "message": "Not enough usage credit"}})
             rid = f"r{next(self.run_ids)}"
             self.runs[rid] = actor
@@ -102,7 +103,7 @@ def fake(monkeypatch):
     monkeypatch.setattr(settings, "apify_api_token", "test-token")
     monkeypatch.setattr(settings, "apify_max_items_per_platform", 10)
     monkeypatch.setattr(settings, "apify_max_charge_usd_per_run", 0.5)
-    monkeypatch.setattr(settings, "apify_platforms", "reddit,instagram,tiktok,x,facebook,youtube,pinterest,threads,snapchat")
+    monkeypatch.setattr(settings, "apify_platforms", "reddit,instagram,tiktok,x,youtube,pinterest,threads")
     return api
 
 
@@ -118,6 +119,7 @@ def test_refuses_when_disabled(monkeypatch):
 
 
 def test_full_pull(fake):
+    fake.payment_required.add("apidojo~tweet-scraper")
     connector, results = _fetch()
 
     reddit_actor, reddit_params, reddit_input = next(s for s in fake.starts if s[0].startswith("trudax"))
@@ -137,9 +139,8 @@ def test_full_pull(fake):
     # Failed run's already-billed partial data kept, failure still reported.
     tt = results["apify_tiktok"]
     assert len(tt.signals) == 1 and tt.failed == ["run FAILED: Actor crashed"] and tt.signals[0]["engagement"] == 1015
-    # 402 isolated to Facebook; Snapchat skipped with no seeds.
-    assert results["apify_facebook"].signals == [] and "Not enough usage credit" in results["apify_facebook"].failed[0]
-    assert results["apify_snapchat"].failed == ["no seeds configured"]
+    # 402 isolated to X; every other platform still ran.
+    assert results["apify_x"].signals == [] and "Not enough usage credit" in results["apify_x"].failed[0]
     reddit = results["apify_reddit"].signals
     assert len(reddit) == 1
     r = reddit[0]

@@ -31,14 +31,9 @@ per keyword (58 items against a cap of 10); and Pinterest search mode
 returns `repin_count: null`, now stored as NULL engagement rather than a
 misleading 0.
 
-Two platforms can't do keyword/trend discovery logged-out at all, only
-fixed-account monitoring: Facebook (public page URLs only) and Snapchat
-(public usernames only). Facebook ships with a small seed list of real,
-large public brand pages — brand signal, not open trend discovery.
-Snapchat ships with NO seeds and is skipped until an operator adds real
-creator usernames (APIFY_SNAPCHAT_PROFILES): inventing plausible-looking
-usernames would be fabricated config, and its best Actor has ~4 monthly
-users, the thinnest dependency here.
+Facebook and Snapchat were removed 2026-10-03: neither can do keyword/
+trend discovery logged-out (public page URLs / usernames only), so they
+produced brand monitoring at best. Recoverable from git history.
 
 Replaces apify_reddit.py (2026-09-26, same day) — Reddit folded in as
 one platform among many; its SOURCE_NAME (`apify_reddit`) is unchanged.
@@ -239,19 +234,6 @@ def _parse_x(item: dict) -> Parsed:
     )
 
 
-def _parse_facebook(item: dict) -> Parsed:
-    if not item.get("postId") or not item.get("text"):
-        return None
-    page = item.get("pageName") or "unknown page"
-    engagement = _engagement(item.get("likes"), item.get("comments"), item.get("shares"))
-    return Item(
-        item["postId"], f"Facebook ({page}): {_snippet(item['text'])}", engagement,
-        url=item.get("url"), published_at=_ts(item.get("time") or item.get("timestamp")),
-        query=_last_path_part(item.get("inputUrl")),  # the seeded page slug
-        metrics=_metrics(likes=item.get("likes"), comments=item.get("comments"), shares=item.get("shares")),
-    )
-
-
 def _parse_youtube(item: dict) -> Parsed:
     if not item.get("id") or not item.get("title"):
         return None
@@ -284,18 +266,6 @@ def _parse_threads(item: dict) -> Parsed:
         url=item.get("url"), published_at=_ts(item.get("posted_at")),
         metrics=_metrics(likes=item.get("like_count"), replies=item.get("reply_count"),
                          reposts=item.get("repost_count"), quotes=item.get("quote_count")),
-    )
-
-
-def _parse_snapchat(item: dict) -> Parsed:
-    if not item.get("videoId") or not item.get("caption"):
-        return None
-    username = (item.get("creator") or {}).get("username") or "unknown"
-    stats = item.get("engagement") or {}
-    return Item(
-        item["videoId"], f"Snapchat Spotlight (@{username}): {_snippet(item['caption'])}",
-        _engagement(stats.get("shares"), stats.get("comments")),
-        metrics=_metrics(shares=stats.get("shares"), comments=stats.get("comments")),
     )
 
 
@@ -355,19 +325,6 @@ PLATFORMS: dict[str, Platform] = {
             max_queries=5,
         ),
         Platform(
-            key="facebook",
-            source="apify_facebook",
-            actor_id="apify/facebook-posts-scraper",
-            seeds=lambda: _csv(settings.apify_facebook_pages),
-            build_runs=lambda seeds, cap: [
-                {
-                    "startUrls": [{"url": f"https://www.facebook.com/{page}/"} for page in seeds],
-                    "resultsLimit": _per_seed(cap, seeds),
-                }
-            ],
-            parse=_parse_facebook,
-        ),
-        Platform(
             key="youtube",
             source="apify_youtube",
             actor_id="streamers/youtube-scraper",
@@ -397,14 +354,6 @@ PLATFORMS: dict[str, Platform] = {
                 for query in seeds
             ],
             parse=_parse_threads,
-        ),
-        Platform(
-            key="snapchat",
-            source="apify_snapchat",
-            actor_id="maximedupre/snapchat-user-spotlight-scraper",
-            seeds=lambda: _csv(settings.apify_snapchat_profiles),
-            build_runs=lambda seeds, cap: [{"profiles": seeds, "maxVideosPerProfile": _per_seed(cap, seeds)}],
-            parse=_parse_snapchat,
         ),
     )
 }

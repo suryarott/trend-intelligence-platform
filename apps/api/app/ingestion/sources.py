@@ -15,50 +15,44 @@ live here once rather than as string literals duplicated in both places.
 """
 
 SOURCE_GOOGLE_TRENDS = "google_trends"
-SOURCE_REDDIT = "reddit"
 SOURCE_WEB_SCRAPING = "web_scraping"
-SOURCE_YOUTUBE = "youtube"
-SOURCE_KEYWORD_PLANNER = "keyword_planner"
 SOURCE_EBAY = "ebay"
-SOURCE_ETSY = "etsy"
 SOURCE_DATAFORSEO_KEYWORDS = "dataforseo_keywords"
 SOURCE_APIFY_REDDIT = "apify_reddit"
 SOURCE_APIFY_INSTAGRAM = "apify_instagram"
 SOURCE_APIFY_TIKTOK = "apify_tiktok"
 SOURCE_APIFY_X = "apify_x"
-SOURCE_APIFY_FACEBOOK = "apify_facebook"
 SOURCE_APIFY_YOUTUBE = "apify_youtube"
 SOURCE_APIFY_PINTEREST = "apify_pinterest"
 SOURCE_APIFY_THREADS = "apify_threads"
-SOURCE_APIFY_SNAPCHAT = "apify_snapchat"
-SOURCE_SLACK = "slack"
+
+# Collectors removed 2026-10-03 (migration 0043): reddit (official API,
+# access rejected), youtube (Data API), keyword_planner, etsy, slack,
+# apify_facebook, apify_snapchat. The three names below stay only as the
+# family labels in SOURCE_FAMILIES.
+SOURCE_REDDIT = "reddit"
+SOURCE_YOUTUBE = "youtube"
+SOURCE_KEYWORD_PLANNER = "keyword_planner"
 
 ENGINE_SOURCES = (
     SOURCE_GOOGLE_TRENDS,
-    SOURCE_REDDIT,
     SOURCE_WEB_SCRAPING,
-    SOURCE_YOUTUBE,
-    SOURCE_KEYWORD_PLANNER,
     SOURCE_EBAY,
-    SOURCE_ETSY,
     SOURCE_DATAFORSEO_KEYWORDS,
     SOURCE_APIFY_REDDIT,
     SOURCE_APIFY_INSTAGRAM,
     SOURCE_APIFY_TIKTOK,
     SOURCE_APIFY_X,
-    SOURCE_APIFY_FACEBOOK,
     SOURCE_APIFY_YOUTUBE,
     SOURCE_APIFY_PINTEREST,
     SOURCE_APIFY_THREADS,
-    SOURCE_APIFY_SNAPCHAT,
-    SOURCE_SLACK,
 )
 
-# Several connectors observe the SAME underlying platform through a
-# different access path: the official Reddit API vs an Apify Reddit
-# scraper, the YouTube Data API vs an Apify YouTube scraper, Google Ads
-# Keyword Planner vs DataForSEO (which resells the same Google Ads search
-# volume). For BR-001's "confirmed by >= N sources" rule and for
+# Connectors can observe the SAME underlying platform through different
+# access paths (an official API vs an Apify scraper; DataForSEO vs Google
+# Ads itself). The official ones are gone, so today these entries only
+# matter for old rows already in raw_signals, and they keep the rule
+# working if a second path is ever added. For BR-001's "confirmed by >= N sources" rule and for
 # source_count/source_breadth, those must count as ONE source — otherwise
 # a single Reddit thread picked up by both connectors would "confirm"
 # itself. Anything not listed here is its own family.

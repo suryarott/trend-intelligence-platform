@@ -43,29 +43,6 @@ async def _run_google_trends() -> dict:
     return {"inserted": inserted, "failed_keywords": failed}
 
 
-@celery_app.task(name="app.tasks.run_reddit")
-def run_reddit() -> dict:
-    return asyncio.run(track_run("collect_reddit", _run_reddit()))
-
-
-async def _run_reddit() -> dict:
-    if not settings.reddit_connector_enabled:
-        return {"skipped_disabled": True}
-    if not await is_enabled_in_admin("reddit"):
-        return _DISABLED_IN_ADMIN
-    from app.connectors.reddit import RedditConnector
-
-    try:
-        connector = RedditConnector()
-    except RuntimeError as exc:
-        logger.info("reddit: %s", exc)
-        return {"skipped_disabled": True, "reason": str(exc)}
-
-    items, failed = await connector.fetch_signals()
-    inserted = await insert_raw_signals(items)
-    return {"inserted": inserted, "failed_subreddits": failed}
-
-
 @celery_app.task(name="app.tasks.run_scrape")
 def run_scrape() -> dict:
     return asyncio.run(track_run("collect_scrape", _run_scrape()))
@@ -126,53 +103,6 @@ async def _run_ebay() -> dict:
     inserted_signals = await insert_raw_signals(signals)
     inserted_products = await insert_products(products)
     return {"inserted_signals": inserted_signals, "inserted_products": inserted_products, "failed_terms": failed}
-
-
-@celery_app.task(name="app.tasks.run_etsy")
-def run_etsy() -> dict:
-    return asyncio.run(track_run("collect_etsy", _run_etsy()))
-
-
-async def _run_etsy() -> dict:
-    if not settings.etsy_connector_enabled:
-        return {"skipped_disabled": True}
-    if not await is_enabled_in_admin("etsy"):
-        return _DISABLED_IN_ADMIN
-    from app.connectors.etsy import EtsyConnector
-
-    try:
-        connector = EtsyConnector()
-    except RuntimeError as exc:
-        logger.info("etsy: %s", exc)
-        return {"skipped_disabled": True, "reason": str(exc)}
-
-    signals, products, failed = await connector.fetch_signals()
-    inserted_signals = await insert_raw_signals(signals)
-    inserted_products = await insert_products(products)
-    return {"inserted_signals": inserted_signals, "inserted_products": inserted_products, "failed_terms": failed}
-
-
-@celery_app.task(name="app.tasks.run_youtube")
-def run_youtube() -> dict:
-    return asyncio.run(track_run("collect_youtube", _run_youtube()))
-
-
-async def _run_youtube() -> dict:
-    if not settings.youtube_connector_enabled:
-        return {"skipped_disabled": True}
-    if not await is_enabled_in_admin("youtube"):
-        return _DISABLED_IN_ADMIN
-    from app.connectors.youtube import YouTubeConnector
-
-    try:
-        connector = YouTubeConnector()
-    except RuntimeError as exc:
-        logger.info("youtube: %s", exc)
-        return {"skipped_disabled": True, "reason": str(exc)}
-
-    items, failed = await connector.fetch_signals()
-    inserted = await insert_raw_signals(items)
-    return {"inserted": inserted, "failed": failed}
 
 
 @celery_app.task(name="app.tasks.run_dataforseo_keywords")
@@ -240,51 +170,3 @@ async def _run_apify_social() -> dict:
     summary["total_cost_usd"] = round(total_cost, 4)
     summary["monthly_usage_usd"] = connector.monthly_usage_usd
     return summary
-
-
-@celery_app.task(name="app.tasks.run_slack")
-def run_slack() -> dict:
-    return asyncio.run(track_run("collect_slack", _run_slack()))
-
-
-async def _run_slack() -> dict:
-    if not settings.slack_connector_enabled:
-        return {"skipped_disabled": True}
-    if not await is_enabled_in_admin("slack"):
-        return _DISABLED_IN_ADMIN
-    from app.connectors.slack import SlackConnector
-
-    try:
-        connector = SlackConnector()
-    except RuntimeError as exc:
-        logger.info("slack: %s", exc)
-        return {"skipped_disabled": True, "reason": str(exc)}
-
-    items, failed = await connector.fetch_signals()
-    inserted = await insert_raw_signals(items)
-    if failed:
-        logger.warning("slack: %s", failed)
-    return {"inserted": inserted, "failed": failed}
-
-
-@celery_app.task(name="app.tasks.run_keyword_planner")
-def run_keyword_planner() -> dict:
-    return asyncio.run(track_run("collect_keyword_planner", _run_keyword_planner()))
-
-
-async def _run_keyword_planner() -> dict:
-    if not settings.keyword_planner_connector_enabled:
-        return {"skipped_disabled": True}
-    if not await is_enabled_in_admin("keyword_planner"):
-        return _DISABLED_IN_ADMIN
-    from app.connectors.keyword_planner import KeywordPlannerConnector
-
-    try:
-        connector = KeywordPlannerConnector()
-    except RuntimeError as exc:
-        logger.info("keyword_planner: %s", exc)
-        return {"skipped_disabled": True, "reason": str(exc)}
-
-    items, failed = await connector.fetch_signals()
-    inserted = await insert_raw_signals(items)
-    return {"inserted": inserted, "failed": failed}

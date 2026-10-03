@@ -41,8 +41,7 @@ at app.dataforseo.com, not a code or credentials problem; that same
 pass caught a real gap fixed below (this endpoint returns a genuinely
 useful {status_code, status_message} JSON body even on 4xx responses,
 which a blind `raise_for_status()` would have swallowed into a generic
-"403 Forbidden" — same "live run catches a real gap" situation
-etsy.py's own docstring describes). Second pass, after the user
+"403 Forbidden"). Second pass, after the user
 completed account verification: real data for all 6 seed keywords,
 correct `monthly_searches`-derived trend notes (e.g. "wireless
 earbuds" up 87%, "skincare routine" down 62%), real cost of $0.09 for
@@ -67,6 +66,7 @@ import httpx
 from app.config import settings
 from app.raw_archive import archive
 from app.quota import try_reserve
+from app.query_sets import active_keywords
 
 API_URL = "https://api.dataforseo.com/v3/keywords_data/google_ads/search_volume/live"
 SOURCE_NAME = "dataforseo_keywords"
@@ -99,11 +99,8 @@ class DataForSeoKeywordsConnector:
     async def fetch_signals(self, keywords: list[str] | None = None) -> tuple[list[dict], list[str]]:
         """Returns (staged_raw_signals dicts, non-empty only on total
         failure — one API call covers the whole keyword list in a single
-        task, same "nothing to isolate per-keyword" situation as
-        keyword_planner.py's own fetch_signals)."""
-        from app.connectors.keyword_planner import SEED_KEYWORDS  # reused verbatim, see module docstring
-
-        keywords = keywords or SEED_KEYWORDS
+        task, so there is nothing to isolate per keyword)."""
+        keywords = keywords or active_keywords()
 
         if not await try_reserve(SOURCE_NAME, settings.dataforseo_daily_keyword_budget, period="day", cost=len(keywords)):
             return [], ["daily keyword budget exhausted"]

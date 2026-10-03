@@ -8,12 +8,11 @@ also need to know about independently.
 
 ## What moved here, and why
 
-- **Google Trends** (`app/connectors/google_trends.py`) and **Reddit**
-  (`app/connectors/reddit.py`) — relocated verbatim from `apps/api`'s own
-  `app/connectors/`. Same real, working fetch logic; only the process
-  boundary and the output destination changed (staged tables here,
-  instead of a direct call into `apps/api`'s own ingestion pipeline in
-  the same process).
+- **Google Trends** (`app/connectors/google_trends.py`) — relocated
+  verbatim from `apps/api`'s own `app/connectors/`. Same real, working
+  fetch logic; only the process boundary and the output destination
+  changed (staged tables here, instead of a direct call into `apps/api`'s
+  own ingestion pipeline in the same process).
 - **Web scraping** (`app/scraping/`) — new. Two-tier fetch (`httpx` first,
   Playwright for targets that declare or get classified `needs_js`), then
   either a structured product extraction (`app/scraping/products.py` —
@@ -22,29 +21,22 @@ also need to know about independently.
   cleaning. Used to be a three-tier fetch with a Botasaurus-driven
   anti-detect tier for bot-walled targets — removed 2026-09-09, see "The
   Router Agent" below for what a bot-walled target does instead now.
-- **eBay** (`app/connectors/ebay.py`) and **Etsy**
-  (`app/connectors/etsy.py`) — new, replacing the old omkarcloud-hosted
-  Amazon/TikTok connectors (also removed 2026-09-09, same day as
-  Botasaurus — see `docs/DATA_ACQUISITION_TIERS.md` at the repo root).
-  Both are genuinely official marketplace APIs — eBay's OAuth2
-  `client_credentials` Browse API, Etsy's `x-api-key` Open API v3 — not a
-  vendor scraping a platform on our behalf. See "Turning sources on"
-  below for setup.
-- **YouTube** (`app/connectors/youtube.py`) — new. Calls the *official*
-  YouTube Data API v3 directly — no vendor scraping the platform on our
-  behalf. See "Turning sources on" below, and
-  [docs/DATA_ACQUISITION_TIERS.md](../../docs/DATA_ACQUISITION_TIERS.md)
-  at the repo root for why that distinction (Tier 1 vs. vendor-mediated
-  Tier 2) matters and how every source here is actually classified.
-- **Keyword Planner** (`app/connectors/keyword_planner.py`) — new. The
-  official Google Ads API's `KeywordPlanIdeaService` — real search-volume
-  and month-by-month trend data, genuinely Tier 1 like YouTube above.
-  Replaces an earlier idea of wrapping
-  [github.com/iamaris/kwplanner](https://github.com/iamaris/kwplanner):
-  investigated and rejected — that project's last commit was 2021,
-  built against the legacy AdWords API Google fully decommissioned in
-  April 2022. See "Keyword Planner setup" below — this one needs
-  meaningfully more setup than every other source here.
+- **eBay** (`app/connectors/ebay.py`) — the official Browse API
+  (OAuth2 `client_credentials`): free, real marketplace listings and
+  prices, and not a vendor scraping a platform on our behalf. It replaced
+  the omkarcloud-hosted Amazon/TikTok connectors (removed 2026-09-09, same
+  day as Botasaurus; see `docs/DATA_ACQUISITION_TIERS.md` at the repo
+  root). See "Turning sources on" below for setup.
+- **DataForSEO Keywords** (`app/connectors/dataforseo_keywords.py`) and
+  **Apify social** (`app/connectors/apify_social.py`) — see their
+  sections below.
+
+**Removed 2026-10-03** (unused, or unable to work; all recoverable from
+git history): Reddit's official API (access was rejected), Etsy, YouTube's
+Data API, Keyword Planner (DataForSEO sells the same data), Slack, and
+Apify's Facebook and Snapchat platforms. What stays is what gets us free
+or cheap e-commerce data: Google Trends, eBay, the web scraper,
+DataForSEO, and Apify's keyword-search platforms.
 
 ## Bot-walled targets: no anti-detect tier any more
 
@@ -125,105 +117,37 @@ docker compose up -d ingestion-engine ingestion-engine-beat
 
 Nothing here runs against a real external source until you say so —
 same "off by default, a deliberate operator decision" pattern as
-`apps/api` has always used for these:
+`apps/api` has always used for these. Each source also needs its toggle
+switched on in Admin → Sources (every source starts disabled there), and
+a collector that is switched on but can't run (missing credentials, or
+every request failing) shows up as a failed job in Admin → Monitoring.
 
 - **Google Trends**: `GOOGLE_TRENDS_CONNECTOR_ENABLED=true`. No account
   needed; accepting `pytrends`' ToS exposure at whatever volume you run
   it at is the actual decision.
-- **Reddit**: register a free "script" app at reddit.com/prefs/apps, then
-  `REDDIT_CONNECTOR_ENABLED=true`, `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`.
 - **Web scraping**: on by default (`SCRAPE_CONNECTOR_ENABLED=true`),
   pointed at two `books.toscrape.com` category pages — a real site built
   specifically for scraping practice (no `robots.txt`, "We love being
   scraped!" on every page), not a production target. Add real targets via
   `SCRAPE_TARGETS_JSON` — each URL you add is your own robots.txt/ToS
-  decision, the same way the two flags above are. The two shipped
-  targets pin `"needs_js": false` explicitly (both are known-static
-  pages); omit it on a target you add to let the Router Agent (see above)
-  decide instead, or set it yourself if you already know.
+  decision. The two shipped targets pin `"needs_js": false` explicitly;
+  omit it on a target you add to let the Router Agent (see above) decide.
 - **eBay**: register a free app at
   [developer.ebay.com/my/keys](https://developer.ebay.com/my/keys)
   (instant, no approval wait) for an "App ID"/"Cert ID" pair, then
   `EBAY_CONNECTOR_ENABLED=true`, `EBAY_CLIENT_ID=...`, `EBAY_CLIENT_SECRET=...`.
-- **Etsy**: create a free app at
-  [etsy.com/developers/your-apps](https://www.etsy.com/developers/your-apps)
-  — a short app-review step, not fully instant, but nowhere near Reddit's/
-  Google Ads' review process. Requires a Website URL (Etsy's own form
-  marks it required); if you don't have a live product site yet, a
-  simple honest one-pager describing what you're building is enough —
-  it doesn't need to be more than that. Once approved, the app page
-  shows **both** a keystring and a shared secret — you need both:
-  `ETSY_CONNECTOR_ENABLED=true`, `ETSY_API_KEY=<keystring>`,
-  `ETSY_API_SECRET=<shared secret>`. A keystring-only header gets a real
-  403 from Etsy's API (live-verified 2026-09-11) — this isn't optional
-  the way a "secret" name might suggest.
-- **YouTube**: enable "YouTube Data API v3" on a free Google Cloud
-  project (console.cloud.google.com/apis/library/youtube.googleapis.com,
-  no billing required), then `YOUTUBE_CONNECTOR_ENABLED=true`,
-  `YOUTUBE_API_KEY=...`.
-- **Keyword Planner**: see "Keyword Planner setup" below — five
-  credential fields, not one, plus a manual Google review step.
 - **DataForSEO Keywords**: pay-as-you-go account at
   [app.dataforseo.com](https://app.dataforseo.com), then
   `DATAFORSEO_CONNECTOR_ENABLED=true`, `DATAFORSEO_LOGIN`,
   `DATAFORSEO_PASSWORD` from the API Access tab (distinct from your
   account login). Real (small) dollar cost per call, not a free quota —
-  see `dataforseo_keywords.py`'s own docstring.
-- **Apify social** (Reddit, Instagram, TikTok, X, Facebook, YouTube,
-  Pinterest, Threads, Snapchat): see "Apify social setup" below — read
-  it before flipping this on, it's a materially different risk category
-  from every connector above it.
-- **Slack** (your own workspace only): see "Slack setup" below.
-
-## Keyword Planner setup
-
-This is the one source here with real setup, not just "paste in a key" —
-worth walking through end to end since two of the five steps aren't
-obvious from Google's own docs alone.
-
-1. **A Google Ads manager (MCC) account.** Free, at
-   [ads.google.com/home/tools/manager-accounts](https://ads.google.com/home/tools/manager-accounts/).
-   Developer tokens are issued at the manager-account level.
-2. **Apply for a developer token** via that account's API Center
-   (`ads.google.com/aw/apicenter`). If you're an individual rather than a
-   registered company, put "Individual" as the company name and a real,
-   working URL (a GitHub or LinkedIn profile) — Google rejects placeholder
-   URLs. You'll land on **Test Account Access** first automatically; **Basic
-   Access** (needed for real search-volume data, not just sandbox test
-   accounts) is a separate, manual Google review — no fixed turnaround
-   time, and they may email you for clarification.
-3. **An OAuth2 "Desktop app" client** — a *different*, free Google Cloud
-   step: create/select a project in Cloud Console, enable "Google Ads
-   API" under APIs & Services, then create an OAuth client ID of type
-   **Desktop app** under Credentials. Download the resulting
-   `client_secret_....json` — its `client_id`/`client_secret` go into
-   `KEYWORD_PLANNER_CLIENT_ID`/`KEYWORD_PLANNER_CLIENT_SECRET`. This step
-   doesn't depend on step 2's review finishing — do it in parallel.
-4. **Generate a refresh token** — a one-time OAuth consent flow only you
-   can do (it opens a real browser, you log into your own Google account,
-   you click Allow). Run, on your own machine (not inside Docker — it
-   needs a real browser):
-   ```bash
-   python -m pip install google-auth-oauthlib
-   python scripts/generate_google_ads_refresh_token.py "C:\path\to\client_secret_....json"
-   ```
-   Log in as whichever account is the *manager* of your Ads MCC account
-   from step 1. The script prints a refresh token — put it in
-   `KEYWORD_PLANNER_REFRESH_TOKEN`. It doesn't expire under normal use, so
-   this only needs doing once.
-5. **Find your customer ID** — the manager account's own ID, shown at the
-   top of the Google Ads UI once you're logged into it, e.g. `123-456-7890`.
-   Strip the dashes into `KEYWORD_PLANNER_LOGIN_CUSTOMER_ID` (leave
-   `KEYWORD_PLANNER_CUSTOMER_ID` blank to default to the same account —
-   the common case unless you're managing multiple client accounts under
-   one MCC).
-
-Once all five `KEYWORD_PLANNER_*` fields plus
-`KEYWORD_PLANNER_CONNECTOR_ENABLED=true` are set, the connector runs —
-though real search-volume numbers (as opposed to Google's bucketed
-ranges for accounts with no ad-spend history) may depend on Basic Access
-actually being approved; that's Google's own behavior to verify against
-a real token, not something this codebase can control or fake around.
+  see `dataforseo_keywords.py`'s own docstring. It searches the keywords
+  of the active query sets (`INGESTION_QUERY_CATEGORIES`, default
+  `generic`: six keywords, about $0.09 a run).
+- **Apify social** (Reddit, Instagram, TikTok, X, YouTube, Pinterest,
+  Threads): see "Apify social setup" below — read it before flipping this
+  on, it's a materially different risk category from every connector
+  above it.
 
 ## Apify social setup
 
@@ -265,27 +189,23 @@ original six seeds).
 | Instagram | `apify/instagram-hashtag-scraper` | hashtags derived from the active query sets | 1.90–2.60 |
 | TikTok | `clockworks/tiktok-scraper` | keyword search | 1.70 |
 | X | `apidojo/tweet-scraper` | keyword search, 50-tweet minimum per run | 0.40 |
-| Facebook | `apify/facebook-posts-scraper` | public page URLs only (`APIFY_FACEBOOK_PAGES`) | 2.00 |
 | YouTube | `streamers/youtube-scraper` | keyword search | 2.40 |
 | Pinterest | `bovi/pinterest-scraper` | keyword search | 2.80–5.00 |
 | Threads | `themineworks/threads-scraper` | keyword search, one query per run | 2.00 |
-| Snapchat | `maximedupre/snapchat-user-spotlight-scraper` | public usernames only (`APIFY_SNAPCHAT_PROFILES`) | 2.65 |
 
 Every Actor was verified logged-out and pay-per-result (no monthly
 rental) against its own Store page before building. Things worth knowing:
 
-- **Facebook and Snapchat can't do trend discovery.** Neither Actor
-  supports keyword search logged-out. Facebook ships with six large
-  public brand pages (brand signal); Snapchat ships with no usernames and
-  is skipped until you add real ones — its Actor also has only ~4
-  monthly users, the thinnest dependency here.
+- **Facebook and Snapchat were removed 2026-10-03**: neither Actor
+  supports keyword search logged-out, so they could only monitor fixed
+  pages and usernames, not discover trends.
 - **Pinterest's Actor is thinly used** — the only well-rated one is a
   $35/month rental. Swap if it proves unreliable (its parser in
   `apify_social.py` is coupled to its output schema).
 - **X needs a paid Apify plan in practice**: free users get 5 runs/month
   of 10 items, against the Actor's own 50-tweet minimum.
-- **Cost**: `APIFY_MAX_ITEMS_PER_PLATFORM` (50) × 8 seeded platforms,
-  once/day, is roughly $29/month worst case — beyond the $5 free credit.
+- **Cost**: `APIFY_MAX_ITEMS_PER_PLATFORM` (50) × 7 platforms,
+  once/day, is roughly $25/month worst case — beyond the $5 free credit.
   `APIFY_DAILY_ITEM_BUDGET` (500) caps items *requested* per day across
   all platforms, before any run starts. Each finished run's real cost
   (Apify's `usageTotalUsd`) is also logged per platform and in total on
@@ -299,7 +219,7 @@ rental) against its own Store page before building. Things worth knowing:
 
 **Live-verified 2026-09-26** against a real free-plan account: 7 of 8
 seeded platforms returned real data on the first run, which also caught
-four real gaps, all since fixed — Facebook's run succeeded but the single
+four real gaps, all since fixed — a (since removed) Facebook run succeeded but the single
 long-held HTTP call dropped before returning it (runs are now started,
 polled, then read, so a dropped connection just retries); Reddit's vote
 and comment counts only exist with `includeMediaLinks`, and without its
@@ -307,111 +227,26 @@ and comment counts only exist with `includeMediaLinks`, and without its
 `maxItems` turned out to be per keyword; and Pinterest search returns no
 repin counts, now stored as NULL engagement rather than a misleading 0.
 
-## Slack setup
+## Budgets
 
-Reads channels in **your own Slack workspace** that you've invited the
-bot into — e.g. a `#trend-watch` channel where your team posts things
-they're seeing. Your own workspace only: Slack's API terms forbid
-persistently storing another organization's data or using it to benefit
-other organizations, which is what this pipeline does with every signal.
-`SLACK_TEAM_ID` enforces that — the connector refuses any token whose
-workspace doesn't match.
+`app/quota.py` is a Redis-backed counter, keyed per source per calendar
+day (or month), that a connector checks *before* spending a call. Once the
+budget is claimed the connector stops and says so in its task result,
+rather than erroring. It currently guards DataForSEO's daily keyword
+budget (`DATAFORSEO_DAILY_KEYWORD_BUDGET`, default 500). eBay's Browse API
+is quota'd by eBay at a number far above this service's handful of calls a
+day, so `ebay.py` has no guard of its own.
 
-1. At [api.slack.com/apps](https://api.slack.com/apps): **Create New App →
-   From a manifest**, pick **your own workspace**, and paste:
-   ```yaml
-   display_information:
-     name: Trend Intelligence Reader
-   features:
-     bot_user:
-       display_name: trend-reader
-       always_online: false
-   oauth_config:
-     scopes:
-       bot:
-         - channels:read
-         - channels:history
-         - groups:read
-         - groups:history
-   settings:
-     org_deploy_enabled: false
-     socket_mode_enabled: false
-     token_rotation_enabled: false
-   ```
-   Read-only scopes: list channels and read their history, public and
-   private. The bot can only read channels it's been invited into.
-2. **Install to Workspace**, then copy the **Bot User OAuth Token**
-   (`xoxb-...`) from "OAuth & Permissions" into `SLACK_BOT_TOKEN`.
-3. **Find your team ID** — run this with your token and copy `team_id`
-   (starts with `T`) into `SLACK_TEAM_ID`:
-   ```bash
-   curl -H "Authorization: Bearer xoxb-your-token" https://slack.com/api/auth.test
-   ```
-4. **Invite the bot** into each channel it should read: `/invite @trend-reader`.
-5. Set `SLACK_CONNECTOR_ENABLED=true`, then enable `slack` in Admin → Sources.
-
-Runs every 6 hours with a 12-hour lookback (one missed run doesn't lose
-messages; re-fetched ones dedupe). Top-level messages only — thread
-replies aren't read, but their count adds to the parent's engagement.
-Stores a ~200-char snippet, the channel name and reply/reaction counts;
-user mentions become `@someone` and no author identity is ever stored.
-Because the app lives in the same workspace it's installed in, it counts
-as an internal app and keeps Slack's normal rate limits (not the 2025
-1-request/minute throttle on distributed non-Marketplace apps).
-
-Not yet live-tested — no Slack workspace exists in this environment. The
-flow was verified against a mocked Slack API; the first real run is the
-actual verification.
-
-## Free-tier budgets
-
-Etsy and YouTube each have a hard, published request cap: Etsy's Open
-API v3 free tier is 10,000 requests/24h (10/sec), Google's free quota for
-YouTube Data API v3 is 10,000 units/day (this connector spends 1
-unit/call). Both numbers are small enough that an unthrottled connector
-could burn a whole period's budget in one run, so `app/quota.py` enforces
-the actual cap independently of the beat schedule: a Redis-backed
-counter, keyed per source per calendar day, that each connector checks
-*before* spending a call. Once a period's budget is claimed, the
-connector stops (and reports it in its task result) rather than
-erroring — same `skipped_disabled`-style degradability as a missing API
-key. eBay's Browse API is application-level-quota'd by eBay themselves
-(no single small published number the way Etsy's is) — `ebay.py` has no
-`app/quota.py` guard of its own; its actual usage (a handful of
-requests/day) is nowhere near whatever eBay's own limit is regardless.
-
-The shipped beat schedule (`app/celery_app.py`) runs eBay/Etsy once/day
-each (marketplace listings don't shift meaningfully hour to hour) and
-YouTube every 6 hours against the mostPopular chart alone (~4 units/day
-against a 500-unit self-imposed daily budget, itself well under Google's
-real 10,000/day cap). If you need more of Etsy's budget, raise
-`ETSY_DAILY_QUOTA` to match your actual plan — the guard reads the limit
-from config, not a hardcoded number.
-
-eBay/Etsy/YouTube were all built directly against each API's own
-published documentation (request/response shapes, endpoint paths — eBay
-and Etsy's official docs sites both blocked automated fetches while
-building this, so their exact field shapes were cross-checked against
-GitHub-hosted mirrors of their real OpenAPI specs instead; YouTube's
-against Google's own video-resource reference). Keyword Planner
-(`keyword_planner.py`) also has no quota guard of its own — Google Ads
-API's own Basic Access operation quota is far higher than this
-connector's one call/day would approach.
-
-**Etsy live-verified 2026-09-11**, and it caught two real gaps the docs
-alone didn't surface: `x-api-key` actually needs the keystring *and* the
-shared secret, colon-joined (a keystring-only header gets a real 403 —
-see `etsy.py`'s own docstring), and the search response includes a full
-`description` and a real `url` per listing that were both wrongly
-assumed absent. Fixed and re-verified against real data (real prices,
-real listing URLs). eBay and YouTube haven't been exercised against a
-real key yet — the same "first real run is the actual verification"
-situation `reddit.py`'s own docstring describes.
+The shipped beat schedule (`app/celery_app.py`): Google Trends every 30
+minutes, the scraper every 2 hours, eBay, DataForSEO and Apify once a day
+each (marketplace listings and monthly search volumes don't shift hour to
+hour, and Apify is pay-per-result).
 
 **Known gap, not introduced here**: eBay's results land in
 `staged_products` the same way a scraped product-listing page's do, but
 nothing on `apps/api`'s side yet promotes `staged_products` rows into the
 real product catalog or trend/product mapping — they're visible on
 `/admin/ingestion` (staged, recent) and nothing further. Pre-existing gap
-from the `web_scraping` connector; `ebay.py` is just a producer now
-hitting the same dead end.
+from the `web_scraping` connector; `ebay.py` is just a producer hitting
+the same dead end.
+
