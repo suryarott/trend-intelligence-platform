@@ -101,7 +101,6 @@ export function KPICard({
   return href ? (
     <Link
       href={href}
-      aria-label={`${title}: open details`}
       className="block rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/60"
     >
       {card}
