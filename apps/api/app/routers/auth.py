@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CurrentUser, get_current_user
@@ -100,7 +101,7 @@ async def signup(
     await set_current_identity(db, identity.external_auth_id)
     existing = await db.scalar(select(User).where(User.external_auth_id == identity.external_auth_id))
     if existing is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Account already exists — use /auth/login")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account already exists for this sign-in. Please sign in instead.")
 
     role = await db.scalar(select(Role).where(Role.name == "client_admin"))
     if role is None:
@@ -122,7 +123,19 @@ async def signup(
         role_id=role.id,
     )
     db.add(user)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        # users.email is unique, and RLS stops us looking the email up first.
+        # The email is typed in by the browser, so it is never grounds to
+        # link this sign-in to the existing user: refuse, and roll back the
+        # organisation created above so no empty workspace is left behind.
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="That email is already registered under a different sign-in. "
+            "Sign in the way you did before, or contact support to have it moved.",
+        ) from exc
     await db.commit()
 
     token = issue_app_token(user.id, org.id, role.name)

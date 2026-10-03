@@ -57,7 +57,7 @@ export default function SignupPage() {
       router.push("/onboarding");
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        setError("An account already exists for this email. Please sign in instead.");
+        setError(err.message);
       } else {
         setError(err instanceof Error ? err.message : "Failed to create workspace.");
       }
