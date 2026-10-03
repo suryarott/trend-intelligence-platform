@@ -139,6 +139,7 @@ export interface Product {
   status: string;
   sku: string | null;
   image_url: string | null;
+  price: number | null;
 }
 
 export function listProducts(token: string) {
@@ -147,7 +148,17 @@ export function listProducts(token: string) {
 
 export function createProduct(
   token: string,
-  payload: { name: string; description?: string; sku?: string; image_url?: string },
+  payload: {
+    name: string;
+    description?: string;
+    sku?: string;
+    image_url?: string;
+    price?: number;
+    current_stock?: number;
+    avg_weekly_sell_through?: number;
+    lead_time_days?: number;
+    moq?: number;
+  },
 ) {
   return request<Product>("/products", { method: "POST", token, json: payload });
 }

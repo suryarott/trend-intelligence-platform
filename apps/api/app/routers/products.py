@@ -32,7 +32,7 @@ from app.models import (
     TrendProductMapping,
     TrendRelevanceScore,
 )
-from app.tasks.catalog import parse_catalog_csv
+from app.tasks.catalog import INVENTORY_FIELDS, parse_catalog_csv, save_inventory
 from app.tasks.sales import link_unmatched_sales
 from app.tasks.product_enrichment import (
     EnrichmentLimitError,
@@ -61,6 +61,7 @@ class ProductResponse(BaseModel):
     # SKU (app/tasks/sales.py). Optional, same as §10 specifies.
     sku: str | None
     image_url: str | None = None  # migration 0039
+    price: float | None = None  # migration 0046, USD
 
     class Config:
         from_attributes = True
@@ -71,6 +72,14 @@ class ProductCreateRequest(BaseModel):
     description: str | None = None
     sku: str | None = None
     image_url: str | None = None
+    price: float | None = Field(default=None, ge=0)
+    # The restock inputs, same limits as PATCH /products/{id}/inventory
+    # (moq at least 1: it is the divisor of the order-quantity rounding).
+    current_stock: int | None = Field(default=None, ge=0)
+    avg_weekly_sell_through: float | None = Field(default=None, ge=0)
+    lead_time_days: int | None = Field(default=None, ge=0)
+    safety_stock_days: int | None = Field(default=None, ge=0)
+    moq: int | None = Field(default=None, ge=1)
 
     @field_validator("sku")
     @classmethod
@@ -91,6 +100,7 @@ class ProductUpdateRequest(BaseModel):
     status: str | None = None
     sku: str | None = None
     image_url: str | None = None
+    price: float | None = Field(default=None, ge=0)
 
     @field_validator("sku")
     @classmethod
@@ -171,12 +181,17 @@ async def create_product(
         description=payload.description,
         sku=payload.sku,
         image_url=payload.image_url,
+        price=payload.price,
         source="manual",
     )
     if payload.description:
         await _extract_attributes_best_effort(product, f"{payload.name}\n\n{payload.description}")
     db.add(product)
     await db.flush()
+    await save_inventory(
+        db, product.id, current_user.organization_id,
+        {f: getattr(payload, f) for f in INVENTORY_FIELDS if getattr(payload, f) is not None},
+    )
     if product.sku:
         # Sales uploaded before this SKU existed get attached to it now.
         await link_unmatched_sales(db, current_user.organization_id)

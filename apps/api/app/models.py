@@ -220,6 +220,7 @@ class Product(Base):
     # Migration 0039 — optional picture for the catalog cards (http/https
     # only, validated in app/routers/products.py).
     image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    price: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)  # migration 0046, USD
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

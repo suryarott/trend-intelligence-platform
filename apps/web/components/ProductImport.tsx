@@ -4,12 +4,13 @@ import React, { useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Download, Loader2, Plus, Upload } from "lucide-react";
 import { ApiError, CatalogUpload, createProduct, getCatalogUpload, Product, uploadCatalog } from "@/lib/api";
 
-// Kept in step with apps/api/app/tasks/catalog.py: name + description are
-// required; sku, category and image_url are optional.
+// The onboarding sheet. Kept in step with apps/api/app/tasks/catalog.py:
+// Product Name + Description are required, the rest optional; headers are
+// matched ignoring case and spacing. Lead Time is in days ("21" or "3 weeks").
 const TEMPLATE_CSV =
-  "name,description,sku,category,image_url\n" +
-  '"Trail Runner 2","Lightweight trail running shoe with a grippy lug sole and breathable mesh upper",TR2-BLK-10,footwear,\n' +
-  '"Recovery Slide","Cushioned orthotic-style slide for post-workout recovery",RS-GRY-9,footwear,\n';
+  "SKU,Product Name,Category,Description,Price,Current Stock,Avg Wkly Sell-Through,Lead Time,MOQ\n" +
+  'TR2-BLK-10,"Trail Runner 2",footwear,"Lightweight trail running shoe with a grippy lug sole and breathable mesh upper",$89.00,240,35,30 days,100\n' +
+  'RS-GRY-9,"Recovery Slide",footwear,"Cushioned orthotic-style slide for post-workout recovery",$45.00,500,60,21 days,200\n';
 
 function downloadTemplate() {
   const url = URL.createObjectURL(new Blob([TEMPLATE_CSV], { type: "text/csv" }));
@@ -19,6 +20,14 @@ function downloadTemplate() {
   a.click();
   URL.revokeObjectURL(url);
 }
+
+const EMPTY_FORM = {
+  name: "", sku: "", description: "", image_url: "",
+  price: "", current_stock: "", avg_weekly_sell_through: "", lead_time_days: "", moq: "",
+};
+
+// "" -> undefined, otherwise the number (the API rejects negatives).
+const num = (value: string) => (value.trim() === "" ? undefined : Number(value));
 
 const inputClass =
   "w-full rounded-xl bg-white/[0.03] border border-white/[0.08] px-3 py-2 text-sm text-white placeholder:text-white/30 focus:outline-none focus:border-teal-500/50";
@@ -31,7 +40,7 @@ export function ProductImport({ token, onChange }: { token: string; onChange?: (
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
-  const [form, setForm] = useState({ name: "", sku: "", description: "", image_url: "" });
+  const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [added, setAdded] = useState<Product[]>([]);
@@ -76,9 +85,14 @@ export function ProductImport({ token, onChange }: { token: string; onChange?: (
         description: form.description.trim() || undefined,
         sku: form.sku.trim() || undefined,
         image_url: form.image_url.trim() || undefined,
+        price: num(form.price),
+        current_stock: num(form.current_stock),
+        avg_weekly_sell_through: num(form.avg_weekly_sell_through),
+        lead_time_days: num(form.lead_time_days),
+        moq: num(form.moq),
       });
       setAdded((prev) => [product, ...prev]);
-      setForm({ name: "", sku: "", description: "", image_url: "" });
+      setForm(EMPTY_FORM);
       onChange?.();
     } catch (err) {
       setFormError(err instanceof ApiError ? err.message : "Failed to add product.");
@@ -98,8 +112,10 @@ export function ProductImport({ token, onChange }: { token: string; onChange?: (
         <div>
           <h4 className="text-sm font-semibold text-white">Import a CSV</h4>
           <p className="text-xs text-white/50">
-            Required: <code>name</code>, <code>description</code>. Optional: <code>sku</code>, <code>category</code>,{" "}
-            <code>image_url</code>. Re-uploading a SKU updates that product.
+            Columns: <code>SKU</code>, <code>Product Name</code>*, <code>Category</code>, <code>Description</code>*,{" "}
+            <code>Price</code>, <code>Current Stock</code>, <code>Avg Wkly Sell-Through</code>, <code>Lead Time</code> (days) and{" "}
+            <code>MOQ</code> (* required). Stock, sales, lead time and MOQ drive the restock quantity. Re-uploading a SKU
+            updates that product.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -180,6 +196,29 @@ export function ProductImport({ token, onChange }: { token: string; onChange?: (
           value={form.image_url}
           onChange={(e) => setForm({ ...form, image_url: e.target.value })}
         />
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {(
+            [
+              ["price", "Price ($)", "0.01"],
+              ["current_stock", "Current stock", "1"],
+              ["avg_weekly_sell_through", "Avg weekly sales", "any"],
+              ["lead_time_days", "Lead time (days)", "1"],
+              ["moq", "MOQ", "1"],
+            ] as const
+          ).map(([field, label, step]) => (
+            <input
+              key={field}
+              type="number"
+              min={field === "moq" ? 1 : 0}
+              step={step}
+              className={inputClass}
+              placeholder={label}
+              aria-label={label}
+              value={form[field]}
+              onChange={(e) => setForm({ ...form, [field]: e.target.value })}
+            />
+          ))}
+        </div>
         {formError && <p className="text-xs text-rose-300">{formError}</p>}
         <button
           type="submit"

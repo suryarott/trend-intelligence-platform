@@ -130,6 +130,12 @@ export default function CatalogPage() {
       render: (p) => <span className="font-mono text-xs text-white/70">{p.sku || "—"}</span>,
     },
     {
+      key: "price",
+      header: "Price",
+      sortable: true,
+      render: (p) => <span className="font-mono text-xs text-white/70">{p.price != null ? `$${p.price.toFixed(2)}` : "—"}</span>,
+    },
+    {
       key: "category",
       header: "Category",
       sortable: true,
@@ -300,7 +306,10 @@ export default function CatalogPage() {
                         <h3 className="font-semibold text-white text-sm leading-snug line-clamp-2">{p.name}</h3>
                         {p.status !== "active" && <StatusBadge label={p.status} variant={statusVariant(p.status)} size="sm" />}
                       </div>
-                      <p className="font-mono text-[11px] text-white/50">{p.sku ? `SKU ${p.sku}` : "No SKU"}</p>
+                      <p className="font-mono text-[11px] text-white/50">
+                        {p.sku ? `SKU ${p.sku}` : "No SKU"}
+                        {p.price != null && <span className="text-white/70"> · ${p.price.toFixed(2)}</span>}
+                      </p>
                       <p className="text-[11px] text-teal-300/80">
                         {categoryLabel(p.category)}
                         {clientCategory(p) && <span className="text-white/40"> · {clientCategory(p)}</span>}

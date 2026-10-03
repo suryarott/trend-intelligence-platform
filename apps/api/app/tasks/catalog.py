@@ -17,22 +17,91 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import re
 import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import select
 
-from app.catalog_fields import clean_image_url, clean_sku, split_category
+from app.catalog_fields import (
+    clean_count,
+    clean_image_url,
+    clean_lead_time_days,
+    clean_price,
+    clean_rate,
+    clean_sku,
+    split_category,
+)
 from app.db import fresh_worker_session, set_tenant
 from app.llm import get_llm_client
-from app.models import CatalogUpload, Product
+from app.models import CatalogUpload, Product, ProductInventory
 from app.worker import celery_app
 
 REQUIRED_COLUMNS = ("name", "description")
 # Optional: sku (re-uploading a SKU updates that product instead of adding
 # a duplicate — and it's how sales rows are matched to products),
-# category (a CATEGORY_TAXONOMY key, or the client's own label), image_url.
-OPTIONAL_COLUMNS = ("sku", "category", "image_url")
+# category (a CATEGORY_TAXONOMY key, or the client's own label), image_url,
+# price, and the five inventory fields (INVENTORY_FIELDS) that feed the
+# restock recommendation.
+OPTIONAL_COLUMNS = ("sku", "category", "image_url", "price", *("current_stock", "avg_weekly_sell_through", "lead_time_days", "moq", "safety_stock_days"))
+INVENTORY_FIELDS = ("current_stock", "avg_weekly_sell_through", "lead_time_days", "moq", "safety_stock_days")
+
+# Headers are matched ignoring case, spacing and punctuation, so the
+# onboarding sheet's own wording works as-is: "SKU", "Product Name",
+# "Avg Wkly Sell-Through", "Lead Time", "MOQ"...
+_HEADER_ALIASES = {
+    "product_name": "name",
+    "product_title": "name",
+    "title": "name",
+    "product_description": "description",
+    "stock": "current_stock",
+    "stock_on_hand": "current_stock",
+    "avg_wkly_sell_through": "avg_weekly_sell_through",
+    "avg_weekly_sales": "avg_weekly_sell_through",
+    "weekly_sell_through": "avg_weekly_sell_through",
+    "lead_time": "lead_time_days",
+    "minimum_order_quantity": "moq",
+    "min_order_quantity": "moq",
+}
+
+
+def canonical_header(header: str) -> str:
+    key = re.sub(r"[^a-z0-9]+", "_", header.strip().lower()).strip("_")
+    return _HEADER_ALIASES.get(key, key)
+
+
+def _canonical_row(row: dict, colmap: dict) -> dict:
+    out: dict = {}
+    for raw, value in row.items():
+        name = colmap.get(raw)
+        if name and name not in out:  # first column wins if two headers mean the same thing
+            out[name] = value
+    return out
+
+
+def clean_inventory(row: dict) -> dict:
+    """The inventory fields this row actually provides (blank = not provided)."""
+    parsed = {
+        "current_stock": clean_count(row.get("current_stock"), "current stock"),
+        "avg_weekly_sell_through": clean_rate(row.get("avg_weekly_sell_through"), "avg weekly sell-through"),
+        "lead_time_days": clean_lead_time_days(row.get("lead_time_days")),
+        "moq": clean_count(row.get("moq"), "MOQ", minimum=1),
+        "safety_stock_days": clean_count(row.get("safety_stock_days"), "safety stock days"),
+    }
+    return {k: v for k, v in parsed.items() if v is not None}
+
+
+async def save_inventory(db, product_id: uuid.UUID, organization_id: uuid.UUID, fields: dict) -> None:
+    """Create or update a product's inventory row with just these fields.
+    The product must already be flushed (it needs an id)."""
+    if not fields:
+        return
+    inventory = await db.get(ProductInventory, product_id)
+    if inventory is None:
+        inventory = ProductInventory(product_id=product_id, organization_id=organization_id)
+        db.add(inventory)
+    for field, value in fields.items():
+        setattr(inventory, field, value)
 
 
 @celery_app.task(name="app.tasks.catalog.parse_catalog_csv")
@@ -89,7 +158,8 @@ async def _parse_catalog_csv(upload_id: str, organization_id: str, csv_content: 
 async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_content: str) -> dict:
     reader = csv.DictReader(io.StringIO(csv_content))
     fieldnames = reader.fieldnames or []
-    missing_columns = [c for c in REQUIRED_COLUMNS if c not in fieldnames]
+    colmap = {h: canonical_header(h) for h in fieldnames if h}
+    missing_columns = [c for c in REQUIRED_COLUMNS if c not in set(colmap.values())]
     if missing_columns:
         upload.status = "failed"
         upload.total_rows = 0
@@ -109,6 +179,7 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
 
     for line_number, row in enumerate(reader, start=2):  # row 1 is the header
         total_rows += 1
+        row = _canonical_row(row, colmap)
         name = (row.get("name") or "").strip()
         description = (row.get("description") or "").strip()
 
@@ -127,6 +198,8 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
         try:
             sku = clean_sku(row.get("sku"))
             image_url = clean_image_url(row.get("image_url"))
+            price = clean_price(row.get("price"))
+            inventory = clean_inventory(row)
         except ValueError as exc:
             row_errors += 1
             entries.append({"row": line_number, "severity": "error", "message": f"Row {line_number}: {exc}"})
@@ -150,6 +223,8 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
             product = existing
             product.name, product.description = name, description
             product.image_url = image_url or product.image_url
+            if price is not None:
+                product.price = price
             updated += 1
         else:
             product = Product(
@@ -158,6 +233,7 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
                 description=description,
                 sku=sku,
                 image_url=image_url,
+                price=price,
                 source="csv_upload",
             )
 
@@ -187,6 +263,9 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
 
         if existing is None:
             db.add(product)
+        if inventory:
+            await db.flush()  # a new product needs its id first
+            await save_inventory(db, product.id, uuid.UUID(organization_id), inventory)
 
     upload.status = "completed"
     upload.total_rows = total_rows

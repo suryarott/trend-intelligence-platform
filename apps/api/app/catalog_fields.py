@@ -3,6 +3,8 @@ import, so both paths accept exactly the same values."""
 
 from __future__ import annotations
 
+import re
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 
 from app.llm import CATEGORY_TAXONOMY
@@ -48,3 +50,56 @@ def split_category(value: str | None) -> tuple[str | None, str | None]:
     if key in CATEGORY_TAXONOMY:
         return key, None
     return None, raw
+
+
+# --- numbers (price, stock, sales rate, lead time, MOQ) --------------------
+# Spreadsheet exports carry "$22.00", "1,200" and "21 days"; accept those.
+
+
+def _number(value, label: str) -> Decimal | None:
+    text = re.sub(r"[,\s$\u20ac\u00a3]", "", "" if value is None else str(value))
+    if not text:
+        return None
+    try:
+        number = Decimal(text)
+    except InvalidOperation:
+        raise ValueError(f"{label} '{value}' is not a number") from None
+    if not number.is_finite() or number < 0:
+        raise ValueError(f"{label} '{value}' must be zero or more")
+    return number
+
+
+def clean_price(value) -> Decimal | None:
+    number = _number(value, "price")
+    return None if number is None else number.quantize(Decimal("0.01"))
+
+
+def clean_count(value, label: str, minimum: int = 0) -> int | None:
+    number = _number(value, label)
+    if number is None:
+        return None
+    if number != number.to_integral_value():
+        raise ValueError(f"{label} '{value}' must be a whole number")
+    if number < minimum:
+        raise ValueError(f"{label} '{value}' must be at least {minimum}")
+    return int(number)
+
+
+def clean_rate(value, label: str) -> float | None:
+    number = _number(value, label)
+    return None if number is None else float(number)
+
+
+_LEAD_TIME = re.compile(r"^([0-9.]+)\s*(d|day|days|w|wk|wks|week|weeks)?$")
+
+
+def clean_lead_time_days(value) -> int | None:
+    """"21", "21 days", "3 weeks" -> days."""
+    text = ("" if value is None else str(value)).strip().lower()
+    if not text:
+        return None
+    match = _LEAD_TIME.match(text.replace(",", ""))
+    if not match:
+        raise ValueError(f"lead time '{value}' not understood: use days (21) or weeks (3 weeks)")
+    days = float(match.group(1)) * (7 if (match.group(2) or "d").startswith("w") else 1)
+    return round(days)

@@ -6,7 +6,17 @@ import uuid
 
 import pytest
 
-from app.catalog_fields import clean_image_url, clean_sku, split_category
+from decimal import Decimal
+
+from app.catalog_fields import (
+    clean_count,
+    clean_image_url,
+    clean_lead_time_days,
+    clean_price,
+    clean_rate,
+    clean_sku,
+    split_category,
+)
 from app.tasks import catalog as catalog_task
 from app.tasks import sales as sales_task
 
@@ -105,3 +115,57 @@ async def test_sales_reupload_replaces_days_and_links_later_products(admin_conn,
     finally:
         await admin_conn.execute("DELETE FROM sales_history WHERE organization_id = $1", org_id)
         await admin_conn.execute("DELETE FROM sales_uploads WHERE organization_id = $1", org_id)
+
+
+def test_number_fields_accept_spreadsheet_formats_and_reject_bad_ones():
+    assert clean_price("$22.00") == Decimal("22.00") and clean_price("1,200.5") == Decimal("1200.50") and clean_price("  ") is None
+    assert clean_count("1,200", "stock") == 1200 and clean_rate("45", "rate") == 45.0
+    assert [clean_lead_time_days(v) for v in ("21", "21 days", "3 weeks", "2 wks", "")] == [21, 21, 21, 14, None]
+    for call in (lambda: clean_price("abc"), lambda: clean_price("-5"), lambda: clean_count("2.5", "stock"),
+                 lambda: clean_count("0", "MOQ", minimum=1), lambda: clean_lead_time_days("soon")):
+        with pytest.raises(ValueError):
+            call()
+
+
+SHEET = (
+    "SKU,Product Name,Category,Description,Price,Current Stock,Avg Wkly Sell-Through,Lead Time,MOQ\n"
+    "APX-HK-001,Ceramic Pour-Over Coffee Dripper,Home & Kitchen,V60 style ceramic coffee maker.,$22.00,350,45,21 days,100\n"
+    "APX-TA-002,Nylon USB-C Cable (6ft),Tech Accessories,Durable 100W PD cable.,$14.00,\"1,200\",250,2 weeks,1000\n"
+    "APX-PS-001,Orthopedic Dog Bed,Pet Supplies,Joint-relief pet sofa.,$65.00,85,15,40 days,50\n"
+    "APX-BAD-1,Bad Price,Pet Supplies,Row with a price that is not a number.,abc,10,1,5 days,1\n"
+)
+
+
+async def test_catalog_csv_takes_the_onboarding_sheet_columns_as_written(admin_conn, make_org):
+    """The 9 onboarding columns, with the sheet's own header wording, $ and
+    thousands separators and "21 days": price + inventory land in one upload,
+    a bad row is rejected on its own, and a re-upload updates by SKU."""
+    org_id = await make_org()
+    try:
+        first = await _upload(admin_conn, "catalog_uploads", org_id, SHEET, catalog_task._parse_catalog_csv)
+        assert first["status"] == "completed" and first["success_count"] == 3 and first["error_count"] == 1
+        assert "price 'abc' is not a number" in first["errors"]
+
+        rows = {r["sku"]: r for r in await admin_conn.fetch(
+            "SELECT p.sku, p.name, p.price, p.category, p.attributes, i.current_stock, i.avg_weekly_sell_through, "
+            "i.lead_time_days, i.moq, i.safety_stock_days FROM products p LEFT JOIN product_inventory i ON i.product_id = p.id "
+            "WHERE p.organization_id = $1", org_id)}
+        assert set(rows) == {"APX-HK-001", "APX-TA-002", "APX-PS-001"}  # the bad row is not imported
+        hk, ta = rows["APX-HK-001"], rows["APX-TA-002"]
+        assert (hk["price"], hk["current_stock"], float(hk["avg_weekly_sell_through"]), hk["lead_time_days"], hk["moq"]) == (Decimal("22.00"), 350, 45.0, 21, 100)
+        assert (ta["price"], ta["current_stock"], ta["lead_time_days"], ta["moq"]) == (Decimal("14.00"), 1200, 14, 1000)  # "1,200", "2 weeks"
+        assert hk["safety_stock_days"] == 14  # not in the sheet: the platform default
+        assert ta["category"] == "tech_accessories"
+        assert '"client_category": "Home & Kitchen"' in hk["attributes"]
+
+        # Re-upload: new price and stock update the same product; a blank stock leaves the old one.
+        second = await _upload(admin_conn, "catalog_uploads", org_id,
+            "SKU,Product Name,Description,Price,Current Stock,Lead Time\n"
+            "APX-HK-001,Ceramic Pour-Over Coffee Dripper,V60 style ceramic coffee maker.,$24.50,300,\n", catalog_task._parse_catalog_csv)
+        assert second["success_count"] == 1
+        again = await admin_conn.fetchrow(
+            "SELECT count(*) OVER () n, p.price, i.current_stock, i.lead_time_days FROM products p JOIN product_inventory i ON i.product_id = p.id "
+            "WHERE p.organization_id = $1 AND p.sku = 'APX-HK-001'", org_id)
+        assert (again["n"], again["price"], again["current_stock"], again["lead_time_days"]) == (1, Decimal("24.50"), 300, 21)
+    finally:
+        await admin_conn.execute("DELETE FROM catalog_uploads WHERE organization_id = $1", org_id)
