@@ -21,3 +21,9 @@ pydantic-settings==2.5.2
 python-dotenv==1.0.1
 # S3 raw data archive (app/raw_archive.py).
 boto3==1.43.104
+# Google Trends (app/connectors/google_trends.py). pytrends is an unofficial
+# client of trends.google.com. It calls urllib3's Retry(method_whitelist=...),
+# which urllib3 2.0 removed, hence the cap (same pins as apps/api).
+pandas==2.2.3
+urllib3<2.0
+pytrends==4.9.2
