@@ -85,6 +85,19 @@ _FORECASTING_RETRY_DISPATCH = {
 }
 
 
+# Collector runs (apps/ingestion-engine, app/job_runs.py) — a third Celery
+# app, Redis database 1, so Retry reaches it the same way.
+_INGESTION_BROKER = "redis://redis:6379/1"
+_ingestion_dispatch_app = Celery("admin_monitoring_ingestion_dispatch", broker=_INGESTION_BROKER, backend=_INGESTION_BROKER)
+_INGESTION_RETRY_DISPATCH = {
+    f"collect_{name}": f"app.tasks.run_{name}"
+    for name in (
+        "google_trends", "reddit", "scrape", "ebay", "etsy", "youtube",
+        "dataforseo_keywords", "apify_social", "slack", "keyword_planner",
+    )
+}
+
+
 class JobStatusResponse(BaseModel):
     job_name: str
     last_run_id: uuid.UUID | None
@@ -164,12 +177,15 @@ async def retry_job(
 ) -> dict:
     task = _RETRY_DISPATCH.get(job_name)
     forecasting_task_name = _FORECASTING_RETRY_DISPATCH.get(job_name)
-    if task is None and forecasting_task_name is None:
+    ingestion_task_name = _INGESTION_RETRY_DISPATCH.get(job_name)
+    if task is None and forecasting_task_name is None and ingestion_task_name is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown job '{job_name}'")
     await write_audit_log(db, current_user.user_id, action="job.retry", entity_type="job_runs", details={"job_name": job_name})
     await db.commit()
     if task is not None:
         task.delay()
+    elif ingestion_task_name is not None:
+        _ingestion_dispatch_app.send_task(ingestion_task_name)
     else:
         _forecasting_dispatch_app.send_task(forecasting_task_name)
     return {"dispatched": job_name}

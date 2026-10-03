@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import Boolean, Column, Integer, MetaData, Numeric, String, Table, Text, TIMESTAMP, func, select
+from sqlalchemy import Boolean, Column, Float, Integer, MetaData, Numeric, String, Table, Text, TIMESTAMP, func, select
 from sqlalchemy.dialects.postgresql import JSONB, UUID, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -49,6 +49,21 @@ trend_sources = Table(
     metadata,
     Column("name", String, nullable=False),
     Column("enabled", Boolean, nullable=False),
+)
+
+# INSERT-only (migration 0042) — collector runs shown in Admin -> Monitoring
+# (app/job_runs.py). Mirrors apps/api's job_runs.
+job_runs = Table(
+    "job_runs",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()),
+    Column("job_name", String, nullable=False),
+    Column("started_at", TIMESTAMP(timezone=True), server_default=func.now()),
+    Column("finished_at", TIMESTAMP(timezone=True), nullable=True),
+    Column("status", String, nullable=False, server_default="running"),
+    Column("duration_seconds", Float, nullable=True),
+    Column("error_message", Text, nullable=True),
+    Column("result_json", JSONB, nullable=True),
 )
 
 _SIGNAL_COLUMNS = (

@@ -11,17 +11,18 @@ import logging
 from app.celery_app import celery_app
 from app.config import settings
 from app.db import insert_products, insert_raw_signals, is_enabled_in_admin
+from app.job_runs import DISABLED_IN_ADMIN_REASON, track_run
 
 logger = logging.getLogger(__name__)
 
 # Returned when an admin has disabled the source (Admin -> Sources) — the
 # producer-side kill switch, see app/db.py::enabled_in_admin.
-_DISABLED_IN_ADMIN = {"skipped_disabled": True, "reason": "disabled in Admin -> Sources"}
+_DISABLED_IN_ADMIN = {"skipped_disabled": True, "reason": DISABLED_IN_ADMIN_REASON}
 
 
 @celery_app.task(name="app.tasks.run_google_trends")
 def run_google_trends() -> dict:
-    return asyncio.run(_run_google_trends())
+    return asyncio.run(track_run("collect_google_trends", _run_google_trends()))
 
 
 async def _run_google_trends() -> dict:
@@ -44,7 +45,7 @@ async def _run_google_trends() -> dict:
 
 @celery_app.task(name="app.tasks.run_reddit")
 def run_reddit() -> dict:
-    return asyncio.run(_run_reddit())
+    return asyncio.run(track_run("collect_reddit", _run_reddit()))
 
 
 async def _run_reddit() -> dict:
@@ -67,7 +68,7 @@ async def _run_reddit() -> dict:
 
 @celery_app.task(name="app.tasks.run_scrape")
 def run_scrape() -> dict:
-    return asyncio.run(_run_scrape())
+    return asyncio.run(track_run("collect_scrape", _run_scrape()))
 
 
 async def _run_scrape() -> dict:
@@ -105,7 +106,7 @@ async def _run_scrape() -> dict:
 
 @celery_app.task(name="app.tasks.run_ebay")
 def run_ebay() -> dict:
-    return asyncio.run(_run_ebay())
+    return asyncio.run(track_run("collect_ebay", _run_ebay()))
 
 
 async def _run_ebay() -> dict:
@@ -129,7 +130,7 @@ async def _run_ebay() -> dict:
 
 @celery_app.task(name="app.tasks.run_etsy")
 def run_etsy() -> dict:
-    return asyncio.run(_run_etsy())
+    return asyncio.run(track_run("collect_etsy", _run_etsy()))
 
 
 async def _run_etsy() -> dict:
@@ -153,7 +154,7 @@ async def _run_etsy() -> dict:
 
 @celery_app.task(name="app.tasks.run_youtube")
 def run_youtube() -> dict:
-    return asyncio.run(_run_youtube())
+    return asyncio.run(track_run("collect_youtube", _run_youtube()))
 
 
 async def _run_youtube() -> dict:
@@ -176,7 +177,7 @@ async def _run_youtube() -> dict:
 
 @celery_app.task(name="app.tasks.run_dataforseo_keywords")
 def run_dataforseo_keywords() -> dict:
-    return asyncio.run(_run_dataforseo_keywords())
+    return asyncio.run(track_run("collect_dataforseo_keywords", _run_dataforseo_keywords()))
 
 
 async def _run_dataforseo_keywords() -> dict:
@@ -202,7 +203,7 @@ async def _run_dataforseo_keywords() -> dict:
 
 @celery_app.task(name="app.tasks.run_apify_social")
 def run_apify_social() -> dict:
-    return asyncio.run(_run_apify_social())
+    return asyncio.run(track_run("collect_apify_social", _run_apify_social()))
 
 
 async def _run_apify_social() -> dict:
@@ -243,7 +244,7 @@ async def _run_apify_social() -> dict:
 
 @celery_app.task(name="app.tasks.run_slack")
 def run_slack() -> dict:
-    return asyncio.run(_run_slack())
+    return asyncio.run(track_run("collect_slack", _run_slack()))
 
 
 async def _run_slack() -> dict:
@@ -268,7 +269,7 @@ async def _run_slack() -> dict:
 
 @celery_app.task(name="app.tasks.run_keyword_planner")
 def run_keyword_planner() -> dict:
-    return asyncio.run(_run_keyword_planner())
+    return asyncio.run(track_run("collect_keyword_planner", _run_keyword_planner()))
 
 
 async def _run_keyword_planner() -> dict:
