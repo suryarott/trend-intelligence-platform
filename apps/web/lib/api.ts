@@ -87,6 +87,7 @@ export interface Organization {
   id: string;
   name: string;
   industry: string | null;
+  industries: string[];
   primary_market: string | null;
   price_position: string | null;
   status: string;
@@ -98,7 +99,7 @@ export function getMyOrganization(token: string) {
 
 export function updateMyOrganization(
   token: string,
-  payload: Partial<Pick<Organization, "name" | "industry" | "primary_market" | "price_position">>,
+  payload: Partial<Pick<Organization, "name" | "industries" | "primary_market" | "price_position">>,
 ) {
   return request<Organization>("/organizations/me", { method: "PATCH", token, json: payload });
 }
@@ -391,6 +392,7 @@ export interface MappedProduct {
   product_id: string;
   product_name: string;
   match_score: number;
+  in_catalogue: boolean; // false = a market idea from the client's industries, not a product they sell
 }
 
 export interface TrendDetail extends Trend {

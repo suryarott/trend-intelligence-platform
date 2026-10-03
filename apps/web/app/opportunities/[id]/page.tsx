@@ -33,7 +33,7 @@ import { useRequireSession } from "@/lib/session";
 // string[], but the real backend returns objects ({product_id, ...}) — see
 // task contract. We can't touch lib/api.ts, so we widen locally to the true
 // runtime shape rather than trusting the (incorrect) declared element type.
-type AffectedProduct = { product_id: string; [key: string]: unknown };
+type AffectedProduct = { product_id: string; product_name?: string; in_catalogue?: boolean; [key: string]: unknown };
 
 function isUrl(value: string): boolean {
   try {
@@ -299,16 +299,26 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
                                 <span>Affected Products</span>
                               </div>
                               <div className="flex flex-wrap gap-2">
-                                {affectedProducts.map((p) => (
-                                  <Link
-                                    key={p.product_id}
-                                    href={`/products/${p.product_id}`}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/[0.08] text-xs text-white/70 hover:text-teal-300 hover:border-teal-500/30 transition-colors"
-                                  >
-                                    {p.product_id}
-                                    <ChevronRight className="h-3 w-3" />
-                                  </Link>
-                                ))}
+                                {affectedProducts.map((p) =>
+                                  p.in_catalogue === false ? (
+                                    <span
+                                      key={p.product_id}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/25 text-xs text-amber-200"
+                                    >
+                                      {p.product_name ?? p.product_id}
+                                      <span className="text-[10px] text-amber-300/70">market idea, not in your catalogue</span>
+                                    </span>
+                                  ) : (
+                                    <Link
+                                      key={p.product_id}
+                                      href={`/products/${p.product_id}`}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/[0.08] text-xs text-white/70 hover:text-teal-300 hover:border-teal-500/30 transition-colors"
+                                    >
+                                      {p.product_name ?? p.product_id}
+                                      <ChevronRight className="h-3 w-3" />
+                                    </Link>
+                                  ),
+                                )}
                               </div>
                             </div>
                           )}

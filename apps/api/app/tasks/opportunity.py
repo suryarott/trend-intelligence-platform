@@ -357,10 +357,12 @@ async def _write_recommendation(
 ) -> None:
     mapping_rows = (
         await db.execute(
-            select(TrendProductMapping, Product.name)
+            select(TrendProductMapping, Product.name, Product.status)
             .join(Product, Product.id == TrendProductMapping.product_id)
             .where(TrendProductMapping.trend_id == trend.id, TrendProductMapping.organization_id == org_uuid)
-            .order_by(TrendProductMapping.match_score.desc())
+            # The client's own products first (the purchase recommendation reads
+            # the primary one), market ideas they don't sell yet after.
+            .order_by((Product.status != "active"), TrendProductMapping.match_score.desc())
         )
     ).all()
     affected_products = [
@@ -369,8 +371,9 @@ async def _write_recommendation(
             "product_name": name,
             "role": "primary" if i == 0 else "secondary",
             "match_score": mapping.match_score,
+            "in_catalogue": status == "active",
         }
-        for i, (mapping, name) in enumerate(mapping_rows)
+        for i, (mapping, name, status) in enumerate(mapping_rows)
     ]
 
     sample_signals = (
@@ -384,7 +387,10 @@ async def _write_recommendation(
         "category": trend.category,
         "lifecycle_stage": trend.lifecycle_stage,
         "action": action,
-        "affected_products": [p["product_name"] for p in affected_products],
+        "affected_products": [
+            p["product_name"] if p["in_catalogue"] else f"{p['product_name']} (a market idea: not in the client's catalogue yet)"
+            for p in affected_products
+        ],
         "sample_signals": [s.raw_text for s in sample_signals],
     }
 

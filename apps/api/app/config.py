@@ -222,6 +222,11 @@ class Settings(BaseSettings):
     # flags them "[ASSUMPTION, configurable]", so they stay fixed
     # constants in app/tasks/mapping.py rather than another setting.
     trend_product_mapping_threshold: float = 0.45
+    # Stricter for a client's market ideas (app/market_watchlist.py): they carry
+    # no attribute overlap, and at 0.45 the local embedding model matched
+    # sandals to lifting straps. Measured 2026-10-04 on the dev trends: the
+    # same-meaning match scored 0.62, loosely related ones 0.47-0.53.
+    market_idea_mapping_threshold: float = 0.58
     # §18's source_confirmation input: distinct sources / max_expected,
     # capped at 1. The spec names this input but never gives a value for
     # max_expected_sources — chosen here as a documented assumption, not

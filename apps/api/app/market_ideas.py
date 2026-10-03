@@ -1,0 +1,113 @@
+"""The industries a client can pick at onboarding, and for each the product
+ideas that belong to that market: what a seller in it sells, or would
+plausibly add (a gym-equipment seller → protein powder, creatine).
+
+app/market_watchlist.py turns the ideas of a client's industries into hidden
+"market idea" products, so a trend about creatine is matched, scored and shown
+as an opportunity for a gym client who has no creatine in the catalogue yet.
+
+Hand-written starting lists, like CATEGORY_TAXONOMY ([ASSUMPTION], not curated
+through a screen). Keys must match INDUSTRIES in apps/web/app/onboarding/page.tsx;
+every category must be in app/llm.py's CATEGORY_TAXONOMY. Each entry is
+(name, category, description); the description is what gets embedded and
+compared with trends, so it names the use and the buyer, not just the product.
+"""
+
+INDUSTRY_IDEAS: dict[str, list[tuple[str, str, str]]] = {
+    "Fitness & Gym Equipment": [
+        ("Protein powder", "fitness_wellness", "Whey and plant protein powder for muscle recovery and gym nutrition"),
+        ("Creatine powder", "fitness_wellness", "Creatine monohydrate supplement powder for strength, power and gym performance"),
+        ("Pre-workout supplement", "fitness_wellness", "Pre-workout energy powder with caffeine and amino acids for gym sessions"),
+        ("Resistance bands", "fitness_wellness", "Elastic resistance band set for home workouts, mobility and strength training"),
+        ("Exercise and yoga mat", "fitness_wellness", "Non-slip exercise mat for yoga, pilates and floor workouts"),
+        ("Foam roller and massage gun", "fitness_wellness", "Foam roller and percussion massage gun for muscle recovery after training"),
+        ("Gym bag and shaker bottle", "fitness_wellness", "Gym duffel bag and protein shaker bottle for carrying gear to training"),
+        ("Lifting straps, belts and gloves", "fitness_wellness", "Weightlifting wrist straps, lifting belts and workout gloves for heavy training"),
+        ("Adjustable dumbbells and kettlebells", "fitness_wellness", "Adjustable dumbbell and kettlebell set for a compact home gym"),
+        ("Fitness tracker", "fitness_wellness", "Wearable fitness tracker and smartwatch for workouts, heart rate and recovery"),
+    ],
+    "Health & Nutritional Supplements": [
+        ("Protein powder", "fitness_wellness", "Whey and plant protein powder for muscle recovery and everyday nutrition"),
+        ("Creatine powder", "fitness_wellness", "Creatine monohydrate supplement powder for strength and cognitive support"),
+        ("Collagen peptides", "fitness_wellness", "Collagen peptide powder for skin, joint and hair health"),
+        ("Magnesium and sleep supplement", "fitness_wellness", "Magnesium glycinate and melatonin supplement for sleep and relaxation"),
+        ("Electrolyte hydration powder", "food_beverage", "Electrolyte drink mix for hydration during exercise and hot weather"),
+        ("Multivitamin gummies", "fitness_wellness", "Chewable gummy multivitamin and daily vitamin supplement"),
+        ("Omega-3 fish oil", "fitness_wellness", "Omega-3 fish oil capsules for heart, brain and joint health"),
+        ("Probiotic supplement", "fitness_wellness", "Probiotic capsules and gut health supplement for digestion"),
+        ("Greens superfood powder", "food_beverage", "Greens and superfood powder drink mix with vegetables and adaptogens"),
+        ("Meal replacement shake", "food_beverage", "Ready-to-drink protein shake and meal replacement for busy days"),
+    ],
+    "Outdoor & Sporting Equipment": [
+        ("Camping tent", "outdoor", "Lightweight camping tent for backpacking and family camping trips"),
+        ("Hiking backpack", "outdoor", "Hiking and trekking backpack with hydration support for day hikes"),
+        ("Insulated water bottle", "outdoor", "Insulated stainless steel water bottle for hiking, sport and travel"),
+        ("Trekking poles", "outdoor", "Collapsible trekking poles for hiking and trail walking"),
+        ("Portable camping stove", "outdoor", "Compact portable camping stove and cookware for backpacking"),
+        ("Sleeping bag and pad", "outdoor", "Sleeping bag and sleeping pad for camping in cold weather"),
+        ("Headlamp and camp lighting", "outdoor", "Rechargeable headlamp and lantern for camping and night hiking"),
+        ("Pickleball paddles", "outdoor", "Pickleball paddle and ball set for recreational racket sport"),
+        ("Cycling accessories", "outdoor", "Bike lights, helmets and phone mounts for commuting and cycling"),
+        ("Cooler and picnic gear", "outdoor", "Insulated cooler and picnic gear for beach days and tailgating"),
+    ],
+    "Apparel & Footwear": [
+        ("Activewear leggings", "apparel", "High-waisted workout leggings and activewear sets for training and everyday wear"),
+        ("Oversized hoodie", "apparel", "Oversized fleece hoodie and loungewear for casual everyday wear"),
+        ("Running shoes", "footwear", "Cushioned running shoes for road running and training"),
+        ("Trail running shoes", "footwear", "Grippy trail running shoes for hiking and off-road running"),
+        ("Everyday sneakers", "footwear", "Minimalist leather and canvas sneakers for casual wear"),
+        ("Slide sandals", "footwear", "Cushioned slide sandals and recovery slides for after workouts"),
+        ("Compression socks", "apparel", "Compression socks for running, recovery and long travel days"),
+        ("Sports bra", "apparel", "Supportive sports bra for running and high-impact workouts"),
+        ("Puffer jacket", "apparel", "Lightweight insulated puffer jacket for cold weather"),
+        ("Linen summer clothing", "apparel", "Breathable linen shirts and summer clothing for hot weather"),
+    ],
+    "Consumer Electronics": [
+        ("Wireless earbuds", "tech_accessories", "True wireless earbuds with noise cancelling for music and calls"),
+        ("Power bank", "tech_accessories", "Portable power bank and fast charger for phones and laptops"),
+        ("Phone case", "tech_accessories", "Protective phone case and screen protector for the latest smartphones"),
+        ("Wireless charger", "tech_accessories", "Magnetic wireless charging pad and stand for phones and earbuds"),
+        ("Bluetooth speaker", "tech_accessories", "Portable waterproof Bluetooth speaker for outdoors and parties"),
+        ("Smartwatch band", "tech_accessories", "Replacement smartwatch bands and straps for fitness watches"),
+        ("Laptop stand and sleeve", "tech_accessories", "Ergonomic laptop stand and padded sleeve for remote work"),
+        ("USB-C hub and cables", "tech_accessories", "USB-C hub, docking station and braided charging cables"),
+        ("Mechanical keyboard", "tech_accessories", "Mechanical keyboard and desk setup accessories for gaming and typing"),
+        ("Ring light and webcam", "tech_accessories", "Ring light, webcam and microphone for streaming and video calls"),
+    ],
+    "Home Goods & Furniture": [
+        ("Scented candles", "home", "Scented soy candles and home fragrance for cozy living spaces"),
+        ("Throw blankets", "home", "Soft knit throw blanket and cushions for sofas and bedrooms"),
+        ("Kitchen gadgets", "home", "Practical kitchen gadgets and air fryer accessories for home cooking"),
+        ("Storage and organizers", "home", "Storage baskets, shelves and closet organizers for small spaces"),
+        ("Glass food containers", "home", "Glass meal prep containers and food storage sets"),
+        ("Bedding set", "home", "Cooling bedding set, sheets and pillows for better sleep"),
+        ("Smart LED lighting", "home", "Smart LED light strips and lamps for ambient room lighting"),
+        ("Wall art and decor", "home", "Framed wall art, mirrors and home decor for living rooms"),
+        ("Desk and home office accessories", "home", "Desk organizers, standing desk mats and home office accessories"),
+        ("Coffee and tea accessories", "home", "Pour-over coffee makers, kettles and tea accessories for home brewing"),
+    ],
+    "Beauty & Personal Care": [
+        ("Vitamin C serum", "beauty_personal_care", "Vitamin C face serum for brightening and skincare routines"),
+        ("Retinol cream", "beauty_personal_care", "Retinol night cream and anti-aging skincare treatment"),
+        ("Sunscreen SPF", "beauty_personal_care", "Daily facial sunscreen SPF 50 for sun protection"),
+        ("Lip oil and balm", "beauty_personal_care", "Tinted lip oil, lip balm and lip care products"),
+        ("Hair growth oil", "beauty_personal_care", "Rosemary hair growth oil and scalp treatment for thinning hair"),
+        ("Gua sha and facial tools", "beauty_personal_care", "Gua sha stone, face roller and facial massage tools"),
+        ("Sheet masks", "beauty_personal_care", "Hydrating sheet masks and face masks for skincare routines"),
+        ("Body scrub and lotion", "beauty_personal_care", "Exfoliating body scrub, body butter and moisturizing lotion"),
+        ("Electric toothbrush and whitening", "beauty_personal_care", "Electric toothbrush and teeth whitening kit for oral care"),
+        ("Hair styling tools", "beauty_personal_care", "Hair dryer, curling iron and heatless curlers for styling"),
+    ],
+    "Pet Supplies": [
+        ("Orthopedic dog bed", "pet_supplies", "Orthopedic memory foam dog bed for joint relief and large breeds"),
+        ("Slow feeder bowl", "pet_supplies", "Slow feeder dog bowl and puzzle feeder to prevent fast eating"),
+        ("Cat toys", "pet_supplies", "Interactive cat toys, wand toys and catnip for indoor cats"),
+        ("Pet grooming brush", "pet_supplies", "Pet grooming brush, deshedding tool and nail clippers"),
+        ("Dog harness and leash", "pet_supplies", "No-pull dog harness, leash and collar for walks"),
+        ("Automatic pet feeder", "pet_supplies", "Automatic pet feeder and water fountain for cats and dogs"),
+        ("Cat litter and litter mat", "pet_supplies", "Clumping cat litter, litter box and litter mat"),
+        ("Dog chews and treats", "pet_supplies", "Natural dog chews, training treats and calming supplements"),
+    ],
+}
+
+INDUSTRIES: list[str] = list(INDUSTRY_IDEAS)

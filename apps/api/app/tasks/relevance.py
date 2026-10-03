@@ -318,7 +318,7 @@ async def _category_coverage_input(db, trend: Trend, org_id: uuid.UUID, org_cate
         .scalars()
         .all()
     )
-    touched = {c for c in mapped_categories if c}
+    touched = {c for c in mapped_categories if c} & org_categories  # market ideas don't widen coverage
     return len(touched) / len(org_categories)
 
 

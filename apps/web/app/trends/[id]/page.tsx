@@ -246,27 +246,38 @@ export default function TrendDetailPage({ params }: { params: Promise<{ id: stri
               <GlassCard className="p-6">
                 <div className="flex items-center gap-2.5 pb-4 border-b border-white/[0.08] mb-4">
                   <Package className="h-4 w-4 text-indigo-400" />
-                  <h3 className="text-base font-semibold text-white">Mapped Catalog SKUs</h3>
+                  <h3 className="text-base font-semibold text-white">Matched Products</h3>
                 </div>
 
                 {trend.mapped_products.length === 0 ? (
                   <p className="text-sm text-white/40 text-center py-8">No products mapped yet.</p>
                 ) : (
                   <div className="space-y-3">
-                    {trend.mapped_products.map((prod) => (
-                      <Link
-                        key={prod.product_id}
-                        href={`/products/${prod.product_id}`}
-                        className="block p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.06] space-y-2 hover:bg-white/[0.04] transition-all"
-                      >
-                        <div className="flex justify-between items-start">
-                          <span className="font-semibold text-xs text-white">{prod.product_name}</span>
-                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.04] text-white/60">
-                            {Math.round(prod.match_score * 100)}% match
-                          </span>
-                        </div>
-                      </Link>
-                    ))}
+                    {trend.mapped_products.map((prod) => {
+                      const card = (
+                        <>
+                          <div className="flex justify-between items-start">
+                            <span className="font-semibold text-xs text-white">{prod.product_name}</span>
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.04] text-white/60">
+                              {Math.round(prod.match_score * 100)}% match
+                            </span>
+                          </div>
+                          {!prod.in_catalogue && (
+                            <p className="text-[11px] text-amber-300/80">
+                              Market idea from your industries: you don&apos;t sell this yet.
+                            </p>
+                          )}
+                        </>
+                      );
+                      const box = "block p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.06] space-y-2";
+                      return prod.in_catalogue ? (
+                        <Link key={prod.product_id} href={`/products/${prod.product_id}`} className={`${box} hover:bg-white/[0.04] transition-all`}>
+                          {card}
+                        </Link>
+                      ) : (
+                        <div key={prod.product_id} className={box}>{card}</div>
+                      );
+                    })}
                   </div>
                 )}
 

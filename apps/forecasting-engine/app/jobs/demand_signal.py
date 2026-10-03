@@ -223,7 +223,7 @@ async def _compute_org(organization_id: str, rules_version: str, params: dict) -
         org_products = (
             await db.execute(
                 select(products.c.id, products.c.name, products.c.category).where(
-                    products.c.organization_id == org_uuid
+                    products.c.organization_id == org_uuid, products.c.status == "active"
                 )
             )
         ).all()

@@ -33,6 +33,7 @@ from app.config import settings
 from app.db import fresh_worker_session, set_tenant
 from app.jobs import track_job
 from app.llm import get_embedding_client, get_llm_client
+from app.market_watchlist import WATCH_STATUS
 from app.models import Organization, Product, Trend, TrendProductMapping
 from app.worker import celery_app
 
@@ -72,7 +73,10 @@ async def _map_products_for_org(organization_id: str) -> dict:
     async with fresh_worker_session() as db:
         await set_tenant(db, organization_id)
 
-        products = (await db.execute(select(Product).where(Product.status == "active"))).scalars().all()
+        # The client's catalogue plus their market ideas (app/market_watchlist.py).
+        products = (
+            (await db.execute(select(Product).where(Product.status.in_(("active", WATCH_STATUS))))).scalars().all()
+        )
         trends = (
             (await db.execute(select(Trend).where(Trend.status != "merged", Trend.centroid_embedding.is_not(None))))
             .scalars()
@@ -106,7 +110,12 @@ async def _map_products_for_org(organization_id: str) -> dict:
                     )
                 )
 
-                if match_score >= settings.trend_product_mapping_threshold:
+                threshold = (
+                    settings.market_idea_mapping_threshold
+                    if product.status == WATCH_STATUS
+                    else settings.trend_product_mapping_threshold
+                )
+                if match_score >= threshold:
                     seen_pairs.add((trend.id, product.id))
                     if existing is not None:
                         existing.match_score = match_score

@@ -6,11 +6,13 @@ the bare organization row; this fills in the rest during onboarding.
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_ADMIN_ONLY, CurrentUser, get_current_user, require_role
 from app.db import get_db
+from app.market_ideas import INDUSTRIES
+from app.market_watchlist import sync_watchlist
 from app.models import Organization
 
 router = APIRouter(prefix="/organizations", tags=["organizations"])
@@ -20,6 +22,7 @@ class OrganizationResponse(BaseModel):
     id: uuid.UUID
     name: str
     industry: str | None
+    industries: list[str]
     primary_market: str | None
     price_position: str | None
     status: str
@@ -30,9 +33,21 @@ class OrganizationResponse(BaseModel):
 
 class OrganizationUpdateRequest(BaseModel):
     name: str | None = None
-    industry: str | None = None
+    # Every industry the client sells into; each adds its product ideas to
+    # their market-idea list (app/market_watchlist.py).
+    industries: list[str] | None = Field(None, max_length=len(INDUSTRIES))
     primary_market: str | None = None
     price_position: str | None = None
+
+    @field_validator("industries")
+    @classmethod
+    def _known_industries(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        unknown = [v for v in value if v not in INDUSTRIES]
+        if unknown or not value:
+            raise ValueError(f"Pick at least one of: {', '.join(INDUSTRIES)}")
+        return list(dict.fromkeys(value))
 
 
 @router.get("/me", response_model=OrganizationResponse)
@@ -60,8 +75,12 @@ async def update_my_organization(
     org = await db.get(Organization, current_user.organization_id)
     if org is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    fields = payload.model_dump(exclude_unset=True)
+    for field, value in fields.items():
         setattr(org, field, value)
+    if fields.get("industries"):
+        org.industry = fields["industries"][0]
+        await sync_watchlist(db, org.id, fields["industries"])
     await db.commit()
     await db.refresh(org)
     return OrganizationResponse.model_validate(org)

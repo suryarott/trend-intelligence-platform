@@ -44,7 +44,7 @@ async def _all_product_keywords() -> set[str]:
     for org_id in await _all_org_ids():
         async with session() as db:
             await set_tenant(db, org_id)
-            names = (await db.execute(select(products.c.name))).scalars().all()
+            names = (await db.execute(select(products.c.name).where(products.c.status == "active"))).scalars().all()
         for name in names:
             keyword = keyword_for_product(name)
             if keyword:

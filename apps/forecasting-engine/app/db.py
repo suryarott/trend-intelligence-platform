@@ -189,6 +189,7 @@ products = Table(
     Column("name", String, nullable=False),
     Column("category", String, nullable=True),
     Column("sku", String, nullable=True),
+    Column("status", String, nullable=False),  # 'active' | 'watchlist' (a client's market ideas: not forecast)
 )
 
 forecast_rules = Table(

@@ -77,6 +77,7 @@ class MappedProductResponse(BaseModel):
     product_id: uuid.UUID
     product_name: str
     match_score: float
+    in_catalogue: bool = True  # False = one of the client's market ideas (app/market_watchlist.py)
 
 
 class TrendDetailResponse(TrendResponse):
@@ -255,7 +256,7 @@ async def get_trend(
     mappings = (
         (
             await db.execute(
-                select(TrendProductMapping, Product.name)
+                select(TrendProductMapping, Product.name, Product.status)
                 .join(Product, Product.id == TrendProductMapping.product_id)
                 .where(TrendProductMapping.trend_id == trend_id)
             )
@@ -267,7 +268,9 @@ async def get_trend(
         signals=[SignalResponse.model_validate(s) for s in signals],
         aliases=[a.alias_text for a in aliases],
         mapped_products=[
-            MappedProductResponse(product_id=m.product_id, product_name=name, match_score=m.match_score)
-            for m, name in mappings
+            MappedProductResponse(
+                product_id=m.product_id, product_name=name, match_score=m.match_score, in_catalogue=status == "active"
+            )
+            for m, name, status in mappings
         ],
     )

@@ -24,13 +24,17 @@ import {
   updateMyOrganization,
 } from "@/lib/api";
 
+// Kept in step with INDUSTRY_IDEAS in apps/api/app/market_ideas.py: each pick
+// adds that industry's product ideas to what the client is scored against.
 const INDUSTRIES = [
+  "Fitness & Gym Equipment",
+  "Health & Nutritional Supplements",
+  "Outdoor & Sporting Equipment",
   "Apparel & Footwear",
   "Consumer Electronics",
   "Home Goods & Furniture",
   "Beauty & Personal Care",
-  "Health & Nutritional Supplements",
-  "Outdoor & Sporting Equipment",
+  "Pet Supplies",
 ];
 
 // label -> business_profiles.geography codes read by relevance scoring
@@ -129,7 +133,7 @@ export default function OnboardingWizardPage() {
   const [token, setToken] = useState<string | null>(null);
   const [orgId, setOrgId] = useState<string | null>(null);
   const [step, setStep] = useState(1);
-  const [industry, setIndustry] = useState(INDUSTRIES[0]);
+  const [industries, setIndustries] = useState<string[]>([]);
   const [market, setMarket] = useState(MARKETS[0].label);
   const [pricePosition, setPricePosition] = useState("PREMIUM");
   const [audience, setAudience] = useState("");
@@ -161,7 +165,10 @@ export default function OnboardingWizardPage() {
     (async () => {
       try {
         const org = await getMyOrganization(session.accessToken);
-        if (org.industry && INDUSTRIES.includes(org.industry)) setIndustry(org.industry);
+        const saved = (org.industries?.length ? org.industries : org.industry ? [org.industry] : []).filter((i) =>
+          INDUSTRIES.includes(i),
+        );
+        if (saved.length) setIndustries(saved);
         if (org.primary_market && MARKETS.some((m) => m.label === org.primary_market)) setMarket(org.primary_market);
         if (org.price_position && PRICE_POSITIONS.some((p) => p.id === org.price_position))
           setPricePosition(org.price_position);
@@ -185,7 +192,7 @@ export default function OnboardingWizardPage() {
     setError(null);
     try {
       const priceBand = PRICE_POSITIONS.find((p) => p.id === pricePosition)?.band ?? null;
-      await updateMyOrganization(token, { industry, primary_market: market, price_position: pricePosition });
+      await updateMyOrganization(token, { industries, primary_market: market, price_position: pricePosition });
       await updateBusinessProfile(token, orgId, {
         audience_description: audience.trim() || null,
         geography: MARKETS.find((m) => m.label === market)?.geography ?? null,
@@ -243,17 +250,34 @@ export default function OnboardingWizardPage() {
             <div className="space-y-6">
               <StepHeader
                 icon={<Building2 className="h-5 w-5" />}
-                title="Primary industry"
-                subtitle="The space most of your catalog sells into"
+                title="Your industries"
+                subtitle="Pick every space you sell into. We also watch the products that belong in them (a gym equipment seller sees protein and creatine trends), even before you stock them."
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {INDUSTRIES.map((ind) => (
-                  <div key={ind} onClick={() => setIndustry(ind)} className={optionClass(industry === ind, "teal")}>
-                    <span className="text-sm font-medium">{ind}</span>
-                  </div>
-                ))}
+                {INDUSTRIES.map((ind) => {
+                  const on = industries.includes(ind);
+                  return (
+                    <div
+                      key={ind}
+                      role="checkbox"
+                      aria-checked={on}
+                      tabIndex={0}
+                      onClick={() => setIndustries(on ? industries.filter((i) => i !== ind) : [...industries, ind])}
+                      onKeyDown={(e) => {
+                        if (e.key === " " || e.key === "Enter") {
+                          e.preventDefault();
+                          setIndustries(on ? industries.filter((i) => i !== ind) : [...industries, ind]);
+                        }
+                      }}
+                      className={`${optionClass(on, "teal")} flex items-center justify-between`}
+                    >
+                      <span className="text-sm font-medium">{ind}</span>
+                      {on && <CheckCircle2 className="h-4 w-4 text-teal-400" />}
+                    </div>
+                  );
+                })}
               </div>
-              <Nav onNext={() => setStep(2)} nextLabel="Next: Market" />
+              <Nav onNext={() => setStep(2)} busy={industries.length === 0} nextLabel="Next: Market" />
             </div>
           )}
 

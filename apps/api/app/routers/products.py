@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.catalog_fields import clean_image_url, clean_sku
+from app.market_watchlist import WATCH_STATUS
 from app.connectors.dataforseo_merchant import MerchantAPI, MerchantNotConfiguredError
 from app.db import get_db
 from app.llm import get_llm_client
@@ -160,10 +161,12 @@ async def list_products(
     # RLS already scopes this to current_user's org with no explicit WHERE —
     # the belt-and-suspenders check that write paths need isn't relevant to
     # a plain SELECT.
-    total = (await db.execute(select(func.count()).select_from(Product))).scalar_one()
+    total = (
+        await db.execute(select(func.count()).select_from(Product).where(Product.status != WATCH_STATUS))
+    ).scalar_one()
     response.headers["X-Total-Count"] = str(total)
     result = await db.execute(
-        select(Product).order_by(Product.created_at.desc()).offset(offset).limit(limit)
+        select(Product).where(Product.status != WATCH_STATUS).order_by(Product.created_at.desc()).offset(offset).limit(limit)
     )
     return [ProductResponse.model_validate(p) for p in result.scalars().all()]
 

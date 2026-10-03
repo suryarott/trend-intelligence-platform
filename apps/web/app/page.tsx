@@ -251,7 +251,7 @@ export default function DashboardPage() {
                 <div className="rounded-xl bg-black/40 border border-white/[0.06] p-3.5 space-y-2.5 text-xs">
                   <div className="flex justify-between items-center">
                     <span className="text-white/50">Industry</span>
-                    <span className="font-mono text-white/80">{org?.industry ?? "Not set"}</span>
+                    <span className="font-mono text-white/80">{org?.industries?.length ? org.industries.join(", ") : "Not set"}</span>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="text-white/50">Primary Market</span>

@@ -66,7 +66,7 @@ async def list_organizations(
         (
             await admin_db.execute(
                 select(Product.organization_id, func.count())
-                .where(Product.organization_id.in_(org_ids))
+                .where(Product.organization_id.in_(org_ids), Product.status != "watchlist")  # market ideas aren't catalogue
                 .group_by(Product.organization_id)
             )
         ).all()
@@ -138,7 +138,9 @@ async def update_organization_status(
     await db.commit()
 
     product_count = await db.scalar(
-        select(func.count()).select_from(Product).where(Product.organization_id == organization_id)
+        select(func.count()).select_from(Product).where(
+            Product.organization_id == organization_id, Product.status != "watchlist"
+        )
     )
     profile = await db.get(BusinessProfile, organization_id)
     health = "red" if org.status == "suspended" else ("green" if product_count else "yellow")

@@ -121,7 +121,8 @@ class Organization(Base):
         UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
     )
     name: Mapped[str] = mapped_column(String, nullable=False)
-    industry: Mapped[str | None] = mapped_column(String, nullable=True)
+    industry: Mapped[str | None] = mapped_column(String, nullable=True)  # the first of `industries`
+    industries: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False, server_default="{}")
     primary_market: Mapped[str | None] = mapped_column(String, nullable=True)
     price_position: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
