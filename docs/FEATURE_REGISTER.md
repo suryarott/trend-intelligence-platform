@@ -24,7 +24,7 @@ Last full review: 2026-09-27.
 
 | Feature | State | Evidence | Depends on | Next gate | Owner |
 |---|---|---|---|---|---|
-| Auth (Clerk sign-in/up → app JWT) | Working | Manual sign-up/sign-in verified 2026-09-26; `/auth/*` rate-limited | Clerk keys per environment | Configure Clerk production instance for the deployed domain | *unassigned* |
+| Auth (Clerk sign-in/up → app JWT), client and admin kept separate | Working; separation not deployed (2026-10-04) | `/login` accepts client accounts only, `/admin/login` (Clerk, no sign-up) admin accounts only, each offering "sign out and use a different account"; Sign out now ends the Clerk session (before, an admin could never test as a client); admin sessions are kept out of client pages. Clerk sign-in itself can't be exercised from tests | Clerk keys per environment | Test as a client with a second email after deploy; Clerk production instance before clients | *unassigned* |
 | Tenant isolation (RLS, BR-009) | Working | `apps/api/tests/test_tenant_isolation.py` (CI, clean DB) | Migrations 0001+ | Keep green in CI | *unassigned* |
 | Pagination, rate limiting, CORS | Working | P0 commit 474a5a7; `X-Total-Count` on list routes | — | — | *unassigned* |
 | Email (alerts, reports) via Resend | Partial | Real send path; failures recorded honestly (`alerts_smoke_test`) | Resend domain verification (trendintel.org pending) | Domain verified, one real alert received | *unassigned* |
@@ -61,8 +61,9 @@ Last full review: 2026-09-27.
 | Shopify orders sync (per client) | Built, off | Migration 0040; OAuth + expiring tokens + GraphQL; `tests/test_shopify_app.py` (mocked Shopify) | Our Shopify app in the Dev Dashboard + `SHOPIFY_APP_*`, `INTEGRATION_ENCRYPTION_KEY` | Create the app, connect one real store, confirm first sync; request `read_all_orders` | *unassigned* |
 | Sales CSV upload + Sales Data screen | Working | `/sales`; re-uploads replace days (no double counting); `tests/test_catalog_and_sales.py` | — | First client with 8 weeks of history | *unassigned* |
 | Onboarding (profile + products) | Working | 5-step wizard writes organization and business profile; product import step; browser-verified | — | — | *unassigned* |
-| Catalog cards (SKU, category, image) | Working | Migration 0039; CSV `sku`/`category`/`image_url`, update by SKU; generic per-category images | — | — | *unassigned* |
+| Catalogue onboarding (9 fields) and cards | Working locally; not deployed (2026-10-04) | Upload and manual add take SKU, Product Name, Category, Description, Price, Current Stock, Avg Wkly Sell-Through, Lead Time and MOQ (headers matched ignoring case/spacing; `$22.00`, `1,200`, `21 days`/`3 weeks` read); migration 0046 adds `products.price`; prices on cards and list; the exact 10-product sheet verified end to end (10/10 rows, all numbers stored); `tests/test_catalog_and_sales.py` | Redeploy (migration 0046) | Client uploads the real catalogue | *unassigned* |
 | Product enrichment (Google Shopping via DataForSEO Merchant API) | Working | Migration 0041; search → client confirms listing → specs, images, prices across sellers; `tests/test_dataforseo_merchant.py`; live run 2026-09-27 ($0.004 per product) | DataForSEO credentials | Review listing image usage rights before showing photos outside the client's own workspace | *unassigned* |
+| Pet Supplies category | Working locally; not deployed (2026-10-04) | Added to the category list, offline classifier, market keywords, collector search terms and category icons; "Pet Supplies", "Pets" and "Home & Kitchen" labels now map directly (no AI guess) | Redeploy | Set `INGESTION_QUERY_CATEGORIES=home,tech_accessories,pet_supplies` on the server so collectors search this client's categories | *unassigned* |
 | Manual opportunity search | Working | `GET /opportunities/explore`; `tests/test_explore.py` | Detected trends only | Add unmatched searches to query sets | *unassigned* |
 
 ## Operations

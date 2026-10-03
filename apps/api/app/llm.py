@@ -89,6 +89,7 @@ CATEGORY_TAXONOMY = [
     "accessories",
     "outdoor",
     "tech_accessories",
+    "pet_supplies",
     "other",
 ]
 

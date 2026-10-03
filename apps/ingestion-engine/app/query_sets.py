@@ -76,6 +76,10 @@ QUERY_SETS: dict[str, QuerySet] = {
         keywords=("wireless earbuds", "phone case", "mechanical keyboard", "portable charger", "smart ring", "desk gadgets"),
         subreddits=("gadgets", "headphones", "MechanicalKeyboards"),
     ),
+    "pet_supplies": QuerySet(
+        keywords=("dog bed", "slow feeder dog bowl", "cat toys", "pet grooming brush", "dog harness", "automatic pet feeder"),
+        subreddits=("dogs", "cats", "dogtraining", "CatAdvice"),
+    ),
 }
 
 

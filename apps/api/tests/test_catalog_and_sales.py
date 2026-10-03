@@ -43,6 +43,8 @@ def test_field_rules():
             clean_image_url(bad)
     assert split_category("footwear") == ("footwear", None)
     assert split_category("Beauty & Personal Care") == ("beauty_personal_care", None)
+    assert split_category("Pet Supplies") == ("pet_supplies", None) and split_category("Pets") == ("pet_supplies", None)
+    assert split_category("Home & Kitchen") == ("home", None)
     assert split_category("Men's Trail") == (None, "Men's Trail")
 
 
@@ -155,8 +157,7 @@ async def test_catalog_csv_takes_the_onboarding_sheet_columns_as_written(admin_c
         assert (hk["price"], hk["current_stock"], float(hk["avg_weekly_sell_through"]), hk["lead_time_days"], hk["moq"]) == (Decimal("22.00"), 350, 45.0, 21, 100)
         assert (ta["price"], ta["current_stock"], ta["lead_time_days"], ta["moq"]) == (Decimal("14.00"), 1200, 14, 1000)  # "1,200", "2 weeks"
         assert hk["safety_stock_days"] == 14  # not in the sheet: the platform default
-        assert ta["category"] == "tech_accessories"
-        assert '"client_category": "Home & Kitchen"' in hk["attributes"]
+        assert (ta["category"], hk["category"], rows["APX-PS-001"]["category"]) == ("tech_accessories", "home", "pet_supplies")
 
         # Re-upload: new price and stock update the same product; a blank stock leaves the old one.
         second = await _upload(admin_conn, "catalog_uploads", org_id,

@@ -6,6 +6,7 @@ import {
   Dumbbell,
   Footprints,
   Headphones,
+  PawPrint,
   Mountain,
   Package,
   Shirt,
@@ -26,6 +27,7 @@ const CATEGORY_STYLE: Record<string, { icon: LucideIcon; label: string; tint: st
   accessories: { icon: Watch, label: "Accessories", tint: "from-violet-500/25 to-fuchsia-500/10 text-violet-300" },
   outdoor: { icon: Mountain, label: "Outdoor", tint: "from-lime-500/25 to-emerald-500/10 text-lime-300" },
   tech_accessories: { icon: Headphones, label: "Tech Accessories", tint: "from-sky-500/25 to-blue-500/10 text-sky-300" },
+  pet_supplies: { icon: PawPrint, label: "Pet Supplies", tint: "from-yellow-500/25 to-amber-500/10 text-yellow-300" },
 };
 const FALLBACK = { icon: Package, label: "Uncategorized", tint: "from-white/10 to-white/[0.02] text-white/50" };
 

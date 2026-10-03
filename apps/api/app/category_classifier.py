@@ -63,6 +63,7 @@ _CATEGORY_REFERENCE_TEXT: dict[str, str] = {
     "accessories": "handbags, sunglasses, jewelry",
     "outdoor": "camping gear, hiking backpack, outdoor jacket",
     "tech_accessories": "phone case, wireless earbuds, laptop sleeve, bluetooth speaker, headphones",
+    "pet_supplies": "dog bed, cat toys, pet grooming brush, dog bowl, pet supplies",
 }
 
 _category_embeddings: dict[str, list[float]] | None = None

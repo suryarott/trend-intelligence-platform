@@ -34,6 +34,10 @@ def clean_image_url(value: str | None) -> str | None:
     return url
 
 
+# Labels sellers commonly use for a taxonomy category.
+_CATEGORY_ALIASES = {"home_kitchen": "home", "pets": "pet_supplies", "pet": "pet_supplies", "pet_products": "pet_supplies"}
+
+
 def split_category(value: str | None) -> tuple[str | None, str | None]:
     """A client-supplied category -> (taxonomy_category, client_category).
 
@@ -47,6 +51,7 @@ def split_category(value: str | None) -> tuple[str | None, str | None]:
     if not raw:
         return None, None
     key = raw.lower().replace(" & ", "_").replace(" ", "_").replace("-", "_")
+    key = _CATEGORY_ALIASES.get(key, key)
     if key in CATEGORY_TAXONOMY:
         return key, None
     return None, raw
