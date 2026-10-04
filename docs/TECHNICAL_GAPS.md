@@ -9,7 +9,7 @@ team, **Low** = tidy up. "Fixed in code" means the change is committed but not l
 
 | # | Gap | Evidence | State |
 |---|---|---|---|
-| 1 | **Critical vulnerability in Next.js 16.3.5** (remote code execution in the `next/og` image feature) | `npm audit`: 1 critical. The app does not use `next/og`, so it was not reachable through our code, but it must not stay | **Fixed in code**: 16.3.8, build, typecheck and lint pass; production dependencies now audit at 0. Goes live on the next push (Vercel deploys itself) |
+| 1 | **Critical vulnerability in Next.js 16.3.5** (remote code execution in the `next/og` image feature) | `npm audit`: 1 critical. The app does not use `next/og`, so it was not reachable through our code, but it must not stay | **Fixed in code**: 16.3.8, build, typecheck and lint pass; production dependencies now audit at 0. **Live**: pushed in `5b81c82`, Vercel deployed it |
 | 2 | **No alarms.** If the server or database died, nobody would be told | CloudWatch: 0 alarms | **Code ready** (`infra/terraform/alarms.tf`: 7 alarms and an alert topic; `terraform plan` shows 8 to add, nothing destroyed). Needs `terraform apply` and an email address |
 | 3 | **Database backups kept 1 day only** | RDS `BackupRetentionPeriod = 1` (a local override in `terraform.tfvars`; the code default is 7). Daily snapshots are being taken | **Code ready**: the same plan changes 1 to 7 in place, no downtime. Remove the override line when applying |
 | 4 | **The server disk fills up over time** | 15 of 30 GB used after one day; 61 images (8.2 GB) unused; container logs had no size limit | **Fixed in code**: log rotation (30 MB per container) and `infra/deploy.sh` removes old images after each deploy. The first deploy with the script also clears the existing 8 GB |
