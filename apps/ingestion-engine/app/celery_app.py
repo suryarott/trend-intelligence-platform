@@ -23,17 +23,20 @@ celery_app.conf.timezone = "UTC"
 celery_app.conf.imports = ("app.tasks",)
 
 celery_app.conf.beat_schedule = {
-    # Google Trends (free, unofficial): every 6 hours. Search interest doesn't
-    # move faster than that, and from a cloud address Google answers rapid
-    # repeat requests with HTTP 429 (2026-10-03: 4 of 6 keywords refused).
-    "run-google-trends": {"task": "app.tasks.run_google_trends", "schedule": crontab(minute=20, hour="*/6")},
+    # Google Trends (free, unofficial): every 3 hours (was 6 until 2026-10-04). From a
+    # cloud address Google refuses about half the calls (HTTP 429; 2026-10-03: 4 of 6
+    # keywords), so the extra runs are mostly retries, and they get a newly added
+    # product searched within 3 hours. Signals are keyed per day, so repeats add no duplicates.
+    "run-google-trends": {"task": "app.tasks.run_google_trends", "schedule": crontab(minute=20, hour="*/3")},
     # Scraping is heavier (a real page fetch, sometimes a real browser)
     # and the whole point of a target list is that it's operator-curated,
     # not urgent breaking-news polling — a slower, gentler cadence.
     "run-scrape": {"task": "app.tasks.run_scrape", "schedule": crontab(minute=0, hour="*/2")},
-    # DataForSEO Keywords (app/connectors/dataforseo_keywords.py) — once/day:
-    # search-volume data is monthly buckets, nothing to gain from polling.
-    "run-dataforseo-keywords": {"task": "app.tasks.run_dataforseo_keywords", "schedule": crontab(minute=15, hour=7)},
+    # DataForSEO Keywords (app/connectors/dataforseo_keywords.py) — every 6 hours (was
+    # once a day until 2026-10-04), 01:15/07:15/13:15/19:15 UTC. Costs ~$0.09 a run. Its
+    # signals are keyed per keyword, not per day, so a repeat run adds nothing for a
+    # keyword already seen: the extra runs only pick up newly added products sooner.
+    "run-dataforseo-keywords": {"task": "app.tasks.run_dataforseo_keywords", "schedule": crontab(minute=15, hour="1,7,13,19")},
     # Apify social (app/connectors/apify_social.py) — once/day for every
     # enabled platform in one task. Pay-per-result, so cost (not
     # freshness) is what a tighter cadence would trade against.

@@ -1,0 +1,15 @@
+"""The collectors' cadence, pinned: Google Trends every 3 hours, DataForSEO every 6
+hours, Apify once a day at 07:30 UTC. Changing one is a spend/rate-limit decision."""
+
+from app.celery_app import celery_app
+
+
+def _when(name):
+    s = celery_app.conf.beat_schedule[name]["schedule"]
+    return sorted(s.hour), sorted(s.minute)
+
+
+def test_collector_cadence():
+    assert _when("run-google-trends") == ([0, 3, 6, 9, 12, 15, 18, 21], [20])
+    assert _when("run-dataforseo-keywords") == ([1, 7, 13, 19], [15])  # ~$0.09 a run
+    assert _when("run-apify-social") == ([7], [30])  # pay-per-result: once a day
