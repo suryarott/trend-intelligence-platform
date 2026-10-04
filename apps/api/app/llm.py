@@ -65,8 +65,10 @@ from __future__ import annotations
 
 import abc
 import asyncio
+import functools
 import json
 import logging
+import time
 from typing import NamedTuple
 
 import anthropic
@@ -74,8 +76,32 @@ import httpx
 from sentence_transformers import SentenceTransformer
 
 from app.config import settings
+from app.raw_archive import archive
 
 logger = logging.getLogger(__name__)
+
+
+def _archived(provider: str):
+    """Saves every LLM call to the raw archive (S3): the prompt, the answer or the error, the model
+    and the time it took, whatever the outcome. One object per call, under api/llm_<provider>/.
+    The API key travels in a request header and is never part of what is saved."""
+
+    def decorate(call):
+        @functools.wraps(call)
+        async def wrapper(self, name, description, parameters, prompt, max_tokens):
+            started = time.monotonic()
+            record = {"provider": provider, "model": self._model, "call": name, "prompt": prompt, "max_tokens": max_tokens}
+            try:
+                answer = await call(self, name, description, parameters, prompt, max_tokens)
+            except Exception as exc:  # noqa: BLE001 — saved, then raised as before
+                await archive("api", f"llm_{provider}", {**record, "error": str(exc)[:500], "latency_ms": round((time.monotonic() - started) * 1000)})
+                raise
+            await archive("api", f"llm_{provider}", {**record, "response": answer, "latency_ms": round((time.monotonic() - started) * 1000)})
+            return answer
+
+        return wrapper
+
+    return decorate
 
 _BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 
@@ -230,6 +256,23 @@ class AnthropicLLMClient(LLMClient):
                 "apps/api/.env; nothing in Sprint 0 calls this client yet."
             )
         self._client = anthropic.AsyncAnthropic(api_key=key)
+        create = self._client.messages.create
+
+        async def create_and_archive(**kwargs):
+            started = time.monotonic()
+            record = {
+                "provider": "anthropic", "model": kwargs.get("model"), "call": (kwargs.get("tool_choice") or {}).get("name"),
+                "prompt": kwargs.get("messages"), "max_tokens": kwargs.get("max_tokens"),
+            }
+            try:
+                response = await create(**kwargs)
+            except Exception as exc:  # noqa: BLE001 — saved, then raised as before
+                await archive("api", "llm_anthropic", {**record, "error": str(exc)[:500], "latency_ms": round((time.monotonic() - started) * 1000)})
+                raise
+            await archive("api", "llm_anthropic", {**record, "response": response.model_dump(mode="json"), "latency_ms": round((time.monotonic() - started) * 1000)})
+            return response
+
+        self._client.messages.create = create_and_archive
 
     async def classify(
         self, text: str, taxonomy: list[str], *, multi_label: bool = True, max_labels: int | None = None
@@ -629,6 +672,7 @@ class OllamaLLMClient(LLMClient):
         # mid-pipeline-run). 180s is not a sign anything is wrong.
         self._timeout = 180.0
 
+    @_archived("ollama")
     async def _tool_call(self, name: str, description: str, parameters: dict, prompt: str, max_tokens: int) -> dict:
         # A fresh httpx.AsyncClient per call, not one cached on self —
         # get_llm_client() (app/llm.py) caches this whole object as a
@@ -976,6 +1020,7 @@ class OpenRouterLLMClient(LLMClient):
         self._api_key = key
         self._model = settings.openrouter_model
 
+    @_archived("openrouter")
     async def _tool_call(self, name: str, description: str, parameters: dict, prompt: str, max_tokens: int) -> dict:
         # A fresh httpx.AsyncClient per call, not one cached on self — see
         # OllamaLLMClient's own _tool_call docstring for why a persistent
@@ -1272,6 +1317,7 @@ class GeminiLLMClient(OpenRouterLLMClient):
         self._api_key = key
         self._model = settings.gemini_model
 
+    @_archived("gemini")
     async def _tool_call(self, name: str, description: str, parameters: dict, prompt: str, max_tokens: int) -> dict:
         # A fresh httpx.AsyncClient per call: see OllamaLLMClient._tool_call (one event loop per Celery task).
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{self._model}:generateContent"

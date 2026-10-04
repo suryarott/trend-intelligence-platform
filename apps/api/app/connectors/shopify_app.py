@@ -34,6 +34,7 @@ import httpx
 import jwt
 
 from app.config import settings
+from app.raw_archive import archive
 
 SHOP_DOMAIN_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,60}\.myshopify\.com$")
 STATE_TTL_SECONDS = 600
@@ -279,6 +280,9 @@ async def fetch_orders(
                     continue
                 raise RuntimeError(f"Shopify GraphQL error: {str(body['errors'])[:300]}")
             throttle_retries = 0
+            # The query asks only for order id, dates, SKU, quantity and prices (no customer details), so the
+            # whole page is kept as is.
+            await archive("api", "shopify_orders", body, shop=shop)
             orders = body["data"]["orders"]
             for edge in orders["edges"]:
                 rows.extend(order_to_sales_rows(edge["node"]))

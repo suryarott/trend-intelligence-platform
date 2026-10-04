@@ -169,9 +169,13 @@ class GoogleTrendsConnector:
                 pytrends_calls += 1
                 try:
                     got = await asyncio.to_thread(self._fetch_keyword, keyword, today)
-                except Exception:  # noqa: BLE001 — one keyword's failure isolated; retried next run
+                except Exception as exc:  # noqa: BLE001 — one keyword's failure isolated; retried next run
+                    await archive("ingestion", "pytrends", {"error": f"{type(exc).__name__}: {str(exc)[:300]}"}, keyword=keyword, status="failed")
                     failed.append(keyword)
                     continue
+                raw = getattr(self, "_raw", {}).pop(keyword, None)
+                if raw is not None:
+                    await archive("ingestion", "pytrends", raw, keyword=keyword)  # what Google returned, before it is boiled down to signals
             items.extend(got)
             await mark_done(DONE_KEY, keyword)
 
@@ -189,17 +193,24 @@ class GoogleTrendsConnector:
             "keywords": [keyword], "location_code": LOCATION_CODE, "language_code": "en", "time_range": "past_7_days",
             "item_types": ["google_trends_graph", "google_trends_queries_list"],
         }
+        saved = False
         try:
             async with httpx.AsyncClient(timeout=90.0) as client:
                 response = await client.post(DFS_URL, auth=(settings.dataforseo_login, settings.dataforseo_password), json=[task])
-            body = response.json()
+            try:
+                body = response.json()
+            except ValueError:
+                body = {"http_status": response.status_code, "text": response.text[:2000]}
+            await archive("ingestion", "dataforseo_trends", body, keyword=keyword)  # saved whatever the answer, a refusal included
+            saved = True
             first = (body.get("tasks") or [{}])[0]
             if response.status_code >= 400 or body.get("status_code") != 20000 or first.get("status_code") != 20000:
                 raise RuntimeError(f"{first.get('status_code')}: {first.get('status_message')}")
         except Exception as exc:  # noqa: BLE001
             logger.warning("google_trends via DataForSEO failed for %r, falling back to pytrends: %s", keyword, exc)
+            if not saved:  # the call never got an answer (network error): record that it was made
+                await archive("ingestion", "dataforseo_trends", {"error": str(exc)[:500]}, keyword=keyword, status="failed")
             return None
-        await archive("ingestion", "dataforseo_trends", body, keyword=keyword)
         self.cost_usd += float(first.get("cost") or 0)
         self.dataforseo_calls += 1
 
@@ -224,4 +235,10 @@ class GoogleTrendsConnector:
         related = self._client.related_queries().get(keyword, {})
         rising_df = related.get("rising")
         rising = [] if rising_df is None else [(str(row["query"]), _growth(row["value"])) for _, row in rising_df.iterrows()]
+        if not hasattr(self, "_raw"):
+            self._raw = {}
+        self._raw[keyword] = {
+            "interest_over_time": interest_df.reset_index().to_dict("records"),
+            "related_queries": {k: (None if v is None else v.to_dict("records")) for k, v in related.items()},
+        }
         return _build_signals(keyword, today, latest, rising, "pytrends")

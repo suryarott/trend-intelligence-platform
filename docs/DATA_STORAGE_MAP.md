@@ -1,0 +1,56 @@
+# What we save from every outside call, and where
+
+Two places hold data from the APIs we call:
+
+- **S3 bucket `nexsys-pilot-raw-875699231251`** (the "raw archive"): what each call returned or sent,
+  untouched, one gzipped JSON object per call. This is the full record. Nothing here is ever changed,
+  and the app can only add objects (no reads or deletes), so it cannot lose or alter history. Objects
+  are named `<kind>/<source>/dt=<date>/<time>-<id>.json.gz`; each holds `{source, fetched_at, ...details, data}`.
+- **The RDS database**: the useful, boiled-down result (signals, scores, matches) the product runs on.
+  Signals are kept for a limited time; S3 is the permanent copy.
+
+Secrets are never saved: API keys, passwords and OAuth tokens travel in request headers, which are not
+part of what is archived, and the Shopify token exchange is deliberately not archived at all.
+
+Updated 2026-10-04 (audit: only some calls were saved; now every data call is, see "Not saved" at the end).
+
+## Per source
+
+| Outside service | What we call it for | S3 (full record) | Database (what the product uses) |
+|---|---|---|---|
+| **DataForSEO keywords** | Search volume for trend keywords (collector, every 6 hours) | `api/dataforseo_keywords/` the full answer; `staged-signals/dataforseo_keywords/` the rows we kept | `staged_raw_signals` then `raw_signals` |
+| **DataForSEO Google Trends** | Daily collector (ingestion), weekly market-trend score (forecasting), Market Research screen (api) | `ingestion/`, `forecasting/` and `api/` `dataforseo_trends/`, **refusals and errors included** | `raw_signals`; `keyword_market_trends`; `research_reports` |
+| **DataForSEO clickstream** | Search volume per product and category keyword (weekly, forecasting) | `api/dataforseo_clickstream_bulk/` | `keyword_search_volume` |
+| **DataForSEO Google Shopping** | Matching a product, competitor prices | `api/dataforseo_merchant_products/` and `_product_info/` the result; `..._post/` the posted task with its id and **cost**; `api/dataforseo_merchant_error/` refused requests | `product_enrichments`; `merchant_search_prices` (price cache) |
+| **Google Trends via pytrends** (free route) | Backup for the two Trends jobs | `ingestion/pytrends/` and `forecasting/pytrends/` the rows Google returned; **refused attempts recorded too**; `staged-signals/google_trends/` the signals derived | `raw_signals`; `keyword_market_trends` |
+| **Apify** (Reddit, Instagram, TikTok, X, YouTube, Pinterest, Threads) | Social trend signals | `staged-signals/apify_<platform>/` the rows we kept (a ~200-character snippet each, by policy) | `staged_raw_signals` then `raw_signals` |
+| **Web scraper** | Public product and article pages | `staged-signals/<source>/` the rows we kept (snippet) | `staged_raw_signals` then `raw_signals` |
+| **Publisher RSS feeds** (News page) | E-commerce news | `staged-news/news_rss/` | `news_articles` |
+| **AI models** (Gemini, OpenRouter backup, Ollama, Anthropic) | Categorising, naming trends, attributes, explanations | **`api/llm_<provider>/` every call: prompt, answer or error, model, time taken** (new) | The results: product `attributes`, trend names, explanations |
+| **Shopify** (client orders) | Sales history for forecasting | **`api/shopify_orders/` every page of orders** (new). The query asks only for order id, date, SKU, quantity, price and discount: no customer details exist in it | `sales_history` |
+
+## Where to look
+
+- Browse in the AWS console (S3, the bucket above) or with the CLI, for example one day of Gemini calls:
+  `aws s3 ls s3://nexsys-pilot-raw-875699231251/api/llm_gemini/dt=2026-10-05/`
+- Open one: `aws s3 cp s3://.../<key> - | gunzip`.
+- Retention: kept forever. Objects over 128 KB move to cheaper storage after 90 days (infra/terraform/s3.tf).
+  At the current volume this costs cents a month.
+- Archiving is switched on by `RAW_ARCHIVE_BUCKET`; empty means off (local development and tests).
+  If S3 is unreachable the call still succeeds and the database still gets its rows; only that archive copy
+  is lost (a log line says `raw archive failed`).
+
+## Not saved, and why
+
+| Call | Why not |
+|---|---|
+| **Raw Apify output and raw scraped pages** (full post text, HTML) | The project's own rules (`docs/DATA_ACQUISITION_TIERS.md`, rules 2 and 5: factual extraction only, "don't store raw scraped text beyond a short snippet") are the legal footing for scraping. We keep the snippet rows. Saving the full text would break that rule. **Your decision**, see below. |
+| Shopify OAuth sign-in (token exchange and refresh) | The answers are access tokens |
+| Clerk sign-in checks | Authentication traffic, no data |
+| Emails sent (Resend) and alert webhooks sent to clients | They are outbound messages, not data pulled |
+| "Still waiting" polls of a DataForSEO task | Only the finished or failed answer matters; every minute's poll would be thousands of empty objects |
+
+## Cost and volume
+
+One S3 write costs about 0.5 cents per 1,000. Today's volume is a few thousand objects a day at most
+(each LLM call is one small object), so well under a dollar a month.

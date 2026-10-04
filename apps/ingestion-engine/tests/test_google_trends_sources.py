@@ -41,7 +41,7 @@ def _clean(monkeypatch):
 @pytest.fixture
 def world(monkeypatch):
     """No network, no Redis: an in-memory 'done today' set, a daily-budget counter, and a DataForSEO mock."""
-    state = {"done": set(), "reserved": 0, "dfs_calls": [], "pytrends_calls": [], "sleeps": [], "dfs_status": 20000, "refuse_pytrends": set()}
+    state = {"done": set(), "reserved": 0, "dfs_calls": [], "pytrends_calls": [], "sleeps": [], "dfs_status": 20000, "refuse_pytrends": set(), "archived": []}
 
     async def done_today(_source):
         return set(state["done"])
@@ -67,8 +67,8 @@ def world(monkeypatch):
     monkeypatch.setattr(gt, "done_today", done_today)
     monkeypatch.setattr(gt, "mark_done", mark_done)
     monkeypatch.setattr(gt, "try_reserve", try_reserve)
-    async def archive(*_a, **_k):
-        return None
+    async def archive(kind, source, data, **meta):
+        state["archived"].append({"kind": kind, "source": source, "data": data, "meta": meta})
 
     monkeypatch.setattr(gt, "archive", archive)
     monkeypatch.setattr(gt.asyncio, "sleep", sleep)
@@ -83,6 +83,7 @@ def world(monkeypatch):
         state["pytrends_calls"].append(keyword)
         if keyword in state["refuse_pytrends"]:
             raise RuntimeError("Google said sorry")
+        self._raw = {**getattr(self, "_raw", {}), keyword: {"interest_over_time": [{"date": "2026-10-04", keyword: 29}], "related_queries": {"rising": None}}}
         return gt._build_signals(keyword, today, 29, [("kashmir willow cricket bat", 120)], "pytrends")
 
     monkeypatch.setattr(gt.GoogleTrendsConnector, "__init__", lambda self: (setattr(self, "cost_usd", 0.0), setattr(self, "dataforseo_calls", 0))[0])
@@ -155,3 +156,37 @@ def test_without_dataforseo_configured_everything_uses_pytrends(world, monkeypat
     query_sets.set_client_keywords(["cricket bat"])
     connector, _, _ = _run()
     assert world["dfs_calls"] == [] and world["pytrends_calls"][0] == "cricket bat" and connector.cost_usd == 0
+
+
+# --- every call leaves a record in the raw archive (S3) ----------------------------------------------
+
+
+def test_the_dataforseo_answer_and_the_pytrends_rows_are_both_saved_untouched(world):
+    query_sets.set_client_keywords(["cricket bat"])
+    _run()
+    by_source = {}
+    for saved in world["archived"]:
+        by_source.setdefault(saved["source"], []).append(saved)
+    (dfs,) = by_source["dataforseo_trends"]
+    assert dfs["kind"] == "ingestion" and dfs["meta"] == {"keyword": "cricket bat"} and dfs["data"] == EXPLORE  # the whole answer, as received
+    assert {s["meta"]["keyword"] for s in by_source["pytrends"]} == {"running shoes", "hiking gear"}  # the watchlist, pytrends only
+    assert by_source["pytrends"][0]["data"]["interest_over_time"][0]["date"] == "2026-10-04"
+
+
+def test_a_refused_dataforseo_call_is_saved_and_the_free_route_still_runs(world):
+    world["dfs_status"] = 40501
+    query_sets.set_client_keywords(["cricket bat"])
+    _run()
+    first = world["archived"][0]
+    assert first["source"] == "dataforseo_trends" and first["data"]["tasks"][0]["status_code"] == 40501  # the refusal itself is kept
+    assert any(s["source"] == "pytrends" and s["meta"]["keyword"] == "cricket bat" for s in world["archived"])
+
+
+def test_a_pytrends_failure_is_saved_as_a_failed_call(world, monkeypatch):
+    monkeypatch.setattr(settings, "dataforseo_connector_enabled", False)
+    world["refuse_pytrends"] = {"running shoes"}
+    _run()
+    failed = [s for s in world["archived"] if s["meta"].get("status") == "failed"]
+    assert len(failed) == 1 and failed[0]["source"] == "pytrends" and failed[0]["meta"]["keyword"] == "running shoes"
+    assert "Google said sorry" in failed[0]["data"]["error"]
+

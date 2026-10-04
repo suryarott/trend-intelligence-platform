@@ -72,12 +72,13 @@ class TrendsAPI:
             if owns:
                 await client.aclose()
         if response.status_code >= 400:
+            await archive("api", "dataforseo_trends", {"http_status": response.status_code, "text": response.text[:2000]}, status="failed")
             raise TrendsAPIError(f"DataForSEO HTTP {response.status_code}: {response.text[:300]}")
         body = response.json()
         first = (body.get("tasks") or [{}])[0]
+        await archive("api", "dataforseo_trends", body)  # saved before the checks, so a refused call leaves a record too
         if body.get("status_code") != READY or first.get("status_code") != READY:
             raise TrendsAPIError(f"DataForSEO {first.get('status_code')}: {first.get('status_message')}")
-        await archive("api", "dataforseo_trends", body)
         return (first.get("result") or [{}])[0], float(first.get("cost") or 0)
 
 

@@ -87,9 +87,11 @@ class MerchantAPI:
             if owns:
                 await client.aclose()
         if response.status_code >= 400:
+            await archive("api", "dataforseo_merchant_error", {"url": url, "http_status": response.status_code, "text": response.text[:2000]}, status="failed")
             raise MerchantAPIError(f"DataForSEO HTTP {response.status_code}: {response.text[:300]}")
         body = response.json()
         if body.get("status_code") != READY:
+            await archive("api", "dataforseo_merchant_error", {"url": url, "response": body}, status="failed")
             raise MerchantAPIError(f"DataForSEO {body.get('status_code')}: {body.get('status_message')}")
         return body
 
@@ -101,7 +103,10 @@ class MerchantAPI:
         }
 
     async def _post(self, kind: str, payload: dict, location: dict | None = None) -> PostedTask:
-        body = await self._request("POST", f"{API_BASE}/{kind}/task_post", json=[{**payload, **(location or self._location())}])
+        request = {**payload, **(location or self._location())}
+        body = await self._request("POST", f"{API_BASE}/{kind}/task_post", json=[request])
+        # The posted task is the paid step: its id and cost are the receipt for the result saved by get_task.
+        await archive("api", f"dataforseo_merchant_{kind}_post", body, request=request)
         task = body["tasks"][0]
         if task.get("status_code") != TASK_CREATED:
             raise MerchantAPIError(f"DataForSEO task rejected ({task.get('status_code')}): {task.get('status_message')}")
@@ -126,6 +131,7 @@ class MerchantAPI:
         if code in PENDING:
             return TaskResult("pending")
         if code != READY:
+            await archive("api", f"dataforseo_merchant_{kind}", body, task_id=task_id, status="failed")
             return TaskResult("error", message=f"{code}: {task.get('status_message')}")
         await archive("api", f"dataforseo_merchant_{kind}", body, task_id=task_id)
         return TaskResult("done", result=(task.get("result") or [None])[0] or {})

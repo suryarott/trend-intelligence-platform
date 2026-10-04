@@ -67,29 +67,32 @@ async def _dataforseo(keyword: str) -> tuple[list[tuple[date, int]], str, float]
     async with httpx.AsyncClient(timeout=120.0) as client:
         response = await client.post(URL, auth=(settings.dataforseo_login, settings.dataforseo_password), json=[task])
     if response.status_code >= 400:
+        await archive("forecasting", "dataforseo_trends", {"http_status": response.status_code, "text": response.text[:2000]}, keyword=keyword, status="failed")
         raise TrendFetchError(f"HTTP {response.status_code}: {response.text[:200]}")
     body = response.json()
     first = (body.get("tasks") or [{}])[0]
+    await archive("forecasting", "dataforseo_trends", body, keyword=keyword)  # saved before the checks: a refused call leaves a record too
     if body.get("status_code") != READY or first.get("status_code") != READY:
         raise TrendFetchError(f"{first.get('status_code')}: {first.get('status_message')}")
-    await archive("forecasting", "dataforseo_trends", body, keyword=keyword)
     graph = next((i for i in ((first.get("result") or [{}])[0].get("items") or []) if i.get("type") == "google_trends_graph"), None)
     points = [p for p in (graph or {}).get("data") or [] if not p.get("missing_data") and p.get("values")]
     series = [(date.fromisoformat(p["date_from"]), int(p["values"][0] or 0)) for p in points]
     return series, "dataforseo", float(first.get("cost") or 0)
 
 
-def _pytrends_sync(keyword: str) -> list[tuple[date, int]]:
+def _pytrends_sync(keyword: str) -> tuple[list[tuple[date, int]], list[dict]]:
+    """(weekly series, the rows Google returned, for the raw archive)."""
     from pytrends.request import TrendReq  # imported here: only the fallback needs pandas/pytrends
 
     client = TrendReq(hl="en-US", tz=0, timeout=(10, 30))
     client.build_payload([keyword], timeframe="today 5-y", geo="US")
     frame = client.interest_over_time()
     if frame.empty:
-        return []
+        return [], []
+    raw = frame.reset_index().to_dict("records")
     if "isPartial" in frame:
         frame = frame[~frame["isPartial"].astype(bool)]
-    return [(stamp.date(), int(value)) for stamp, value in frame[keyword].items()]
+    return [(stamp.date(), int(value)) for stamp, value in frame[keyword].items()], raw
 
 
 async def _pytrends(keyword: str) -> tuple[list[tuple[date, int]], str, float]:
@@ -98,7 +101,11 @@ async def _pytrends(keyword: str) -> tuple[list[tuple[date, int]], str, float]:
     if wait > 0:
         await asyncio.sleep(wait)
     try:
-        series = await asyncio.to_thread(_pytrends_sync, keyword)
+        series, raw = await asyncio.to_thread(_pytrends_sync, keyword)
+    except Exception as exc:
+        await archive("forecasting", "pytrends", {"error": f"{type(exc).__name__}: {str(exc)[:300]}"}, keyword=keyword, status="failed")
+        raise
     finally:
         _last_pytrends_call = time.monotonic()
+    await archive("forecasting", "pytrends", raw, keyword=keyword)
     return series, "pytrends", 0.0
