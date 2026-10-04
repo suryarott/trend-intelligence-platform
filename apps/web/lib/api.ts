@@ -1097,11 +1097,11 @@ export function listNews(token: string) {
 
 export interface MarketTrend {
   keyword: string; // what was looked up on Google Trends
-  status: "ok" | "no_data" | "failed";
+  status: "ok" | "broader" | "no_data" | "failed"; // broader: too little data for `keyword`, so this is the closest wider search (metrics.read_as)
   score: number | null; // 0-100, 50 = flat
   direction: "rising" | "steady" | "falling" | null;
   source: "dataforseo" | "pytrends" | null;
-  metrics: { momentum_4w: number | null; momentum_12w: number | null; yoy: number | null } | null;
+  metrics: { momentum_4w: number | null; momentum_12w: number | null; yoy: number | null; read_as?: string | null } | null;
   series: [string, number][] | null; // weekly [iso date, interest 0-100]
   fetched_at: string;
 }

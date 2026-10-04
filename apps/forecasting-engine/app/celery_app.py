@@ -40,12 +40,14 @@ celery_app.conf.beat_schedule = {
     # misses — same "run the shared-cache producer first" reasoning this
     # module's docstring already gives for category-popularity vs.
     # demand-signal below.
-    # Google Trends reading per product keyword, for opportunity ranking and
-    # restock sizing in apps/api. Before everything else on Monday so the API's
-    # 2h-staggered scoring chain sees this week's readings.
+    # Google Trends reading per product keyword: the product page's curve, and
+    # opportunity ranking and restock sizing in apps/api. Every 6 hours so a product a
+    # client adds today gets its curve within hours instead of waiting for Monday; the job
+    # only fetches keywords with no fresh reading (about one a week each), so most runs
+    # cost nothing. The API's 2h scoring chain reads whatever is there.
     "run-market-trend-refresh": {
         "task": "app.tasks.run_market_trend_refresh",
-        "schedule": crontab(minute=0, hour=1, day_of_week=1),
+        "schedule": crontab(minute=0, hour="1,7,13,19"),
     },
     "run-product-keyword-refresh": {
         "task": "app.tasks.run_product_keyword_refresh",

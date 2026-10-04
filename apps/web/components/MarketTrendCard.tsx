@@ -19,7 +19,8 @@ const pct = (value: number | null | undefined) =>
 
 /** The product's Google Trends reading: where search interest is heading. It is
  *  what lifts or trims this product's opportunity score and restock size once the
- *  scoring rules that use it are published. Refreshed weekly by the forecasting engine. */
+ *  scoring rules that use it are published. The forecasting engine reads it within hours of the
+ *  product being added, then refreshes it about weekly. */
 export function MarketTrendCard({ token, productId }: { token: string; productId: string }) {
   const [trend, setTrend] = useState<MarketTrend | null | undefined>(undefined); // undefined = loading
 
@@ -50,7 +51,8 @@ export function MarketTrendCard({ token, productId }: { token: string; productId
 
       {!trend && (
         <p className="text-sm text-white/40">
-          Not read yet. Search interest for this product is fetched from Google Trends every Monday.
+          Not read yet. Search interest for a new product is fetched from Google Trends within a few hours of adding
+          it, then refreshed about weekly.
         </p>
       )}
       {trend && trend.status === "no_data" && (
@@ -63,8 +65,14 @@ export function MarketTrendCard({ token, productId }: { token: string; productId
         <p className="text-sm text-white/40">Google Trends could not be read for “{trend.keyword}” this week. It will be retried.</p>
       )}
 
-      {trend && trend.status === "ok" && trend.score !== null && (
+      {trend && (trend.status === "ok" || trend.status === "broader") && trend.score !== null && (
         <>
+          {trend.status === "broader" && (
+            <p className="text-xs text-amber-300/80">
+              Too little Google search interest in “{trend.keyword}”, so this shows the closest broader search,
+              “{trend.metrics?.read_as}”. It does not change this product&apos;s scores.
+            </p>
+          )}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">
             <div>
               <span className="text-white/30 block">Trend score</span>
@@ -99,7 +107,7 @@ export function MarketTrendCard({ token, productId }: { token: string; productId
             </ResponsiveContainer>
           </div>
           <p className="text-[11px] text-white/40">
-            Google Trends for “{trend.keyword}”, last two years, 100 = its own peak. Read{" "}
+            Google Trends for “{trend.status === "broader" ? trend.metrics?.read_as : trend.keyword}”, last two years, 100 = its own peak. Read{" "}
             {formatRelativeTime(trend.fetched_at)} via {trend.source === "pytrends" ? "pytrends" : "DataForSEO"}.
           </p>
         </>

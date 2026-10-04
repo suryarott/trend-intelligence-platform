@@ -135,8 +135,94 @@ async def test_a_curve_with_no_interest_is_recorded_as_no_data(admin_conn, monke
     try:
         await job.run_market_trend_refresh()
         row = await admin_conn.fetchrow("SELECT status, score, error, cost_usd FROM keyword_market_trends WHERE keyword = 'usb c cable'")
-        assert (row["status"], row["score"]) == ("no_data", None) and "Too little" in row["error"] and float(row["cost_usd"]) == 0.011
+        # the exact phrase and its one broader try ("c cable") both said nothing: two calls, both billed
+        assert (row["status"], row["score"]) == ("no_data", None) and "Too little" in row["error"] and float(row["cost_usd"]) == 0.022
     finally:
         await admin_conn.execute("DELETE FROM keyword_market_trends WHERE keyword = 'usb c cable'")
+        await admin_conn.execute("DELETE FROM products WHERE organization_id = $1", org_id)
+        await admin_conn.execute("DELETE FROM organizations WHERE id = $1", org_id)
+
+
+async def test_the_cap_counts_distinct_keywords_so_later_skus_of_a_big_catalogue_still_get_a_curve(admin_conn, monkeypatch):
+    tag = uuid.uuid4().hex[:6]
+    org_id = await admin_conn.fetchval("INSERT INTO organizations (name) VALUES ($1) RETURNING id", f"mt-cap-{uuid.uuid4()}")
+    # creation order: three SKUs of one phrase, then a second phrase, a third, and a market idea
+    for name, status, phrase in [
+        ("Dog bed S", "active", f"dog bed {tag}"), ("Dog bed M", "active", f"dog bed {tag}"), ("Dog bed L", "active", f"dog bed {tag}"),
+        ("Cat tree", "active", f"cat tree {tag}"), ("Leash", "active", f"leash {tag}"), ("Idea", "watchlist", f"idea {tag}"),
+    ]:
+        await admin_conn.execute(
+            "INSERT INTO products (organization_id, name, source, status, attributes) VALUES ($1, $2, 'manual', $3, $4::jsonb)",
+            org_id, name, status, json.dumps({"search_query": [phrase]}))
+    monkeypatch.setattr(settings, "market_trend_products_per_org", 2)
+    try:
+        wanted = [k for k in await job._wanted_keywords() if k.endswith(tag)]
+        # counting product rows, the cap of 2 would have stopped inside the dog beds and read only that one phrase
+        assert wanted == [f"dog bed {tag}", f"cat tree {tag}"]  # own products first, and no room left for "leash" or the idea
+    finally:
+        await admin_conn.execute("DELETE FROM products WHERE organization_id = $1", org_id)
+        await admin_conn.execute("DELETE FROM organizations WHERE id = $1", org_id)
+
+
+async def test_a_reading_is_read_again_once_it_is_older_than_six_and_a_half_days(admin_conn):
+    tag = uuid.uuid4().hex[:6]
+    ages = {  # keyword -> (status, age)
+        f"fresh-{tag}": ("ok", timedelta(days=6)), f"stale-{tag}": ("ok", timedelta(days=6, hours=19)),
+        f"failed-now-{tag}": ("failed", timedelta(hours=2)), f"failed-old-{tag}": ("failed", timedelta(days=2)),
+    }
+    for keyword, (status, age) in ages.items():
+        await admin_conn.execute(
+            "INSERT INTO keyword_market_trends (keyword, status, fetched_at) VALUES ($1, $2, now() - $3::interval)", keyword, status, age)
+    try:
+        todo = await job._needs_reading([*ages, f"missing-{tag}"])
+        # a reading stamped a few minutes after its run started is under 7 days old at the next
+        # weekly run: the old exact-7-day window skipped it and the keyword was refreshed every 8 days or more
+        assert sorted(todo) == sorted([f"stale-{tag}", f"failed-old-{tag}", f"missing-{tag}"])
+    finally:
+        await admin_conn.execute("DELETE FROM keyword_market_trends WHERE keyword LIKE $1", f"%-{tag}")
+
+
+def test_the_refresh_runs_every_six_hours():
+    from app.celery_app import celery_app
+
+    s = celery_app.conf.beat_schedule["run-market-trend-refresh"]["schedule"]
+    # most runs fetch nothing (only keywords without a fresh reading are read), so the cadence is
+    # about how soon a newly added product gets its curve, not about spend
+    assert (sorted(s.hour), sorted(s.minute)) == ([1, 7, 13, 19], [0])
+
+
+def test_the_closest_broader_searches_drop_leading_words_and_never_split_two_products():
+    assert job._broader("kashmir willow cricket bat") == ["willow cricket bat", "cricket bat"]
+    assert job._broader("ceramic desk speaker") == ["desk speaker"]
+    assert job._broader("recovery slide sandal") == ["slide sandal"]
+    assert job._broader("dog bed") == [] and job._broader("slide") == []  # nothing below two words
+    assert job._broader("sleeping bag and pad") == []  # two things: the tail is not a smaller version of it
+
+
+async def test_a_phrase_with_too_little_data_is_read_through_its_closest_broader_search(admin_conn, monkeypatch):
+    tag = uuid.uuid4().hex[:6]
+    exact, mid, broad = (f"{p} {tag}" for p in ("kashmir willow cricket bat", "willow cricket bat", "cricket bat"))
+    org_id = await admin_conn.fetchval("INSERT INTO organizations (name) VALUES ($1) RETURNING id", f"mt-broad-{uuid.uuid4()}")
+    await admin_conn.execute(
+        "INSERT INTO products (organization_id, name, source, status, attributes) VALUES ($1, 'Bat', 'manual', 'active', $2::jsonb)",
+        org_id, json.dumps({"search_query": [exact]}))
+    calls: list[str] = []
+
+    async def fake_fetch(keyword):
+        calls.append(keyword)
+        if keyword.startswith("cricket bat"):
+            return weekly([20] * 108 + [20, 22, 28, 35, 45, 55, 60, 62, 64, 66, 68, 70]), "dataforseo", 0.011
+        return weekly([0] * 120), "dataforseo", 0.011  # nobody searches the narrower phrases
+
+    monkeypatch.setattr(job, "fetch_weekly_interest", fake_fetch)
+    try:
+        await job.run_market_trend_refresh()
+        assert [c for c in calls if c.endswith(tag)] == [exact, mid, broad]  # narrowest first, stopping at the first with data
+        row = await admin_conn.fetchrow("SELECT status, score, direction, metrics, cost_usd FROM keyword_market_trends WHERE keyword = $1", exact)
+        # "broader", not "ok": apps/api scores only "ok" readings, so this wider curve never moves the product's score
+        assert (row["status"], row["direction"]) == ("broader", "rising") and float(row["score"]) > 80
+        assert json.loads(row["metrics"])["read_as"] == broad and abs(float(row["cost_usd"]) - 0.033) < 1e-9  # all three calls billed
+    finally:
+        await admin_conn.execute("DELETE FROM keyword_market_trends WHERE keyword LIKE $1", f"%{tag}")
         await admin_conn.execute("DELETE FROM products WHERE organization_id = $1", org_id)
         await admin_conn.execute("DELETE FROM organizations WHERE id = $1", org_id)

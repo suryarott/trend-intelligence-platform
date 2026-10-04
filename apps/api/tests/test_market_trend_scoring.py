@@ -43,14 +43,15 @@ async def _reading(admin_conn, keyword, score, status="ok", days_old=0):
 
 async def test_only_ok_scored_fresh_readings_are_used(admin_conn):
     tag = uuid.uuid4().hex[:6]
-    good, stale, failed, nodata = (f"{n}-{tag}" for n in ("good", "stale", "failed", "nodata"))
+    good, stale, failed, nodata, broader = (f"{n}-{tag}" for n in ("good", "stale", "failed", "nodata", "broader"))
     try:
         await _reading(admin_conn, good, 70)
         await _reading(admin_conn, stale, 70, days_old=40)
         await _reading(admin_conn, failed, None, status="failed")
         await _reading(admin_conn, nodata, None, status="no_data")
+        await _reading(admin_conn, broader, 70, status="broader")  # a wider search's curve: shown on the card, never scored
         async with fresh_worker_session() as db:
-            found = await readings_for(db, [good, stale, failed, nodata, "unknown"])
+            found = await readings_for(db, [good, stale, failed, nodata, broader, "unknown"])
         assert set(found) == {good}
     finally:
         await admin_conn.execute("DELETE FROM keyword_market_trends WHERE keyword LIKE $1", f"%-{tag}")
@@ -142,5 +143,11 @@ async def test_product_page_gets_the_reading_or_nothing(admin_conn, make_org):
         got = await get()
         assert (got.keyword, got.status, got.score, got.direction, got.source) == (keyword, "ok", 64.0, "rising", "dataforseo")
         assert got.series == [["2026-09-27", 50]]
+
+        # too little data for the exact phrase: the card gets the wider search's curve and which one it was
+        await admin_conn.execute(
+            "UPDATE keyword_market_trends SET status = 'broader', metrics = '{\"read_as\": \"mat\"}'::jsonb WHERE keyword = $1", keyword)
+        got = await get()
+        assert (got.keyword, got.status, got.metrics["read_as"], got.score) == (keyword, "broader", "mat", 64.0)
     finally:
         await admin_conn.execute("DELETE FROM keyword_market_trends WHERE keyword = $1", keyword)
