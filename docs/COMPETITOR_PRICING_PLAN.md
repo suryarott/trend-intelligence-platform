@@ -1,6 +1,6 @@
 # Competitor price analysis: implementation plan
 
-Status: **phase 0 done 2026-10-04** ([result](COMPETITOR_PRICING_PHASE0.md): gate passed in the US, UK, India and Germany, three design changes below marked *revised*); phases 1 to 4 not built. Owner: *unassigned*.
+Status: **phase 0 done 2026-10-04** ([result](COMPETITOR_PRICING_PHASE0.md): gate passed in the US, UK, India and Germany, three design changes below marked *revised*); **phase 1 built and tested locally 2026-10-04, not deployed** (section 16); phases 2 to 4 not built. Owner: *unassigned*.
 
 ## 1. The goal in one paragraph
 
@@ -111,10 +111,10 @@ For one reading and the client's own price `p`:
 - `clean` = prices after the outlier rule (D4); `seller_count` is kept before and after.
 - `min`, `p25`, `median`, `p75`, `max` of `clean`.
 - **Price index** = `p / median` (1.00 means at the median).
-- **Position** = percentile of `p` among `clean` prices, shown as Below market (index under 0.90), At market (0.90 to 1.10), Above market (over 1.10). Thresholds are rule parameters, not constants in code.
+- **Position** *(revised in the phase 1 build)* = where `p` falls against the 25th to 75th percentile band: **Low end** (under the 25th), **Typical range**, **High end** (over the 75th), plus "cheaper than N% of the offers". The earlier rule (index under 0.90 / 0.90 to 1.10 / over 1.10) would have called nearly every product below or above, because the middle half of a real market spans 2.3 to 3 times in price. The index itself is still shown.
 - **Gap to cheapest** = `p - min`, and the cheapest seller's name.
 - **Trend** = change of the median over the last 30 and 90 days when at least two readings exist; otherwise "not enough history yet".
-- **Confidence** = High for Tier A with 5 or more sellers, Medium for Tier A with fewer or Tier B with 10 or more, Low otherwise. Shown next to every number.
+- **Confidence** *(revised)* = High for 20 or more offers from 8 or more sellers, Medium for 8 or more offers from 3 or more sellers, Low otherwise. Shown next to every number.
 
 Edge cases: own price missing (show the market only and ask for the price); currency mismatch
 (convert nothing, show "prices in USD, yours in X" and skip the index); one seller only (no
@@ -240,3 +240,33 @@ Your direction: **launch in the US now; UK, India and Europe soon.** The answers
 Auto-repricing, scraping retailer sites directly, per-seller price history older than 90 days,
 and any comparison that hides its confidence. Each adds legal, cost or trust risk for little
 extra value at pilot stage.
+
+## 16. Phase 1 as built (2026-10-04, local, not deployed)
+
+What exists: migration `0052`, the statistics (`app/price_position.py`), the shared cache and jobs
+(`app/tasks/price_checks.py`), the endpoints (`app/routers/pricing.py`), the market list
+(`app/pricing_markets.py`) and the product-page card (`apps/web/components/PricePositionCard.tsx`).
+Tests: 17 on the statistics (real fixtures from phase 0) and 15 against the database with a faked
+Merchant API; a deliberate break of five rules was caught by the matching test each time. A live run
+on two real products cost **$0.004** (two searches at $0.002); each came back in about a minute.
+
+How it differs from the plan above, and why:
+
+| Plan said | Built | Why |
+|---|---|---|
+| Three tables including `merchant_listing_prices` | Two: `merchant_search_prices` (global, with a pending/done/failed status and the task id) and `product_price_tracking` (tenant, RLS) | The confirmed-listing source is phase 3; the phase 0 data made search offers the main source |
+| `last_checked_at` on tracking | Not stored; "due" and "fresh" come from the shared reading's capture time | The poller works on the shared table and cannot update tenant rows without a tenant; one source of truth |
+| Closest matches by the embedding model | By word overlap with the product name | It is what tells "Kashmir Willow" from "English Willow", works in German, and is cheap on every page view |
+| Per-client weekly spend cap | A cap of 60 tracked products per client, plus a hard daily cap of 200 searches in total and a kill switch | 60 products at the weekly refresh is at most about $0.12 a week; the shared cache makes per-client cost attribution unclear |
+| `PRICE_CHECK_PRIORITY` setting | Reuses `dataforseo_merchant_priority` | One setting for the same API |
+| Country picker in onboarding | Columns `organizations.country` / `currency` (default US / USD) and a settings switch per market; no picker yet | Only the US launches first; the picker comes with the first second market |
+| `GET /pricing/overview`, alerts, CSV | Not built | Phase 2 |
+
+Settings: `COMPETITOR_PRICING_ENABLED` (true), `COMPETITOR_PRICING_MARKETS` ("US"; UK, IN and DE passed
+phase 0 and are switched on by adding them), `PRICE_TRACKED_PRODUCTS_PER_ORG` (60), `PRICE_CHECKS_PER_DAY` (200).
+
+Seen in the live check: the search phrase decides the market. The AI chose "kashmir willow cricket bat"
+for the client's bat and the market came back tight (typical range $45.71 to $70.90, 40 offers);
+the generic "cricket bat" in phase 0 spanned $55 to $220. Specific phrases give better comparables
+but fewer offers.
+

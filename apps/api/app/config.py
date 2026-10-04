@@ -193,6 +193,17 @@ class Settings(BaseSettings):
     # 20 new reports a day caps one org at ~$0.22/day.
     research_reports_per_org_per_day: int = 20
     research_cache_hours: int = 24
+    # Competitor pricing (docs/COMPETITOR_PRICING_PLAN.md): a Google Shopping search per
+    # tracked product's phrase, $0.002 each, shared between clients that track the same phrase.
+    # Kill switch: off stops new checks and the hourly planner (readings already stored still show).
+    competitor_pricing_enabled: bool = True
+    # Markets switched on, comma separated (app/pricing_markets.py). The phase 0 data check passed
+    # in US, UK, IN and DE; the US launches first, the others are switched on one at a time.
+    competitor_pricing_markets: str = "US"
+    # 60 tracked products at the weekly refresh = at most ~$0.12 a week for one org.
+    price_tracked_products_per_org: int = 60
+    # Hard stop on paid searches per day across all clients (200 = $0.40/day at most).
+    price_checks_per_day: int = 200
     # What the clients' catalogues ask the collectors to search (app/tasks/client_keywords.py):
     # at most this many phrases per client, and this many in the shared pool (shared
     # round-robin across clients). The DataForSEO collector takes the whole pool in one

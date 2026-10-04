@@ -23,6 +23,7 @@ from app.routers import (
     integrations_shopify,
     opportunities,
     organizations,
+    pricing,
     products,
     reports,
     research,
@@ -48,6 +49,7 @@ app.include_router(auth.router)
 app.include_router(organizations.router)
 app.include_router(business_profiles.router)
 app.include_router(products.router)
+app.include_router(pricing.router)
 app.include_router(trends.router)
 app.include_router(opportunities.router)
 app.include_router(alerts.router)

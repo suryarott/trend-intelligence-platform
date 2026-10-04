@@ -100,6 +100,17 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.product_enrichment.poll_product_enrichments_task",
         "schedule": 60.0,
     },
+    "plan-price-checks": {
+        # Competitor pricing (app/tasks/price_checks.py): posts a Google Shopping search for each
+        # tracked phrase whose reading is a week old; reads the shared cache otherwise (free).
+        "task": "app.tasks.price_checks.plan_price_checks_task",
+        "schedule": 3600.0,
+    },
+    "poll-price-checks": {
+        # Collects the searches posted above (~1 minute each); a no-op when nothing is pending.
+        "task": "app.tasks.price_checks.poll_price_checks_task",
+        "schedule": 60.0,
+    },
     "sync-shopify-orders": {
         # Sprint 13 — independent of the 2h relevance/opportunity chain
         # above (nothing in that chain reads sales_history; only
@@ -138,6 +149,7 @@ from app.tasks import detection  # noqa: E402,F401 — registers the ingestion/d
 from app.tasks import lifecycle  # noqa: E402,F401 — registers compute_lifecycle_task
 from app.tasks import mapping  # noqa: E402,F401 — registers map_products_to_trends_task
 from app.tasks import opportunity  # noqa: E402,F401 — registers score_opportunities_task
+from app.tasks import price_checks  # noqa: E402,F401 — registers plan_price_checks_task / poll_price_checks_task
 from app.tasks import product_enrichment  # noqa: E402,F401 — registers poll_product_enrichments_task
 from app.tasks import purchase_recommendation  # noqa: E402,F401 — registers compute_purchase_recommendations_task
 from app.tasks import relevance  # noqa: E402,F401 — registers score_trend_relevance_task

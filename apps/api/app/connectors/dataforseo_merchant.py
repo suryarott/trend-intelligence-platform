@@ -100,8 +100,8 @@ class MerchantAPI:
             "priority": settings.dataforseo_merchant_priority,
         }
 
-    async def _post(self, kind: str, payload: dict) -> PostedTask:
-        body = await self._request("POST", f"{API_BASE}/{kind}/task_post", json=[{**payload, **self._location()}])
+    async def _post(self, kind: str, payload: dict, location: dict | None = None) -> PostedTask:
+        body = await self._request("POST", f"{API_BASE}/{kind}/task_post", json=[{**payload, **(location or self._location())}])
         task = body["tasks"][0]
         if task.get("status_code") != TASK_CREATED:
             raise MerchantAPIError(f"DataForSEO task rejected ({task.get('status_code')}): {task.get('status_message')}")
@@ -109,6 +109,12 @@ class MerchantAPI:
 
     async def search_products(self, keyword: str) -> PostedTask:
         return await self._post("products", {"keyword": keyword[:700], "depth": 20})
+
+    async def search_offers(self, keyword: str, location_code: int, language_code: str) -> PostedTask:
+        """The same Google Shopping search as search_products, in a chosen market (competitor
+        pricing): ~50 priced offers with seller names come back, see parse_search_offers."""
+        location = {**self._location(), "location_code": location_code, "language_code": language_code}
+        return await self._post("products", {"keyword": keyword[:700], "depth": 20}, location)
 
     async def product_info(self, listing_id: str) -> PostedTask:
         return await self._post("product_info", {"product_id": listing_id})
@@ -168,6 +174,39 @@ def parse_candidates(result: dict) -> list[dict]:
                 seen.add(cand["listing_id"])
                 found.append(cand)
     return found[:MAX_CANDIDATES]
+
+
+def parse_search_offers(result: dict) -> list[dict]:
+    """EVERY priced offer in a products search, for competitor pricing. Unlike
+    parse_candidates (the top 6 distinct listings, for matching), this keeps all of them
+    (a depth-20 search returned 40 to 61 in the 2026-10-04 data check, each with a seller
+    name): organic results plus carousels; ads and rows without a numeric price are skipped;
+    the same listing from the same seller at the same price counts once."""
+    offers: list[dict] = []
+    seen: set[tuple] = set()
+
+    def take(entry: dict) -> None:
+        if entry.get("type") in ("google_shopping_paid", "related_searches"):
+            return
+        price, title = entry.get("price"), _clean(entry.get("title"))
+        if not title or isinstance(price, bool) or not isinstance(price, (int, float)) or price <= 0:
+            return
+        seller = _clean(entry.get("seller"))
+        key = (entry.get("product_id") or title, seller, price)
+        if key in seen:
+            return
+        seen.add(key)
+        url = entry.get("shopping_url")
+        offers.append({
+            "title": title, "price": float(price), "currency": entry.get("currency"), "seller": seller,
+            "listing_id": str(entry["product_id"]) if entry.get("product_id") else None,
+            "url": url if isinstance(url, str) and url.startswith("https://") else None,
+        })
+
+    for item in result.get("items") or []:
+        for entry in (item.get("items") or []) if str(item.get("type", "")).endswith("carousel") else [item]:
+            take(entry)
+    return offers
 
 
 def parse_product_info(result: dict) -> dict | None:

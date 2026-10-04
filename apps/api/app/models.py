@@ -126,6 +126,9 @@ class Organization(Base):
     primary_market: Mapped[str | None] = mapped_column(String, nullable=True)
     price_position: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
+    # The market competitor prices are read in (migration 0052); prices are never converted between currencies.
+    country: Mapped[str] = mapped_column(String, nullable=False, server_default="US")
+    currency: Mapped[str] = mapped_column(String, nullable=False, server_default="USD")
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
     users: Mapped[list["User"]] = relationship(back_populates="organization")
@@ -1472,3 +1475,49 @@ class CollectorSeedKeyword(Base):
     rank: Mapped[int] = mapped_column(Integer, nullable=False)  # lower is searched first
     updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
+
+class MerchantSearchPrice(Base):
+    """Migration 0052 — one Google Shopping search of a phrase in one market: ~50 priced
+    offers with seller names (app/tasks/price_checks.py). Global, not tenant data: public
+    market prices shared by every client tracking the same phrase, so one paid call serves
+    them all. status: pending -> done | failed."""
+
+    __tablename__ = "merchant_search_prices"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    keyword: Mapped[str] = mapped_column(String, nullable=False)
+    location_code: Mapped[int] = mapped_column(Integer, nullable=False)
+    language_code: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    task_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    currency: Mapped[str | None] = mapped_column(String, nullable=True)
+    offers: Mapped[list | None] = mapped_column(JSONB, nullable=True)  # [{title, price, currency, seller, listing_id, url}]
+    offers_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    cost_usd: Mapped[float] = mapped_column(Numeric(10, 4), nullable=False, server_default="0")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    captured_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
+class ProductPriceTracking(Base):
+    """Migration 0052 — a product whose market prices a client follows, in the client's
+    market. The comparison with the client's own price is computed when it is read.
+    Tenant-scoped (RLS). status: active | paused."""
+
+    __tablename__ = "product_price_tracking"
+
+    product_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), primary_key=True
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False
+    )
+    keyword: Mapped[str] = mapped_column(String, nullable=False)
+    location_code: Mapped[int] = mapped_column(Integer, nullable=False)
+    language_code: Mapped[str] = mapped_column(String, nullable=False)
+    currency: Mapped[str] = mapped_column(String, nullable=False)
+    frequency_days: Mapped[int] = mapped_column(Integer, nullable=False, server_default="7")
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())

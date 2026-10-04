@@ -1090,3 +1090,67 @@ export interface MarketTrend {
 export function getProductMarketTrend(token: string, productId: string) {
   return request<MarketTrend | null>(`/products/${productId}/market-trend`, { token });
 }
+
+// --- competitor pricing (similar offers on Google Shopping; apps/api/app/routers/pricing.py) ---
+
+export interface PriceBand {
+  currency: string;
+  offers_total: number;
+  offers_used: number; // after dropping outliers
+  excluded_outliers: number;
+  sellers: number;
+  min: number;
+  p25: number;
+  median: number;
+  p75: number;
+  max: number;
+  cheapest_seller: string | null;
+  confidence: "high" | "medium" | "low";
+}
+
+export interface PriceOffer {
+  title: string;
+  price: number;
+  currency: string | null;
+  seller: string | null;
+  url: string | null;
+  match?: number; // closest matches only: share of the product's words found in the title, 0-1
+}
+
+export interface PricePosition {
+  state: "unavailable" | "not_tracked" | "waiting" | "failed" | "insufficient" | "ready";
+  country: string;
+  currency: string;
+  keyword: string | null;
+  message: string | null;
+  tracked: boolean;
+  tracked_count: number;
+  tracked_limit: number;
+  checked_at: string | null;
+  market: PriceBand | null;
+  own: {
+    price: number;
+    index: number; // price / market median
+    cheaper_than_pct: number;
+    position: "low" | "typical" | "high"; // against the 25th-75th percentile band
+    gap_to_cheapest: number;
+  } | null;
+  own_note: "no_price" | "currency_mismatch" | null;
+  closest_matches: PriceOffer[];
+  cheapest_offers: PriceOffer[];
+  history: { at: string; median: number; offers_used: number }[];
+  change_30d: { pct: number; since: string } | null;
+  change_90d: { pct: number; since: string } | null;
+}
+
+export function getPricePosition(token: string, productId: string) {
+  return request<PricePosition>(`/products/${productId}/price-position`, { token });
+}
+
+export function startPriceTracking(token: string, productId: string) {
+  return request<PricePosition>(`/products/${productId}/price-tracking`, { method: "POST", token });
+}
+
+export function stopPriceTracking(token: string, productId: string) {
+  return request<void>(`/products/${productId}/price-tracking`, { method: "DELETE", token });
+}
