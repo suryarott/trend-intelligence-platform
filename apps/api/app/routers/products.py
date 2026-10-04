@@ -17,12 +17,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.catalog_fields import clean_image_url, clean_sku
+from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.connectors.dataforseo_merchant import MerchantAPI, MerchantNotConfiguredError
 from app.db import get_db
 from app.llm import get_llm_client
 from app.models import (
     CatalogUpload,
+    KeywordMarketTrend,
     Opportunity,
     Product,
     ProductDemandSignal,
@@ -744,3 +746,38 @@ async def delete_product(
     await db.commit()
     # §16 "Update triggers: ... product removed".
     _trigger_client_graph_rebuild(current_user.organization_id)
+
+
+class MarketTrendResponse(BaseModel):
+    keyword: str  # what was looked up on Google Trends
+    status: str  # ok | no_data | failed
+    score: float | None  # 0-100, 50 = flat
+    direction: str | None  # rising | steady | falling
+    source: str | None
+    metrics: dict | None
+    series: list | None  # [[iso date, interest 0-100], ...] weekly
+    fetched_at: datetime
+
+
+@router.get("/{product_id}/market-trend", response_model=MarketTrendResponse | None)
+async def get_product_market_trend(
+    product_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> MarketTrendResponse | None:
+    """The product's Google Trends reading (weekly, from the forecasting engine),
+    or null when it hasn't been fetched yet."""
+    product = await db.get(Product, product_id)
+    if product is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+    keyword = search_keyword(product)
+    reading = await db.scalar(select(KeywordMarketTrend).where(KeywordMarketTrend.keyword == keyword)) if keyword else None
+    if reading is None:
+        return None
+    return MarketTrendResponse(
+        keyword=reading.keyword, status=reading.status,
+        score=float(reading.score) if reading.score is not None else None,
+        direction=reading.direction, source=reading.source, metrics=reading.metrics,
+        series=reading.series, fetched_at=reading.fetched_at,
+    )
+

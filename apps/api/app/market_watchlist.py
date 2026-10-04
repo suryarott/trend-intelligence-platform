@@ -16,7 +16,7 @@ import uuid
 from sqlalchemy import delete, select
 
 from app.llm import get_embedding_client
-from app.market_ideas import INDUSTRY_IDEAS
+from app.market_ideas import INDUSTRY_IDEAS, search_query
 from app.models import Product, TrendProductMapping
 
 WATCH_SOURCE = "industry_watch"
@@ -48,17 +48,20 @@ async def sync_watchlist(db, organization_id: uuid.UUID, industries: list[str]) 
     added = 0
     for name, (category, description) in wanted.items():
         if name in existing:
+            if not (existing[name].attributes or {}).get("search_query"):  # ideas saved before this field existed
+                existing[name].attributes = {**(existing[name].attributes or {}), "search_query": [search_query(name)]}
             continue
         try:
             embedding = await get_embedding_client().embed_document(description)
         except Exception:  # noqa: BLE001 — the mapping step fills a missing embedding in later
             embedding = None
-        # attributes={} (not None) stops the mapping step paying for an LLM
-        # attribute extraction per idea; these are matched on meaning + category.
+        # attributes is set (not None) so the mapping step doesn't pay for an LLM
+        # attribute extraction per idea; ideas are matched on meaning + category.
         db.add(
             Product(
                 organization_id=organization_id, name=name, description=description, category=category,
-                source=WATCH_SOURCE, status=WATCH_STATUS, attributes={}, description_embedding=embedding,
+                source=WATCH_SOURCE, status=WATCH_STATUS, description_embedding=embedding,
+                attributes={"search_query": [search_query(name)]},
             )
         )
         added += 1

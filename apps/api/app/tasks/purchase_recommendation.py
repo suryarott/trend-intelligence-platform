@@ -51,10 +51,12 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 
 from app.db import fresh_worker_session, set_tenant
+from app.market_trend import readings_for, restock_multiplier, search_keyword
 from app.jobs import track_job
 from app.models import (
     ForecastRule,
     Organization,
+    Product,
     ProductDemandSignal,
     ProductInventory,
     PurchaseRecommendation,
@@ -114,6 +116,8 @@ async def _compute_org(
     trend_driven_threshold = pr_params["trend_driven_threshold"]
     # Rule versions without the flag (v3) keep the original quantity maths.
     lead_time_aware = bool(pr_params.get("lead_time_aware", False))
+    # Google Trends market-trend multiplier (v3.1+): None leaves the maths unchanged.
+    market_trend_params = pr_params.get("market_trend")
 
     async with fresh_worker_session() as db:
         await set_tenant(db, organization_id)
@@ -128,6 +132,17 @@ async def _compute_org(
             .scalars()
             .all()
         )
+
+        # product_id -> Google Trends score, for the products that have a fresh reading.
+        market_scores: dict[uuid.UUID, float] = {}
+        if market_trend_params:
+            products = (
+                await db.execute(select(Product).where(Product.id.in_([i.product_id for i in inventories])))
+            ).scalars().all()
+            readings = await readings_for(
+                db, [k for k in (search_keyword(p) for p in products) if k], market_trend_params["max_age_days"]
+            )
+            market_scores = {p.id: float(readings[k].score) for p in products if (k := search_keyword(p)) in readings}
 
         trend_driven_written, routine_written, skipped_incomplete = 0, 0, 0
         for inv in inventories:
@@ -155,8 +170,12 @@ async def _compute_org(
                 # §42.5/§42.6: "no active opportunity for a product at all
                 # -> routine baseline reorder logic only, with no trend
                 # attribution."
+                routine_uplift = 1.0
+                if market_trend_params and inv.product_id in market_scores:
+                    # No detected trend, but the product's own search interest still counts.
+                    routine_uplift = max(1.0, restock_multiplier(market_scores[inv.product_id], market_trend_params))
                 rec = _compute_recommendation(
-                    inv, demand_uplift_multiplier=1.0, trend_window_weeks=trend_window_weeks,
+                    inv, demand_uplift_multiplier=routine_uplift, trend_window_weeks=trend_window_weeks,
                     trend_driven_threshold=trend_driven_threshold, lead_time_aware=lead_time_aware,
                 )
                 await _upsert_purchase_recommendation(db, inv.product_id, None, org_uuid, rec, rules_version)
@@ -190,7 +209,13 @@ async def _compute_org(
                     lifecycle_adjustment=lifecycle_adjustment,
                 )
 
-                if external_adjustment_params is not None:
+                if market_trend_params and inv.product_id in market_scores:
+                    # The product's own Google Trends reading supersedes the engine's
+                    # keyword-volume blend below, so search growth is not counted twice.
+                    demand_uplift_multiplier = max(
+                        1.0, demand_uplift_multiplier * restock_multiplier(market_scores[inv.product_id], market_trend_params)
+                    )
+                elif external_adjustment_params is not None:
                     demand_signal_row = await db.scalar(
                         select(ProductDemandSignal).where(
                             ProductDemandSignal.product_id == inv.product_id,

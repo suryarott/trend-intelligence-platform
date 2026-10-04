@@ -391,6 +391,14 @@ class AnthropicLLMClient(LLMClient):
                         "maxItems": 5,
                         "description": "Activities this is aimed at, e.g. 'running'. Empty if none.",
                     },
+                    "search_query": {
+                        "type": "string",
+                        "description": (
+                            "What a shopper would type into Google to find this kind of product: 2-4 generic "
+                            "lowercase words, no brand, size, colour or model number (e.g. 'pour over coffee dripper'). "
+                            "Empty string if unclear."
+                        ),
+                    },
                     "style_tags": {
                         "type": "array",
                         "items": {"type": "string"},
@@ -429,6 +437,7 @@ class AnthropicLLMClient(LLMClient):
                     "occasion": list(result.get("occasion", [])),
                     "target_activity": list(result.get("target_activity", [])),
                     "style_tags": list(result.get("style_tags", [])),
+                    "search_query": [q.strip().lower()] if (q := str(result.get("search_query") or "")).strip() else [],
                 }
         raise RuntimeError("Anthropic response did not include the expected tool_use block")
 
@@ -776,6 +785,14 @@ class OllamaLLMClient(LLMClient):
                         "type": "array", "items": {"type": "string"}, "maxItems": 5,
                         "description": "Activities this is aimed at, e.g. 'running'. Empty if none.",
                     },
+                    "search_query": {
+                        "type": "string",
+                        "description": (
+                            "What a shopper would type into Google to find this kind of product: 2-4 generic "
+                            "lowercase words, no brand, size, colour or model number (e.g. 'pour over coffee dripper'). "
+                            "Empty string if unclear."
+                        ),
+                    },
                     "style_tags": {
                         "type": "array", "items": {"type": "string"}, "maxItems": 5,
                         "description": "Style/aesthetic descriptors, e.g. 'athletic', 'minimalist'. Empty if none.",
@@ -818,6 +835,7 @@ class OllamaLLMClient(LLMClient):
             "occasion": list(result.get("occasion", [])),
             "target_activity": list(result.get("target_activity", [])),
             "style_tags": list(result.get("style_tags", [])),
+            "search_query": [q.strip().lower()] if (q := str(result.get("search_query") or "")).strip() else [],
         }
 
     async def infer_audience_description(self, text: str) -> str:
@@ -1103,6 +1121,14 @@ class OpenRouterLLMClient(LLMClient):
                         "type": "array", "items": {"type": "string"}, "maxItems": 5,
                         "description": "Activities this is aimed at, e.g. 'running'. Empty if none.",
                     },
+                    "search_query": {
+                        "type": "string",
+                        "description": (
+                            "What a shopper would type into Google to find this kind of product: 2-4 generic "
+                            "lowercase words, no brand, size, colour or model number (e.g. 'pour over coffee dripper'). "
+                            "Empty string if unclear."
+                        ),
+                    },
                     "style_tags": {
                         "type": "array", "items": {"type": "string"}, "maxItems": 5,
                         "description": "Style/aesthetic descriptors, e.g. 'athletic', 'minimalist'. Empty if none.",
@@ -1133,6 +1159,7 @@ class OpenRouterLLMClient(LLMClient):
             "occasion": list(result.get("occasion", [])),
             "target_activity": list(result.get("target_activity", [])),
             "style_tags": list(result.get("style_tags", [])),
+            "search_query": [q.strip().lower()] if (q := str(result.get("search_query") or "")).strip() else [],
         }
 
     async def infer_audience_description(self, text: str) -> str:

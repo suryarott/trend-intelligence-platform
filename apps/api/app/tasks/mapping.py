@@ -166,6 +166,16 @@ async def _ensure_product_attributes(db, product: Product) -> None:
         except Exception:  # noqa: BLE001
             pass
 
+    # The short Google-style phrase used for the market-trend reading
+    # (app/market_trend.py). Products extracted before that field existed are
+    # asked once; an empty answer is stored too, so they are not asked again.
+    if product.attributes and "search_query" not in product.attributes and product.description and product.status == "active":
+        try:
+            fresh = await get_llm_client().extract_attributes(f"{product.name}\n\n{product.description}")
+            product.attributes = {**product.attributes, "search_query": fresh.get("search_query", [])}
+        except Exception:  # noqa: BLE001 — best effort; asked again next run
+            pass
+
     # A product created without a description (e.g. the manual create
     # form, which doesn't require one) never went through create_product()/
     # parse_catalog_csv()'s own extraction call — category/tags stay unset

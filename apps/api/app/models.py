@@ -1437,3 +1437,26 @@ class ResearchReport(Base):
     cost_usd: Mapped[float] = mapped_column(Numeric(10, 4), nullable=False, server_default="0")
     requested_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class KeywordMarketTrend(Base):
+    """Migration 0050 — the weekly Google Trends reading of one search keyword,
+    written by apps/forecasting-engine and read here (app/market_trend.py).
+    Global, not tenant data: no RLS, like keyword_search_volume."""
+
+    __tablename__ = "keyword_market_trends"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    keyword: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    status: Mapped[str] = mapped_column(String, nullable=False)  # ok | no_data | failed
+    source: Mapped[str | None] = mapped_column(String, nullable=True)  # dataforseo | pytrends
+    score: Mapped[float | None] = mapped_column(Numeric(5, 1), nullable=True)  # 0-100, 50 = flat
+    direction: Mapped[str | None] = mapped_column(String, nullable=True)  # rising | steady | falling
+    metrics: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    series: Mapped[list | None] = mapped_column(JSONB, nullable=True)  # [[iso date, interest 0-100], ...] weekly
+    cost_usd: Mapped[float] = mapped_column(Numeric(10, 4), nullable=False, server_default="0")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+

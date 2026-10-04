@@ -30,6 +30,14 @@ class Settings(BaseSettings):
     # generous margin for per-product keyword sets stays comfortably under
     # the ~$50/month budget the plan doc costed out in §4.
     dataforseo_daily_keyword_budget: int = 2000
+    # Weekly Google Trends reading per product keyword (app/jobs/market_trend_refresh.py).
+    # Providers are tried in this order: DataForSEO ($0.011 a call) then the free,
+    # unofficial pytrends, which Google often refuses from our server.
+    market_trend_providers: str = "dataforseo,pytrends"
+    market_trend_products_per_org: int = 50  # own products first, then industry market ideas
+    market_trend_daily_dataforseo_calls: int = 300  # a $3.30/day ceiling
+    market_trend_max_keywords_per_run: int = 400
+    market_trend_pytrends_delay_seconds: float = 15.0
     # S3 bucket for the raw data archive (app/raw_archive.py). Empty = off.
     raw_archive_bucket: str = ""
 

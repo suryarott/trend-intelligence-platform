@@ -38,6 +38,7 @@ from app.config import settings
 from app.db import fresh_worker_session, set_tenant
 from app.jobs import track_job
 from app.llm import BRAND_LAUNCH_TAXONOMY, ExplanationText, get_llm_client
+from app.market_trend import opportunity_factor, readings_for, search_keyword
 from app.models import (
     BusinessProfile,
     Opportunity,
@@ -271,14 +272,40 @@ async def _compute_opportunity(db, trend: Trend, score_row: TrendRelevanceScore,
     # branch, which is the spec's own stated default, not a proxy for it.
     commercial_potential = 0.0
     saturation_penalty = await _saturation_penalty_input(db, trend)
+    # Rule versions without market_trend_weight (v3) leave this at 0: unchanged scoring.
+    market_trend_weight = params.get("market_trend_weight", 0.0)
+    market_trend = (
+        await _market_trend_input(db, trend.id, score_row.organization_id) if market_trend_weight else 0.0
+    )
 
     raw = (
         base
         * timing_multiplier
         * (1 + params["commercial_potential_weight"] * commercial_potential)
+        * (1 + market_trend_weight * market_trend)
         * (1 - params["saturation_penalty_weight"] * saturation_penalty)
     )
     return max(0.0, min(100.0, raw))
+
+
+async def _market_trend_input(db, trend_id: uuid.UUID, org_id: uuid.UUID) -> float:
+    """-1..+1 from the Google Trends reading of the client's best-matching
+    product for this trend (their own products before market ideas). 0 when no
+    mapped product has a fresh reading: no data is not a falling market."""
+    mapped = (
+        await db.execute(
+            select(Product)
+            .join(TrendProductMapping, TrendProductMapping.product_id == Product.id)
+            .where(TrendProductMapping.trend_id == trend_id, TrendProductMapping.organization_id == org_id)
+            .order_by((Product.status != "active"), TrendProductMapping.match_score.desc())
+        )
+    ).scalars().all()
+    keywords = [k for k in (search_keyword(p) for p in mapped) if k]
+    readings = await readings_for(db, keywords)
+    for keyword in keywords:
+        if keyword in readings:
+            return opportunity_factor(readings[keyword].score)
+    return 0.0
 
 
 async def _saturation_penalty_input(db, trend: Trend) -> float:

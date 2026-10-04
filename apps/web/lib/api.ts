@@ -1061,3 +1061,20 @@ export function listResearchReports(token: string) {
 export function getResearchReport(token: string, reportId: string) {
   return request<ResearchReport>(`/research/reports/${reportId}`, { token });
 }
+
+// --- market trend (Google Trends reading per product; apps/api/app/market_trend.py) ---
+
+export interface MarketTrend {
+  keyword: string; // what was looked up on Google Trends
+  status: "ok" | "no_data" | "failed";
+  score: number | null; // 0-100, 50 = flat
+  direction: "rising" | "steady" | "falling" | null;
+  source: "dataforseo" | "pytrends" | null;
+  metrics: { momentum_4w: number | null; momentum_12w: number | null; yoy: number | null } | null;
+  series: [string, number][] | null; // weekly [iso date, interest 0-100]
+  fetched_at: string;
+}
+
+export function getProductMarketTrend(token: string, productId: string) {
+  return request<MarketTrend | null>(`/products/${productId}/market-trend`, { token });
+}

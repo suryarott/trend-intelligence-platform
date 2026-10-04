@@ -189,7 +189,9 @@ products = Table(
     Column("name", String, nullable=False),
     Column("category", String, nullable=True),
     Column("sku", String, nullable=True),
-    Column("status", String, nullable=False),  # 'active' | 'watchlist' (a client's market ideas: not forecast)
+    Column("status", String, nullable=False),  # 'active' | 'watchlist' (a client's market ideas)
+    Column("attributes", JSONB, nullable=True),  # read for attributes["search_query"]
+    Column("created_at", TIMESTAMP(timezone=True)),
 )
 
 forecast_rules = Table(
@@ -252,6 +254,27 @@ keyword_search_volume = Table(
     Column("source", String, nullable=False, server_default="dataforseo_clickstream_bulk"),
     Column("fetched_at", TIMESTAMP(timezone=True), server_default=func.now()),
 )
+
+# --- keyword_market_trends (app_forecasting has SELECT+INSERT+UPDATE) ------
+# Migration 0050 — one Google Trends reading per search keyword, global (no RLS)
+# like keyword_search_volume; apps/api only reads it.
+
+keyword_market_trends = Table(
+    "keyword_market_trends",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()),
+    Column("keyword", String, nullable=False, unique=True),
+    Column("status", String, nullable=False),  # ok | no_data | failed
+    Column("source", String, nullable=True),  # dataforseo | pytrends
+    Column("score", Numeric, nullable=True),
+    Column("direction", String, nullable=True),
+    Column("metrics", JSONB, nullable=True),
+    Column("series", JSONB, nullable=True),
+    Column("cost_usd", Numeric, nullable=False, server_default="0"),
+    Column("error", Text, nullable=True),
+    Column("fetched_at", TIMESTAMP(timezone=True), server_default=func.now(), nullable=False),
+)
+
 
 @asynccontextmanager
 async def session():

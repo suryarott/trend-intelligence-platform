@@ -111,3 +111,48 @@ INDUSTRY_IDEAS: dict[str, list[tuple[str, str, str]]] = {
 }
 
 INDUSTRIES: list[str] = list(INDUSTRY_IDEAS)
+
+# What a shopper would search for, where the idea's name bundles several things.
+# Everything else searches by its own name, lowercased.
+SEARCH_QUERY_OVERRIDES = {
+    "Exercise and yoga mat": "yoga mat",
+    "Foam roller and massage gun": "massage gun",
+    "Gym bag and shaker bottle": "gym bag",
+    "Lifting straps, belts and gloves": "lifting straps",
+    "Adjustable dumbbells and kettlebells": "adjustable dumbbells",
+    "Magnesium and sleep supplement": "magnesium glycinate",
+    "Sleeping bag and pad": "sleeping bag",
+    "Headlamp and camp lighting": "headlamp",
+    "Cooler and picnic gear": "cooler",
+    "Cycling accessories": "bike lights",
+    "Laptop stand and sleeve": "laptop stand",
+    "USB-C hub and cables": "usb c hub",
+    "Ring light and webcam": "ring light",
+    "Storage and organizers": "closet organizer",
+    "Desk and home office accessories": "desk organizer",
+    "Coffee and tea accessories": "pour over coffee maker",
+    "Kitchen gadgets": "air fryer accessories",
+    "Wall art and decor": "wall art",
+    "Gua sha and facial tools": "gua sha",
+    "Body scrub and lotion": "body scrub",
+    "Electric toothbrush and whitening": "electric toothbrush",
+    "Hair styling tools": "heatless curlers",
+    "Lip oil and balm": "lip oil",
+    "Dog harness and leash": "dog harness",
+    "Automatic pet feeder": "automatic pet feeder",
+    "Cat litter and litter mat": "cat litter",
+    "Dog chews and treats": "dog chews",
+    "Linen summer clothing": "linen shirt",
+    "Everyday sneakers": "white sneakers",
+    "Smartwatch band": "apple watch band",
+    "Slide sandals": "recovery slides",
+    "Omega-3 fish oil": "fish oil",
+    "Multivitamin gummies": "gummy vitamins",
+    "Electrolyte hydration powder": "electrolyte powder",
+    "Meal replacement shake": "protein shake",
+    "Greens superfood powder": "greens powder",
+}
+
+
+def search_query(name: str) -> str:
+    return SEARCH_QUERY_OVERRIDES.get(name, name.lower())
