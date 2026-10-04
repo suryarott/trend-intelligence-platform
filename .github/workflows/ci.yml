@@ -70,7 +70,7 @@ jobs:
       # Report-only until the first run shows what is there; then drop continue-on-error.
       - name: Dependency vulnerabilities (Python, report only)
         continue-on-error: true
-        run: pip install pip-audit && pip-audit -r requirements.txt --no-deps --disable-pip
+        run: pip install pip-audit && pip-audit
       - name: Migrations from an empty database
         run: python -m alembic upgrade head
       - name: Newest migrations downgrade and re-apply cleanly
