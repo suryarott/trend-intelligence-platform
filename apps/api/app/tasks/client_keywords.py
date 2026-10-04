@@ -24,6 +24,7 @@ from app.db import fresh_worker_session, set_tenant
 from app.jobs import track_job
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
+from app.org_status import active_organization_ids
 from app.models import CollectorSeedKeyword, Organization, Product
 from app.worker import celery_app
 
@@ -38,7 +39,7 @@ def publish_client_seed_keywords_task() -> dict:
 @track_job("publish_client_seed_keywords")
 async def publish_client_seed_keywords() -> dict:
     async with fresh_worker_session() as db:
-        org_ids = list((await db.execute(select(Organization.id))).scalars().all())
+        org_ids = list((await db.execute(active_organization_ids())).scalars().all())
 
     own_lists: list[list[str]] = []  # per client: their own products' phrases
     idea_lists: list[list[str]] = []  # per client: their market ideas' phrases

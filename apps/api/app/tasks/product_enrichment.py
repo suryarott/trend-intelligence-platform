@@ -30,6 +30,7 @@ from app.config import settings
 from app.connectors.dataforseo_merchant import MerchantAPI, parse_candidates, parse_product_info
 from app.db import fresh_worker_session, set_tenant
 from app.jobs import track_job
+from app.org_status import active_organization_ids
 from app.models import Organization, Product, ProductEnrichment
 from app.worker import celery_app
 
@@ -150,7 +151,7 @@ def poll_product_enrichments_task() -> dict:
 @track_job("poll_product_enrichments")
 async def _poll_all(api: MerchantAPI | None = None) -> dict:
     async with fresh_worker_session() as db:
-        org_ids = (await db.execute(select(Organization.id))).scalars().all()
+        org_ids = (await db.execute(active_organization_ids())).scalars().all()
     advanced, failed = 0, 0
     for org_id in org_ids:
         async with fresh_worker_session() as db:

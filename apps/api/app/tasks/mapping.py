@@ -34,6 +34,7 @@ from app.db import fresh_worker_session, set_tenant
 from app.jobs import track_job
 from app.llm import get_embedding_client, get_llm_client
 from app.market_watchlist import WATCH_STATUS
+from app.org_status import active_organization_ids
 from app.models import Organization, Product, Trend, TrendProductMapping
 from app.worker import celery_app
 
@@ -58,7 +59,7 @@ def map_products_to_trends_task() -> dict:
 @track_job("map_products_to_trends")
 async def _map_all_orgs() -> dict:
     async with fresh_worker_session() as db:
-        org_ids = [str(o) for o in (await db.execute(select(Organization.id))).scalars().all()]
+        org_ids = [str(o) for o in (await db.execute(active_organization_ids())).scalars().all()]
     results, failed = {}, 0
     for org_id in org_ids:
         try:

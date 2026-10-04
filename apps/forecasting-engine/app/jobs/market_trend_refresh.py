@@ -26,7 +26,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.config import settings
 from app.connectors.google_trends import fetch_weekly_interest
-from app.db import keyword_market_trends, organizations, products, session, set_tenant
+from app.db import active_organizations, keyword_market_trends, organizations, products, session, set_tenant
 from app.jobs import track_job
 from app.market_trend import compute_market_trend
 from app.product_keywords import keyword_for_product
@@ -40,7 +40,7 @@ async def _wanted_keywords() -> list[str]:
     """Keywords to have a reading for; own products' keywords before market ideas'."""
     rank: dict[str, int] = {}
     async with session() as db:
-        org_ids = (await db.execute(select(organizations.c.id))).scalars().all()
+        org_ids = (await db.execute(active_organizations())).scalars().all()
     for org_id in org_ids:
         async with session() as db:
             await set_tenant(db, org_id)

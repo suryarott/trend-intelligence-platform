@@ -78,10 +78,11 @@ async def make_org(admin_conn):
 
     yield _make
     for org_id in created:
-        for table in ("forecast_outcomes", "demand_signal_snapshots", "product_demand_signals", "sales_history",
+        for table in ("opportunities", "trend_relevance_scores", "forecast_outcomes", "demand_signal_snapshots", "product_demand_signals", "sales_history",
                       "shopify_connections", "catalog_uploads", "sales_uploads", "product_enrichments",
                       "product_inventory", "purchase_recommendations", "research_reports", "trend_product_mapping", "products"):
             await admin_conn.execute(f"DELETE FROM {table} WHERE organization_id = $1", org_id)
+        await admin_conn.execute("DELETE FROM users WHERE organization_id = $1", org_id)
         await admin_conn.execute("DELETE FROM organizations WHERE id = $1", org_id)
 
 
@@ -104,8 +105,21 @@ async def make_trend(admin_conn):
         await admin_conn.execute(
             "DELETE FROM forecast_outcomes WHERE demand_signal_snapshot_id IN "
             "(SELECT id FROM demand_signal_snapshots WHERE trend_id = $1)", trend_id)
-        for table in ("demand_signal_snapshots", "product_demand_signals",
+        for table in ("opportunities", "trend_relevance_scores", "demand_signal_snapshots", "product_demand_signals",
                       "trend_lifecycle_events", "trend_metrics", "trend_aliases", "trend_product_mapping"):
             await admin_conn.execute(f"DELETE FROM {table} WHERE trend_id = $1", trend_id)
         await admin_conn.execute("UPDATE raw_signals SET trend_id = NULL WHERE trend_id = $1", trend_id)
         await admin_conn.execute("DELETE FROM trends WHERE id = $1", trend_id)
+
+
+@pytest.fixture
+async def asgi_app():
+    """The FastAPI app for tests that call it over ASGI. Its module-level database engine
+    binds its pool to the first test's event loop, and every test runs in its own loop,
+    so the pool is thrown away after each such test."""
+    from app.db import engine
+    from app.main import app
+
+    yield app
+    await engine.dispose()
+

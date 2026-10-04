@@ -1,0 +1,201 @@
+# Competitor price analysis: implementation plan
+
+Status: plan, not built. Written 2026-10-04. Owner: *unassigned*.
+
+## 1. The goal in one paragraph
+
+A client sees, for every product they sell, **where their price sits against the market**:
+the cheapest, middle and dearest seller, who those sellers are, how far above or below the
+middle the client is, and how that has moved over the last weeks. They get an alert when a
+competitor undercuts them or the market moves. The system only advises. It never changes a price.
+
+## 2. What exists today (and what it is missing)
+
+| Piece | State | Where |
+|---|---|---|
+| Client's own price | Stored per product (`products.price`, numeric 10,2, migration 0046). Collected at import and manual add. | `apps/api/app/models.py` |
+| Google Shopping lookup | Built and live. Searches the product name, the client **confirms which listing is theirs**, then pulls its sellers. | `app/connectors/dataforseo_merchant.py`, `app/tasks/product_enrichment.py` |
+| What the lookup keeps | Full seller list in `product_enrichments.details` (name, url, price, currency, availability, rating) and a summary in `products.attributes["market"]` (`price_min`, `price_max`, `sellers_count`, `fetched_at`). | same |
+| Cost | $0.002 per Merchant task at priority 2 (about 1 minute), priority 1 is half price but up to 45 minutes. A full match is 2 tasks, about $0.004 per product (seen live 2026-09-27). | connector docstring |
+| Safety | Per-organisation daily cap (`dataforseo_merchant_enrichments_per_org_per_day`, 50). Nothing is written to a product until a person picks the listing. | `app/config.py` |
+| Missing | **One-off only: no history, no refresh, no comparison with the client's price, no screen, no alerts.** A seller list from three weeks ago is shown as if current. | |
+
+So this is not a new integration. It is: keep the confirmed listing, re-read it on a schedule,
+store each reading, compute the comparison, and show and alert on it.
+
+## 3. Design decisions
+
+**D1. Two tiers of evidence, labelled honestly on screen.**
+- **Tier A, confirmed listing (preferred).** The client confirmed the Google Shopping listing, so each refresh calls `product_info` for that listing and returns per-seller prices. Shown as "Your price vs 7 sellers".
+- **Tier B, search band (zero effort).** No confirmed listing, so a refresh runs a `products` search on the product's search phrase (already extracted for every product, `attributes.search_query`) and uses the top 20 results' prices as a **market band** only. Shown as "Market band for 'orthopedic dog bed'", never as "competitors of this exact product", because similar-but-different products get mixed in (the reason the confirm step exists).
+- Moving a product from Tier B to Tier A is one click in the existing confirm flow.
+- The existing search parser (`parse_candidates`) keeps only the top 6 listings, so Tier B needs a small variant that keeps all 20 prices.
+
+**D2. A shared price cache plus private tracking.** A listing's seller prices are public market data, not client data. Store them once per listing in a global table (like `keyword_search_volume`), and keep only *which listing a client tracks* in a tenant-scoped table. Two clients selling the same item share one paid call. The comparison with the client's own price is computed per client at read time.
+
+**D3. Refresh weekly by default.** Retail prices move slowly and the data is paid. Weekly costs about $0.10 per product per year. Daily refresh is an option per product (a "watch" flag, capped to 10 per client).
+
+**D4. Robust statistics, not averages.** One bundle or accessory priced at $3 would wreck a mean. Use the median and the 25th to 75th percentile band, and drop prices below 40% or above 250% of the median before computing the band (listing them separately as "excluded outliers").
+
+**D5. Advisory only.** No price is ever pushed to a store. Suggestions are text such as "You are 18% above the market median" with the evidence beside them.
+
+**D6. Same house rules as the rest of the platform.** Tenant isolation with row-level security, per-client daily and weekly spend caps, a kill switch, collector runs visible in Admin → Monitoring, versioned rules for anything that feeds scoring, and tests that fail without the code.
+
+## 4. Data model (migration 0052, names are proposals)
+
+```sql
+-- Global: one reading of one Google Shopping listing's sellers. No organisation id.
+CREATE TABLE merchant_listing_prices (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  listing_id    text        NOT NULL,                 -- Google Shopping product_id
+  captured_at   timestamptz NOT NULL DEFAULT now(),
+  currency      text,
+  sellers       jsonb       NOT NULL,                 -- [{name,url,price,availability,rating}]
+  seller_count  int         NOT NULL,
+  cost_usd      numeric(10,4) NOT NULL DEFAULT 0
+);
+CREATE INDEX ON merchant_listing_prices (listing_id, captured_at DESC);
+
+-- Global: search-band readings for Tier B, keyed by search phrase + location.
+CREATE TABLE merchant_search_prices (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  keyword text NOT NULL, location_code int NOT NULL, currency text,
+  prices jsonb NOT NULL,                              -- [{price,seller,title}] top 20
+  captured_at timestamptz NOT NULL DEFAULT now(), cost_usd numeric(10,4) NOT NULL DEFAULT 0
+);
+CREATE INDEX ON merchant_search_prices (keyword, location_code, captured_at DESC);
+
+-- Tenant-scoped (RLS): what each client tracks.
+CREATE TABLE product_price_tracking (
+  product_id      uuid PRIMARY KEY REFERENCES products(id),
+  organization_id uuid NOT NULL REFERENCES organizations(id),
+  tier            text NOT NULL,                      -- 'listing' | 'search_band'
+  listing_id      text,                               -- from the confirmed enrichment
+  frequency_days  int  NOT NULL DEFAULT 7,
+  status          text NOT NULL DEFAULT 'active',     -- active | paused | needs_rematch
+  last_checked_at timestamptz, last_error text
+);
+```
+
+Comparison results are **computed at read time** from the latest two or three readings plus
+the client's current `products.price`, so there is no stale "position" column to keep in sync.
+History for the sparkline is the median of each stored reading.
+
+Grants follow the existing pattern: the API role reads and writes tracking, writes the global
+tables; admins read.
+
+## 5. Computation (pure functions, fully unit-tested)
+
+For one reading and the client's own price `p`:
+
+- `clean` = prices after the outlier rule (D4); `seller_count` is kept before and after.
+- `min`, `p25`, `median`, `p75`, `max` of `clean`.
+- **Price index** = `p / median` (1.00 means at the median).
+- **Position** = percentile of `p` among `clean` prices, shown as Below market (index under 0.90), At market (0.90 to 1.10), Above market (over 1.10). Thresholds are rule parameters, not constants in code.
+- **Gap to cheapest** = `p - min`, and the cheapest seller's name.
+- **Trend** = change of the median over the last 30 and 90 days when at least two readings exist; otherwise "not enough history yet".
+- **Confidence** = High for Tier A with 5 or more sellers, Medium for Tier A with fewer or Tier B with 10 or more, Low otherwise. Shown next to every number.
+
+Edge cases: own price missing (show the market only and ask for the price); currency mismatch
+(convert nothing, show "prices in USD, yours in X" and skip the index); one seller only (no
+median, show the single price); listing gone (status `needs_rematch`, client notified); all
+sellers out of stock (flagged, not hidden).
+
+## 6. Jobs and API
+
+**Jobs** (API worker, same pattern as the enrichment poller; all skip suspended organisations):
+1. `plan_price_checks`, hourly: find tracked products due for a check, dedupe by `listing_id` or search phrase against the global cache's freshness, post Merchant tasks in batches (the API accepts up to 100 per call), record cost against the per-client weekly cap.
+2. `collect_price_checks`, every minute, folded into the existing enrichment poller: fetch finished tasks, parse, write the global reading, update `last_checked_at`.
+3. `evaluate_price_alerts`, after each batch: compare the new reading with the previous one and fire the alert rules of section 8.
+
+**Settings:** `COMPETITOR_PRICING_ENABLED` (kill switch), `PRICE_CHECKS_PER_ORG_PER_WEEK` (default 60), `PRICE_CHECK_PRIORITY` (2), `PRICE_LOCATION_CODE` (US, 2840, per-client later).
+
+**Endpoints:**
+- `GET /products/{id}/price-position`: latest comparison, seller table, history, confidence, tier.
+- `POST /products/{id}/price-tracking` and `DELETE`: start or stop tracking; start uses the confirmed listing if there is one, else Tier B.
+- `GET /pricing/overview`: one row per tracked product for the Pricing screen, filterable, with CSV export.
+- `POST /products/{id}/price-tracking/rematch`: reopens the listing confirmation.
+
+## 7. Screens
+
+1. **Price position card on the product page** (beside the existing Market Trend card): your price, the market band drawn as a bar with your price marked, index, position badge, confidence, top 10 sellers (name, price, in stock, link), a median-over-time sparkline, last checked, and a "Confirm the exact listing" prompt on Tier B.
+2. **Pricing screen** (new menu item): every tracked product with own price, market median, index, position badge, 30-day median change and last checked; sort by the biggest gap; filter Above or Below market; export CSV. Empty state explains how to start.
+3. **Alert rules** (existing screen): new rule types, see section 8.
+4. **Admin → Monitoring**: the three jobs appear automatically; add a small "price data cost this week" tile.
+
+## 8. Alerts (reuse the existing webhook and email channels)
+
+| Rule | Fires when |
+|---|---|
+| Undercut | A seller's price drops below the client's price by more than X% (default 5%) since the last reading |
+| Market moved | The median moves by X% (default 10%) in either direction |
+| Out of stock | The cheapest seller goes out of stock (the client may have room to raise) |
+| Match lost | A tracked listing disappears |
+
+One alert per product per rule per week at most, and none for dismissed or suspended clients.
+
+## 9. Optional scoring link (phase 4, behind a new rule version)
+
+Two ideas, both off until a new scoring version is published and Simulate shows them:
+- **Competitive pressure** on restock: a market median falling more than 15% over 30 days trims the trend uplift, because a price war often precedes a demand shift.
+- **Declared band vs real band:** compare the client's declared price position (budget to luxury) with where their products actually sit, and flag a mismatch in onboarding advice.
+
+A real margin guard needs a **unit cost** field per product, which is not collected today.
+Add it to the catalogue sheet only if the client agrees; until then no margin claims are made.
+
+## 10. Phases, effort and exit criteria
+
+Effort is my estimate in working days for one engineer with tests and live verification.
+
+| Phase | Scope | Days | Done when |
+|---|---|---|---|
+| 0. Validate the data | Run Tier A and Tier B on 10 real products (including cricket bat and badminton). Record seller counts, price spread, coverage and exact cost. Capture real responses as test fixtures. | 1 | We know what share of products get useful data. **If under half, stop and review the source before building more.** |
+| 1. Core | Migration, tracking, shared cache, weekly job, pure statistics, `price-position` endpoint, product card, tests | 5 | A confirmed product shows a correct comparison and history after two weekly runs, cost within the cap |
+| 2. Overview and alerts | Pricing screen, CSV export, four alert rules, Monitoring tile | 4 | A client can scan their whole catalogue and receives an undercut alert in a staged test |
+| 3. Quality | Tier B to Tier A upgrade flow, rematch handling, outlier tuning from real data, Shopify own-price sync (the Shopify app already requests `read_products`) | 4 | Match-lost and own-price-stale cases handled; tuned thresholds documented |
+| 4. Scoring (optional) | Competitive pressure input in a new rule version; unit cost and margin guard if wanted | 4 | Simulate shows the effect; published only on your decision |
+
+Total for phases 1 to 3: about 13 working days after phase 0.
+
+## 11. Cost model
+
+- Per tracked product at weekly refresh: 1 task x $0.002 x 52 = **about $0.10 a year**; the one-time match is $0.004.
+- 50 products: about $0.10 a week. 1,000 products across all clients: about $2 a week, and less when clients share listings (D2).
+- Daily refresh for 10 watched products per client: about $0.14 a week extra.
+- Hard stops: the per-client weekly cap, a global daily call cap, and the kill switch.
+
+## 12. Tests and verification
+
+- **Unit:** statistics, outlier rule, position and index thresholds, confidence levels, every edge case in section 5.
+- **Parsing:** fixtures captured from real responses in phase 0.
+- **Database:** tenant isolation (client A never sees client B's tracking), shared cache reuse across two clients, caps, suspended clients skipped, history ordering.
+- **Jobs:** fake Merchant API for success, partial failure, listing gone, priority-1 slow tasks.
+- **Live:** one run on two real products with the exact dollar cost reported, then a browser check of the card and the Pricing screen.
+- Each new test must fail when its code is removed.
+
+## 13. Risks and how they are handled
+
+| Risk | Handling |
+|---|---|
+| Wrong product matched, so wrong comparison | Tier labels and confidence on every number; seller-level data only for confirmed listings; one-click rematch |
+| Thin coverage for niche or local products | Phase 0 measures it first and gates the build; confidence says "Low" instead of guessing |
+| Prices exclude shipping and tax | Say so on screen; compare like with like |
+| Vendor outage or price change | Kill switch, caps, last good reading kept and dated, failures visible in Monitoring |
+| Showing marketplace photos or seller names | Seller names and prices are market data shown only to the client who tracks the product; product photos are not shown from this feature (usage rights are an open question for the enrichment feature too) |
+| Stale data presented as current | Every figure carries "last checked"; readings older than twice the refresh interval are greyed |
+| Cost creep | Shared cache, weekly default, per-client cap, weekly spend tile |
+
+## 14. Decisions I need from you before phase 1
+
+1. **Country and currency.** United States only for now, or per client from onboarding's market answer?
+2. **Refresh default.** Weekly (recommended) or daily for everything (about 7 times the cost)?
+3. **Tier B allowed?** Show an unconfirmed market band, labelled, or require a confirmed listing before showing anything?
+4. **Unit cost.** Add an optional cost column to the catalogue sheet for margin guidance, or leave margins out?
+5. **Other sources.** DataForSEO also offers an Amazon merchant API; worth testing in phase 0 for Amazon-heavy categories? (Coverage and price to be verified, not assumed.)
+6. **Shopify own-price sync** in phase 3: yes or later?
+
+## 15. What I would not build
+
+Auto-repricing, scraping retailer sites directly, per-seller price history older than 90 days,
+and any comparison that hides its confidence. Each adds legal, cost or trust risk for little
+extra value at pilot stage.

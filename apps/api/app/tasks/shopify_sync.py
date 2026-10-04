@@ -34,6 +34,7 @@ from app.config import settings
 from app.connectors import shopify_app
 from app.crypto import decrypt, encrypt
 from app.db import fresh_worker_session, set_tenant
+from app.org_status import active_organization_ids
 from app.models import Organization, Product, SalesHistory, ShopifyConnection
 from app.worker import celery_app
 
@@ -57,7 +58,7 @@ def sync_shopify_org_task(organization_id: str) -> dict:
 async def _sync_all() -> dict:
     legacy = await _sync()
     async with fresh_worker_session() as db:
-        org_ids = (await db.execute(select(Organization.id))).scalars().all()
+        org_ids = (await db.execute(active_organization_ids())).scalars().all()
     connections = {}
     for org_id in org_ids:
         result = await sync_connection(org_id)

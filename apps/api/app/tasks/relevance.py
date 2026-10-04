@@ -43,6 +43,7 @@ from app.llm import (
     get_embedding_client,
     get_llm_client,
 )
+from app.org_status import active_organization_ids
 from app.models import (
     BusinessProfile,
     Organization,
@@ -77,7 +78,7 @@ def score_trend_relevance_task() -> dict:
 @track_job("score_trend_relevance")
 async def _score_all_orgs() -> dict:
     async with fresh_worker_session() as db:
-        org_ids = [str(o) for o in (await db.execute(select(Organization.id))).scalars().all()]
+        org_ids = [str(o) for o in (await db.execute(active_organization_ids())).scalars().all()]
         active_rule = await db.scalar(select(ScoringRule).where(ScoringRule.active.is_(True)))
         if active_rule is None:
             raise RuntimeError("No active scoring_rules version — BR-018 requires one at all times")

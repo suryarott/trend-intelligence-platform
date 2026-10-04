@@ -35,6 +35,7 @@ from sqlalchemy.exc import IntegrityError
 from app.db import fresh_worker_session, set_tenant
 from app.email import EmailDeliveryError, EmailNotConfiguredError, org_notification_recipients, send_email
 from app.jobs import track_job
+from app.org_status import active_organization_ids
 from app.models import AlertHistory, AlertRule, Opportunity, Organization, Trend, TrendRelevanceScore
 from app.worker import celery_app
 
@@ -47,7 +48,7 @@ def evaluate_alerts_task() -> dict:
 @track_job("evaluate_alerts")
 async def _evaluate_all_orgs() -> dict:
     async with fresh_worker_session() as db:
-        org_ids = [str(o) for o in (await db.execute(select(Organization.id))).scalars().all()]
+        org_ids = [str(o) for o in (await db.execute(active_organization_ids())).scalars().all()]
 
     results, failed = {}, 0
     for org_id in org_ids:
@@ -85,7 +86,7 @@ async def _evaluate_org(organization_id: str) -> dict:
         for rule in rules:
             for opp, trend_name, opportunity_score in opportunity_rows:
                 # BR-008, second half: never fire for an already-dismissed opportunity.
-                if opp.status == "dismissed":
+                if opp.status in ("dismissed", "expired"):
                     skipped_dismissed += 1
                     continue
 

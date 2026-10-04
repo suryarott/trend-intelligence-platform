@@ -25,6 +25,7 @@ from app.db import fresh_worker_session, set_tenant
 from app.email import EmailDeliveryError, EmailNotConfiguredError, org_notification_recipients, send_email
 from app.jobs import track_job
 from app.models import GeneratedReport, Opportunity, ScheduledReport, Trend, TrendRelevanceScore
+from app.org_status import active_organization_ids
 from app.worker import celery_app
 
 _PERIOD_DAYS = 7
@@ -40,7 +41,9 @@ async def _send_all() -> dict:
     now = datetime.now(timezone.utc)
     async with fresh_worker_session() as db:
         schedules = (
-            (await db.execute(select(ScheduledReport).where(ScheduledReport.active.is_(True)))).scalars().all()
+            (await db.execute(select(ScheduledReport).where(
+                ScheduledReport.active.is_(True), ScheduledReport.organization_id.in_(active_organization_ids())
+            ))).scalars().all()
         )
 
     sent, skipped = 0, 0
@@ -86,7 +89,7 @@ async def _generate_and_record(organization_id: uuid.UUID | str, scheduled_repor
                 select(Opportunity, Trend.name, TrendRelevanceScore.opportunity, TrendRelevanceScore.confidence)
                 .join(Trend, Trend.id == Opportunity.trend_id)
                 .join(TrendRelevanceScore, TrendRelevanceScore.id == Opportunity.trend_relevance_score_id)
-                .where(Opportunity.created_at >= period_start, Opportunity.status != "dismissed")
+                .where(Opportunity.created_at >= period_start, Opportunity.status.not_in(("dismissed", "expired")))
                 .order_by(TrendRelevanceScore.opportunity.desc())
             )
         ).all()

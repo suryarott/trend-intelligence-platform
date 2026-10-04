@@ -41,6 +41,7 @@ from sqlalchemy import (
     Text,
     TIMESTAMP,
     func,
+    select,
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
@@ -130,7 +131,15 @@ organizations = Table(
     "organizations",
     metadata,
     Column("id", UUID(as_uuid=True), primary_key=True),
+    Column("status", String, nullable=False),  # 'active' | 'suspended' | 'platform'
 )
+
+
+def active_organizations():
+    """select() of every organisation id that is not suspended: the jobs' loop source.
+    Suspending a client (Admin -> Organizations) stops the paid search and forecasting
+    work done for them."""
+    return select(organizations.c.id).where(organizations.c.status != "suspended")
 
 trends = Table(
     "trends",

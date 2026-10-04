@@ -33,6 +33,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.category_keywords import keywords_for_category
 from app.db import (
+    active_organizations,
     category_demand_signals,
     demand_signal_snapshots,
     forecast_rules,
@@ -93,7 +94,7 @@ async def _all_org_ids() -> list[str]:
     it's how every other org-scoped query below learns which org to scope
     to in the first place."""
     async with session() as db:
-        rows = (await db.execute(select(organizations.c.id))).scalars().all()
+        rows = (await db.execute(active_organizations())).scalars().all()
     return [str(r) for r in rows]
 
 

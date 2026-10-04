@@ -7,11 +7,10 @@ import uuid
 import httpx
 
 from app.auth.identity import VerifiedIdentity
-from app.main import app
 from app.routers import auth as auth_router
 
 
-async def test_signup_with_an_email_owned_by_another_sign_in_is_a_409_and_leaves_no_org(admin_conn, monkeypatch):
+async def test_signup_with_an_email_owned_by_another_sign_in_is_a_409_and_leaves_no_org(admin_conn, monkeypatch, asgi_app):
     tag = uuid.uuid4().hex[:8]
     email, org_names = f"owner-{tag}@example.com", [f"First {tag}", f"Second {tag}"]
     identities = {"a": f"clerk_a_{tag}", "b": f"clerk_b_{tag}"}
@@ -22,7 +21,7 @@ async def test_signup_with_an_email_owned_by_another_sign_in_is_a_409_and_leaves
     monkeypatch.setattr(auth_router, "_resolve_identity", fake_identity)
 
     async def signup(who: str, org_name: str):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
             return await client.post("/auth/signup", headers={"Authorization": f"Bearer {who}"},
                                      json={"organization_name": org_name, "email": email})
 

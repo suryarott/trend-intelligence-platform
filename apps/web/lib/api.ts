@@ -4,7 +4,11 @@
  * string surfaced) instead of each page re-parsing failed responses.
  */
 
+import { clearSession } from "@/lib/session";
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+// Start of the API's SUSPENDED_DETAIL (apps/api/app/org_status.py).
+const SUSPENDED_MESSAGE = "This organization is suspended";
 
 export class ApiError extends Error {
   status: number;
@@ -54,6 +58,14 @@ async function handleResponse<T>(res: Response): Promise<T> {
       detail = body.detail ?? detail;
     } catch {
       // body wasn't JSON — fall back to statusText above
+    }
+    // An admin suspended this organization while the user was signed in: end the session and
+    // go to sign-in, which shows the same message when Clerk signs them straight back in.
+    if (res.status === 403 && typeof detail === "string" && detail.startsWith(SUSPENDED_MESSAGE) && typeof window !== "undefined") {
+      clearSession();
+      // A full reload on purpose (this module has no router): it resets every page's state.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.href = "/login";
     }
     throw new ApiError(res.status, typeof detail === "string" ? detail : JSON.stringify(detail));
   }

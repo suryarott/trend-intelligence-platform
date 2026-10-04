@@ -200,7 +200,7 @@ async def get_relevant_trends(
         )
         .join(Trend, Trend.id == Opportunity.trend_id)
         .join(TrendRelevanceScore, TrendRelevanceScore.id == Opportunity.trend_relevance_score_id)
-        .where(Opportunity.status != "dismissed")
+        .where(Opportunity.status.not_in(("dismissed", "expired")))
     )
     if action:
         query = query.where(Opportunity.action == action)

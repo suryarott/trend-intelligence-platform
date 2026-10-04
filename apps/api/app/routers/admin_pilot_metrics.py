@@ -76,6 +76,7 @@ async def compute_pilot_metrics(admin_db: AsyncSession, window_days: int) -> Pil
             .where(
                 Opportunity.organization_id.in_([o.id for o in orgs]),
                 Opportunity.action != "IGNORE",
+                Opportunity.status != "expired",  # retired by the system, not ignored by the client
                 Opportunity.created_at >= since,
             )
         )

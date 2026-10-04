@@ -39,6 +39,8 @@ from app.db import fresh_worker_session, set_tenant
 from app.jobs import track_job
 from app.llm import BRAND_LAUNCH_TAXONOMY, ExplanationText, get_llm_client
 from app.market_trend import opportunity_factor, readings_for, search_keyword
+from app.opportunity_cleanup import expire_orphaned_opportunities
+from app.org_status import active_organization_ids
 from app.models import (
     BusinessProfile,
     Opportunity,
@@ -68,7 +70,7 @@ def score_opportunities_task() -> dict:
 @track_job("score_opportunities")
 async def _score_all_orgs() -> dict:
     async with fresh_worker_session() as db:
-        org_ids = [str(o) for o in (await db.execute(select(Organization.id))).scalars().all()]
+        org_ids = [str(o) for o in (await db.execute(active_organization_ids())).scalars().all()]
         active_rule = await db.scalar(select(ScoringRule).where(ScoringRule.active.is_(True)))
         if active_rule is None:
             raise RuntimeError("No active scoring_rules version — BR-018 requires one at all times")
@@ -127,11 +129,14 @@ async def _score_org(organization_id: str, rules_version: str, params: dict) -> 
             await _write_recommendation(db, opp, trend, org_uuid, confidence, action)
             recommendations_written += 1
 
+        # Opportunities whose trend no longer matches anything the client sells or watches.
+        expired = await expire_orphaned_opportunities(db, org_uuid)
         await db.commit()
         return {
             "scored": scored,
             "opportunities": opportunities_written,
             "recommendations": recommendations_written,
+            "expired": expired,
             "scoring_rules_version": rules_version,
         }
 
@@ -365,6 +370,8 @@ async def _upsert_opportunity(
     )
     if existing is not None:
         existing.action = action
+        if existing.status == "expired":  # the match is back (industry re-added, product re-created)
+            existing.status = "active"
         existing.trend_relevance_score_id = score_row.id
         await db.flush()
         return existing

@@ -27,7 +27,7 @@ import asyncio
 
 from sqlalchemy import select
 
-from app.db import organizations, products, session, set_tenant
+from app.db import active_organizations, organizations, products, session, set_tenant
 from app.jobs import track_job
 from app.keyword_cache import get_search_volume
 from app.product_keywords import keyword_for_product
@@ -35,7 +35,7 @@ from app.product_keywords import keyword_for_product
 
 async def _all_org_ids() -> list[str]:
     async with session() as db:
-        rows = (await db.execute(select(organizations.c.id))).scalars().all()
+        rows = (await db.execute(active_organizations())).scalars().all()
     return [str(r) for r in rows]
 
 

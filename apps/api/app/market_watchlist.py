@@ -18,6 +18,7 @@ from sqlalchemy import delete, select
 from app.llm import get_embedding_client
 from app.market_ideas import INDUSTRY_IDEAS, search_query
 from app.models import Product, TrendProductMapping
+from app.opportunity_cleanup import expire_orphaned_opportunities
 
 WATCH_SOURCE = "industry_watch"
 WATCH_STATUS = "watchlist"
@@ -41,9 +42,13 @@ async def sync_watchlist(db, organization_id: uuid.UUID, industries: list[str]) 
     }
 
     gone = [p.id for name, p in existing.items() if name not in wanted]
+    expired = 0
     if gone:
         await db.execute(delete(TrendProductMapping).where(TrendProductMapping.product_id.in_(gone)))
         await db.execute(delete(Product).where(Product.id.in_(gone)))
+        # Opportunities that existed only because of the removed ideas leave the board now,
+        # not at the next scoring run.
+        expired = await expire_orphaned_opportunities(db, organization_id)
 
     added = 0
     for name, (category, description) in wanted.items():
@@ -66,4 +71,4 @@ async def sync_watchlist(db, organization_id: uuid.UUID, industries: list[str]) 
         )
         added += 1
     await db.flush()
-    return {"added": added, "removed": len(gone)}
+    return {"added": added, "removed": len(gone), "opportunities_expired": expired}

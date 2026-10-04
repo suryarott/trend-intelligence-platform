@@ -24,7 +24,7 @@ from datetime import date, timedelta
 
 from sqlalchemy import func, select
 
-from app.db import demand_signal_snapshots, forecast_outcomes, organizations, sales_history, session, set_tenant
+from app.db import active_organizations, demand_signal_snapshots, forecast_outcomes, organizations, sales_history, session, set_tenant
 from app.jobs import track_job
 
 # §3.2's own threshold — "8-12 weeks of sales history" is the minimum the
@@ -147,7 +147,7 @@ async def _compute_org(organization_id: str) -> dict:
 @track_job("forecast_outcomes_tracking")
 async def run_forecast_outcomes_tracking() -> dict:
     async with session() as db:
-        org_ids = [str(r) for r in (await db.execute(select(organizations.c.id))).scalars().all()]
+        org_ids = [str(r) for r in (await db.execute(active_organizations())).scalars().all()]
 
     results, failed = {}, 0
     for org_id in org_ids:

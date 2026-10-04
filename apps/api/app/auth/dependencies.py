@@ -8,10 +8,13 @@ import uuid
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.session import decode_app_token
 from app.db import get_db, set_tenant
+from app.models import Organization
+from app.org_status import SUSPENDED, SUSPENDED_DETAIL
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -42,6 +45,9 @@ async def get_current_user(
         role=claims["role"],
     )
     await set_tenant(db, user.organization_id)
+    # ponytail: one primary-key read per request; add a short cache if it ever shows in profiles.
+    if await db.scalar(select(Organization.status).where(Organization.id == user.organization_id)) == SUSPENDED:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SUSPENDED_DETAIL)
     return user
 
 

@@ -53,6 +53,7 @@ from sqlalchemy import select
 from app.db import fresh_worker_session, set_tenant
 from app.market_trend import readings_for, restock_multiplier, search_keyword
 from app.jobs import track_job
+from app.org_status import active_organization_ids
 from app.models import (
     ForecastRule,
     Organization,
@@ -76,7 +77,7 @@ def compute_purchase_recommendations_task() -> dict:
 @track_job("compute_purchase_recommendations")
 async def _compute_all_orgs() -> dict:
     async with fresh_worker_session() as db:
-        org_ids = [str(o) for o in (await db.execute(select(Organization.id))).scalars().all()]
+        org_ids = [str(o) for o in (await db.execute(active_organization_ids())).scalars().all()]
         active_rule = await db.scalar(select(ScoringRule).where(ScoringRule.active.is_(True)))
         if active_rule is None:
             raise RuntimeError("No active scoring_rules version — BR-018 requires one at all times")

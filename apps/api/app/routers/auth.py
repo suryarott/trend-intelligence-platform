@@ -22,6 +22,7 @@ from app.auth.session import issue_app_token
 from app.config import settings
 from app.db import get_db, set_current_identity, set_tenant
 from app.models import BusinessProfile, Organization, Role, User
+from app.org_status import SUSPENDED, SUSPENDED_DETAIL
 from app.rate_limit import limiter
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -233,6 +234,9 @@ async def login(
             status_code=status.HTTP_404_NOT_FOUND, detail="No account for this identity — use /auth/signup"
         )
     user, role_name = row
+    await set_tenant(db, user.organization_id)
+    if await db.scalar(select(Organization.status).where(Organization.id == user.organization_id)) == SUSPENDED:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SUSPENDED_DETAIL)
 
     token = issue_app_token(user.id, user.organization_id, role_name)
     return SessionResponse(access_token=token, organization_id=user.organization_id, role=role_name)

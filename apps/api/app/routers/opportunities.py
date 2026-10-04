@@ -85,6 +85,7 @@ async def list_opportunities(
         )
         .join(Trend, Trend.id == Opportunity.trend_id)
         .join(TrendRelevanceScore, TrendRelevanceScore.id == Opportunity.trend_relevance_score_id)
+        .where(Opportunity.status != "expired")
     )
     if top:
         query = query.where(Opportunity.action != "IGNORE", Opportunity.status == "active").order_by(
@@ -172,7 +173,7 @@ async def explore(
         await db.execute(
             select(Opportunity, TrendRelevanceScore.opportunity)
             .join(TrendRelevanceScore, TrendRelevanceScore.id == Opportunity.trend_relevance_score_id)
-            .where(Opportunity.trend_id.in_(trend_ids))
+            .where(Opportunity.trend_id.in_(trend_ids), Opportunity.status != "expired")
             .order_by(Opportunity.created_at.desc())
         )
     ).all():
