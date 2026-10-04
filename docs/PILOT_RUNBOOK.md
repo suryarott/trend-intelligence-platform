@@ -14,8 +14,8 @@ about *running* the built system, not describing it again.
   [Known Gaps](#4-known-gaps--what-a-real-pilot-still-needs) below;
   `ENVIRONMENT` must **not** be `local` in that environment, since every
   dev-login/dev-admin-signup endpoint 404s outside it on purpose).
-- [ ] `ANTHROPIC_API_KEY` is set to a real key (`LLM_PROVIDER=anthropic`,
-  the default). Every LLM-backed step (canonicalization, classification,
+- [ ] A paid AI model is configured: `LLM_PROVIDER=gemini` with `GEMINI_API_KEY`
+  (Gemini 3.8 Flash), or `ANTHROPIC_API_KEY` (`LLM_PROVIDER=anthropic`, the default). Every LLM-backed step (canonicalization, classification,
   attribute extraction, audience inference, explanation generation)
   silently degrades to a neutral fallback without one — the platform
   still runs, but recommendations lose most of their value. Confirm real

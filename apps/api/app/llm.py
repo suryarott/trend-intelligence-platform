@@ -64,6 +64,7 @@ there is for Clerk and Anthropic.
 from __future__ import annotations
 
 import abc
+import asyncio
 import json
 from typing import NamedTuple
 
@@ -960,6 +961,7 @@ class OpenRouterLLMClient(LLMClient):
     """
 
     _MIN_REASONING_TOKENS = 600
+    _name = "OpenRouter"  # shown in error messages; the Gemini subclass overrides it
 
     def __init__(self, api_key: str | None = None):
         key = api_key or settings.openrouter_api_key
@@ -1061,7 +1063,7 @@ class OpenRouterLLMClient(LLMClient):
         )
         labels = [l for l in result.get("labels", []) if l in taxonomy][:max_items]
         if not labels:
-            raise RuntimeError("OpenRouter classification returned no labels within the given taxonomy")
+            raise RuntimeError(f"{self._name} classification returned no labels within the given taxonomy")
         return ClassificationResult(labels=labels, confidence=float(result.get("confidence", 0.0)))
 
     async def canonicalize(self, text: str) -> str:
@@ -1087,7 +1089,7 @@ class OpenRouterLLMClient(LLMClient):
         )
         title = result.get("title")
         if not title:
-            raise RuntimeError("OpenRouter response did not include a title")
+            raise RuntimeError(f"{self._name} response did not include a title")
         return title
 
     async def extract_attributes(self, text: str) -> dict[str, list[str]]:
@@ -1184,7 +1186,7 @@ class OpenRouterLLMClient(LLMClient):
         )
         description = result.get("description")
         if not description:
-            raise RuntimeError("OpenRouter response did not include a description")
+            raise RuntimeError(f"{self._name} response did not include a description")
         return description
 
     async def score_novelty(self, text: str) -> float:
@@ -1245,6 +1247,53 @@ class OpenRouterLLMClient(LLMClient):
             risks=list(result.get("risks", [])),
             suggested_next_step=result.get("suggested_next_step", ""),
         )
+
+
+class GeminiLLMClient(OpenRouterLLMClient):
+    """Google Gemini (LLM_PROVIDER=gemini) — the paid hosted option. Same six methods,
+    prompts and tool schemas as the OpenRouter client (inherited); only the transport
+    differs: Gemini's generateContent API with a forced function call.
+
+    Thinking is off by default (settings.gemini_thinking_budget = 0): these are short
+    structured extractions, and Gemini 3.x flash otherwise spends ~200 hidden thinking
+    tokens (billed, and counted against the output limit) on a one-word title.
+    """
+
+    _name = "Gemini"
+    _TRANSIENT = {429, 500, 503}
+
+    def __init__(self, api_key: str | None = None):
+        key = api_key or settings.gemini_api_key
+        if not key:
+            raise RuntimeError("LLM_PROVIDER=gemini but GEMINI_API_KEY is not set — get one at https://aistudio.google.com/apikey.")
+        self._api_key = key
+        self._model = settings.gemini_model
+
+    async def _tool_call(self, name: str, description: str, parameters: dict, prompt: str, max_tokens: int) -> dict:
+        # A fresh httpx.AsyncClient per call: see OllamaLLMClient._tool_call (one event loop per Celery task).
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self._model}:generateContent"
+        budget = max(settings.gemini_thinking_budget, 0)
+        body = {
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "tools": [{"functionDeclarations": [{"name": name, "description": description, "parameters": parameters}]}],
+            "toolConfig": {"functionCallingConfig": {"mode": "ANY", "allowedFunctionNames": [name]}},
+            "generationConfig": {"maxOutputTokens": max_tokens + budget, "thinkingConfig": {"thinkingBudget": budget}},
+        }
+        for attempt in range(3):
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                response = await client.post(url, headers={"X-goog-api-key": self._api_key}, json=body)
+            if response.status_code in self._TRANSIENT and attempt < 2:  # rate limit / overloaded: back off, retry
+                await asyncio.sleep(2 * (attempt + 1))
+                continue
+            if response.status_code >= 400:
+                raise RuntimeError(f"Gemini request failed: {response.status_code} {response.text[:300]}")
+            parts = ((response.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+            call = next((p["functionCall"] for p in parts if "functionCall" in p), None)
+            if call is not None:
+                return call.get("args") or {}
+            # Answered in prose instead of the forced call: retry (3 attempts in all), telling it to call the function only.
+            body["systemInstruction"] = {"parts": [{"text": f"You must respond ONLY by calling the '{name}' function with valid arguments."}]}
+        raise RuntimeError(f"Gemini response did not include the expected '{name}' function call")
 
 
 class _FallbackLLMClient(LLMClient):
@@ -1332,6 +1381,8 @@ def get_llm_client() -> LLMClient:
     if _client is None:
         if settings.llm_provider == "ollama":
             _client = OllamaLLMClient()
+        elif settings.llm_provider == "gemini":
+            _client = GeminiLLMClient()
         elif settings.llm_provider == "openrouter":
             # Falls back to Ollama on a hard failure — see
             # _FallbackLLMClient's own docstring (free-tier OpenRouter

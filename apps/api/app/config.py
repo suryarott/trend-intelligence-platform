@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     # dated model instead once scoring determinism matters (Sprint 5-6+).
     anthropic_model: str = "claude-3-5-haiku-latest"
     # Which LLMClient get_llm_client() (app/llm.py) constructs — "anthropic"
-    # (default), "ollama", or "openrouter". Added so an operator without an
+    # (default), "ollama", "openrouter" or "gemini". Added so an operator without an
     # Anthropic key (or who wants a free, self-hosted, no-external-network
     # path, or a hosted-but-cheap middle ground) can run the same pipeline
     # against a different provider instead, with zero call sites changed.
@@ -92,6 +92,13 @@ class Settings(BaseSettings):
     # retry — consistent with "no uptime guarantee", not a bug); swap
     # this value if it later degrades the same way.
     openrouter_model: str = "nex-agi/nex-n2.5-pro:free"
+    # Google Gemini (LLM_PROVIDER=gemini) — the paid hosted option. "gemini-3.8-flash" is
+    # what the rolling alias gemini-flash-latest resolved to on 2026-10-04; pinned so a
+    # new Google release can't silently change the answers the scores depend on.
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.8-flash"
+    # Hidden "thinking" tokens allowed per call (billed). 0 = off: right for short structured extraction.
+    gemini_thinking_budget: int = 0
     clerk_secret_key: str = ""
     # Clerk Frontend API URL (e.g. https://your-app.clerk.accounts.dev) — used
     # to build the JWKS endpoint for verifying real Clerk session tokens.
