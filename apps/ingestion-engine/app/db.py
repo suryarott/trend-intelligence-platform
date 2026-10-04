@@ -51,6 +51,15 @@ trend_sources = Table(
     Column("enabled", Boolean, nullable=False),
 )
 
+# SELECT-only (migration 0051) — the generic search phrases of the clients' products,
+# published by apps/api (app/tasks/client_keywords.py). No organisation id by design.
+collector_seed_keywords = Table(
+    "collector_seed_keywords",
+    metadata,
+    Column("keyword", String, primary_key=True),
+    Column("rank", Integer, nullable=False),
+)
+
 # INSERT-only (migration 0042) — collector runs shown in Admin -> Monitoring
 # (app/job_runs.py). Mirrors apps/api's job_runs.
 job_runs = Table(
@@ -187,3 +196,11 @@ async def enabled_in_admin(source_names) -> set[str]:
 
 async def is_enabled_in_admin(source_name: str) -> bool:
     return source_name in await enabled_in_admin([source_name])
+
+
+async def client_seed_keywords() -> list[str]:
+    """The clients' product search phrases, own products first (lowest rank)."""
+    async with session() as db:
+        rows = (await db.execute(select(collector_seed_keywords.c.keyword).order_by(collector_seed_keywords.c.rank))).scalars().all()
+    return list(rows)
+

@@ -53,7 +53,7 @@ import httpx
 
 from app.config import settings
 from app.db import enabled_in_admin
-from app.query_sets import QUERY_SET_VERSION, active_hashtags, active_keywords, active_subreddits
+from app.query_sets import QUERY_SET_VERSION, active_hashtags, active_keywords, active_subreddits, client_keywords
 from app.quota import try_reserve
 
 API_BASE = "https://api.apify.com/v2"
@@ -101,7 +101,7 @@ def _per_seed(cap: int, seeds: list[str]) -> int:
     return max(1, cap // max(len(seeds), 1))
 
 
-def _fit_seeds(seeds: list[str], limit: int, today: date | None = None) -> list[str]:
+def _fit_seeds(seeds: list[str], limit: int, today: date | None = None, pinned: int = 0) -> list[str]:
     """At most `limit` seeds. Before this, a cap smaller than the seed
     count still requested 1 item per seed (cap 3 with 6 keywords asked for
     6 items). When seeds have to be dropped, a different window is taken
@@ -109,8 +109,15 @@ def _fit_seeds(seeds: list[str], limit: int, today: date | None = None) -> list[
     days instead of the same tail always being skipped."""
     if limit <= 0 or len(seeds) <= limit:
         return seeds
-    offset = ((today or date.today()).toordinal() * limit) % len(seeds)
-    return [seeds[(offset + i) % len(seeds)] for i in range(limit)]
+    # The first `pinned` seeds (the clients' own products) are always searched;
+    # only the rest take turns.
+    pinned = min(pinned, limit)
+    rest = seeds[pinned:]
+    room = limit - pinned
+    if not rest or room <= 0:
+        return seeds[:pinned]
+    offset = ((today or date.today()).toordinal() * room) % len(rest)
+    return seeds[:pinned] + [rest[(offset + i) % len(rest)] for i in range(min(room, len(rest)))]
 
 
 def _csv(value: str) -> list[str]:
@@ -535,7 +542,11 @@ class ApifySocialConnector:
             return PlatformResult([], ["no seeds configured"])
 
         cap = max(settings.apify_max_items_per_platform, platform.min_items)
-        seeds = _fit_seeds(seeds, min(cap, platform.max_queries or cap))
+        own = {k.lower() for k in client_keywords()}
+        pinned = 0
+        while pinned < len(seeds) and seeds[pinned].lower() in own:  # the clients' keywords lead the list
+            pinned += 1
+        seeds = _fit_seeds(seeds, min(cap, platform.max_queries or cap), pinned=pinned)
         # Reserved before any call, sized to the worst case (every
         # requested item billed) — the real cost is only known after the
         # run finishes, too late to stop it. Costs differ across platforms

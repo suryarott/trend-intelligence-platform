@@ -1,0 +1,80 @@
+"""Celery task: publish_client_seed_keywords — tell the collectors what the
+clients sell.
+
+The collectors (apps/ingestion-engine) search fixed query sets and are not
+allowed to read client data. This task reads every client's products (their own
+active ones first, then their industry's market ideas, app/market_watchlist.py),
+takes each one's generic search phrase (app/market_trend.py::search_keyword: the
+AI-extracted phrase, else the product's name) and writes the de-duplicated list,
+own products first, into collector_seed_keywords (migration 0051). Only the
+phrases are stored, never an organisation id or SKU.
+
+Hourly and cheap, so a product added now is searched by the next collector run.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from app.config import settings
+from app.db import fresh_worker_session, set_tenant
+from app.jobs import track_job
+from app.market_trend import search_keyword
+from app.market_watchlist import WATCH_STATUS
+from app.models import CollectorSeedKeyword, Organization, Product
+from app.worker import celery_app
+
+MAX_KEYWORD_LENGTH = 100  # longer than any real search phrase: a description pasted into a name
+
+
+@celery_app.task(name="app.tasks.client_keywords.publish_client_seed_keywords_task")
+def publish_client_seed_keywords_task() -> dict:
+    return asyncio.run(publish_client_seed_keywords())
+
+
+@track_job("publish_client_seed_keywords")
+async def publish_client_seed_keywords() -> dict:
+    async with fresh_worker_session() as db:
+        org_ids = list((await db.execute(select(Organization.id))).scalars().all())
+
+    own_lists: list[list[str]] = []  # per client: their own products' phrases
+    idea_lists: list[list[str]] = []  # per client: their market ideas' phrases
+    for org_id in org_ids:
+        async with fresh_worker_session() as db:
+            await set_tenant(db, org_id)
+            products = (
+                await db.execute(
+                    select(Product)
+                    .where(Product.status.in_(("active", WATCH_STATUS)))
+                    .order_by(Product.status != "active", Product.created_at)
+                    .limit(settings.client_seed_keywords_per_org)
+                )
+            ).scalars().all()
+        own, ideas = [], []
+        for product in products:
+            keyword = search_keyword(product)
+            if keyword and len(keyword) <= MAX_KEYWORD_LENGTH:
+                (own if product.status == "active" else ideas).append(keyword)
+        own_lists.append(own)
+        idea_lists.append(ideas)
+
+    # Own products before market ideas, and round-robin across clients inside each
+    # group, so a client with 200 products cannot crowd the pool for the others.
+    ordered = _round_robin(own_lists) + _round_robin(idea_lists)
+    keywords = list(dict.fromkeys(ordered))[: settings.client_seed_keywords_total]
+    own_published = set(_round_robin(own_lists))
+    async with fresh_worker_session() as db:
+        await db.execute(delete(CollectorSeedKeyword).where(CollectorSeedKeyword.keyword.not_in(keywords)))
+        for position, keyword in enumerate(keywords):
+            stmt = pg_insert(CollectorSeedKeyword).values(keyword=keyword, rank=position)
+            await db.execute(stmt.on_conflict_do_update(index_elements=["keyword"], set_={"rank": position}))
+        await db.commit()
+    return {"organizations": len(org_ids), "keywords_published": len(keywords), "own_products": sum(1 for k in keywords if k in own_published)}
+
+
+def _round_robin(lists: list[list[str]]) -> list[str]:
+    """First of each list, then second of each, ... : every client gets a share."""
+    return [lst[i] for i in range(max((len(lst) for lst in lists), default=0)) for lst in lists if i < len(lst)]

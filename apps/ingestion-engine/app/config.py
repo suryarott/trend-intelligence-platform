@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     # Google Trends (app/connectors/google_trends.py) — free, unofficial
     # (pytrends), defaults off.
     google_trends_connector_enabled: bool = False
+    # Clients' product keywords searched per run, ahead of the fixed list. Each costs one
+    # 15-second-spaced call and Google refuses fast callers, so only a few at a time.
+    google_trends_client_keywords_per_run: int = 8
 
     # DataForSEO Keywords (app/connectors/dataforseo_keywords.py) — a paid
     # reseller of Google Ads API search-volume data (their own docs:

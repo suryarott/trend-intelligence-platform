@@ -9,6 +9,7 @@ import asyncio
 import logging
 
 from app.celery_app import celery_app
+from app.client_keywords import refresh_client_keywords
 from app.config import settings
 from app.db import insert_products, insert_raw_signals, is_enabled_in_admin
 from app.job_runs import DISABLED_IN_ADMIN_REASON, track_run
@@ -38,6 +39,7 @@ async def _run_google_trends() -> dict:
         logger.info("google_trends: %s", exc)
         return {"skipped_disabled": True, "reason": str(exc)}
 
+    await refresh_client_keywords()
     items, failed = await connector.fetch_signals()
     inserted = await insert_raw_signals(items)
     return {"inserted": inserted, "failed_keywords": failed}
@@ -99,6 +101,7 @@ async def _run_dataforseo_keywords() -> dict:
         logger.info("dataforseo_keywords: %s", exc)
         return {"skipped_disabled": True, "reason": str(exc)}
 
+    await refresh_client_keywords()
     items, failed = await connector.fetch_signals()
     inserted = await insert_raw_signals(items)
     # Real dollar cost, not a free quota — logged every run so spend
@@ -128,6 +131,7 @@ async def _run_apify_social() -> dict:
     summary: dict[str, dict] = {source: _DISABLED_IN_ADMIN for source in skipped}
     if not connector.platforms:
         return summary
+    await refresh_client_keywords()
     total_cost = 0.0
     for source, result in (await connector.fetch_all()).items():
         summary[source] = {

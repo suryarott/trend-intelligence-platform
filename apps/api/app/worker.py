@@ -53,6 +53,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.lifecycle.compute_lifecycle_task",
         "schedule": crontab(hour=3, minute=0),  # daily, off-peak
     },
+    # Tell the collectors what the clients sell, ahead of their next run
+    # (apps/ingestion-engine reads the result). Cheap, so hourly.
+    "publish-client-seed-keywords": {
+        "task": "app.tasks.client_keywords.publish_client_seed_keywords_task",
+        "schedule": crontab(minute=5),
+    },
     "map-products-to-trends": {
         "task": "app.tasks.mapping.map_products_to_trends_task",
         "schedule": crontab(minute=0, hour="*/2"),
@@ -127,6 +133,7 @@ def ping() -> str:
 from app.tasks import alerts  # noqa: E402,F401 — registers evaluate_alerts_task
 from app.tasks import catalog  # noqa: E402,F401 — registers parse_catalog_csv
 from app.tasks import client_graph  # noqa: E402,F401 — registers build_client_graph_task
+from app.tasks import client_keywords  # noqa: E402,F401 — registers publish_client_seed_keywords_task
 from app.tasks import detection  # noqa: E402,F401 — registers the ingestion/detection pipeline
 from app.tasks import lifecycle  # noqa: E402,F401 — registers compute_lifecycle_task
 from app.tasks import mapping  # noqa: E402,F401 — registers map_products_to_trends_task

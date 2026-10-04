@@ -28,6 +28,7 @@ import asyncio
 from datetime import date, timezone, datetime
 
 from app.config import settings
+from app.query_sets import client_keywords
 
 # One or two representative keywords per §14 category (trend-intelligence-
 # platform's own CATEGORY_TAXONOMY, apps/api/app/llm.py) — a starting,
@@ -60,6 +61,23 @@ BREAKOUT_VALUE = 5000  # Google reports "Breakout" (>5000% growth) as this strin
 SOURCE_NAME = "google_trends"
 
 
+def _seeds() -> list[str]:
+    """The clients' products first (a few per run: Google refuses fast callers),
+    then the fixed watchlist."""
+    own = client_keywords()[: settings.google_trends_client_keywords_per_run]
+    return own + [k for k in SEED_KEYWORDS if k not in own]
+
+
+def _is_plausible_rising(seed: str, query: str, growth: int) -> bool:
+    """Google's "rising" lists for a low-volume term include unrelated breakouts
+    ("learn golang" beside "protein powder", up 91350%). Drop a query that shares
+    no word with the seed AND grew at breakout scale; keep everything else."""
+    if growth < BREAKOUT_VALUE:
+        return True
+    words = lambda text: {w for w in text.lower().replace("-", " ").split() if len(w) >= 3}  # noqa: E731
+    return bool(words(seed) & words(query))
+
+
 class GoogleTrendsConnector:
     def __init__(self) -> None:
         if not settings.google_trends_connector_enabled:
@@ -79,7 +97,7 @@ class GoogleTrendsConnector:
         items: list[dict] = []
         failed: list[str] = []
 
-        for i, keyword in enumerate(SEED_KEYWORDS):
+        for i, keyword in enumerate(_seeds()):
             if i > 0:
                 await asyncio.sleep(REQUEST_DELAY_SECONDS)
             try:
@@ -116,6 +134,8 @@ class GoogleTrendsConnector:
                 query_text = str(row["query"])
                 raw_value = row["value"]
                 growth = BREAKOUT_VALUE if str(raw_value).strip().lower() == "breakout" else int(raw_value)
+                if not _is_plausible_rising(keyword, query_text, growth):
+                    continue
                 results.append(
                     {
                         "source": SOURCE_NAME,

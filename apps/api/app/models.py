@@ -1460,3 +1460,15 @@ class KeywordMarketTrend(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     fetched_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
+
+class CollectorSeedKeyword(Base):
+    """Migration 0051 — the generic search phrases of every client's products and
+    market ideas, published hourly by app/tasks/client_keywords.py for the
+    collectors in apps/ingestion-engine to search. Platform-wide, no organisation id."""
+
+    __tablename__ = "collector_seed_keywords"
+
+    keyword: Mapped[str] = mapped_column(String, primary_key=True)
+    rank: Mapped[int] = mapped_column(Integer, nullable=False)  # lower is searched first
+    updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+

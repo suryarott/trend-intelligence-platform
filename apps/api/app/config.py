@@ -182,6 +182,12 @@ class Settings(BaseSettings):
     # 20 new reports a day caps one org at ~$0.22/day.
     research_reports_per_org_per_day: int = 20
     research_cache_hours: int = 24
+    # What the clients' catalogues ask the collectors to search (app/tasks/client_keywords.py):
+    # at most this many phrases per client, and this many in the shared pool (shared
+    # round-robin across clients). The DataForSEO collector takes the whole pool in one
+    # call (~$0.00012 a keyword); Apify and Google Trends cap themselves per run.
+    client_seed_keywords_per_org: int = 25
+    client_seed_keywords_total: int = 100
     # S3 bucket for the raw data archive (app/raw_archive.py). Empty = off.
     raw_archive_bucket: str = ""
 

@@ -100,8 +100,23 @@ def _dedupe(values) -> list[str]:
     return out
 
 
+# What the clients sell, refreshed from the database at the start of each collector run
+# (app/client_keywords.py). Searched BEFORE the fixed query sets: "cricket bat" in a
+# client's catalogue is worth more than another generic hiking keyword.
+_client_keywords: list[str] = []
+
+
+def set_client_keywords(keywords: list[str]) -> None:
+    global _client_keywords
+    _client_keywords = _dedupe(keywords)
+
+
+def client_keywords() -> list[str]:
+    return list(_client_keywords)
+
+
 def active_keywords() -> list[str]:
-    return _dedupe(k for qs in _active() for k in qs.keywords)
+    return _dedupe([*_client_keywords, *(k for qs in _active() for k in qs.keywords)])
 
 
 def active_subreddits() -> list[str]:
