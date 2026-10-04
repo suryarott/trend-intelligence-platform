@@ -59,6 +59,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.client_keywords.publish_client_seed_keywords_task",
         "schedule": crontab(minute=5),
     },
+    # Tag news articles (collected by apps/ingestion-engine at :40 every 6 hours) with the
+    # categories they are about. Hourly so a failed call is retried; a no-op when nothing is untagged.
+    "classify-news": {
+        "task": "app.tasks.news.classify_news_task",
+        "schedule": crontab(minute=50),
+    },
     "map-products-to-trends": {
         "task": "app.tasks.mapping.map_products_to_trends_task",
         "schedule": crontab(minute=0, hour="*/2"),
@@ -148,6 +154,7 @@ from app.tasks import client_keywords  # noqa: E402,F401 — registers publish_c
 from app.tasks import detection  # noqa: E402,F401 — registers the ingestion/detection pipeline
 from app.tasks import lifecycle  # noqa: E402,F401 — registers compute_lifecycle_task
 from app.tasks import mapping  # noqa: E402,F401 — registers map_products_to_trends_task
+from app.tasks import news  # noqa: E402,F401 — registers classify_news_task
 from app.tasks import opportunity  # noqa: E402,F401 — registers score_opportunities_task
 from app.tasks import price_checks  # noqa: E402,F401 — registers plan_price_checks_task / poll_price_checks_task
 from app.tasks import product_enrichment  # noqa: E402,F401 — registers poll_product_enrichments_task

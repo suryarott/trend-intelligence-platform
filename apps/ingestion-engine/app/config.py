@@ -123,6 +123,24 @@ class Settings(BaseSettings):
     )
     scrape_request_delay_seconds: float = 2.0
 
+    # E-commerce news for the clients' News page (app/connectors/news_rss.py). Public RSS
+    # feeds, free; on by default. Every default was fetched live by this service on 2026-10-04.
+    # Feeds that answered 403/429 (Practical Ecommerce, Retail TouchPoints, Chain Store Age,
+    # Search Engine Land, RetailWire, E-Commerce Times) block automated reads and are
+    # deliberately not listed.
+    news_connector_enabled: bool = True
+    news_feeds_json: str = json.dumps(
+        [
+            {"name": "Modern Retail", "url": "https://www.modernretail.co/feed/"},
+            {"name": "Retail Dive", "url": "https://www.retaildive.com/feeds/news/"},
+            {"name": "Digital Commerce 360", "url": "https://www.digitalcommerce360.com/feed/"},
+            {"name": "PYMNTS", "url": "https://www.pymnts.com/category/news/ecommerce/feed/"},
+            {"name": "Glossy", "url": "https://www.glossy.co/feed/"},
+            {"name": "Retail Gazette", "url": "https://www.retailgazette.co.uk/feed/"},
+            {"name": "Supply Chain Dive", "url": "https://www.supplychaindive.com/feeds/news/"},
+        ]
+    )
+
     # --- cross-connector ----------------------------------------------------
     # Which versioned query sets the social collectors search (app/query_sets.py).
     # CSV of category keys; "generic" = the original six seeds.
@@ -137,6 +155,9 @@ class Settings(BaseSettings):
 
     def scrape_targets(self) -> list[ScrapeTarget]:
         return [ScrapeTarget(**t) for t in json.loads(self.scrape_targets_json)]
+
+    def news_feeds(self) -> list[dict]:
+        return json.loads(self.news_feeds_json)
 
 
 settings = Settings()

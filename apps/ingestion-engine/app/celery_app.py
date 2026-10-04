@@ -37,6 +37,9 @@ celery_app.conf.beat_schedule = {
     # signals are keyed per keyword, not per day, so a repeat run adds nothing for a
     # keyword already seen: the extra runs only pick up newly added products sooner.
     "run-dataforseo-keywords": {"task": "app.tasks.run_dataforseo_keywords", "schedule": crontab(minute=15, hour="1,7,13,19")},
+    # E-commerce news (app/connectors/news_rss.py): publishers' RSS feeds, free. Feeds change
+    # a few times a day, so every 6 hours is plenty and polite (8 requests a run).
+    "run-news": {"task": "app.tasks.run_news", "schedule": crontab(minute=40, hour="*/6")},
     # Apify social (app/connectors/apify_social.py) — once/day for every
     # enabled platform in one task. Pay-per-result, so cost (not
     # freshness) is what a tighter cadence would trade against.

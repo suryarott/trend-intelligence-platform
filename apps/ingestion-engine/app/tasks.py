@@ -11,7 +11,7 @@ import logging
 from app.celery_app import celery_app
 from app.client_keywords import refresh_client_keywords
 from app.config import settings
-from app.db import insert_products, insert_raw_signals, is_enabled_in_admin
+from app.db import insert_news_articles, insert_products, insert_raw_signals, is_enabled_in_admin
 from app.job_runs import DISABLED_IN_ADMIN_REASON, track_run
 
 logger = logging.getLogger(__name__)
@@ -111,6 +111,21 @@ async def _run_dataforseo_keywords() -> dict:
     # stays visible (config.py's own comment on dataforseo_daily_keyword_budget).
     logger.info("dataforseo_keywords: cost $%s this run", connector.last_cost_usd)
     return {"inserted": inserted, "failed": failed, "cost_usd": connector.last_cost_usd}
+
+
+@celery_app.task(name="app.tasks.run_news")
+def run_news() -> dict:
+    return asyncio.run(track_run("collect_news", _run_news()))
+
+
+async def _run_news() -> dict:
+    # Not a trend source, so no Admin -> Sources toggle: NEWS_CONNECTOR_ENABLED is the switch.
+    if not settings.news_connector_enabled:
+        return {"skipped_disabled": True}
+    from app.connectors.news_rss import fetch_news
+
+    articles, failed = await fetch_news(settings.news_feeds())
+    return {"fetched": len(articles), "inserted": await insert_news_articles(articles), "failed_feeds": failed}
 
 
 @celery_app.task(name="app.tasks.run_apify_social")

@@ -1074,6 +1074,25 @@ export function getResearchReport(token: string, reportId: string) {
   return request<ResearchReport>(`/research/reports/${reportId}`, { token });
 }
 
+// --- news (e-commerce headlines from publishers' RSS feeds; apps/api/app/routers/news.py) ---
+
+export interface NewsArticle {
+  id: string;
+  source: string; // the publisher
+  title: string;
+  url: string;
+  summary: string | null; // the feed's own short excerpt
+  published_at: string;
+  categories: string[]; // product categories the article is about (keys of CATEGORY_TAXONOMY); empty when none or not tagged yet
+  mentions: string[]; // this client's product phrases found in the headline or excerpt
+  matched_categories: string[]; // the article's categories that this client has products in
+  for_you: boolean; // mentions or matched_categories
+}
+
+export function listNews(token: string) {
+  return request<NewsArticle[]>("/news", { token });
+}
+
 // --- market trend (Google Trends reading per product; apps/api/app/market_trend.py) ---
 
 export interface MarketTrend {

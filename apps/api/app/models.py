@@ -1464,6 +1464,26 @@ class KeywordMarketTrend(Base):
     fetched_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
+class NewsArticle(Base):
+    """Migration 0053 — one headline from a publisher's RSS feed, written by
+    apps/ingestion-engine and read by app/routers/news.py. Global, no RLS."""
+
+    __tablename__ = "news_articles"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    published_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+    fetched_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    # Migration 0054 — CATEGORY_TAXONOMY keys from the classify_news task. NULL = not classified
+    # yet; [] = classified, about no product category.
+    categories: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
+
+
 class CollectorSeedKeyword(Base):
     """Migration 0051 — the generic search phrases of every client's products and
     market ideas, published hourly by app/tasks/client_keywords.py for the

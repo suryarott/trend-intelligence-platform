@@ -97,6 +97,19 @@ staged_products = Table(
     Column("processed_at", TIMESTAMP(timezone=True), nullable=True),
 )
 
+# INSERT-only (migration 0053) — headlines from publishers' RSS feeds (app/connectors/news_rss.py).
+news_articles = Table(
+    "news_articles",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()),
+    Column("source", String, nullable=False),
+    Column("title", Text, nullable=False),
+    Column("url", Text, nullable=False, unique=True),
+    Column("summary", Text, nullable=True),
+    Column("published_at", TIMESTAMP(timezone=True), nullable=False),
+    Column("fetched_at", TIMESTAMP(timezone=True), server_default=func.now()),
+)
+
 # NullPool: every Celery task body runs under its own asyncio.run(), i.e. a
 # brand-new event loop per task. A pooled asyncpg connection is bound to the
 # loop that opened it, so reusing one in the next task raised "attached to
@@ -164,6 +177,24 @@ async def insert_products(rows: list[dict]) -> int:
         await db.commit()
     # Rows skipped as duplicates are NOT counted — this used to return
     # len(rows), so a re-pull of the same posts reported them as new.
+    return inserted
+
+
+async def insert_news_articles(rows: list[dict]) -> int:
+    """rows: [{source, title, url, summary, published_at}]. Idempotent on url, so a
+    re-read feed only adds articles not seen before. Returns the number inserted."""
+    if not rows:
+        return 0
+    await archive("staged-news", "news_rss", rows)
+    async with session() as db:
+        stmt = (
+            pg_insert(news_articles)
+            .values([{**r, "id": uuid.uuid4()} for r in rows])
+            .on_conflict_do_nothing(index_elements=["url"])
+            .returning(news_articles.c.id)
+        )
+        inserted = len((await db.execute(stmt)).all())
+        await db.commit()
     return inserted
 
 
