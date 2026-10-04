@@ -1,6 +1,6 @@
 # Competitor price analysis: implementation plan
 
-Status: plan, not built. Written 2026-10-04. Owner: *unassigned*.
+Status: plan, not built. Written and revised 2026-10-04 (decisions answered, live evidence added). Owner: *unassigned*.
 
 ## 1. The goal in one paragraph
 
@@ -20,16 +20,28 @@ competitor undercuts them or the market moves. The system only advises. It never
 | Safety | Per-organisation daily cap (`dataforseo_merchant_enrichments_per_org_per_day`, 50). Nothing is written to a product until a person picks the listing. | `app/config.py` |
 | Missing | **One-off only: no history, no refresh, no comparison with the client's price, no screen, no alerts.** A seller list from three weeks ago is shown as if current. | |
 
-So this is not a new integration. It is: keep the confirmed listing, re-read it on a schedule,
-store each reading, compute the comparison, and show and alert on it.
+So this is not a new integration. It is: re-read the market on a schedule, store each reading,
+compute the comparison, and show and alert on it.
+
+### What the live system showed (read 2026-10-04, Cricket Bat in the "Sporting Goods" workspace)
+
+- The Google Shopping **search** returned several priced offers, each with a seller name: for example
+  $399.25 (zeesports.co), $489 (Bolt Cricket), $1,254.99 (TopCricketStore), $275.99 (zeesports.co) and
+  $65.39 (A2 Cricket). Cost $0.004 for the whole lookup.
+- The listing the client confirmed ("Premium Kashmir Willow Cricket Bat") came back from `product_info`
+  with **zero sellers and no price range**.
+- Two lessons. First, a confirmed listing often has no multi-seller data, so seller lists from
+  `product_info` cannot be the main source. Search offers (price and seller on every result) are.
+  Second, search results for a generic name mix very different products (a $65 Kashmir-willow bat and a
+  $1,255 English-willow bat), so a raw min, median and max would mislead. Offers must be **filtered for
+  similarity** before any number is shown (D1).
 
 ## 3. Design decisions
 
-**D1. Two tiers of evidence, labelled honestly on screen.**
-- **Tier A, confirmed listing (preferred).** The client confirmed the Google Shopping listing, so each refresh calls `product_info` for that listing and returns per-seller prices. Shown as "Your price vs 7 sellers".
-- **Tier B, search band (zero effort).** No confirmed listing, so a refresh runs a `products` search on the product's search phrase (already extracted for every product, `attributes.search_query`) and uses the top 20 results' prices as a **market band** only. Shown as "Market band for 'orthopedic dog bed'", never as "competitors of this exact product", because similar-but-different products get mixed in (the reason the confirm step exists).
-- Moving a product from Tier B to Tier A is one click in the existing confirm flow.
-- The existing search parser (`parse_candidates`) keeps only the top 6 listings, so Tier B needs a small variant that keeps all 20 prices.
+**D1. Similar offers from search are the main evidence; confirmed-listing sellers are a bonus.**
+- **Similar offers (default, zero effort).** Each refresh runs a Google Shopping `products` search on the product's search phrase (already extracted for every product, `attributes.search_query`) and reads up to 20 offers, each with a price and a seller. Offers are then **filtered for similarity**: the title of each offer is compared with the client's product (name and description) using the platform's existing embedding model, and only offers above a threshold count. The screen says "Based on 7 similar offers (13 others excluded)". The existing parser keeps only the top 6, so a variant that keeps all 20 prices is needed.
+- **Confirmed listing (bonus, one click).** If the client confirms the exact listing in the existing flow, that listing's title and price anchor the similarity filter (offers within a tight band of its price rank first), and when `product_info` does return sellers they are added as a second, more exact source. When it returns none, as it did for the Cricket Bat, nothing breaks.
+- **Labels, never guesses.** Every figure shows how many offers it rests on and a confidence level (section 5). Seller-by-seller tables appear only for offers that passed the similarity filter.
 
 **D2. A shared price cache plus private tracking.** A listing's seller prices are public market data, not client data. Store them once per listing in a global table (like `keyword_search_volume`), and keep only *which listing a client tracks* in a tenant-scoped table. Two clients selling the same item share one paid call. The comparison with the client's own price is computed per client at read time.
 
@@ -38,6 +50,8 @@ store each reading, compute the comparison, and show and alert on it.
 **D4. Robust statistics, not averages.** One bundle or accessory priced at $3 would wreck a mean. Use the median and the 25th to 75th percentile band, and drop prices below 40% or above 250% of the median before computing the band (listing them separately as "excluded outliers").
 
 **D5. Advisory only.** No price is ever pushed to a store. Suggestions are text such as "You are 18% above the market median" with the evidence beside them.
+
+**D7. Built for several markets from the first day, launched in the US.** Every table below carries a market (`location_code`, `language_code`) and a currency, and the client's market comes from their organization, not from a global setting. The US launches first; the UK, India and Europe follow without a redesign (section 5b).
 
 **D6. Same house rules as the rest of the platform.** Tenant isolation with row-level security, per-client daily and weekly spend caps, a kill switch, collector runs visible in Admin → Monitoring, versioned rules for anything that feeds scoring, and tests that fail without the code.
 
@@ -48,15 +62,16 @@ store each reading, compute the comparison, and show and alert on it.
 CREATE TABLE merchant_listing_prices (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   listing_id    text        NOT NULL,                 -- Google Shopping product_id
+  location_code int         NOT NULL,                 -- market, e.g. 2840 US, 2826 UK
   captured_at   timestamptz NOT NULL DEFAULT now(),
   currency      text,
   sellers       jsonb       NOT NULL,                 -- [{name,url,price,availability,rating}]
   seller_count  int         NOT NULL,
   cost_usd      numeric(10,4) NOT NULL DEFAULT 0
 );
-CREATE INDEX ON merchant_listing_prices (listing_id, captured_at DESC);
+CREATE INDEX ON merchant_listing_prices (listing_id, location_code, captured_at DESC);
 
--- Global: search-band readings for Tier B, keyed by search phrase + location.
+-- Global: search offers for a phrase in one market (the main source, D1).
 CREATE TABLE merchant_search_prices (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   keyword text NOT NULL, location_code int NOT NULL, currency text,
@@ -69,8 +84,10 @@ CREATE INDEX ON merchant_search_prices (keyword, location_code, captured_at DESC
 CREATE TABLE product_price_tracking (
   product_id      uuid PRIMARY KEY REFERENCES products(id),
   organization_id uuid NOT NULL REFERENCES organizations(id),
-  tier            text NOT NULL,                      -- 'listing' | 'search_band'
-  listing_id      text,                               -- from the confirmed enrichment
+  tier            text NOT NULL,                      -- 'search_offers' | 'listing'
+  location_code   int  NOT NULL,                      -- the client's market (from the organization)
+  language_code   text NOT NULL DEFAULT 'en',
+  listing_id      text,                               -- from the confirmed enrichment, optional
   frequency_days  int  NOT NULL DEFAULT 7,
   status          text NOT NULL DEFAULT 'active',     -- active | paused | needs_rematch
   last_checked_at timestamptz, last_error text
@@ -80,6 +97,9 @@ CREATE TABLE product_price_tracking (
 Comparison results are **computed at read time** from the latest two or three readings plus
 the client's current `products.price`, so there is no stale "position" column to keep in sync.
 History for the sparkline is the median of each stored reading.
+
+Two columns are added to `organizations`: `country` and `currency` (default `US` and `USD`), set at
+onboarding. `products.price` is read in the organization's currency.
 
 Grants follow the existing pattern: the API role reads and writes tracking, writes the global
 tables; admins read.
@@ -101,6 +121,23 @@ Edge cases: own price missing (show the market only and ask for the price); curr
 median, show the single price); listing gone (status `needs_rematch`, client notified); all
 sellers out of stock (flagged, not hidden).
 
+## 5b. Markets: US now, then UK, India and Europe
+
+Checked 2026-10-04 with DataForSEO's free locations list: the Google Shopping data lists the
+United States (2840), United Kingdom (2826), India (2356), Germany (2276), France (2250), Italy (2380),
+Spain (2724), the Netherlands (2528), Ireland (2372), and more. **A location being listed does not prove
+coverage**, so phase 0 measures each target market on real products before it is switched on.
+
+| Topic | Decision |
+|---|---|
+| Where the market comes from | A country picker in onboarding (US, UK, India, Germany, France and so on). Today's "Where you sell" has broad regions only (for example "European Union and UK"), which is too coarse for prices. |
+| Currency | Prices are shown in the market's currency (USD, GBP, INR, EUR) and **never converted**. A client's own price is read in their organization's currency. Comparing across currencies is refused with a clear message. |
+| Europe | Priced per country, not as one "Europe": Germany and France are separate markets with separate readings. A client selling in three countries uses three markets and costs three times as much per product. |
+| India | Prices in INR; Google Shopping coverage is the least certain, so India is gated on its phase 0 result. DataForSEO's Amazon merchant data is a candidate source to test for it. |
+| Language | The market's language code is sent with each request. The similarity filter uses a multilingual comparison when the market is not English. |
+| Caches | Shared caches are keyed by market too, so a US and a UK reading of the same phrase never mix. |
+| Rollout | Each market has its own on/off switch in settings, enabled only after its phase 0 result is acceptable. |
+
 ## 6. Jobs and API
 
 **Jobs** (API worker, same pattern as the enrichment poller; all skip suspended organisations):
@@ -108,7 +145,7 @@ sellers out of stock (flagged, not hidden).
 2. `collect_price_checks`, every minute, folded into the existing enrichment poller: fetch finished tasks, parse, write the global reading, update `last_checked_at`.
 3. `evaluate_price_alerts`, after each batch: compare the new reading with the previous one and fire the alert rules of section 8.
 
-**Settings:** `COMPETITOR_PRICING_ENABLED` (kill switch), `PRICE_CHECKS_PER_ORG_PER_WEEK` (default 60), `PRICE_CHECK_PRIORITY` (2), `PRICE_LOCATION_CODE` (US, 2840, per-client later).
+**Settings:** `COMPETITOR_PRICING_ENABLED` (kill switch), `PRICE_CHECKS_PER_ORG_PER_WEEK` (default 60), `PRICE_CHECK_PRIORITY` (2), `PRICE_DEFAULT_LOCATION_CODE` (US, 2840, used only when an organization has no country yet).
 
 **Endpoints:**
 - `GET /products/{id}/price-position`: latest comparison, seller table, history, confidence, tier.
@@ -149,10 +186,10 @@ Effort is my estimate in working days for one engineer with tests and live verif
 
 | Phase | Scope | Days | Done when |
 |---|---|---|---|
-| 0. Validate the data | Run Tier A and Tier B on 10 real products (including cricket bat and badminton). Record seller counts, price spread, coverage and exact cost. Capture real responses as test fixtures. | 1 | We know what share of products get useful data. **If under half, stop and review the source before building more.** |
+| 0. Validate the data | Run the similar-offers read (and the confirmed-listing read where possible) on 10 real products, including cricket bat and badminton, **in the US first and then the UK, India and Germany**. Record offers per product, price spread, how many survive the similarity filter, coverage and exact cost. Capture real responses as test fixtures. | 1 to 2 | We know what share of products get useful data in each market. **If under half in the US, stop and review the source. A market under half stays switched off.** |
 | 1. Core | Migration, tracking, shared cache, weekly job, pure statistics, `price-position` endpoint, product card, tests | 5 | A confirmed product shows a correct comparison and history after two weekly runs, cost within the cap |
 | 2. Overview and alerts | Pricing screen, CSV export, four alert rules, Monitoring tile | 4 | A client can scan their whole catalogue and receives an undercut alert in a staged test |
-| 3. Quality | Tier B to Tier A upgrade flow, rematch handling, outlier tuning from real data, Shopify own-price sync (the Shopify app already requests `read_products`) | 4 | Match-lost and own-price-stale cases handled; tuned thresholds documented |
+| 3. Quality | Confirmed-listing upgrade flow, rematch handling, outlier tuning from real data, Shopify own-price sync (the Shopify app already requests `read_products`) | 4 | Match-lost and own-price-stale cases handled; tuned thresholds documented |
 | 4. Scoring (optional) | Competitive pressure input in a new rule version; unit cost and margin guard if wanted | 4 | Simulate shows the effect; published only on your decision |
 
 Total for phases 1 to 3: about 13 working days after phase 0.
@@ -185,14 +222,18 @@ Total for phases 1 to 3: about 13 working days after phase 0.
 | Stale data presented as current | Every figure carries "last checked"; readings older than twice the refresh interval are greyed |
 | Cost creep | Shared cache, weekly default, per-client cap, weekly spend tile |
 
-## 14. Decisions I need from you before phase 1
+## 14. Decisions (answered 2026-10-04)
 
-1. **Country and currency.** United States only for now, or per client from onboarding's market answer?
-2. **Refresh default.** Weekly (recommended) or daily for everything (about 7 times the cost)?
-3. **Tier B allowed?** Show an unconfirmed market band, labelled, or require a confirmed listing before showing anything?
-4. **Unit cost.** Add an optional cost column to the catalogue sheet for margin guidance, or leave margins out?
-5. **Other sources.** DataForSEO also offers an Amazon merchant API; worth testing in phase 0 for Amazon-heavy categories? (Coverage and price to be verified, not assumed.)
-6. **Shopify own-price sync** in phase 3: yes or later?
+Your direction: **launch in the US now; UK, India and Europe soon.** The answers below follow from that.
+
+| # | Decision | Answer | Why |
+|---|---|---|---|
+| 1 | Country and currency | **US first, multi-market from day one.** Market and currency live on the organization; every cache and tracking row carries a market; no currency conversion. UK, India, Germany and France are added one at a time after their phase 0 check. | Adding markets later is a configuration change instead of a redesign (D7, section 5b). |
+| 2 | Refresh default | **Weekly.** Daily only for up to 10 "watched" products per client. | Prices move slowly and every read is paid. Daily for everything is about 7 times the cost for little extra signal. |
+| 3 | Show an unconfirmed market band? | **Yes, as "similar offers", with the count of offers used and a confidence level.** Seller-by-seller tables only for offers that passed the similarity filter. | The live Cricket Bat showed confirmed-listing sellers are often empty, while search offers are rich. Requiring confirmation would show nothing for many products. |
+| 4 | Unit cost column | **Not now.** Keep the nine-column sheet. Revisit in phase 4 as an optional column. | Many clients will not share cost, the price comparison is useful without it, and no margin claims are made until it exists. |
+| 5 | Other sources | **Google Shopping through DataForSEO only for the build.** Phase 0 also tests DataForSEO's Amazon merchant data on a few products, mainly for India and the UK, and we decide from the measured result. | One source keeps the build small; the test costs cents. |
+| 6 | Shopify own-price sync | **Phase 3, after the Shopify app is configured.** | Useful for keeping the client's own price current, but it depends on the Shopify app setup that is not done yet. |
 
 ## 15. What I would not build
 
