@@ -106,9 +106,72 @@ def test_the_provider_switch_needs_a_key_and_selects_the_gemini_client(monkeypat
         llm.GeminiLLMClient()
 
     monkeypatch.setattr(settings, "gemini_api_key", KEY)
+    monkeypatch.setattr(settings, "openrouter_api_key", "")  # no backup configured: Gemini runs alone
     monkeypatch.setattr(settings, "llm_provider", "gemini")
     monkeypatch.setattr(llm, "_client", None)
     try:
         assert isinstance(llm.get_llm_client(), llm.GeminiLLMClient)
     finally:
         monkeypatch.setattr(llm, "_client", None)
+
+
+# --- OpenRouter as the backup -------------------------------------------------
+
+@pytest.fixture
+def both(monkeypatch):
+    """Gemini and OpenRouter mocked separately: each has its own queue of replies and request count."""
+    state = {"gemini": [], "openrouter": [], "calls": {"gemini": 0, "openrouter": 0}}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        side = "gemini" if "googleapis" in request.url.host else "openrouter"
+        state["calls"][side] += 1
+        status, body = state[side].pop(0)
+        return httpx.Response(status, json=body)
+
+    async def sleep(_seconds):
+        return None
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(llm.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(llm.asyncio, "sleep", sleep)
+    monkeypatch.setattr(settings, "llm_provider", "gemini")
+    monkeypatch.setattr(settings, "gemini_api_key", KEY)
+    monkeypatch.setattr(settings, "openrouter_api_key", KEY)
+    monkeypatch.setattr(llm, "_client", None)
+    yield state
+    monkeypatch.setattr(llm, "_client", None)
+
+
+def openrouter_call(name, args):
+    import json
+    return (200, {"choices": [{"message": {"tool_calls": [{"function": {"name": name, "arguments": json.dumps(args)}}]}}]})
+
+
+async def test_when_gemini_fails_openrouter_answers_and_the_fallback_is_logged(both, caplog):
+    both["gemini"] = [(503, {"error": {"message": "overloaded"}})] * 3  # still down after its own retries
+    both["openrouter"] = [openrouter_call("novelty_score", {"novelty": 0.7})]
+    with caplog.at_level("WARNING", logger="app.llm"):
+        assert await llm.get_llm_client().score_novelty("x") == 0.7
+    assert both["calls"] == {"gemini": 3, "openrouter": 1}
+    assert "score_novelty failed on GeminiLLMClient" in caplog.text and "answering from OpenRouterLLMClient" in caplog.text
+
+
+async def test_when_gemini_works_openrouter_is_never_called(both):
+    both["gemini"] = [call("novelty_score", {"novelty": 0.2})]
+    assert await llm.get_llm_client().score_novelty("x") == 0.2
+    assert both["calls"] == {"gemini": 1, "openrouter": 0}
+
+
+async def test_if_the_backup_also_fails_the_error_reaches_the_caller(both):
+    both["gemini"] = [(400, {"error": {"message": "bad key"}})]
+    both["openrouter"] = [(500, {"error": {"message": "down"}})]
+    with pytest.raises(RuntimeError, match="OpenRouter request failed: 500"):
+        await llm.get_llm_client().score_novelty("x")
+
+
+def test_without_an_openrouter_key_gemini_runs_alone(both, monkeypatch):
+    monkeypatch.setattr(settings, "openrouter_api_key", "")
+    assert isinstance(llm.get_llm_client(), llm.GeminiLLMClient)
+    monkeypatch.setattr(llm, "_client", None)
+    monkeypatch.setattr(settings, "openrouter_api_key", KEY)
+    assert isinstance(llm.get_llm_client(), llm._FallbackLLMClient)

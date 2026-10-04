@@ -91,7 +91,11 @@ class Settings(BaseSettings):
     # transient 525 on the first canonicalize() attempt, succeeded on
     # retry — consistent with "no uptime guarantee", not a bug); swap
     # this value if it later degrades the same way.
-    openrouter_model: str = "nex-agi/nex-n2.5-pro:free"
+    # 2026-10-04: OpenRouter withdrew the free tier of nex-n2.5-pro (404 "unavailable for free,
+    # use nex-agi/nex-n2.5-pro"), which is why this is now the paid slug: ~$0.075/M input,
+    # $0.25/M output tokens (about $0.0001 a call). It is the backup behind Gemini
+    # (LLM_PROVIDER=gemini), so a free shared model that can vanish is the wrong choice here.
+    openrouter_model: str = "nex-agi/nex-n2.5-pro"
     # Google Gemini (LLM_PROVIDER=gemini) — the paid hosted option. "gemini-3.8-flash" is
     # what the rolling alias gemini-flash-latest resolved to on 2026-10-04; pinned so a
     # new Google release can't silently change the answers the scores depend on.

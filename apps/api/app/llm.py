@@ -66,6 +66,7 @@ from __future__ import annotations
 import abc
 import asyncio
 import json
+import logging
 from typing import NamedTuple
 
 import anthropic
@@ -73,6 +74,8 @@ import httpx
 from sentence_transformers import SentenceTransformer
 
 from app.config import settings
+
+logger = logging.getLogger(__name__)
 
 _BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 
@@ -1321,7 +1324,8 @@ class _FallbackLLMClient(LLMClient):
     async def _with_fallback(self, method_name: str, *args, **kwargs):
         try:
             return await getattr(self._primary, method_name)(*args, **kwargs)
-        except Exception:  # noqa: BLE001 — any primary failure (network, rate limit, bad tool call) falls through
+        except Exception as exc:  # noqa: BLE001 — any primary failure (network, rate limit, bad tool call) falls through
+            logger.warning("%s failed on %s (%s), answering from %s", method_name, type(self._primary).__name__, exc, type(self._fallback).__name__)
             return await getattr(self._fallback, method_name)(*args, **kwargs)
 
     async def classify(
@@ -1382,7 +1386,10 @@ def get_llm_client() -> LLMClient:
         if settings.llm_provider == "ollama":
             _client = OllamaLLMClient()
         elif settings.llm_provider == "gemini":
+            # OpenRouter answers if Gemini hard-fails (outage, quota, bad key, repeated bad answers), when its key is set.
             _client = GeminiLLMClient()
+            if settings.openrouter_api_key:
+                _client = _FallbackLLMClient(_client, OpenRouterLLMClient())
         elif settings.llm_provider == "openrouter":
             # Falls back to Ollama on a hard failure — see
             # _FallbackLLMClient's own docstring (free-tier OpenRouter
