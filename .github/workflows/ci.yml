@@ -31,6 +31,11 @@ jobs:
       - run: npm install
       - run: npm run typecheck
       - run: npm run lint
+      # Shipped dependencies only (the lint tooling's advisories never reach users). Fails on a
+      # high or critical advisory, which is how a critical Next.js flaw sat unnoticed until the
+      # 2026-10-04 audit.
+      - name: Dependency vulnerabilities (production)
+        run: npm audit --omit=dev --audit-level=high
 
   api:
     runs-on: ubuntu-latest
@@ -62,6 +67,10 @@ jobs:
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: pip install -r requirements-dev.txt
       - run: python -c "import app.main, app.worker"
+      # Report-only until the first run shows what is there; then drop continue-on-error.
+      - name: Dependency vulnerabilities (Python, report only)
+        continue-on-error: true
+        run: pip install pip-audit && pip-audit -r requirements.txt --no-deps --disable-pip
       - name: Migrations from an empty database
         run: python -m alembic upgrade head
       - name: Newest migrations downgrade and re-apply cleanly

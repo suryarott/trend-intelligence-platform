@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Deploy the latest main on the app server. Run ON the server, detached (a build takes minutes and an
+# SSM command times out), see infra/DEPLOY.md for the one-line trigger from your own machine.
+#
+#   1. pull        fast-forward only, so a deploy can never create a merge on the server
+#   2. check       the compose file parses before anything is touched
+#   3. build + up  recreates only what changed; the migrate service runs the migrations first
+#   4. verify      migrations exited 0, then the API reports healthy (docker health check)
+#   5. clean up    removes the images and build cache this deploy made obsolete. Without this the
+#                  30 GB disk fills in weeks (each deploy leaves ~1 GB; seen: 8 GB of unused images).
+#
+# Exits non-zero (and says so) on a failed migration or an unhealthy API. It never rolls back by
+# itself: a half-applied migration is not something to guess about. The previous commit is printed
+# so a code rollback is `git checkout <that commit>` and run this script again.
+set -euo pipefail
+
+APP_DIR="${APP_DIR:-/home/ec2-user/app}"
+COMPOSE="${COMPOSE:-docker-compose}"
+PROJECT="${PROJECT:-trend-intelligence-platform-aws}"
+FILE="docker-compose.aws.yml"
+
+cd "$APP_DIR/infra"
+
+before="$(sudo -u ec2-user git -C "$APP_DIR" rev-parse --short HEAD)"
+echo "== pull (currently at $before)"
+sudo -u ec2-user git -C "$APP_DIR" pull --ff-only
+after="$(sudo -u ec2-user git -C "$APP_DIR" rev-parse --short HEAD)"
+echo "now at $after"
+
+echo "== check the compose file"
+$COMPOSE -f "$FILE" --profile tls config -q
+
+echo "== build and start"
+$COMPOSE -f "$FILE" --profile tls up -d --build
+
+echo "== migrations"
+code="$(docker inspect -f '{{.State.ExitCode}}' "$PROJECT-migrate-1")"
+if [ "$code" != "0" ]; then
+  echo "MIGRATION FAILED (exit $code). The API was not started. Logs:"
+  docker logs --tail 40 "$PROJECT-migrate-1" || true
+  echo "Previous commit was $before."
+  exit 1
+fi
+echo "ok"
+
+echo "== wait for the API to be healthy (up to 3 minutes)"
+status="unknown"
+for _ in $(seq 1 36); do
+  status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$PROJECT-api-1")"
+  [ "$status" = "healthy" ] && break
+  sleep 5
+done
+if [ "$status" != "healthy" ]; then
+  echo "API is '$status' after 3 minutes. Last logs:"
+  docker logs --tail 40 "$PROJECT-api-1" || true
+  echo "Previous commit was $before."
+  exit 1
+fi
+echo "healthy"
+
+echo "== clean up old images and build cache"
+docker image prune -f | tail -1
+docker builder prune -f --filter "until=72h" | tail -1
+
+echo "== done: $before -> $after"
+docker ps --format 'table {{.Names}}\t{{.Status}}'
+df -h / | tail -1

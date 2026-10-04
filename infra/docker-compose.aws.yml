@@ -26,10 +26,30 @@
 
 name: trend-intelligence-platform-aws
 
+# Docker's default json-file log driver has no size limit, so on this single small server logs
+# grow until the disk is full. Every service keeps at most 3 files of 10 MB (30 MB per container).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   redis:
+    logging: *default-logging
     image: redis:7-alpine
+    # Without a volume everything in Redis was lost whenever the container was recreated (every
+    # deploy that touches it): the day's paid-API budget counters, "collected today" markers and
+    # queued jobs. --appendonly keeps them on disk.
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   # One-shot migration job (2026-09-27, project review): schema changes run
   # once, before api/worker/beat start, instead of inside the api
@@ -38,6 +58,7 @@ services:
   # api never starts) rather than crash-looping the API, and scaling or
   # restarting the api never re-runs migrations.
   migrate:
+    logging: *default-logging
     build:
       context: ../apps/api
     env_file:
@@ -56,6 +77,7 @@ services:
     command: python -m alembic upgrade head
 
   api:
+    logging: *default-logging
     build:
       context: ../apps/api
     env_file:
@@ -83,6 +105,12 @@ services:
       migrate:
         condition: service_completed_successfully
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=4)"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 40s
     # Behind Caddy, rate limiting (slowapi, keyed on client IP) must read
     # the real client from X-Forwarded-For. Trusting that header is only
     # safe once nothing but Caddy can reach the API — otherwise any client
@@ -92,6 +120,7 @@ services:
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=${FORWARDED_ALLOW_IPS:-127.0.0.1}
 
   worker:
+    logging: *default-logging
     build:
       context: ../apps/api
     env_file:
@@ -111,6 +140,7 @@ services:
     command: celery -A app.worker worker --loglevel=info
 
   beat:
+    logging: *default-logging
     build:
       context: ../apps/api
     env_file:
@@ -132,6 +162,7 @@ services:
   # actually run is set by apps/ingestion-engine/.env (*_CONNECTOR_ENABLED)
   # and by Admin -> Sources.
   ingestion-engine:
+    logging: *default-logging
     build:
       context: ../apps/ingestion-engine
     env_file:
@@ -150,6 +181,7 @@ services:
     command: celery -A app.celery_app worker --loglevel=info
 
   ingestion-engine-beat:
+    logging: *default-logging
     build:
       context: ../apps/ingestion-engine
     env_file:
@@ -163,6 +195,7 @@ services:
   # Weekly DataForSEO refresh, category popularity, demand signal and
   # forecast outcomes (Mondays 01:30-03:00 UTC, app/celery_app.py).
   forecasting-engine:
+    logging: *default-logging
     build:
       context: ../apps/forecasting-engine
     env_file:
@@ -181,6 +214,7 @@ services:
     command: celery -A app.celery_app worker --loglevel=info
 
   forecasting-engine-beat:
+    logging: *default-logging
     build:
       context: ../apps/forecasting-engine
     env_file:
@@ -196,6 +230,7 @@ services:
   # API_DOMAIN in infra/.env, a DNS A record for it pointing at the app
   # server's Elastic IP, and enable_tls = true in terraform (ports 80/443).
   caddy:
+    logging: *default-logging
     image: caddy:2-alpine
     profiles: ["tls"]
     environment:
@@ -215,3 +250,4 @@ services:
 volumes:
   caddy_data:
   caddy_config:
+  redis_data:

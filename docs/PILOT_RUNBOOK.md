@@ -113,6 +113,11 @@ about *running* the built system, not describing it again.
 
 ## 4. Known gaps — what a real pilot still needs
 
+> **Superseded 2026-10-04.** The technical gaps are tracked, with evidence and status, in
+> [TECHNICAL_GAPS.md](TECHNICAL_GAPS.md). The list below was compiled in an early sprint and is partly out
+> of date (for example, Terraform, RDS, TLS and `GET /trends` pagination now exist). Product gaps further
+> down are still accurate unless noted.
+
 Compiled from this codebase's own `[NOT YET IMPLEMENTED]`/`[ASSUMPTION]`/
 `[SCOPE NOTE]`/`[NEEDS VALIDATION]` tags (Sprint 10's "bug bash" — a
 literal grep sweep, not a guess) plus the deployment items no sprint has
