@@ -69,3 +69,27 @@ async def try_reserve(source: str, limit: int, period: str = "month", cost: int 
         return count <= limit
     finally:
         await client.aclose()
+
+
+def _done_key(source: str) -> str:
+    return f"done:{source}:{datetime.now(timezone.utc).strftime('%Y-%m-%d')}"
+
+
+async def done_today(source: str) -> set[str]:
+    """The members already collected today (UTC) for `source`."""
+    client = redis.from_url(settings.redis_url)
+    try:
+        return {m.decode() if isinstance(m, bytes) else m for m in await client.smembers(_done_key(source))}
+    finally:
+        await client.aclose()
+
+
+async def mark_done(source: str, member: str) -> None:
+    client = redis.from_url(settings.redis_url)
+    try:
+        key = _done_key(source)
+        await client.sadd(key, member)
+        await client.expire(key, _TTL_SECONDS["day"])
+    finally:
+        await client.aclose()
+

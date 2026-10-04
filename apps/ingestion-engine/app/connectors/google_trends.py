@@ -13,6 +13,15 @@ Trends API). Feature-flagged off by default: turning this on is a real
 ToS-exposure decision the operator makes deliberately by setting
 GOOGLE_TRENDS_CONNECTOR_ENABLED=true, not something this code defaults to.
 
+Two routes to the same data, producing identical signals (same text, same external_id,
+so they dedupe against each other):
+  - DataForSEO's Google Trends data (paid, ~$0.011 a keyword, reliable from our server):
+    used first for the CLIENTS' own product keywords, capped per day.
+  - pytrends (below, free): the backup for those, and the only route for the fixed
+    watchlist. From a cloud address Google refuses most of its calls, so it is spaced out
+    and a refused keyword is simply retried at the next run.
+A keyword collected today is not fetched again today by either route.
+
 What this actually pulls, and why (verified live against the real
 trends.google.com backend while originally building this):
 `trending_searches()`/`today_searches()` currently 404 (a known, long-
@@ -25,10 +34,17 @@ tracking, not open-ended discovery: real data, narrower scope.
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import date, timezone, datetime
+
+import httpx
 
 from app.config import settings
 from app.query_sets import client_keywords
+from app.quota import done_today, mark_done, try_reserve
+from app.raw_archive import archive
+
+logger = logging.getLogger(__name__)
 
 # One or two representative keywords per §14 category (trend-intelligence-
 # platform's own CATEGORY_TAXONOMY, apps/api/app/llm.py) — a starting,
@@ -61,11 +77,18 @@ BREAKOUT_VALUE = 5000  # Google reports "Breakout" (>5000% growth) as this strin
 SOURCE_NAME = "google_trends"
 
 
-def _seeds() -> list[str]:
-    """The clients' products first (a few per run: Google refuses fast callers),
-    then the fixed watchlist."""
-    own = client_keywords()[: settings.google_trends_client_keywords_per_run]
-    return own + [k for k in SEED_KEYWORDS if k not in own]
+def _plan(done: set[str]) -> tuple[list[str], list[str]]:
+    """(the clients' keywords to fetch via DataForSEO first, the whole run in order). The
+    clients' products come first, a few per run since Google refuses fast callers, then the
+    fixed watchlist; anything already collected today is skipped."""
+    own = [k for k in client_keywords() if k not in done][: settings.google_trends_client_keywords_per_run]
+    return own, own + [k for k in SEED_KEYWORDS if k not in own and k not in done]
+
+
+DFS_URL = "https://api.dataforseo.com/v3/keywords_data/google_trends/explore/live"
+DFS_BUDGET_KEY = "google_trends_dataforseo"
+DONE_KEY = "google_trends"
+LOCATION_CODE = 2840  # United States
 
 
 def _is_plausible_rising(seed: str, query: str, growth: int) -> bool:
@@ -78,6 +101,42 @@ def _is_plausible_rising(seed: str, query: str, growth: int) -> bool:
     return bool(words(seed) & words(query))
 
 
+def _growth(raw) -> int:
+    return BREAKOUT_VALUE if str(raw).strip().lower() == "breakout" else int(raw)
+
+
+def _build_signals(keyword: str, today: date, latest: int | None, rising: list[tuple[str, int]], collector: str) -> list[dict]:
+    """The signals for one keyword, the same whichever route fetched it."""
+    results: list[dict] = []
+    if latest is not None:
+        results.append(
+            {
+                "source": SOURCE_NAME,
+                "external_id": f"interest-{keyword}-{today.isoformat()}",
+                "raw_text": f"Search interest in \"{keyword}\" is at {latest}/100 relative to its own "
+                f"trailing 7 days (Google Trends, US).",
+                "engagement": latest * INTEREST_ENGAGEMENT_SCALE,
+                "query": keyword,
+                "metrics": {"interest": latest},
+                "collector": collector,
+            }
+        )
+    for query_text, growth in [(q, g) for q, g in rising if _is_plausible_rising(keyword, q, g)][:RISING_PER_KEYWORD]:
+        results.append(
+            {
+                "source": SOURCE_NAME,
+                "external_id": f"rising-{keyword}-{query_text}-{today.isoformat()}",
+                "raw_text": f"\"{query_text}\" is a rising search query related to \"{keyword}\" "
+                f"(Google Trends, US) — up {growth}% relative to the prior period.",
+                "engagement": growth,
+                "query": keyword,
+                "metrics": {"growth_pct": growth},
+                "collector": collector,
+            }
+        )
+    return results
+
+
 class GoogleTrendsConnector:
     def __init__(self) -> None:
         if not settings.google_trends_connector_enabled:
@@ -88,64 +147,81 @@ class GoogleTrendsConnector:
         from pytrends.request import TrendReq
 
         self._client = TrendReq(hl="en-US", tz=360, retries=2, backoff_factor=5)
+        self.cost_usd = 0.0  # real DataForSEO spend this run
+        self.dataforseo_calls = 0
 
     async def fetch_signals(self) -> tuple[list[dict], list[str]]:
-        """Returns (staged_raw_signals-shaped dicts, keywords that
-        failed). A failed keyword contributes nothing rather than a
-        fabricated placeholder row."""
+        """Returns (staged_raw_signals-shaped dicts, keywords that failed). A failed
+        keyword contributes nothing rather than a fabricated placeholder row."""
         today = datetime.now(timezone.utc).date()
         items: list[dict] = []
         failed: list[str] = []
+        done = await done_today(DONE_KEY)
 
-        for i, keyword in enumerate(_seeds()):
-            if i > 0:
-                await asyncio.sleep(REQUEST_DELAY_SECONDS)
-            try:
-                items.extend(await asyncio.to_thread(self._fetch_keyword, keyword, today))
-            except Exception:  # noqa: BLE001 — one keyword's failure isolated
-                failed.append(keyword)
+        own, plan = _plan(done)
+
+        pytrends_calls = 0
+        for keyword in plan:
+            got = await self._fetch_dataforseo(keyword, today) if keyword in own else None
+            if got is None:
+                if pytrends_calls:
+                    await asyncio.sleep(REQUEST_DELAY_SECONDS)  # spaced: Google refuses fast callers
+                pytrends_calls += 1
+                try:
+                    got = await asyncio.to_thread(self._fetch_keyword, keyword, today)
+                except Exception:  # noqa: BLE001 — one keyword's failure isolated; retried next run
+                    failed.append(keyword)
+                    continue
+            items.extend(got)
+            await mark_done(DONE_KEY, keyword)
 
         return items, failed
 
+    async def _fetch_dataforseo(self, keyword: str, today: date) -> list[dict] | None:
+        """DataForSEO's Google Trends data for one keyword, last 7 days. None means this route
+        is unavailable right now (not configured, over today's budget, or the call failed) and
+        the caller falls back to pytrends."""
+        if not (settings.dataforseo_connector_enabled and settings.dataforseo_login and settings.dataforseo_password):
+            return None
+        if not await try_reserve(DFS_BUDGET_KEY, settings.google_trends_dataforseo_keywords_per_day, period="day"):
+            return None
+        task = {
+            "keywords": [keyword], "location_code": LOCATION_CODE, "language_code": "en", "time_range": "past_7_days",
+            "item_types": ["google_trends_graph", "google_trends_queries_list"],
+        }
+        try:
+            async with httpx.AsyncClient(timeout=90.0) as client:
+                response = await client.post(DFS_URL, auth=(settings.dataforseo_login, settings.dataforseo_password), json=[task])
+            body = response.json()
+            first = (body.get("tasks") or [{}])[0]
+            if response.status_code >= 400 or body.get("status_code") != 20000 or first.get("status_code") != 20000:
+                raise RuntimeError(f"{first.get('status_code')}: {first.get('status_message')}")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("google_trends via DataForSEO failed for %r, falling back to pytrends: %s", keyword, exc)
+            return None
+        await archive("ingestion", "dataforseo_trends", body, keyword=keyword)
+        self.cost_usd += float(first.get("cost") or 0)
+        self.dataforseo_calls += 1
+
+        result_items = ((first.get("result") or [{}])[0]).get("items") or []
+        graph = next((i for i in result_items if i.get("type") == "google_trends_graph"), None)
+        readings = [v for p in (graph or {}).get("data") or [] for v in (p.get("values") or [])[:1] if v is not None]
+        latest = int(readings[-1]) if readings else None  # the last real reading: quiet hours are null
+        queries = next((i for i in result_items if i.get("type") == "google_trends_queries_list"), None)
+        rising = [
+            (str(r["query"]), _growth(r["value"]))
+            for r in ((queries or {}).get("data") or {}).get("rising") or []
+            if r.get("query") is not None and r.get("value") is not None
+        ]
+        return _build_signals(keyword, today, latest, rising, "dataforseo_trends")
+
     def _fetch_keyword(self, keyword: str, today: date) -> list[dict]:
-        results: list[dict] = []
         self._client.build_payload([keyword], timeframe="now 7-d", geo="US")
 
         interest_df = self._client.interest_over_time()
-        if not interest_df.empty:
-            latest = int(interest_df[keyword].iloc[-1])
-            results.append(
-                {
-                    "source": SOURCE_NAME,
-                    "external_id": f"interest-{keyword}-{today.isoformat()}",
-                    "raw_text": f"Search interest in \"{keyword}\" is at {latest}/100 relative to its own "
-                    f"trailing 7 days (Google Trends, US).",
-                    "engagement": latest * INTEREST_ENGAGEMENT_SCALE,
-                    "query": keyword,
-                    "metrics": {"interest": latest},
-                    "collector": "pytrends",
-                }
-            )
+        latest = int(interest_df[keyword].iloc[-1]) if not interest_df.empty else None
 
         related = self._client.related_queries().get(keyword, {})
-        rising = related.get("rising")
-        if rising is not None:
-            for _, row in rising.head(RISING_PER_KEYWORD).iterrows():
-                query_text = str(row["query"])
-                raw_value = row["value"]
-                growth = BREAKOUT_VALUE if str(raw_value).strip().lower() == "breakout" else int(raw_value)
-                if not _is_plausible_rising(keyword, query_text, growth):
-                    continue
-                results.append(
-                    {
-                        "source": SOURCE_NAME,
-                        "external_id": f"rising-{keyword}-{query_text}-{today.isoformat()}",
-                        "raw_text": f"\"{query_text}\" is a rising search query related to \"{keyword}\" "
-                        f"(Google Trends, US) — up {growth}% relative to the prior period.",
-                        "engagement": growth,
-                        "query": keyword,
-                        "metrics": {"growth_pct": growth},
-                        "collector": "pytrends",
-                    }
-                )
-        return results
+        rising_df = related.get("rising")
+        rising = [] if rising_df is None else [(str(row["query"]), _growth(row["value"])) for _, row in rising_df.iterrows()]
+        return _build_signals(keyword, today, latest, rising, "pytrends")

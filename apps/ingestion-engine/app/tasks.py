@@ -42,7 +42,10 @@ async def _run_google_trends() -> dict:
     await refresh_client_keywords()
     items, failed = await connector.fetch_signals()
     inserted = await insert_raw_signals(items)
-    return {"inserted": inserted, "failed_keywords": failed}
+    return {
+        "inserted": inserted, "failed_keywords": failed,
+        "dataforseo_calls": connector.dataforseo_calls, "cost_usd": round(connector.cost_usd, 4),
+    }
 
 
 @celery_app.task(name="app.tasks.run_scrape")

@@ -59,11 +59,11 @@ def test_apify_really_searches_the_clients_keywords_even_with_a_tiny_cap(fake, m
 def test_google_trends_searches_a_few_client_products_first(monkeypatch):
     monkeypatch.setattr(settings, "google_trends_client_keywords_per_run", 2)
     query_sets.set_client_keywords(["cricket bat", "badminton", "yoga mat"])
-    seeds = gt._seeds()
-    assert seeds[:2] == ["cricket bat", "badminton"] and "yoga mat" not in seeds  # capped: Google refuses fast callers
+    own, seeds = gt._plan(set())
+    assert seeds[:2] == ["cricket bat", "badminton"] and own == ["cricket bat", "badminton"] and "yoga mat" not in seeds  # capped
     assert set(gt.SEED_KEYWORDS) <= set(seeds)
     query_sets.set_client_keywords(["protein powder"])
-    assert gt._seeds().count("protein powder") == 1  # not searched twice
+    assert gt._plan(set())[1].count("protein powder") == 1  # not searched twice
 
 
 def test_unrelated_breakout_queries_are_dropped_but_real_ones_stay():

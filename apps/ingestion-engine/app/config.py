@@ -50,6 +50,11 @@ class Settings(BaseSettings):
     # Clients' product keywords searched per run, ahead of the fixed list. Each costs one
     # 15-second-spaced call and Google refuses fast callers, so only a few at a time.
     google_trends_client_keywords_per_run: int = 8
+    # The free pytrends route is refused by Google for most calls from a cloud address
+    # (measured 2026-10-04: 4 of 14), so the clients' own keywords go to DataForSEO's
+    # Google Trends data first (~$0.011 a keyword), at most this many a day (~$0.09),
+    # and fall back to pytrends. Needs the DataForSEO login below.
+    google_trends_dataforseo_keywords_per_day: int = 8
 
     # DataForSEO Keywords (app/connectors/dataforseo_keywords.py) — a paid
     # reseller of Google Ads API search-volume data (their own docs:
