@@ -1,6 +1,6 @@
 # Competitor price analysis: implementation plan
 
-Status: plan, not built. Written and revised 2026-10-04 (decisions answered, live evidence added). Owner: *unassigned*.
+Status: **phase 0 done 2026-10-04** ([result](COMPETITOR_PRICING_PHASE0.md): gate passed in the US, UK, India and Germany, three design changes below marked *revised*); phases 1 to 4 not built. Owner: *unassigned*.
 
 ## 1. The goal in one paragraph
 
@@ -39,7 +39,7 @@ compute the comparison, and show and alert on it.
 ## 3. Design decisions
 
 **D1. Similar offers from search are the main evidence; confirmed-listing sellers are a bonus.**
-- **Similar offers (default, zero effort).** Each refresh runs a Google Shopping `products` search on the product's search phrase (already extracted for every product, `attributes.search_query`) and reads up to 20 offers, each with a price and a seller. Offers are then **filtered for similarity**: the title of each offer is compared with the client's product (name and description) using the platform's existing embedding model, and only offers above a threshold count. The screen says "Based on 7 similar offers (13 others excluded)". The existing parser keeps only the top 6, so a variant that keeps all 20 prices is needed.
+- **Similar offers (default, zero effort).** Each refresh runs a Google Shopping `products` search on the product's search phrase (already extracted for every product, `attributes.search_query`) and keeps **every priced offer** the search returns (phase 0 measured 40 to 61 per search, each with a seller name). *Revised after phase 0:* offers are **not excluded by title similarity**, because real comparables often have brand-led titles that a threshold would delete, and it barely catches bad matches. Title similarity only **ranks the five "closest matches"** shown beside the market band. The screen says "Based on 48 offers from 26 sellers". The existing parser keeps only the top 6, so a variant that keeps all offers is needed.
 - **Confirmed listing (bonus, one click).** If the client confirms the exact listing in the existing flow, that listing's title and price anchor the similarity filter (offers within a tight band of its price rank first), and when `product_info` does return sellers they are added as a second, more exact source. When it returns none, as it did for the Cricket Bat, nothing breaks.
 - **Labels, never guesses.** Every figure shows how many offers it rests on and a confidence level (section 5). Seller-by-seller tables appear only for offers that passed the similarity filter.
 
@@ -47,7 +47,7 @@ compute the comparison, and show and alert on it.
 
 **D3. Refresh weekly by default.** Retail prices move slowly and the data is paid. Weekly costs about $0.10 per product per year. Daily refresh is an option per product (a "watch" flag, capped to 10 per client).
 
-**D4. Robust statistics, not averages.** One bundle or accessory priced at $3 would wreck a mean. Use the median and the 25th to 75th percentile band, and drop prices below 40% or above 250% of the median before computing the band (listing them separately as "excluded outliers").
+**D4. Robust statistics, not averages.** One bundle or accessory priced at $3 would wreck a mean. Use the median and the 25th to 75th percentile band. *Revised after phase 0:* drop only prices below 25% or above 400% of the median (the earlier 40% to 250% rule deleted genuine premium products and kept only 71% to 79% of offers; the new rule keeps 87% to 96%), and list the dropped ones separately as "excluded outliers". Because a market mixes tiers (the 75th percentile is typically 2.3 to 3 times the 25th), show **where the client sits as a percentile** and the closest matches, not only the gap to the median.
 
 **D5. Advisory only.** No price is ever pushed to a store. Suggestions are text such as "You are 18% above the market median" with the evidence beside them.
 
@@ -186,7 +186,7 @@ Effort is my estimate in working days for one engineer with tests and live verif
 
 | Phase | Scope | Days | Done when |
 |---|---|---|---|
-| 0. Validate the data | Run the similar-offers read (and the confirmed-listing read where possible) on 10 real products, including cricket bat and badminton, **in the US first and then the UK, India and Germany**. Record offers per product, price spread, how many survive the similarity filter, coverage and exact cost. Capture real responses as test fixtures. | 1 to 2 | We know what share of products get useful data in each market. **If under half in the US, stop and review the source. A market under half stays switched off.** |
+| 0. Validate the data **(done 2026-10-04, $0.095)** | Run the similar-offers read (and the confirmed-listing read where possible) on 10 real products, including cricket bat and badminton, **in the US first and then the UK, India and Germany**. Record offers per product, price spread, how many survive the similarity filter, coverage and exact cost. Capture real responses as test fixtures. | 1 to 2 | We know what share of products get useful data in each market. **If under half in the US, stop and review the source. A market under half stays switched off.** |
 | 1. Core | Migration, tracking, shared cache, weekly job, pure statistics, `price-position` endpoint, product card, tests | 5 | A confirmed product shows a correct comparison and history after two weekly runs, cost within the cap |
 | 2. Overview and alerts | Pricing screen, CSV export, four alert rules, Monitoring tile | 4 | A client can scan their whole catalogue and receives an undercut alert in a staged test |
 | 3. Quality | Confirmed-listing upgrade flow, rematch handling, outlier tuning from real data, Shopify own-price sync (the Shopify app already requests `read_products`) | 4 | Match-lost and own-price-stale cases handled; tuned thresholds documented |
@@ -232,7 +232,7 @@ Your direction: **launch in the US now; UK, India and Europe soon.** The answers
 | 2 | Refresh default | **Weekly.** Daily only for up to 10 "watched" products per client. | Prices move slowly and every read is paid. Daily for everything is about 7 times the cost for little extra signal. |
 | 3 | Show an unconfirmed market band? | **Yes, as "similar offers", with the count of offers used and a confidence level.** Seller-by-seller tables only for offers that passed the similarity filter. | The live Cricket Bat showed confirmed-listing sellers are often empty, while search offers are rich. Requiring confirmation would show nothing for many products. |
 | 4 | Unit cost column | **Not now.** Keep the nine-column sheet. Revisit in phase 4 as an optional column. | Many clients will not share cost, the price comparison is useful without it, and no margin claims are made until it exists. |
-| 5 | Other sources | **Google Shopping through DataForSEO only for the build.** Phase 0 also tests DataForSEO's Amazon merchant data on a few products, mainly for India and the UK, and we decide from the measured result. | One source keeps the build small; the test costs cents. |
+| 5 | Other sources | **Google Shopping through DataForSEO only.** Measured in phase 0: Google Shopping already includes Amazon in the UK, India and Germany, but not in the US. DataForSEO's Amazon data ($0.003 a search, no seller names, no UK location) is an optional later add-on for the US only. | One source keeps the build small; the test cost $0.015. |
 | 6 | Shopify own-price sync | **Phase 3, after the Shopify app is configured.** | Useful for keeping the client's own price current, but it depends on the Shopify app setup that is not done yet. |
 
 ## 15. What I would not build
