@@ -82,6 +82,9 @@ async def _dataforseo(keyword: str) -> tuple[list[tuple[date, int]], str, float]
 
 def _pytrends_sync(keyword: str) -> tuple[list[tuple[date, int]], list[dict]]:
     """(weekly series, the rows Google returned, for the raw archive)."""
+    from app import pytrends_compat
+
+    pytrends_compat.apply()
     from pytrends.request import TrendReq  # imported here: only the fallback needs pandas/pytrends
 
     client = TrendReq(hl="en-US", tz=0, timeout=(10, 30))

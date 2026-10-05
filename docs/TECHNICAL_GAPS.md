@@ -24,8 +24,8 @@ team, **Low** = tidy up. "Fixed in code" means the change is committed but not l
 | 8 | **Database memory is tight** | `FreeableMemory` dipped to about 124 MB on a 1 GB instance (db.t4g.micro) | The new memory alarm will say when it matters. Moving to db.t4g.small is a one-line Terraform change, about 12 USD a month, brief downtime |
 | 9 | **Containers run as root** (api, forecasting, ingestion) | No `USER` in the Dockerfiles | Add a non-root user; needs testing because of model and cache folders |
 | 10 | **No deploy tooling in the repo** (the procedure lived in one person's notes) | No script, no README section | **Fixed and live**: `infra/deploy.sh` and `infra/DEPLOY.md`, used for the 2026-10-04 deploy (migration check, health wait, cleanup) |
-| 11 | **Nothing scans Python dependencies, and the web scan was manual** | CI had typecheck and lint only on the web side | **Fixed and live**: CI fails on a high or critical production npm advisory. The Python scan ran report-only but scanned nothing (it needs exact version pins and `numpy` has a range); changed to scan the installed packages instead. Make it blocking once it shows a clean first result |
-| 12 | **Web app has no automated tests** (typecheck and lint only; the API has 123 tests) | `apps/web` has no test runner | Add a small Playwright smoke test for sign-in, catalogue and product page |
+| 11 | **Nothing scanned Python dependencies** | The first real scan (2026-10-04, CI) found **78 known vulnerabilities in 9 packages** in the API: the sign-in library (PyJWT, 20), the web framework (Starlette, 14), the upload parser (python-multipart, 14), the HTTP client (urllib3, 12), the AI libraries (10), build tools | **Fixed in code 2026-10-05, not yet deployed**: FastAPI 0.142 (Starlette 1.7), PyJWT 2.15, python-multipart 0.0.32, urllib3 2.8, python-dotenv 1.2, current pip and setuptools. Result on the rebuilt production image: **0 known vulnerabilities, 12 accepted** (see below); 154 API tests and a 15-check real-server test (sign-in, CSV upload, CORS, rate limit) pass. The worker services got the same fixes (their urllib3 had been held back by the unmaintained `pytrends`; a small compatibility shim now allows the upgrade). CI now fails the build on any new API vulnerability |
+| 12 | **Web app had no automated tests** | `apps/web` had no test runner | **Fixed in code 2026-10-05**: Vitest and Testing Library, 29 tests (the API wrapper's error handling and suspended-account sign-out, the formatters, and the price position card in every state), run in CI. Removing four behaviours on purpose failed four tests. Next: pages (catalogue, product) and a browser smoke test |
 | 13 | **The server's disk has no snapshots** | 0 EBS snapshots | Low value today (code is in git, data is on RDS) but cheap; becomes important once the keys are only on the box (item 6) |
 
 ## Low or accepted for the pilot
@@ -35,6 +35,13 @@ team, **Low** = tidy up. "Fixed in code" means the change is committed but not l
 - **6 high advisories in lint tooling** (`brace-expansion` in the ESLint dependencies). Not shipped to users; they clear when `eslint-config-next` moves.
 - **Disk and memory of the server are not alarmed.** CloudWatch needs its agent for that; with logs capped and images cleaned (items 4 and 10) it is not urgent.
 - **`GET /trends` pagination.** The old runbook listed this as open; it is built (200 per page, 1,000 maximum).
+
+## Accepted dependency risks (decided 2026-10-05)
+
+- **transformers and sentence-transformers** (the AI embedding libraries, 10 advisories). The embedding model is loaded from one fixed, trusted source, and the advisories concern untrusted model files and special tokenizers. The fixes are in a new major version, which can change the numbers every score is built on. Upgrade only after checking that the vectors stay identical; the CI scan lists them as ignored so any *new* advisory still fails the build.
+- **pytest** (a test tool that is never deployed).
+- **Tooling inside the ingestion service's Playwright base image** (filelock, virtualenv, oauthlib): not used at run time; the worker scans stay report-only until they show a clean result.
+- **Dev-only npm advisories** in the lint tooling (not shipped).
 
 ## What is not a gap (checked)
 

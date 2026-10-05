@@ -6,13 +6,13 @@ redis==5.0.8
 sqlalchemy==2.0.35
 asyncpg==0.29.0
 pydantic-settings==2.5.2
-python-dotenv==1.0.1
+python-dotenv==1.2.4
 httpx==0.27.2
 # S3 raw data archive (app/raw_archive.py).
 boto3==1.43.104
 # Google Trends fallback (app/connectors/google_trends.py). pytrends is an unofficial
 # client of trends.google.com. It calls urllib3's Retry(method_whitelist=...), which
-# urllib3 2.0 removed, hence the cap (same pins as apps/api and apps/ingestion-engine).
+# urllib3 2.0 removed; app/pytrends_compat.py translates that, so urllib3 can be current.
 pandas==2.2.3
-urllib3<2.0
+urllib3==2.8.0
 pytrends==4.9.2

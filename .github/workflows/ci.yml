@@ -36,6 +36,10 @@ jobs:
       # 2026-10-04 audit.
       - name: Dependency vulnerabilities (production)
         run: npm audit --omit=dev --audit-level=high
+      # Library and component tests (Vitest, jsdom): the API wrapper's error handling, the formatters and the
+      # price position card in each state.
+      - name: Tests
+        run: npm test
 
   api:
     runs-on: ubuntu-latest
@@ -67,10 +71,17 @@ jobs:
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: pip install -r requirements-dev.txt
       - run: python -c "import app.main, app.worker"
-      # Report-only until the first run shows what is there; then drop continue-on-error.
-      - name: Dependency vulnerabilities (Python, report only)
-        continue-on-error: true
-        run: pip install pip-audit && pip-audit
+      # Fails on any known vulnerability in what is installed, except the ones accepted here (2026-10-05):
+      #  - transformers and sentence-transformers: the embedding libraries. The model is loaded from one fixed, trusted
+      #    source and the advisories concern untrusted model files and special tokenizers. Moving to 5.x can change the
+      #    embeddings every score depends on, so upgrade only after checking that the vectors stay identical.
+      #  - pytest: a test tool that is never deployed.
+      - name: Dependency vulnerabilities (Python)
+        run: >-
+          pip install pip-audit && pip-audit --skip-editable
+          --ignore-vuln PYSEC-2025-217 --ignore-vuln PYSEC-2026-2288 --ignore-vuln PYSEC-2026-2289
+          --ignore-vuln PYSEC-2026-2290 --ignore-vuln PYSEC-2026-3929 --ignore-vuln PYSEC-2026-4174
+          --ignore-vuln PYSEC-2026-4164 --ignore-vuln PYSEC-2026-1845
       - name: Migrations from an empty database
         run: python -m alembic upgrade head
       - name: Newest migrations downgrade and re-apply cleanly
@@ -103,6 +114,11 @@ jobs:
         run: pip install $MIGRATION_DEPS && python -m alembic upgrade head
       - working-directory: apps/forecasting-engine
         run: pip install -r requirements-dev.txt && python -m pytest -q
+      # Report only for now: this is the first scan of this service's packages; make it strict once it shows a clean result.
+      - name: Dependency vulnerabilities (Python, report only)
+        working-directory: apps/forecasting-engine
+        continue-on-error: true
+        run: pip install pip-audit && pip-audit --skip-editable
 
   ingestion-engine:
     runs-on: ubuntu-latest
@@ -132,3 +148,8 @@ jobs:
       # (repeated task runs, admin kill switch). No network, no tokens.
       - working-directory: apps/ingestion-engine
         run: pip install -r requirements-dev.txt && python -m pytest -q
+      # Report only for now: this is the first scan of this service's packages; make it strict once it shows a clean result.
+      - name: Dependency vulnerabilities (Python, report only)
+        working-directory: apps/ingestion-engine
+        continue-on-error: true
+        run: pip install pip-audit && pip-audit --skip-editable

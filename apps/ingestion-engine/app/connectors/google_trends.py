@@ -144,6 +144,9 @@ class GoogleTrendsConnector:
                 "Google Trends connector is disabled (google_trends_connector_enabled=False) — "
                 "a deliberate ToS-exposure decision the operator makes explicitly, not a bug."
             )
+        from app import pytrends_compat
+
+        pytrends_compat.apply()
         from pytrends.request import TrendReq
 
         self._client = TrendReq(hl="en-US", tz=360, retries=2, backoff_factor=5)

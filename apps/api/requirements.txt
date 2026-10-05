@@ -1,4 +1,6 @@
-fastapi==0.115.0
+# Security upgrade 2026-10-04 (pip-audit found 78 known vulnerabilities in the old pins): fastapi brings starlette 1.x,
+# python-multipart parses the catalogue uploads, PyJWT verifies sign-in tokens, urllib3 is the HTTP client under boto3.
+fastapi==0.142.2
 uvicorn[standard]==0.30.6
 pydantic==2.9.2
 pydantic-settings==2.5.2
@@ -15,39 +17,21 @@ anthropic==0.34.2
 # anthropic stays the default. No dedicated SDK needed — OllamaLLMClient
 # talks to it directly over httpx (already a dependency below).
 sentence-transformers==3.1.1
-python-dotenv==1.0.1
+python-dotenv==1.2.4
 httpx==0.27.2
-PyJWT[crypto]==2.9.0
+PyJWT[crypto]==2.15.1
 email-validator==2.2.0
-python-multipart==0.0.12
+python-multipart==0.0.32
 # API-wide + per-endpoint rate limiting (app/rate_limit.py) — in-memory
 # by default (fine for this single-EC2-instance deployment; would need a
 # shared Redis storage backend if this ever runs as >1 API replica).
 slowapi==0.1.9
 langdetect==1.0.9
 numpy>=1.26,<2.0
-# Google Trends (app/connectors/google_trends.py) — unofficial client,
-# pulls pandas as a transitive dependency (its own interest_over_time
-# results are pandas DataFrames). pandas pinned explicitly, not left to
-# resolve freely: pytrends' own constraint is loose enough that pip picks
-# pandas 3.x by default, which requires numpy>=2 — that upgrade cascades
-# into re-resolving sentence-transformers' torch pin too, landing on a
-# full CUDA-enabled torch build (~2GB of unneeded GPU libraries; this
-# backend runs embeddings on CPU only) instead of the CPU wheel the
-# existing numpy<2.0 ceiling was keeping it on. Hit for real building
-# this — the fix is pinning pandas to a numpy<2-compatible version, not
-# widening the numpy ceiling.
-pandas==2.2.3
-pytrends==4.9.2
-# pytrends 4.9.2 (the latest release on PyPI as of this pin — the project
-# is effectively unmaintained) calls urllib3's Retry(method_whitelist=...),
-# a kwarg urllib3 renamed to allowed_methods and removed in 2.0. Discovered
-# for real running the live smoke test: every request raised
-# "TypeError: Retry.__init__() got an unexpected keyword argument
-# 'method_whitelist'" before any HTTP call was even made — not a network/
-# rate-limit failure, a hard incompatibility. requests==2.34.2 (this repo's
-# only other urllib3 consumer) works fine against the 1.26.x line, so
-# capping here is safe rather than a compromise.
-urllib3<2.0
+# urllib3 2.x: the old `<2.0` cap existed only for pytrends, which this service does not use (the ingestion and
+# forecasting engines do, and keep their own cap).
+urllib3==2.8.0
+# torch pulls in an old setuptools with known issues; keep it current.
+setuptools>=83.0.0
 # S3 raw data archive (app/raw_archive.py). botocore accepts the urllib3<2 cap above.
 boto3==1.43.104

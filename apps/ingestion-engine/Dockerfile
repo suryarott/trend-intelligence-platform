@@ -14,6 +14,8 @@ WORKDIR /app
 # Nothing left in this image needs a browser beyond the Chromium/Firefox/
 # WebKit the base image already bundles for Playwright.
 
+# pip itself is a known-vulnerable version in the base image; upgrade it before installing anything.
+RUN pip install --upgrade pip wheel
 COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
 COPY . .
