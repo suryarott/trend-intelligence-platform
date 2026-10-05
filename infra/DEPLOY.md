@@ -22,7 +22,7 @@ aws ssm send-command --region $R --instance-ids $IID --document-name AWS-RunShel
 - the compose file parses, then `up -d --build` (the `migrate` service runs migrations before the API starts);
 - migrations exited 0, otherwise it stops and prints the migration log and the previous commit;
 - the API container reports healthy (Docker health check on `/health`);
-- old images and build cache are removed (`docker image prune`, `docker builder prune`).
+- old images are removed (`docker image prune`) and the build cache is capped at 3 GB (`docker buildx prune --keep-storage 3gb`); a full rebuild adds about 2.3 GB of cache, so an age-based rule filled the disk.
 
 It never rolls back by itself. To go back: `git checkout <previous commit>` on the server (the script
 prints it) and run the script again. A migration that already ran is not undone automatically: use

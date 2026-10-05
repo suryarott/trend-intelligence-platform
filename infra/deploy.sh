@@ -60,7 +60,9 @@ echo "healthy"
 
 echo "== clean up old images and build cache"
 docker image prune -f | tail -1
-docker builder prune -f --filter "until=72h" | tail -1
+# Keep at most 3 GB of build cache. A full rebuild of the three images adds ~2.3 GB of cache, so an age-based
+# rule (the first version kept 3 days) let it reach 7 GB, and 60% of the disk, within one day of deploys.
+docker buildx prune --keep-storage 3gb -f | tail -1 || docker builder prune -f --filter "until=24h" | tail -1
 
 echo "== done: $before -> $after"
 docker ps --format 'table {{.Names}}\t{{.Status}}'
