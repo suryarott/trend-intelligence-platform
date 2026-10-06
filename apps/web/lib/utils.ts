@@ -4,6 +4,11 @@ export function cn(...inputs: ClassValue[]): string {
   return clsx(inputs);
 }
 
+/** "1 week", "2 weeks". */
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+}
+
 export function formatAction(action: string): string {
   return action ? action.replace(/_/g, " ") : "";
 }

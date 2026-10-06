@@ -13,9 +13,9 @@ import { formatNumber } from "@/lib/utils";
 
 // Kept in step with apps/api/app/tasks/sales.py.
 const TEMPLATE_CSV =
-  "date,sku,units_sold,revenue,discount,sales_channel\n" +
-  "2026-09-01,TR2-BLK-10,14,1260.00,0,online\n" +
-  "2026-09-01,RS-GRY-9,6,270.00,15.00,retail\n";
+  "date,sku,units_sold,revenue,discount,sales_channel,returns,promo\n" +
+  "2026-09-01,TR2-BLK-10,14,1260.00,0,online,1,\n" +
+  "2026-09-01,RS-GRY-9,6,270.00,15.00,retail,0,Labor Day sale\n";
 
 function downloadTemplate() {
   const url = URL.createObjectURL(new Blob([TEMPLATE_CSV], { type: "text/csv" }));
@@ -107,7 +107,7 @@ export default function SalesDataPage() {
             </div>
             <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">Sales Data</h1>
             <p className="text-xs text-white/50">
-              Daily units sold per SKU. Forecasting and purchase recommendations start once there are 8 weeks.
+              Daily units sold per SKU. Forecasting starts once there are 8 weeks; a product&apos;s own demand forecast needs 12 complete weeks.
             </p>
           </div>
           <div className="flex gap-2">
@@ -231,7 +231,10 @@ export default function SalesDataPage() {
               {summary.recent_uploads.length === 0 ? (
                 <p className="text-xs text-white/40">
                   No sales uploaded yet. Columns: <code>date</code> (YYYY-MM-DD), <code>sku</code>,{" "}
-                  <code>units_sold</code>; optional <code>revenue</code>, <code>discount</code>, <code>sales_channel</code>.
+                  <code>units_sold</code>; optional <code>revenue</code>, <code>discount</code>, <code>sales_channel</code>,{" "}
+                  <code>returns</code> (units sent back) and <code>promo</code> (a promotion name, or yes/no). Exports from your shop
+                  system work as they are: common column names and date styles are recognised. Returns come off the demand, and
+                  promotion weeks are kept apart so a sale does not pass for normal demand.
                 </p>
               ) : (
                 <ul className="divide-y divide-white/[0.05] text-xs">

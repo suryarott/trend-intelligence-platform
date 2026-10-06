@@ -52,6 +52,7 @@ from sqlalchemy import select
 
 from app.db import fresh_worker_session, set_tenant
 from app.market_trend import readings_for, restock_multiplier, search_keyword
+from app.product_forecasts import forecast_product, load_inputs
 from app.jobs import track_job
 from app.org_status import active_organization_ids
 from app.models import (
@@ -119,6 +120,8 @@ async def _compute_org(
     lead_time_aware = bool(pr_params.get("lead_time_aware", False))
     # Google Trends market-trend multiplier (v3.1+): None leaves the maths unchanged.
     market_trend_params = pr_params.get("market_trend")
+    # v3.1+: with both a typed rate and enough sales history, use what they really sell (see _choose_rate).
+    prefer_sales_rate = bool(pr_params.get("prefer_sales_rate", False))
 
     async with fresh_worker_session() as db:
         await set_tenant(db, organization_id)
@@ -145,12 +148,18 @@ async def _compute_org(
             )
             market_scores = {p.id: float(readings[k].score) for p in products if (k := search_keyword(p)) in readings}
 
+        # What each product really sells, from the client's own orders (app/demand_forecast.py): loaded once.
+        sales_rows, stockouts = await load_inputs(db, [i.product_id for i in inventories])
+
         trend_driven_written, routine_written, skipped_incomplete = 0, 0, 0
         for inv in inventories:
-            # §42.1: current_stock/avg_weekly_sell_through/lead_time_days
-            # are the three "Required" fields — missing any one means this
-            # product's purchase panel stays hidden this cycle (§42.6).
-            if inv.current_stock is None or inv.avg_weekly_sell_through is None or inv.lead_time_days is None:
+            # §42.1: current_stock, a weekly sales rate and lead_time_days are the three "Required" inputs — missing
+            # any one means this product's purchase panel stays hidden this cycle (§42.6). The rate is the typed
+            # avg_weekly_sell_through or, when there is none (or the rule prefers it), computed from their sales.
+            weekly_rate, rate_source = _choose_rate(
+                inv.avg_weekly_sell_through, forecast_product(sales_rows, stockouts, inv.product_id), prefer_sales_rate
+            )
+            if inv.current_stock is None or weekly_rate is None or inv.lead_time_days is None:
                 skipped_incomplete += 1
                 continue
 
@@ -178,6 +187,7 @@ async def _compute_org(
                 rec = _compute_recommendation(
                     inv, demand_uplift_multiplier=routine_uplift, trend_window_weeks=trend_window_weeks,
                     trend_driven_threshold=trend_driven_threshold, lead_time_aware=lead_time_aware,
+                    weekly_rate=weekly_rate, rate_source=rate_source,
                 )
                 await _upsert_purchase_recommendation(db, inv.product_id, None, org_uuid, rec, rules_version)
                 routine_written += 1
@@ -230,7 +240,7 @@ async def _compute_org(
                 rec = _compute_recommendation(
                     inv, demand_uplift_multiplier=demand_uplift_multiplier,
                     trend_window_weeks=trend_window_weeks, trend_driven_threshold=trend_driven_threshold,
-                    lead_time_aware=lead_time_aware,
+                    lead_time_aware=lead_time_aware, weekly_rate=weekly_rate, rate_source=rate_source,
                 )
                 await _upsert_purchase_recommendation(db, inv.product_id, trend.id, org_uuid, rec, rules_version)
                 trend_driven_written += 1
@@ -315,16 +325,29 @@ def _apply_external_market_adjustment(
     return max(1.0, demand_uplift_multiplier * adjustment)
 
 
+def _choose_rate(typed, forecast: dict | None, prefer_sales: bool) -> tuple[float | None, str | None]:
+    """(weekly sales rate, where it came from). `typed` is the avg weekly sell-through the client entered, `forecast`
+    the product's forecast from their sales (app/demand_forecast.py). The sales rate needs enough history to be ready.
+    With no typed rate the sales rate is always used. With both, only a rule version that says prefer_sales_rate (v3.1)
+    uses the sales rate, so an unpublished rule never changes anyone's quantities (BR-018)."""
+    sales = float(forecast["baseline_weekly"]) if forecast and forecast.get("state") == "ready" else None
+    if sales is not None and (typed is None or prefer_sales):
+        return sales, "sales"
+    if typed is not None:
+        return float(typed), "typed"
+    return None, None
+
+
 def _compute_recommendation(
     inv: ProductInventory, demand_uplift_multiplier: float, trend_window_weeks: int, trend_driven_threshold: float,
-    lead_time_aware: bool = False,
+    lead_time_aware: bool = False, weekly_rate: float | None = None, rate_source: str = "typed",
 ) -> dict:
     """§42.2 steps 2-4. `inv` supplies current_stock/avg_weekly_sell_through/
     lead_time_days/safety_stock_days/moq — caller already checked the
     first three are non-null (§42.6).
     """
     current_stock = inv.current_stock
-    avg_weekly_sell_through = float(inv.avg_weekly_sell_through)
+    avg_weekly_sell_through = float(weekly_rate if weekly_rate is not None else inv.avg_weekly_sell_through)
     lead_time_weeks = inv.lead_time_days / 7
     safety_stock_units = round((inv.safety_stock_days / 7) * avg_weekly_sell_through)
     # Lead-time aware: the order only lands lead_time_days from now, so it
@@ -355,6 +378,8 @@ def _compute_recommendation(
         "safety_stock_units": safety_stock_units,
         "recommended_qty": recommended_qty,
         "risk_level": risk_level,
+        "rate_source": rate_source,
+        "weekly_rate": round(avg_weekly_sell_through, 2),
         # BR-019: below-threshold multipliers (including the routine 1.0
         # case) render as a routine reorder, not a trend-driven one.
         "trend_driven": demand_uplift_multiplier >= trend_driven_threshold,
@@ -374,6 +399,8 @@ async def _upsert_purchase_recommendation(
         existing.safety_stock_units = rec["safety_stock_units"]
         existing.recommended_qty = rec["recommended_qty"]
         existing.risk_level = rec["risk_level"]
+        existing.rate_source = rec["rate_source"]
+        existing.weekly_rate = rec["weekly_rate"]
         existing.trend_driven = rec["trend_driven"]
         existing.scoring_rules_version = rules_version
         existing.computed_at = datetime.now(timezone.utc)

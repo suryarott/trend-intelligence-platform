@@ -79,6 +79,8 @@ async def test_v3_1_is_an_inactive_draft_that_only_adds_calibration_and_lead_tim
     assert "calibration" not in v3
     assert v31.pop("calibration") == {"velocity_reference": 5, "persistence_days": 90, "max_expected_sources": 3, "signal_recency_days": 21}
     assert v31["purchase_recommendation"].pop("lead_time_aware") is True
+    assert v31["purchase_recommendation"].pop("prefer_sales_rate") is True  # restock from real sales, not only the typed rate (0056)
+    assert "prefer_sales_rate" not in v3["purchase_recommendation"]
     assert v31["purchase_recommendation"].pop("market_trend") == {"weight": 0.5, "min_multiplier": 0.8, "max_multiplier": 1.5, "max_age_days": 21}
     assert v31["opportunity"].pop("market_trend_weight") == 0.2  # Google Trends in scoring: v3 has neither
     assert "market_trend_weight" not in v3["opportunity"] and "market_trend" not in v3["purchase_recommendation"]

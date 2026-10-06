@@ -1194,3 +1194,150 @@ export function getYourProductsTrends(token: string) {
   return request<ProductDemandTrend[]>("/trends/your-products", { token });
 }
 
+
+// --- demand forecast, accuracy and the buy list (apps/api/app/routers/forecasting.py) ---
+
+export interface ForecastPoint {
+  week_start: string;
+  units: number;
+  low: number;
+  high: number;
+}
+
+export interface ForecastAccuracy {
+  wmape: number | null; // the typical miss as a share of sales, 0.12 = 12%
+  mape: number | null;
+  bias_pct: number | null; // + means it forecast too high, - too low
+  naive_wmape: number | null; // the same for a plain average of the last 4 weeks
+  improvement_pct: number; // how much better than the plain average
+  test_weeks: number;
+  forecasts_checked: number;
+}
+
+export interface ProductForecast {
+  product_id: string;
+  state: "ready" | "insufficient" | "stale";
+  weeks_of_history: number;
+  min_weeks: number;
+  weeks_needed: number | null;
+  age_days: number | null;
+  data_through: string | null;
+  method: string | null;
+  baseline_weekly: number | null;
+  forecast: ForecastPoint[];
+  history: { week_start: string; units: number; clean: number }[];
+  accuracy: ForecastAccuracy | null;
+  quality: { stockout_weeks_adjusted: number; promo_weeks_adjusted: number; promo_uplift_pct: number | null; returned_units: number } | null;
+  trend_adjustment: { multiplier: number; trend_name: string | null; trend_driven: boolean } | null;
+  restock: { rate_source: "typed" | "sales"; weekly_rate: number | null; recommended_qty: number; risk_level: string } | null;
+  typed_weekly_rate: number | null;
+  stockouts: { id: string; start_date: string; end_date: string | null; note: string | null }[];
+}
+
+export function getProductForecast(token: string, productId: string) {
+  return request<ProductForecast>(`/products/${productId}/forecast`, { token });
+}
+
+export function addStockout(token: string, productId: string, body: { start_date: string; end_date?: string | null; note?: string | null }) {
+  return request<{ id: string; start_date: string; end_date: string | null; note: string | null }>(`/products/${productId}/stockouts`, { method: "POST", token, json: body });
+}
+
+export function deleteStockout(token: string, productId: string, stockoutId: string) {
+  return request<void>(`/products/${productId}/stockouts/${stockoutId}`, { method: "DELETE", token });
+}
+
+export interface AccuracyProduct {
+  product_id: string;
+  product_name: string;
+  sku: string | null;
+  state: "ready" | "insufficient" | "stale";
+  weeks_of_history: number;
+  method?: string;
+  wmape?: number | null;
+  mape?: number | null;
+  bias_pct?: number | null;
+  naive_wmape?: number | null;
+  improvement_pct?: number;
+  baseline_weekly?: number;
+  weeks_needed?: number;
+  data_through?: string;
+}
+
+export interface ForecastAccuracyReport {
+  portfolio: { products_with_sales: number; ready: number; insufficient: number; stale: number; wmape: number | null; naive_wmape: number | null; bias_pct: number | null; improvement_pct: number };
+  products: AccuracyProduct[];
+  reconciliation: { weeks: { week_start: string; forecast: number; actual: number; products: number }[]; wmape: number | null; note: string | null; products: number };
+}
+
+export function getForecastAccuracy(token: string) {
+  return request<ForecastAccuracyReport>("/forecast/accuracy", { token });
+}
+
+export type Urgency = "now" | "this_week" | "this_month" | "later" | "none";
+
+export interface BuyListItem {
+  product_id: string;
+  product_name: string;
+  sku: string | null;
+  on_hand: number | null;
+  weekly_rate: number;
+  rate_source: "typed" | "sales";
+  trend_multiplier: number;
+  adjusted_weekly: number;
+  weeks_of_cover: number | null;
+  risk_level: "CRITICAL" | "WARNING" | "OK";
+  lead_time_days: number | null;
+  recommended_qty: number;
+  order_qty: number;
+  order_by: string | null;
+  days_until_order: number | null;
+  urgency: Urgency;
+  why: string;
+  trend_name: string | null;
+  trend_driven: boolean;
+  override: { qty: number; was: number; reason: string; at: string | null } | null;
+}
+
+export interface BuyList {
+  generated_on: string;
+  items: BuyListItem[];
+  counts: { now: number; this_week: number; this_month: number; later: number; total: number };
+}
+
+export function getBuyList(token: string, includeAll = false) {
+  return request<BuyList>(`/buy-list${query({ include_all: includeAll || undefined })}`, { token });
+}
+
+export function setOverride(token: string, productId: string, body: { qty: number; reason: string }) {
+  return request<{ id: string }>(`/buy-list/${productId}/override`, { method: "POST", token, json: body });
+}
+
+export interface OverrideEntry {
+  id: string;
+  product_id: string;
+  product_name: string;
+  recommended_qty: number;
+  override_qty: number;
+  reason: string;
+  decided_on: string;
+  evaluated_on: string;
+  status: "pending" | "evaluated";
+  needed: number | null;
+  winner: "override" | "recommendation" | "same" | null;
+}
+
+export function getOverrides(token: string) {
+  return request<{ summary: { total: number; evaluated: number; override_closer: number; recommendation_closer: number; same: number; pending: number }; items: OverrideEntry[] }>("/buy-list/overrides", { token });
+}
+
+/** The buy list as a spreadsheet. A plain link cannot send the sign-in token, so the file is fetched and saved from the page. */
+export async function downloadBuyListCsv(token: string): Promise<void> {
+  const res = await fetch(`${API_URL}/buy-list/export.csv`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new ApiError(res.status, res.statusText);
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `buy-list-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}

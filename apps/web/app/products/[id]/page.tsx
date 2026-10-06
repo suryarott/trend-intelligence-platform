@@ -10,6 +10,7 @@ import { ProductImage, categoryLabel } from "@/components/ProductImage";
 import { ProductEnrichmentCard } from "@/components/ProductEnrichmentCard";
 import { MarketTrendCard } from "@/components/MarketTrendCard";
 import { PricePositionCard } from "@/components/PricePositionCard";
+import { ForecastCard } from "@/components/ForecastCard";
 import {
   ArrowLeft,
   Sparkles,
@@ -243,6 +244,8 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
             </GlassCard>
 
             {session && <MarketTrendCard token={session.accessToken} productId={product.id} />}
+
+            {session && <ForecastCard token={session.accessToken} productId={product.id} role={session.role} />}
 
             {session && <PricePositionCard token={session.accessToken} productId={product.id} role={session.role} />}
 

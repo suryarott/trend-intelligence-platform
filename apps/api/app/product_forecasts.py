@@ -1,0 +1,110 @@
+"""Loading a product's sales and stockouts, forecasting from them (app/demand_forecast.py), and saving the weekly
+forecast so a week can later be compared with what actually sold.
+
+All reads are tenant-scoped by row-level security: the caller's session already has its organization set."""
+
+from __future__ import annotations
+
+import uuid
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from app.demand_forecast import MIN_WEEKS, build_forecast, build_weeks
+from app.models import ProductForecast, ProductStockout, SalesHistory
+
+
+def today_utc() -> date:
+    return datetime.now(timezone.utc).date()
+
+
+async def load_inputs(db, product_ids: list[uuid.UUID] | None = None) -> tuple[dict, dict]:
+    """({product_id: daily rows}, {product_id: [(start, end)]}) for this organization's products. A day's sales are
+    summed across channels: the forecast is for the product, not for a shop."""
+    sales_query = select(
+        SalesHistory.product_id, SalesHistory.sale_date, func.sum(SalesHistory.units_sold),
+        func.sum(func.coalesce(SalesHistory.returned_units, 0)), func.max(SalesHistory.promo),
+    ).where(SalesHistory.product_id.is_not(None)).group_by(SalesHistory.product_id, SalesHistory.sale_date)
+    stock_query = select(ProductStockout.product_id, ProductStockout.start_date, ProductStockout.end_date)
+    if product_ids is not None:
+        sales_query = sales_query.where(SalesHistory.product_id.in_(product_ids))
+        stock_query = stock_query.where(ProductStockout.product_id.in_(product_ids))
+    rows: dict = defaultdict(list)
+    for product_id, day, units, returned, promo in (await db.execute(sales_query)).all():
+        rows[product_id].append({"sale_date": day, "units_sold": int(units or 0), "returned_units": int(returned or 0), "promo": promo})
+    stockouts: dict = defaultdict(list)
+    for product_id, start, end in (await db.execute(stock_query)).all():
+        stockouts[product_id].append((start, end))
+    return rows, stockouts
+
+
+def forecast_product(rows: dict, stockouts: dict, product_id: uuid.UUID, today: date | None = None) -> dict:
+    return build_forecast(rows.get(product_id, []), stockouts.get(product_id, []), today or today_utc())
+
+
+async def save_weekly_forecast(db, organization_id: uuid.UUID, product_id: uuid.UUID, result: dict, made_on: date) -> int:
+    """Upserts the 12 forecast weeks of a ready forecast under `made_on` (re-running the same Monday replaces them)."""
+    if result.get("state") != "ready":
+        return 0
+    for point in result["forecast"]:
+        values = dict(
+            organization_id=organization_id, product_id=product_id, made_on=made_on,
+            week_start=date.fromisoformat(point["week_start"]), units=point["units"], low=point["low"], high=point["high"],
+            method=result["method"],
+        )
+        await db.execute(
+            pg_insert(ProductForecast).values(**values).on_conflict_do_update(
+                constraint="uq_product_forecasts_made_week",
+                set_={k: values[k] for k in ("units", "low", "high", "method")},
+            )
+        )
+    return len(result["forecast"])
+
+
+async def reconcile(db, product_ids: list[uuid.UUID] | None = None, today: date | None = None, weeks: int = 12) -> list[dict]:
+    """Forecast vs what actually sold, week by week, for the weeks that are over. Each week is compared with the latest
+    forecast made at least a week before it started (a forecast made on the day cannot be wrong)."""
+    today = today or today_utc()
+    last_done = _monday(today) - timedelta(weeks=1)
+    first = last_done - timedelta(weeks=weeks - 1)
+    query = select(ProductForecast).where(ProductForecast.week_start >= first, ProductForecast.week_start <= last_done)
+    if product_ids is not None:
+        query = query.where(ProductForecast.product_id.in_(product_ids))
+    snapshots = (await db.execute(query)).scalars().all()
+    chosen: dict[tuple, ProductForecast] = {}
+    for s in snapshots:
+        if s.made_on > s.week_start - timedelta(days=7):
+            continue
+        key = (s.product_id, s.week_start)
+        if key not in chosen or s.made_on > chosen[key].made_on:
+            chosen[key] = s
+    if not chosen:
+        return []
+    rows, _ = await load_inputs(db, list({k[0] for k in chosen}))
+    out = []
+    for (product_id, week_start), snap in sorted(chosen.items(), key=lambda kv: (kv[0][1], str(kv[0][0]))):
+        actual = _net_units(rows.get(product_id, []), week_start)
+        out.append({
+            "product_id": product_id, "week_start": week_start, "forecast": float(snap.units), "low": float(snap.low),
+            "high": float(snap.high), "actual": actual, "method": snap.method, "made_on": snap.made_on,
+        })
+    return out
+
+
+def _monday(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
+def _net_units(rows: list[dict], week_start: date) -> int:
+    end = week_start + timedelta(days=6)
+    units = returned = 0
+    for r in rows:
+        if week_start <= r["sale_date"] <= end:
+            units += r["units_sold"]
+            returned += r["returned_units"]
+    return max(0, units - returned)
+
+
+__all__ = ["MIN_WEEKS", "build_weeks", "forecast_product", "load_inputs", "reconcile", "save_weekly_forecast", "today_utc"]

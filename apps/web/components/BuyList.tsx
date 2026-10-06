@@ -1,0 +1,431 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { AlertCircle, Loader2 } from "lucide-react";
+import { GlassCard } from "./GlassCard";
+import { StatusBadge, StatusVariant } from "./StatusBadge";
+import {
+  ApiError,
+  BuyList as BuyListData,
+  BuyListItem,
+  ForecastAccuracyReport,
+  OverrideEntry,
+  Urgency,
+  getBuyList,
+  getForecastAccuracy,
+  getOverrides,
+  setOverride,
+} from "@/lib/api";
+import { shortDate } from "./ForecastCard";
+import { plural } from "@/lib/utils";
+
+const EDITOR_ROLES = ["client_admin", "client_manager"];
+const num = (v: number | null | undefined) => (v === null || v === undefined ? "n/a" : Math.round(v).toLocaleString("en-US"));
+const pct = (v: number | null | undefined) => (v === null || v === undefined ? "n/a" : `${Math.round(v * 100)}%`);
+
+export const URGENCY: Record<Urgency, { label: string; variant: StatusVariant }> = {
+  now: { label: "Order now", variant: "rose" },
+  this_week: { label: "This week", variant: "amber" },
+  this_month: { label: "This month", variant: "sky" },
+  later: { label: "Later", variant: "neutral" },
+  none: { label: "No order needed", variant: "emerald" },
+};
+
+/** "Order by Oct 12" / "Order by today" / "Past its order date (3 days ago)". */
+export function orderByText(item: Pick<BuyListItem, "order_by" | "days_until_order">): string {
+  if (!item.order_by || item.days_until_order === null) return "n/a";
+  if (item.days_until_order < 0) return `${shortDate(item.order_by)} (${-item.days_until_order} days ago)`;
+  if (item.days_until_order === 0) return "Today";
+  return shortDate(item.order_by);
+}
+
+function Notice({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
+      <AlertCircle className="h-4 w-4 flex-shrink-0" />
+      <span>{children}</span>
+    </div>
+  );
+}
+
+/** Change the quantity on one line. The reason is required: it is what makes the change something we can later check. */
+export function OverrideDialog({ token, item, onClose, onSaved }: { token: string; item: BuyListItem; onClose: () => void; onSaved: () => void }) {
+  const [qty, setQty] = useState(String(item.order_qty));
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const parsed = Number(qty);
+  const valid = qty.trim() !== "" && Number.isInteger(parsed) && parsed >= 0 && reason.trim().length >= 3;
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (!valid) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await setOverride(token, item.product_id, { qty: parsed, reason: reason.trim() });
+      onSaved();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not save that change.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div role="dialog" aria-modal="true" aria-label={`Change the order for ${item.product_name}`} className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+      <GlassCard className="w-full max-w-md p-6 space-y-4">
+        <div>
+          <h3 className="text-base font-semibold text-white">Change the order for {item.product_name}</h3>
+          <p className="mt-1 text-xs text-white/50">
+            We suggest {num(item.recommended_qty)} units. Enter what you will really order and why. Once the weeks it has to cover have passed, we
+            compare both numbers with what was actually needed, so you can see whose call was better.
+          </p>
+        </div>
+        <form onSubmit={save} className="space-y-3">
+          <label className="block text-xs text-white/60">
+            Units you will order
+            <input
+              type="number"
+              min={0}
+              step={1}
+              value={qty}
+              onChange={(e) => setQty(e.target.value)}
+              className="mt-1 block w-full rounded-lg bg-white/[0.04] border border-white/[0.1] px-3 py-2 text-sm text-white"
+            />
+          </label>
+          <label className="block text-xs text-white/60">
+            Why (required)
+            <textarea
+              value={reason}
+              maxLength={500}
+              rows={3}
+              placeholder="For example: a supplier discount at 600 units, or a big order is coming"
+              onChange={(e) => setReason(e.target.value)}
+              className="mt-1 block w-full rounded-lg bg-white/[0.04] border border-white/[0.1] px-3 py-2 text-sm text-white placeholder:text-white/30"
+            />
+          </label>
+          {error && <p className="text-xs text-rose-400">{error}</p>}
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={onClose} className="rounded-lg border border-white/[0.1] px-4 py-2 text-xs text-white/70 hover:text-white">
+              Cancel
+            </button>
+            <button type="submit" disabled={!valid || busy} className="rounded-lg bg-teal-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50">
+              {busy ? "Saving…" : "Save change"}
+            </button>
+          </div>
+        </form>
+      </GlassCard>
+    </div>
+  );
+}
+
+export function BuyListPanel({ token, role }: { token: string; role: string }) {
+  const [data, setData] = useState<BuyListData | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<BuyListItem | null>(null);
+  const canEdit = EDITOR_ROLES.includes(role);
+
+  const load = useCallback(async () => {
+    try {
+      setData(await getBuyList(token, showAll));
+      setError(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't load the buy list.");
+    }
+  }, [token, showAll]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (error) return <Notice>{error}</Notice>;
+  if (!data) return <div className="h-40 rounded-2xl bg-white/[0.04] animate-pulse" />;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2 text-xs">
+          <StatusBadge label={`${data.counts.now} to order now`} variant={data.counts.now ? "rose" : "neutral"} />
+          <StatusBadge label={`${data.counts.this_week} this week`} variant={data.counts.this_week ? "amber" : "neutral"} />
+          <StatusBadge label={`${data.counts.this_month} this month`} variant="neutral" />
+        </div>
+        <label className="flex items-center gap-2 text-xs text-white/50">
+          <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
+          Show products that need no order
+        </label>
+      </div>
+
+      {data.items.length === 0 ? (
+        <GlassCard className="p-6 text-sm text-white/60 space-y-2">
+          <p>Nothing to order right now.</p>
+          <p className="text-xs text-white/40">
+            The list is built from your stock levels, lead times and sales. Add stock and lead time to products in the{" "}
+            <Link href="/catalog" className="text-teal-300 hover:underline">Product Catalog</Link>, and{" "}
+            <Link href="/sales" className="text-teal-300 hover:underline">upload sales</Link> so we can work out how fast each one sells.
+          </p>
+        </GlassCard>
+      ) : (
+        <GlassCard className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left text-[11px] uppercase tracking-wider text-white/40">
+                <th className="px-4 py-3 font-medium">When</th>
+                <th className="px-4 py-3 font-medium">Product</th>
+                <th className="px-4 py-3 font-medium text-right">On hand</th>
+                <th className="px-4 py-3 font-medium text-right">Selling</th>
+                <th className="px-4 py-3 font-medium text-right">Cover</th>
+                <th className="px-4 py-3 font-medium text-right">Order</th>
+                <th className="px-4 py-3 font-medium">Order by</th>
+                <th className="px-4 py-3 font-medium">Why</th>
+                {canEdit && <th className="px-4 py-3" />}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/[0.05]">
+              {data.items.map((item) => (
+                <tr key={item.product_id} className="align-top text-white/80">
+                  <td className="px-4 py-3">
+                    <StatusBadge label={URGENCY[item.urgency].label} variant={URGENCY[item.urgency].variant} />
+                  </td>
+                  <td className="px-4 py-3">
+                    <Link href={`/products/${item.product_id}`} className="font-medium text-white hover:text-teal-300">
+                      {item.product_name}
+                    </Link>
+                    {item.sku && <span className="block font-mono text-[11px] text-white/30">{item.sku}</span>}
+                  </td>
+                  <td className="px-4 py-3 text-right tabular-nums">{num(item.on_hand)}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">
+                    {num(item.adjusted_weekly)}/wk
+                    <span className="block text-[11px] text-white/30">{item.rate_source === "sales" ? "from your sales" : "rate you entered"}</span>
+                  </td>
+                  <td className="px-4 py-3 text-right tabular-nums">{item.weeks_of_cover === null ? "n/a" : `${item.weeks_of_cover.toFixed(1)} wk`}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">
+                    <span className="font-bold text-white">{num(item.order_qty)}</span>
+                    {item.override && <span className="block text-[11px] text-amber-300">changed from {num(item.override.was)}</span>}
+                  </td>
+                  <td className="px-4 py-3 whitespace-nowrap">{orderByText(item)}</td>
+                  <td className="px-4 py-3 text-white/60 max-w-xs">
+                    {item.why}
+                    {item.override && <span className="block text-[11px] text-white/40">Your reason: {item.override.reason}</span>}
+                  </td>
+                  {canEdit && (
+                    <td className="px-4 py-3 text-right">
+                      <button type="button" onClick={() => setEditing(item)} className="rounded-lg border border-white/[0.1] px-3 py-1.5 text-[11px] text-white/70 hover:text-white">
+                        Change
+                      </button>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </GlassCard>
+      )}
+      <p className="text-[11px] text-white/30">Suggestions only: nothing here places an order. Dates are the last day to order so stock arrives before it runs out.</p>
+
+      {editing && (
+        <OverrideDialog
+          token={token}
+          item={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            load();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+export function AccuracyPanel({ token }: { token: string }) {
+  const [data, setData] = useState<ForecastAccuracyReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getForecastAccuracy(token)
+      .then(setData)
+      .catch((err) => setError(err instanceof ApiError ? err.message : "Couldn't load the accuracy report."));
+  }, [token]);
+
+  if (error) return <Notice>{error}</Notice>;
+  if (!data) return <div className="h-40 rounded-2xl bg-white/[0.04] animate-pulse" />;
+
+  const { portfolio: p, reconciliation: r } = data;
+  const ready = data.products.filter((x) => x.state === "ready");
+  const waiting = data.products.filter((x) => x.state !== "ready");
+
+  return (
+    <div className="space-y-4">
+      <GlassCard variant="glow" className="p-5 space-y-2">
+        <p className="text-sm font-semibold text-white">How close the forecasts are</p>
+        {p.wmape === null ? (
+          <p className="text-xs text-white/50">
+            No product has enough sales to check yet ({p.insufficient} too new, {p.stale} with old data). A product needs 12 complete weeks of sales.
+          </p>
+        ) : (
+          <>
+            <p className="text-sm text-white/80">
+              Across {plural(p.ready, "product")}, on weeks the forecast had not seen, it was typically off by <span className="font-bold text-white">{pct(p.wmape)}</span>. A plain
+              average of the last 4 weeks was off by {pct(p.naive_wmape)}.
+              {p.improvement_pct > 0 ? ` That is ${p.improvement_pct}% better.` : " So for now it is no better than the plain average, and we use the plain average."}
+            </p>
+            {p.bias_pct !== null && Math.abs(p.bias_pct) >= 3 && (
+              <p className="text-xs text-white/50">On the whole it forecasts too {p.bias_pct > 0 ? "high" : "low"} by about {Math.abs(Math.round(p.bias_pct))}%.</p>
+            )}
+          </>
+        )}
+      </GlassCard>
+
+      <GlassCard className="p-5 space-y-2">
+        <p className="text-sm font-semibold text-white">Forecast against what really sold</p>
+        {r.weeks.length === 0 ? (
+          <p className="text-xs text-white/50">{r.note ?? "Forecasts are saved every Monday. Once a week has passed, it appears here next to what sold."}</p>
+        ) : (
+          <>
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-[11px] uppercase tracking-wider text-white/40">
+                  <th className="py-2 font-medium">Week of</th>
+                  <th className="py-2 font-medium text-right">Forecast</th>
+                  <th className="py-2 font-medium text-right">Sold</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.05] text-white/80">
+                {r.weeks.map((w) => (
+                  <tr key={w.week_start}>
+                    <td className="py-2">{shortDate(w.week_start)}</td>
+                    <td className="py-2 text-right tabular-nums">{num(w.forecast)}</td>
+                    <td className="py-2 text-right tabular-nums">{num(w.actual)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {r.wmape !== null && <p className="text-[11px] text-white/40">Typically off by {pct(r.wmape)} across {plural(r.products, "product")}.</p>}
+          </>
+        )}
+      </GlassCard>
+
+      {ready.length > 0 && (
+        <GlassCard className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left text-[11px] uppercase tracking-wider text-white/40">
+                <th className="px-4 py-3 font-medium">Product</th>
+                <th className="px-4 py-3 font-medium">Method</th>
+                <th className="px-4 py-3 font-medium text-right">Typical miss</th>
+                <th className="px-4 py-3 font-medium text-right">Plain average</th>
+                <th className="px-4 py-3 font-medium text-right">Bias</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/[0.05] text-white/80">
+              {ready.map((x) => (
+                <tr key={x.product_id}>
+                  <td className="px-4 py-3">
+                    <Link href={`/products/${x.product_id}`} className="hover:text-teal-300">{x.product_name}</Link>
+                  </td>
+                  <td className="px-4 py-3">{x.method}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">{pct(x.wmape)}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">{pct(x.naive_wmape)}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">{x.bias_pct === null || x.bias_pct === undefined ? "n/a" : `${x.bias_pct > 0 ? "+" : ""}${Math.round(x.bias_pct)}%`}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </GlassCard>
+      )}
+
+      {waiting.length > 0 && (
+        <p className="text-xs text-white/40">
+          Not forecast yet: {waiting.filter((x) => x.state === "insufficient").length} with too few weeks of sales,{" "}
+          {waiting.filter((x) => x.state === "stale").length} with sales that stopped more than 6 weeks ago.
+        </p>
+      )}
+    </div>
+  );
+}
+
+const WINNER: Record<NonNullable<OverrideEntry["winner"]>, { label: string; variant: StatusVariant }> = {
+  override: { label: "Your number was closer", variant: "emerald" },
+  recommendation: { label: "The suggestion was closer", variant: "indigo" },
+  same: { label: "Equally close", variant: "neutral" },
+};
+
+export function ChangesPanel({ token }: { token: string }) {
+  const [data, setData] = useState<Awaited<ReturnType<typeof getOverrides>> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getOverrides(token)
+      .then(setData)
+      .catch((err) => setError(err instanceof ApiError ? err.message : "Couldn't load your changes."));
+  }, [token]);
+
+  if (error) return <Notice>{error}</Notice>;
+  if (!data) return <div className="h-40 rounded-2xl bg-white/[0.04] animate-pulse" />;
+
+  const s = data.summary;
+  if (data.items.length === 0) {
+    return <GlassCard className="p-6 text-sm text-white/60">You have not changed any quantities. When you do, we keep your reason and later show whether your number or ours was closer to what was needed.</GlassCard>;
+  }
+  return (
+    <div className="space-y-4">
+      <GlassCard className="p-5 text-sm text-white/80">
+        {s.evaluated === 0 ? (
+          <>You have made {plural(s.total, "change")}. None has run its course yet, so it is too early to say whose number was closer.</>
+        ) : (
+          <>
+            Of {plural(s.evaluated, "change")} that {s.evaluated === 1 ? "has" : "have"} run {s.evaluated === 1 ? "its" : "their"} course, your number was closer{" "}
+            {plural(s.override_closer, "time")}, ours {plural(s.recommendation_closer, "time")}
+            {s.same ? ` and ${s.same} ${s.same === 1 ? "was" : "were"} equal` : ""}.
+          </>
+        )}
+      </GlassCard>
+      <GlassCard className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wider text-white/40">
+              <th className="px-4 py-3 font-medium">Date</th>
+              <th className="px-4 py-3 font-medium">Product</th>
+              <th className="px-4 py-3 font-medium text-right">We said</th>
+              <th className="px-4 py-3 font-medium text-right">You ordered</th>
+              <th className="px-4 py-3 font-medium">Your reason</th>
+              <th className="px-4 py-3 font-medium">Result</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/[0.05] text-white/80">
+            {data.items.map((o) => (
+              <tr key={o.id} className="align-top">
+                <td className="px-4 py-3 whitespace-nowrap">{shortDate(o.decided_on)}</td>
+                <td className="px-4 py-3">{o.product_name}</td>
+                <td className="px-4 py-3 text-right tabular-nums">{num(o.recommended_qty)}</td>
+                <td className="px-4 py-3 text-right tabular-nums">{num(o.override_qty)}</td>
+                <td className="px-4 py-3 text-white/60 max-w-xs">{o.reason}</td>
+                <td className="px-4 py-3">
+                  {o.status === "pending" || !o.winner ? (
+                    <span className="text-white/40">Checked after {shortDate(o.evaluated_on)}</span>
+                  ) : (
+                    <>
+                      <StatusBadge label={WINNER[o.winner].label} variant={WINNER[o.winner].variant} />
+                      <span className="block text-[11px] text-white/40">{num(o.needed)} were needed</span>
+                    </>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </GlassCard>
+    </div>
+  );
+}
+
+export function DownloadButton({ onClick, busy }: { onClick: () => void; busy: boolean }) {
+  return (
+    <button type="button" onClick={onClick} disabled={busy} className="flex items-center gap-2 rounded-xl border border-white/[0.1] px-4 py-2 text-xs text-white/70 hover:text-white disabled:opacity-50">
+      {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+      <span>Download as spreadsheet</span>
+    </button>
+  );
+}

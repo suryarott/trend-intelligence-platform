@@ -23,12 +23,12 @@ to a forecast from the client's own sales as that data arrives.* Both halves tog
 | Article says a good product has | We have today | Gap |
 |---|---|---|
 | **Order history per SKU, day and channel** | `sales_history` table: date, SKU, units, revenue, discount, channel. CSV upload and a Shopify sync (built, off) | Works, but see the first finding below |
-| **A unit forecast with a range** (confidence intervals) | A 0 to 100 demand *signal* and a recommended restock quantity. No units forecast per week, no range | **Missing** |
-| **Backtest on held-out data; report MAPE, bias, WMAPE** | `forecast_outcomes` stores predicted signal vs actual units each week. Nothing computes or shows an accuracy figure. Planned in the forecasting plan (sprints 15 to 17), not built | **Missing** |
-| **Start with a naive baseline, then prove complexity adds value** (FVA) | No baseline to compare against | **Missing** |
-| **Demand decomposition: baseline vs promotion uplift** | Discount is stored per sale. No promotion tag, no uplift | Missing |
-| **Stockout history, so a stockout is not read as low demand** | Not collected | Missing |
-| **Returns** (25 to 40% in apparel) | Not collected | Missing |
+| **A unit forecast with a range** (confidence intervals) | Built 2026-10-05: 12 weeks of units per product with a range, on the product page | **Built** (needs 12+ weeks of sales) |
+| **Backtest on held-out data; report MAPE, bias, WMAPE** | Built 2026-10-05: rolling-origin backtest per product; WMAPE, MAPE and bias on the product page and the Forecast accuracy tab | **Built** |
+| **Start with a naive baseline, then prove complexity adds value** (FVA) | Built: the 4-week average is the baseline; another method is used only if it beats it by 3% on unseen weeks, and the screen says by how much | **Built** |
+| **Demand decomposition: baseline vs promotion uplift** | Built: `promo` column; promotion weeks set apart and the uplift reported; trend push shown apart from the normal rate | **Built** (channel-level split not built) |
+| **Stockout history, so a stockout is not read as low demand** | Built: client-entered out-of-stock periods are put back to the normal rate | **Built** (entered by hand, no automatic detection) |
+| **Returns** (25 to 40% in apparel) | Built: `returns` column; returns come off the demand | **Built** |
 | **Multi-channel view and cannibalisation** | Channel is stored; nothing uses it | Partial |
 | **Lead times, safety stock, MOQ** | Yes: lead time, safety days and MOQ per product; lead-time-aware order quantity built (off until scoring rule v3.1 is published) | Have |
 | **Search trends as a leading indicator** | Yes: Google Trends curve per product, market-trend score, rising related queries | Have |
@@ -37,13 +37,17 @@ to a forecast from the client's own sales as that data arrives.* Both halves tog
 | **Demand sensing alerts for viral spikes** | Alert rules (webhook, email) on trends and opportunities | Partial: no "this product's trend just spiked" alert tied to the client's own SKUs |
 | **New-product cold start** | Fallback chain: product, then category, then a neutral prior; "market ideas" for adjacent products | Partial: no look-alike (analog) matching |
 | **Explainability for planner trust** | Every opportunity carries evidence, risks and a next step | Have, a strength |
-| **Weekly purchase-order output** | A restock recommendation per product on its page. No single weekly "buy list", no export | **Missing** |
-| **Planner overrides and their value** | Clients can mark an opportunity accurate or inaccurate. No override of a quantity, no tracking | Missing |
-| **Forecast vs actual reconciliation report** | None | Missing |
+| **Weekly purchase-order output** | Built: `/buy-list`, most urgent first, last day to order, why, CSV download | **Built** |
+| **Planner overrides and their value** | Built: change a quantity with a required reason; later scored against what was needed (Your changes tab) | **Built** |
+| **Forecast vs actual reconciliation report** | Built: the Monday job saves forecasts; the Forecast accuracy tab sets each past week beside what sold (fills in as weeks pass) | **Built** |
 | **Weather, macro indicators** | None | Skip for now: low value for our clients |
 | **S&OP scenarios, finance working-capital view** | None | Later |
 
-## The most important finding (verified in the code)
+## The most important finding (verified in the code) - fixed 2026-10-05
+
+Status: slices 1, 1b, 2, 3 and 4 below are built and tested locally (not yet deployed). The restock rate now comes from sales when
+nothing is typed, and for every client once scoring rule v3.1 is published. Not built: demand-sensing alert on a client's own
+product, look-alike forecasts for new products (slice 5).
 
 **The restock quantity does not use the client's sales history.** The sales rate it multiplies
 (`avg_weekly_sell_through`) is a number the client types in or uploads in the catalogue sheet.

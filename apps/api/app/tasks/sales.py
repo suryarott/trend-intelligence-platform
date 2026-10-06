@@ -3,9 +3,11 @@ rows. Same row-level error-handling shape as app/tasks/catalog.py's
 parse_catalog_csv (Sprint 1-2) — a bad row is rejected and recorded,
 everything else in the file still gets processed.
 
-Required columns: date, sku, units_sold. Optional: revenue, discount,
-sales_channel — matching the CSV schema docs/FORECASTING_ENGINE_PLAN.md's
-research source proposed (date/SKU/quantity/revenue). A row whose sku
+Required columns: date, sku, units sold. Optional: revenue, discount, sales channel, returns (units sent back) and
+promo (a promotion label, or yes/no) — the last two let the forecast (app/demand_forecast.py) read demand cleanly.
+Headers are matched the way the catalogue import does it (any case, common alternative names, app/sales_fields.py);
+dates may be ISO, US, day-first or written out; the separator may be a comma, semicolon or tab; the file may be UTF-8
+or Windows-encoded. A row whose sku
 matches no product yet is still kept (product_id NULL) rather than
 rejected — the same graceful-degradation instinct as BR-014: the catalog
 upload that would resolve it might simply not have happened yet; it gets
@@ -26,17 +28,20 @@ import asyncio
 import csv
 import io
 import uuid
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 
 from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from app.catalog_fields import sniff_delimiter
 from app.db import fresh_worker_session, set_tenant
 from app.models import Product, SalesHistory, SalesUpload
+from app.sales_fields import canonical_header, detect_day_first, parse_promo, parse_sale_date, parse_units
 from app.worker import celery_app
 
 REQUIRED_COLUMNS = ("date", "sku", "units_sold")
 OPTIONAL_NUMERIC_COLUMNS = ("revenue", "discount")
+_COLUMN_LABEL = {"date": "a date", "sku": "a SKU", "units_sold": "a units sold (quantity)"}
 
 
 @celery_app.task(name="app.tasks.sales.parse_sales_csv")
@@ -79,27 +84,49 @@ async def _parse_sales_csv(upload_id: str, organization_id: str, csv_content: st
         return result
 
 
-def _parse_date(raw: str) -> date | None:
-    try:
-        return date.fromisoformat(raw.strip())
-    except ValueError:
-        return None
+def _row_error(line_number: int, message: str) -> dict:
+    return {"row": line_number, "severity": "error", "message": f"Row {line_number}: {message}"}
+
+
+def _row_warning(line_number: int, message: str) -> dict:
+    return {"row": line_number, "severity": "warning", "message": f"Row {line_number}: {message}"}
 
 
 async def _process_rows(db, upload: SalesUpload, organization_id: str, csv_content: str) -> dict:
-    reader = csv.DictReader(io.StringIO(csv_content))
+    reader = csv.DictReader(io.StringIO(csv_content), delimiter=sniff_delimiter(csv_content))
     fieldnames = reader.fieldnames or []
-    missing_columns = [c for c in REQUIRED_COLUMNS if c not in fieldnames]
+    colmap = {h: canonical_header(h) for h in fieldnames if h}
+    present = set(colmap.values())
+    missing_columns = [c for c in REQUIRED_COLUMNS if c not in present]
     if missing_columns:
         upload.status = "failed"
         upload.total_rows = 0
         upload.error_count = 1
+        found = ", ".join(h.strip() for h in fieldnames if h and h.strip()) or "no column headings"
+        wanted = " and ".join(_COLUMN_LABEL[c] for c in missing_columns)
         upload.errors = [
-            {"row": 0, "severity": "error", "message": f"Missing required column(s): {', '.join(missing_columns)}"}
+            {
+                "row": 0,
+                "severity": "error",
+                "message": (
+                    f"We could not find {wanted} column. We found: {found}. Please rename the column(s) to "
+                    "Date, SKU and Units Sold and upload again."
+                ),
+            }
         ]
         upload.completed_at = datetime.now(timezone.utc)
         await db.commit()
         return {"success_count": 0, "error_count": 1}
+
+    rows = []
+    for raw_row in reader:
+        row: dict = {}
+        for raw_name, value in raw_row.items():
+            name = colmap.get(raw_name)
+            if name and name not in row:  # first column wins if two headers mean the same thing
+                row[name] = value
+        rows.append(row)
+    day_first = detect_day_first([(r.get("date") or "") for r in rows])
 
     # SKU -> product_id, looked up once for the whole file rather than
     # per-row — this org's catalog doesn't change mid-upload.
@@ -116,75 +143,63 @@ async def _process_rows(db, upload: SalesUpload, organization_id: str, csv_conte
     # (sku, date, channel) -> summed day totals; see module docstring.
     daily: dict[tuple, dict] = {}
 
-    for line_number, row in enumerate(reader, start=2):  # row 1 is the header
+    for line_number, row in enumerate(rows, start=2):  # row 1 is the header
         total_rows += 1
         sku = (row.get("sku") or "").strip()
         raw_date = (row.get("date") or "").strip()
         raw_units = (row.get("units_sold") or "").strip()
 
-        missing = [c for c, v in (("sku", sku), ("date", raw_date), ("units_sold", raw_units)) if not v]
+        missing = [c for c, v in (("sku", sku), ("date", raw_date), ("units sold", raw_units)) if not v]
         if missing:
             row_errors += 1
-            entries.append(
-                {"row": line_number, "severity": "error", "message": f"Row {line_number}: missing {', '.join(missing)}"}
-            )
+            entries.append(_row_error(line_number, f"missing {', '.join(missing)}"))
             continue
 
-        sale_date = _parse_date(raw_date)
+        sale_date = parse_sale_date(raw_date, day_first)
         if sale_date is None:
             row_errors += 1
-            entries.append(
-                {
-                    "row": line_number,
-                    "severity": "error",
-                    "message": f"Row {line_number}: date '{raw_date}' is not ISO format (YYYY-MM-DD)",
-                }
-            )
+            entries.append(_row_error(line_number, f"date '{raw_date}' is not a date we can read (try 2026-10-05 or 10/5/2026)"))
             continue
 
         try:
-            units_sold = int(raw_units)
-            if units_sold < 0:
-                raise ValueError("negative units_sold")
+            units_sold = parse_units(raw_units)
         except ValueError:
             row_errors += 1
-            entries.append(
-                {
-                    "row": line_number,
-                    "severity": "error",
-                    "message": f"Row {line_number}: units_sold '{raw_units}' is not a non-negative integer",
-                }
-            )
+            entries.append(_row_error(line_number, f"units sold '{raw_units}' is not a non-negative whole number"))
             continue
 
         numeric_optional: dict[str, float | None] = {}
-        bad_optional = False
         for col in OPTIONAL_NUMERIC_COLUMNS:
             raw_val = (row.get(col) or "").strip()
             if not raw_val:
                 numeric_optional[col] = None
                 continue
             try:
-                numeric_optional[col] = float(raw_val)
+                numeric_optional[col] = float(_clean_money(raw_val))
             except ValueError:
-                bad_optional = True
-                entries.append(
-                    {
-                        "row": line_number,
-                        "severity": "warning",
-                        "message": f"Row {line_number}: '{col}' value '{raw_val}' is not numeric — stored as null",
-                    }
-                )
+                entries.append(_row_warning(line_number, f"'{col}' value '{raw_val}' is not numeric — stored as null"))
                 numeric_optional[col] = None
-        del bad_optional  # recorded as a warning above, not a row-level error
+
+        returned = None
+        raw_returned = (row.get("returned_units") or "").strip()
+        if raw_returned:
+            try:
+                returned = parse_units(raw_returned, "returns")
+            except ValueError:
+                entries.append(_row_warning(line_number, f"returns '{raw_returned}' is not a number of units — ignored"))
 
         channel = (row.get("sales_channel") or "").strip() or None
         key = (sku, sale_date, channel)
-        agg = daily.setdefault(key, {"units_sold": 0, "revenue": None, "discount": None})
+        agg = daily.setdefault(key, {"units_sold": 0, "revenue": None, "discount": None, "returned_units": None, "promo": None})
         agg["units_sold"] += units_sold
         for col in OPTIONAL_NUMERIC_COLUMNS:
             if numeric_optional[col] is not None:
                 agg[col] = (agg[col] or 0.0) + numeric_optional[col]
+        if returned is not None:
+            agg["returned_units"] = (agg["returned_units"] or 0) + returned
+        promo = parse_promo(row.get("promo"))
+        if promo and not agg["promo"]:
+            agg["promo"] = promo
 
     unmatched: set[str] = set()
     for (sku, sale_date, channel), agg in daily.items():
@@ -199,6 +214,8 @@ async def _process_rows(db, upload: SalesUpload, organization_id: str, csv_conte
             units_sold=agg["units_sold"],
             revenue=agg["revenue"],
             discount=agg["discount"],
+            returned_units=agg["returned_units"],
+            promo=agg["promo"],
             sales_channel=channel,
             source="csv_upload",
             upload_id=upload.id,
@@ -210,7 +227,7 @@ async def _process_rows(db, upload: SalesUpload, organization_id: str, csv_conte
             .on_conflict_do_update(
                 index_elements=["source", "external_id"],
                 index_where=text("external_id IS NOT NULL"),
-                set_={k: values[k] for k in ("product_id", "units_sold", "revenue", "discount", "upload_id")},
+                set_={k: values[k] for k in ("product_id", "units_sold", "revenue", "discount", "returned_units", "promo", "upload_id")},
             )
         )
     if unmatched:
@@ -233,6 +250,13 @@ async def _process_rows(db, upload: SalesUpload, organization_id: str, csv_conte
     await db.commit()
 
     return {"success_count": upload.success_count, "error_count": row_errors}
+
+
+def _clean_money(raw: str) -> str:
+    """"$1,200.50" / "1.200,50" / "89,50" -> a plain number string, the same reading prices get in the catalogue."""
+    from app.catalog_fields import _plain_number
+
+    return _plain_number(raw)
 
 
 async def link_unmatched_sales(db, organization_id) -> int:

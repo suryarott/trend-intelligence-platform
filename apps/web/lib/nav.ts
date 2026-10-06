@@ -12,6 +12,7 @@ import {
   Package,
   Search,
   Settings,
+  ShoppingCart,
   Sliders,
   Sparkles,
   Target,
@@ -57,6 +58,7 @@ export const CLIENT_NAVIGATION: NavGroup[] = [
     label: "Actions & Workflows",
     items: [
       { name: "Opportunities", href: "/opportunities", icon: Sparkles },
+      { name: "Buy List", href: "/buy-list", icon: ShoppingCart },
       { name: "Alert Rules", href: "/alerts", icon: Bell },
       { name: "Intelligence Reports", href: "/reports", icon: FileText },
     ],

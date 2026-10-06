@@ -1107,6 +1107,10 @@ class PurchaseRecommendation(Base):
     # score doesn't support").
     trend_driven: Mapped[bool] = mapped_column(Boolean, nullable=False)
     scoring_rules_version: Mapped[str] = mapped_column(String, nullable=False)
+    # Migration 0056: where the weekly sales rate came from — 'typed' (entered by the client) or 'sales'
+    # (computed from their orders, app/demand_forecast.py) — and the rate used.
+    rate_source: Mapped[str] = mapped_column(String, nullable=False, server_default="typed")
+    weekly_rate: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
     computed_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
@@ -1200,6 +1204,10 @@ class SalesHistory(Base):
     revenue: Mapped[float | None] = mapped_column(Numeric, nullable=True)
     discount: Mapped[float | None] = mapped_column(Numeric, nullable=True)
     sales_channel: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Migration 0056 — what the forecast needs to read demand cleanly: units sent back are not demand, and a
+    # promotion day is not the product's normal rate.
+    returned_units: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    promo: Mapped[str | None] = mapped_column(String, nullable=True)
     source: Mapped[str] = mapped_column(String, nullable=False, server_default="csv_upload")
     upload_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("sales_uploads.id"), nullable=True)
     # Migration 0027 — the Shopify sync's own dedup key (a line item id),
@@ -1541,3 +1549,59 @@ class ProductPriceTracking(Base):
     frequency_days: Mapped[int] = mapped_column(Integer, nullable=False, server_default="7")
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class ProductStockout(Base):
+    """Migration 0056 — a stretch of days a product was out of stock (end_date NULL = still out). The sales on
+    those days are low because there was nothing to sell, so the forecast must not read them as low demand.
+    Entered by the client. Tenant-scoped (RLS)."""
+
+    __tablename__ = "product_stockouts"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    note: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class ProductForecast(Base):
+    """Migration 0056 — one week of a product's forecast, saved each Monday (app/tasks/forecasting.py) so the week
+    can later be compared with what actually sold. Tenant-scoped (RLS)."""
+
+    __tablename__ = "product_forecasts"
+    __table_args__ = (UniqueConstraint("product_id", "made_on", "week_start", name="uq_product_forecasts_made_week"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    made_on: Mapped[date] = mapped_column(Date, nullable=False)
+    week_start: Mapped[date] = mapped_column(Date, nullable=False)
+    units: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    low: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    high: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    method: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class PurchaseOverride(Base):
+    """Migration 0056 — a client changing a recommended order quantity, with the reason. Kept with what was known at
+    the time (stock, safety stock, how many days the order has to cover) so that, once those days have passed, we can
+    say whether the change beat the recommendation. Tenant-scoped (RLS)."""
+
+    __tablename__ = "purchase_overrides"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    recommended_qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    override_qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(String, nullable=False)
+    stock_at_decision: Mapped[int] = mapped_column(Integer, nullable=False)
+    safety_stock_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    horizon_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+

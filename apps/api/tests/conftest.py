@@ -81,7 +81,7 @@ async def make_org(admin_conn):
         for table in ("opportunities", "trend_relevance_scores", "forecast_outcomes", "demand_signal_snapshots", "product_demand_signals", "sales_history",
                       "shopify_connections", "catalog_uploads", "sales_uploads", "product_enrichments",
                       "product_inventory", "purchase_recommendations", "research_reports", "trend_product_mapping",
-                      "product_price_tracking", "products"):
+                      "product_price_tracking", "product_stockouts", "product_forecasts", "purchase_overrides", "products"):
             await admin_conn.execute(f"DELETE FROM {table} WHERE organization_id = $1", org_id)
         await admin_conn.execute("DELETE FROM users WHERE organization_id = $1", org_id)
         await admin_conn.execute("DELETE FROM organizations WHERE id = $1", org_id)
