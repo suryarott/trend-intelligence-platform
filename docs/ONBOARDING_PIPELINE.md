@@ -63,11 +63,11 @@ Admin showed collectors running for things that have nothing to do with the clie
   `SCRAPE_CONNECTOR_ENABLED=true`. (It was already skipping because Admin had it switched off; skipped runs are not recorded.)
 - Weekly counters (`SOCIAL_COUNTERS_ENABLED`, off until switched on) read the clients' phrases as hashtags.
 
-## To switch on at deploy
+## Switched on at deploy (2026-10-06)
 
-Server ingestion env: `SOCIAL_COUNTERS_ENABLED=true`, `APIFY_PLATFORMS=instagram,tiktok,youtube`,
+Done on the server (migrations 0058 and 0059 applied, API worker and both engines rebuilt). Server ingestion env now has: `SOCIAL_COUNTERS_ENABLED=true`, `APIFY_PLATFORMS=instagram,tiktok,youtube`,
 `APIFY_MONTHLY_BUDGET_USD=18` (raise with the Apify limit). In Admin → Sources, switch off X, Pinterest, Threads, Reddit.
-Migrations 0058 and 0059 apply on API start; the two engines' containers must be recreated for the new tasks.
+A repeat run (a second upload, "Analyse again") does not pay twice: hashtags already counted today and phrases whose videos were sampled in the last 3 days are skipped, and the step says so.
 
 ## Not built
 
