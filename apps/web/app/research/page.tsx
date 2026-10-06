@@ -3,7 +3,7 @@
 import React, { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { AlertCircle, ExternalLink, Loader2, Search, TrendingUp, X } from "lucide-react";
+import { AlertCircle, Loader2, Search, TrendingUp, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ChartCard } from "@/components/ChartCard";
 import { GlassCard } from "@/components/GlassCard";
@@ -157,17 +157,10 @@ function ReportView({ result }: { result: ResearchReport }) {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-white/40">
-        <span>
-          {result.cached ? "Saved report" : "Fresh report"} from {formatRelativeTime(result.created_at)}. Repeating the
-          same search within a day re-opens it instead of fetching again.
-        </span>
-        {report.check_url && (
-          <a href={report.check_url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 text-teal-400 hover:text-teal-300">
-            <ExternalLink className="h-3.5 w-3.5" /> Open in Google Trends
-          </a>
-        )}
-      </div>
+      <p className="text-xs text-white/40">
+        {result.cached ? "Saved report" : "Fresh report"} from {formatRelativeTime(result.created_at)}. Repeating the
+        same search within a day re-opens it instead of fetching again.
+      </p>
     </div>
   );
 }
@@ -212,11 +205,16 @@ function ResearchScreen() {
     setDraft("");
     setRunning(true);
     setError(null);
+    setResult(null); // a failed search must not leave the previous search's report under its error
     try {
       setResult(await createResearchReport(token, { keywords: all, location, time_range: range }));
       void refreshRecent();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not run the research. Try again.");
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "We could not reach the server to run this search. Check your connection and try again; if it keeps happening, try fewer keywords or a shorter time range.",
+      );
     } finally {
       setRunning(false);
     }

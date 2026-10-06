@@ -127,3 +127,42 @@ async def test_same_search_is_read_back_free_and_the_daily_cap_holds(make_org, a
     finally:
         await admin_conn.execute("DELETE FROM research_reports WHERE organization_id = $1", org_id)
         await admin_conn.execute("DELETE FROM users WHERE organization_id = $1", org_id)
+
+
+def test_a_keyword_with_no_reading_in_some_weeks_still_gives_a_report():
+    """Reproduces the 2026-10-05 bug: five keywords, and Google leaves a blank (null) for the weeks a
+    keyword has too little search volume. That crashed the report ("int + None") and the screen showed a
+    generic error. A blank means no measurable interest, so it counts as 0."""
+    keywords = ["loafers", "sneakers", "slipon sneakers", "flipflops", "business formal shoes"]
+    rows = [[40, 30, None, 12, None]] * 10 + [[48, 35, 4, None, 2]] * 6 + [[0, 0, 0, 0, 0]]  # last = partial week
+    result = _result(keywords, rows, items=[
+        {"type": "google_trends_map", "keywords": keywords, "data": [
+            {"geo_name": "Ohio", "values": [40, None, 5, None, 1]}, {"geo_name": "Texas", "values": [None, None, None, None, None]},
+            {"geo_name": "Maine", "values": [None, 12, None, 3, None]}]},
+    ])
+    report = parse_report(result, keywords)
+    by_keyword = {s["keyword"]: s for s in report["summary"]}
+    assert set(by_keyword) == set(keywords)
+    assert by_keyword["slipon sneakers"]["latest"] == 4 and by_keyword["slipon sneakers"]["peak_value"] == 4  # blanks count as 0
+    assert report["series"][0]["values"] == {"loafers": 40, "sneakers": 30, "slipon sneakers": 0, "flipflops": 12, "business formal shoes": 0}
+    assert [r["region"] for r in report["regions"]] == ["Ohio", "Maine"]  # Texas has nothing at all
+    assert report["regions"][1]["values"]["sneakers"] == 12 and report["regions"][1]["values"]["loafers"] == 0
+
+
+async def test_a_report_that_cannot_be_read_is_a_clear_error_not_a_server_crash(make_org, admin_conn, monkeypatch):
+    """Anything unexpected in the answer must reach the screen as a readable message (502), never a bare 500:
+    a 500 has no CORS headers, so the browser reports it as a network failure."""
+
+    async def explore(self, keywords, location_code, time_range):
+        return {"items": [{"type": "google_trends_graph", "keywords": keywords, "data": "not a list"}]}, 0.011
+
+    monkeypatch.setattr(trends.TrendsAPI, "__init__", lambda self, client=None: None)
+    monkeypatch.setattr(trends.TrendsAPI, "explore", explore)
+    org_id = await make_org()
+    user = CurrentUser(user_id=uuid.uuid4(), organization_id=org_id, role="client_admin")
+    async with fresh_worker_session() as db:
+        await set_tenant(db, org_id)
+        with pytest.raises(HTTPException) as err:
+            await research.create_report(research.ReportRequest(keywords=["dog bed"]), user, db)
+    assert err.value.status_code == 502 and "read" in err.value.detail.lower()
+

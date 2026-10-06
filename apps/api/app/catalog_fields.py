@@ -13,6 +13,37 @@ MAX_SKU_LENGTH = 100
 MAX_URL_LENGTH = 2000
 
 
+# --- reading a spreadsheet export --------------------------------------------
+# Files "saved as CSV" by Excel are not always UTF-8 with commas: on Windows "CSV (Comma delimited)" is
+# cp1252, and in much of the world the separator is a semicolon because the decimal mark is a comma.
+
+
+def decode_csv_bytes(raw: bytes) -> str:
+    """UTF-8 (with or without the BOM Excel adds), else Windows-1252, else Latin-1. Never raises: a
+    stray byte in a product name must not block a whole upload."""
+    for encoding in ("utf-8-sig", "cp1252"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("latin-1")
+
+
+def sniff_delimiter(text: str) -> str:
+    """The separator of a CSV, from its header line: the one of , ; tab | that occurs most outside quotes
+    (comma wins ties and is the answer for a one-column file)."""
+    header = next((line for line in text.splitlines() if line.strip()), "")
+    counts = {d: 0 for d in (",", ";", "\t", "|")}
+    quoted = False
+    for ch in header:
+        if ch == '"':
+            quoted = not quoted
+        elif not quoted and ch in counts:
+            counts[ch] += 1
+    best = max(counts, key=lambda d: (counts[d], d == ","))
+    return best if counts[best] > 0 else ","
+
+
 def clean_sku(value: str | None) -> str | None:
     sku = (value or "").strip()
     if not sku:
@@ -61,8 +92,22 @@ def split_category(value: str | None) -> tuple[str | None, str | None]:
 # Spreadsheet exports carry "$22.00", "1,200" and "21 days"; accept those.
 
 
+def _plain_number(raw: str) -> str:
+    """"1,200" -> 1200, "89,50" -> 89.50, "1.200,50" -> 1200.50, "1,200,000" -> 1200000: a comma followed by
+    one or two digits at the end is a decimal mark; a comma before exactly three digits is a thousands separator."""
+    text = re.sub(r"[\s$\u20ac\u00a3]", "", raw)
+    if "," not in text:
+        return text
+    head, _, tail = text.rpartition(",")
+    if "." in text and text.rfind(",") > text.rfind("."):  # 1.200,50: dots are thousands separators
+        return head.replace(".", "").replace(",", "") + "." + tail
+    if "." not in text and len(tail) in (1, 2) and "," not in head:  # 89,50 / 12,5: decimal comma
+        return head + "." + tail
+    return text.replace(",", "")
+
+
 def _number(value, label: str) -> Decimal | None:
-    text = re.sub(r"[,\s$\u20ac\u00a3]", "", "" if value is None else str(value))
+    text = _plain_number("" if value is None else str(value))
     if not text:
         return None
     try:

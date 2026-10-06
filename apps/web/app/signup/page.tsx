@@ -5,9 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { SignUp, useAuth, useUser } from "@clerk/nextjs";
 import { signup, ApiError } from "@/lib/api";
-import { setSession } from "@/lib/session";
+import { clearSession, setSession } from "@/lib/session";
 import { GlassCard } from "@/components/GlassCard";
-import { ArrowRight, AlertCircle, Building2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, AlertCircle, Building2 } from "lucide-react";
 
 // Input background/text color is themed via ClerkProvider's `variables`
 // (components/Providers.tsx), not here — a Tailwind class on
@@ -33,11 +33,19 @@ const clerkAppearance = {
 
 export default function SignupPage() {
   const router = useRouter();
-  const { isLoaded, isSignedIn, getToken } = useAuth();
+  const { isLoaded, isSignedIn, getToken, signOut } = useAuth();
   const { user } = useUser();
   const [organizationName, setOrganizationName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  /** Back from the organization-name step: ends the Clerk session so the account form comes back, and the
+   *  person can register with a different email (or go to sign-in) instead of being stuck at this step. */
+  async function handleBack() {
+    setError(null);
+    clearSession();
+    await signOut();
+  }
 
   async function handleCreateWorkspace(e: React.FormEvent) {
     e.preventDefault();
@@ -127,14 +135,28 @@ export default function SignupPage() {
                 </div>
               )}
 
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-400 to-indigo-500 px-4 py-3 text-sm font-bold text-slate-950 hover:opacity-90 disabled:opacity-50 transition-all shadow-lg shadow-teal-500/20 cursor-pointer"
-              >
-                <span>{submitting ? "Initializing..." : "Create Organization"}</span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleBack}
+                  disabled={submitting}
+                  className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] px-4 py-3 text-sm font-medium text-white/70 hover:bg-white/[0.06] hover:text-white disabled:opacity-50 transition-all cursor-pointer"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                  <span>Back</span>
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-400 to-indigo-500 px-4 py-3 text-sm font-bold text-slate-950 hover:opacity-90 disabled:opacity-50 transition-all shadow-lg shadow-teal-500/20 cursor-pointer"
+                >
+                  <span>{submitting ? "Initializing..." : "Create Organization"}</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="text-[11px] text-white/30">
+                Back signs you out of this account so you can register with a different email.
+              </p>
             </form>
           )}
         </GlassCard>

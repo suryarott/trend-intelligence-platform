@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
+from app.catalog_fields import decode_csv_bytes
 from app.db import get_db
 from app.models import SalesHistory, SalesUpload
 from app.tasks.sales import parse_sales_csv
@@ -61,13 +62,7 @@ async def upload_sales_history(
     if not filename.lower().endswith(".csv"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only .csv files are accepted")
 
-    raw = await file.read()
-    try:
-        csv_text = raw.decode("utf-8-sig")  # -sig strips the BOM Excel sometimes adds
-    except UnicodeDecodeError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=f"CSV must be UTF-8 encoded: {exc}"
-        ) from exc
+    csv_text = decode_csv_bytes(await file.read())  # UTF-8 (BOM or not) or Windows-1252, as Excel saves it
 
     upload = SalesUpload(organization_id=current_user.organization_id, filename=filename, status="pending")
     db.add(upload)

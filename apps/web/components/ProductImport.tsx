@@ -5,7 +5,7 @@ import { AlertCircle, CheckCircle2, Download, Loader2, Plus, Upload } from "luci
 import { ApiError, CatalogUpload, createProduct, getCatalogUpload, Product, uploadCatalog } from "@/lib/api";
 
 // The onboarding sheet. Kept in step with apps/api/app/tasks/catalog.py:
-// Product Name + Description are required, the rest optional; headers are
+// Only Product Name is required (a missing Description falls back to the name), the rest optional; headers are
 // matched ignoring case and spacing. Lead Time is in days ("21" or "3 weeks").
 const TEMPLATE_CSV =
   "SKU,Product Name,Category,Description,Price,Current Stock,Avg Wkly Sell-Through,Lead Time,MOQ\n" +
@@ -112,9 +112,10 @@ export function ProductImport({ token, onChange }: { token: string; onChange?: (
         <div>
           <h4 className="text-sm font-semibold text-white">Import a CSV</h4>
           <p className="text-xs text-white/50">
-            Columns: <code>SKU</code>, <code>Product Name</code>*, <code>Category</code>, <code>Description</code>*,{" "}
+            Columns: <code>SKU</code>, <code>Product Name</code>*, <code>Category</code>, <code>Description</code>,{" "}
             <code>Price</code>, <code>Current Stock</code>, <code>Avg Wkly Sell-Through</code>, <code>Lead Time</code> (days) and{" "}
-            <code>MOQ</code> (* required). Stock, sales, lead time and MOQ drive the restock quantity. Re-uploading a SKU
+            <code>MOQ</code> (* required). Only the product name is required; a description helps us place the product. Comma or
+            semicolon separated files both work. Stock, sales, lead time and MOQ drive the restock quantity. Re-uploading a SKU
             updates that product.
           </p>
         </div>

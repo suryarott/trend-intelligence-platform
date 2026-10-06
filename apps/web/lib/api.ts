@@ -1173,3 +1173,24 @@ export function startPriceTracking(token: string, productId: string) {
 export function stopPriceTracking(token: string, productId: string) {
   return request<void>(`/products/${productId}/price-tracking`, { method: "DELETE", token });
 }
+
+// --- the client's own products with their Google Trends reading (apps/api/app/routers/trends.py) ---
+
+export interface ProductDemandTrend {
+  product_id: string;
+  product_name: string;
+  keyword: string;
+  read_as: string | null;
+  score: number; // 0-100, 50 = flat
+  direction: "rising" | "steady" | "falling" | null;
+  momentum_4w: number | null;
+  momentum_12w: number | null;
+  yoy: number | null;
+  fetched_at: string;
+  curve: number[]; // last 26 weekly values, oldest first
+}
+
+export function getYourProductsTrends(token: string) {
+  return request<ProductDemandTrend[]>("/trends/your-products", { token });
+}
+

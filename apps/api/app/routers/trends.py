@@ -21,7 +21,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CurrentUser, get_current_user
 from app.db import get_db
-from app.models import Opportunity, Product, RawSignal, Trend, TrendAlias, TrendProductMapping, TrendRelevanceScore
+from app.market_trend import search_keyword
+from app.market_watchlist import WATCH_STATUS
+from app.models import (
+    KeywordMarketTrend,
+    Opportunity,
+    Product,
+    RawSignal,
+    Trend,
+    TrendAlias,
+    TrendProductMapping,
+    TrendRelevanceScore,
+)
 
 router = APIRouter(prefix="/trends", tags=["trends"])
 
@@ -129,7 +140,8 @@ async def list_trends(
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[TrendResponse]:
-    query = select(Trend)
+    # A merged trend was absorbed into another (or retired as junk): it is not a trend to browse.
+    query = select(Trend).where(Trend.status != "merged")
     if trend_type:
         query = query.where(Trend.trend_type.any(trend_type))
     if category:
@@ -229,6 +241,64 @@ async def get_relevant_trends(
         )
         for r in rows
     ]
+
+
+class ProductDemandTrend(BaseModel):
+    product_id: uuid.UUID
+    product_name: str
+    keyword: str  # what was looked up on Google Trends
+    read_as: str | None  # set when the exact phrase had too little data and a broader search was read instead
+    score: float  # 0-100, 50 = flat
+    direction: str | None  # rising | steady | falling
+    momentum_4w: float | None
+    momentum_12w: float | None
+    yoy: float | None
+    fetched_at: datetime
+    curve: list[float]  # the last 26 weekly interest values (0-100), oldest first
+
+
+CURVE_WEEKS = 26
+
+
+@router.get("/your-products", response_model=list[ProductDemandTrend])
+async def get_your_products_trends(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[ProductDemandTrend]:
+    """The client's own products with their Google Trends reading, strongest first. Always available once a
+    product's reading exists, unlike /relevant, which waits for an outside trend to match a product."""
+    products = (await db.execute(select(Product).where(Product.status != WATCH_STATUS))).scalars().all()
+    by_keyword: dict[str, list[Product]] = {}
+    for product in products:
+        keyword = search_keyword(product)
+        if keyword:
+            by_keyword.setdefault(keyword, []).append(product)
+    if not by_keyword:
+        return []
+    readings = (
+        await db.execute(
+            select(KeywordMarketTrend).where(
+                KeywordMarketTrend.keyword.in_(list(by_keyword)),
+                KeywordMarketTrend.status.in_(("ok", "broader")),
+                KeywordMarketTrend.score.is_not(None),
+            )
+        )
+    ).scalars()
+    out: list[ProductDemandTrend] = []
+    for reading in readings:
+        metrics = reading.metrics or {}
+        curve = [float(v) for _, v in (reading.series or [])][-CURVE_WEEKS:]
+        for product in by_keyword[reading.keyword]:
+            out.append(
+                ProductDemandTrend(
+                    product_id=product.id, product_name=product.name, keyword=reading.keyword,
+                    read_as=metrics.get("read_as"), score=float(reading.score), direction=reading.direction,
+                    momentum_4w=metrics.get("momentum_4w"), momentum_12w=metrics.get("momentum_12w"), yoy=metrics.get("yoy"),
+                    fetched_at=reading.fetched_at, curve=curve,
+                )
+            )
+    out.sort(key=lambda r: (-r.score, r.product_name))
+    return out
 
 
 @router.get("/{trend_id}", response_model=TrendDetailResponse)

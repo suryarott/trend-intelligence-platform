@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
-from app.catalog_fields import clean_image_url, clean_sku
+from app.catalog_fields import clean_image_url, clean_sku, decode_csv_bytes
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.connectors.dataforseo_merchant import MerchantAPI, MerchantNotConfiguredError
@@ -233,13 +233,7 @@ async def upload_catalog(
     if not filename.lower().endswith(".csv"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only .csv files are accepted")
 
-    raw = await file.read()
-    try:
-        csv_text = raw.decode("utf-8-sig")  # -sig strips the BOM Excel sometimes adds
-    except UnicodeDecodeError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=f"CSV must be UTF-8 encoded: {exc}"
-        ) from exc
+    csv_text = decode_csv_bytes(await file.read())  # UTF-8 (BOM or not) or Windows-1252, as Excel saves it
 
     upload = CatalogUpload(organization_id=current_user.organization_id, filename=filename, status="pending")
     db.add(upload)

@@ -10,6 +10,7 @@ settings.research_reports_per_org_per_day new ones a day.
 
 import hashlib
 import json
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -30,6 +31,7 @@ from app.connectors.dataforseo_trends import (
 from app.db import get_db
 from app.models import ResearchReport
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/research", tags=["research"])
 
 # DataForSEO location codes, checked against its free locations list.
@@ -125,7 +127,13 @@ async def create_report(
 
     try:
         result, cost = await TrendsAPI().explore(payload.keywords, LOCATIONS[payload.location], payload.time_range)
-        report = parse_report(result, payload.keywords)
+        try:
+            report = parse_report(result, payload.keywords)
+        except TrendsAPIError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — an answer in a shape we did not expect
+            logger.exception("market research: unreadable Google Trends answer for %s", payload.keywords)
+            raise TrendsAPIError("Google Trends answered, but in a form we could not read. Try fewer keywords or another time range.") from exc
     except TrendsNotConfiguredError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
     except TrendsAPIError as exc:

@@ -3,19 +3,15 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { GlassCard } from "@/components/GlassCard";
-import { StatusBadge, StatusVariant } from "@/components/StatusBadge";
+import { StatusBadge } from "@/components/StatusBadge";
 import { Radio, RotateCw, Lock } from "lucide-react";
 import { useRequireSession } from "@/lib/session";
 import { ApiError, AdminSource, listAdminSources, updateAdminSource, retryAdminSource } from "@/lib/api";
-import { formatRelativeTime, formatPercent } from "@/lib/utils";
+import { formatRelativeTime } from "@/lib/utils";
+import { describeSource, formatErrorRate, sourceInfo, summarizeSources, SourceState } from "@/lib/sources";
 
-function statusVariant(status: string): StatusVariant {
-  const s = status.toLowerCase();
-  if (s === "healthy" || s === "ok" || s === "active") return "emerald";
-  if (s === "degraded" || s === "warning") return "amber";
-  if (s === "failing" || s === "error" || s === "down") return "rose";
-  return "neutral";
-}
+const STATE_WORD: Record<SourceState, string> = { failing: "failing", waiting: "waiting for data", collecting: "collecting", paused: "paused" };
+const STATE_DOT: Record<SourceState, string> = { failing: "bg-rose-400", waiting: "bg-amber-400", collecting: "bg-emerald-400", paused: "bg-white/30" };
 
 export default function AdminSourcesPage() {
   const { session, ready } = useRequireSession({ adminOnly: true });
@@ -95,8 +91,18 @@ export default function AdminSourcesPage() {
             Ingestion Sources
           </h1>
           <p className="text-xs text-white/50">
-            Enable or disable external signal endpoints and retry sources that are currently failing.
+            Where our trend data comes from. Each source shows one clear state; pause one to stop collecting from it (and stop any spend).
           </p>
+          {!loading && sources.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-2" aria-label="Source summary">
+              {summarizeSources(sources).map(({ state, count }) => (
+                <span key={state} className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1 text-xs text-white/80">
+                  <span className={`h-2 w-2 rounded-full ${STATE_DOT[state]}`} />
+                  <span className="font-semibold text-white">{count}</span> {STATE_WORD[state]}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         {error && (
@@ -118,6 +124,8 @@ export default function AdminSourcesPage() {
             {sources.map((s) => {
               const isPending = pendingIds.has(s.id);
               const hasFailures = s.consecutive_failures > 0;
+              const info = sourceInfo(s.name);
+              const state = describeSource(s);
               return (
                 <GlassCard key={s.id} className="p-6 flex flex-col justify-between space-y-4">
                   <div className="space-y-3">
@@ -126,58 +134,49 @@ export default function AdminSourcesPage() {
                         <Radio className="h-5 w-5" />
                       </div>
                       <div className="flex flex-col items-end gap-1.5">
-                        <StatusBadge label={s.status} variant={statusVariant(s.status)} />
+                        <StatusBadge label={state.label} variant={state.variant} />
                         {s.toggleable ? (
                           <button
                             onClick={() => handleToggle(s)}
                             disabled={isPending}
-                            className={`px-2.5 py-0.5 rounded-full text-xs font-mono font-medium border transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
-                              s.enabled
-                                ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
-                                : "bg-white/[0.04] text-white/40 border-white/[0.08]"
-                            }`}
+                            className="px-2.5 py-0.5 rounded-full text-xs font-medium border border-white/[0.12] text-white/70 hover:bg-white/[0.06] hover:text-white transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                           >
-                            {isPending ? "..." : s.enabled ? "ENABLED" : "PAUSED"}
+                            {isPending ? "Working…" : s.enabled ? "Pause" : "Resume"}
                           </button>
                         ) : (
                           <span
-                            title={s.legal_basis ?? "This source cannot be toggled"}
-                            className="flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-mono font-medium border bg-white/[0.04] text-white/40 border-white/[0.08]"
+                            title={s.legal_basis ?? "This source cannot be switched here"}
+                            className="flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium border bg-white/[0.04] text-white/40 border-white/[0.08]"
                           >
                             <Lock className="h-3 w-3" />
-                            {s.enabled ? "LOCKED ON" : "LOCKED OFF"}
+                            {s.enabled ? "Always on" : "Always off"}
                           </span>
                         )}
                       </div>
                     </div>
                     <div>
-                      <h3 className="font-bold text-base text-white">{s.name}</h3>
-                      <p className="text-xs text-white/40 font-mono mt-0.5">{s.category}</p>
+                      <h3 className="font-bold text-base text-white">{info.label}</h3>
+                      {info.purpose && <p className="text-xs text-white/50 mt-0.5">{info.purpose}</p>}
                     </div>
+                    <p className={`text-sm ${state.state === "failing" ? "text-rose-300" : state.state === "waiting" ? "text-amber-200/90" : "text-white/70"}`}>
+                      {state.line}
+                    </p>
                   </div>
 
-                  <div className="pt-3 border-t border-white/[0.06] space-y-1.5 text-xs font-mono">
-                    <div className="flex justify-between text-white/60">
-                      <span>Last Success:</span>
-                      <span className="text-teal-400">{formatRelativeTime(s.last_success_at)}</span>
+                  <div className="pt-3 border-t border-white/[0.06] space-y-1.5 text-xs">
+                    <div className="flex justify-between text-white/50">
+                      <span>Last data</span>
+                      <span className="text-white/80">{s.last_success_at ? formatRelativeTime(s.last_success_at) : "never"}</span>
                     </div>
-                    <div className="flex justify-between text-white/60">
-                      <span>Error Rate:</span>
-                      <span className={s.error_rate && s.error_rate > 0 ? "text-amber-400" : "text-white"}>
-                        {s.error_rate !== null ? formatPercent(s.error_rate) : "—"}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-white/60">
-                      <span>Consecutive Failures:</span>
-                      <span className={hasFailures ? "text-rose-400 font-bold" : "text-white"}>
-                        {s.consecutive_failures}
-                      </span>
+                    <div className="flex justify-between text-white/50">
+                      <span>Share of runs that failed</span>
+                      <span className={s.error_rate && s.error_rate > 0 ? "text-amber-300" : "text-white/80"}>{formatErrorRate(s.error_rate)}</span>
                     </div>
                     {s.legal_basis && (
-                      <div className="flex justify-between text-white/60">
-                        <span>Legal Basis:</span>
-                        <span className="text-white/70 text-right">{s.legal_basis}</span>
-                      </div>
+                      <details className="text-white/50">
+                        <summary className="cursor-pointer hover:text-white/80">Why we may use this source</summary>
+                        <p className="mt-1 text-white/60">{s.legal_basis}</p>
+                      </details>
                     )}
                   </div>
 
@@ -188,7 +187,7 @@ export default function AdminSourcesPage() {
                       className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-amber-500/10 text-amber-300 border border-amber-500/25 hover:bg-amber-500/20 text-xs font-semibold transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <RotateCw className={`h-3.5 w-3.5 ${isPending ? "animate-spin" : ""}`} />
-                      <span>{isPending ? "Retrying..." : "Retry Source"}</span>
+                      <span>{isPending ? "Retrying…" : "Reset and retry"}</span>
                     </button>
                   )}
                 </GlassCard>

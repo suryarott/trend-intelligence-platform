@@ -85,6 +85,12 @@ class TrendsAPI:
 # --- parsing ------------------------------------------------------------------
 
 
+def _num(value) -> int:
+    """Google leaves a blank (null) where a keyword had too little search volume to measure: no
+    measurable interest, so 0. (An unexpected null used to crash the report, 2026-10-05.)"""
+    return 0 if value is None else int(value)
+
+
 def _mean(values: list[float]) -> float:
     return sum(values) / len(values) if values else 0.0
 
@@ -143,18 +149,18 @@ def parse_report(result: dict, keywords: list[str]) -> dict:
 
     dates = [date.fromisoformat(p["date_from"]) for p in points]
     step_days = max(1, (dates[1] - dates[0]).days)
-    series = [{"date": d.isoformat(), "values": dict(zip(keywords, p["values"]))} for d, p in zip(dates, points)]
-    summaries = [
-        _summary(kw, dates, [p["values"][i] for p in points], step_days) for i, kw in enumerate(keywords)
-    ]
+    rows = [[_num(v) for v in p["values"]] for p in points]
+    series = [{"date": d.isoformat(), "values": dict(zip(keywords, row))} for d, row in zip(dates, rows)]
+    summaries = [_summary(kw, dates, [row[i] if i < len(row) else 0 for row in rows], step_days) for i, kw in enumerate(keywords)]
 
     maps = [i for i in items if i.get("type") == "google_trends_map"]
     combined = max(maps, key=lambda i: len(i.get("keywords") or []), default=None)
     regions = [
-        {"region": r.get("geo_name"), "values": dict(zip(keywords, r.get("values") or []))}
+        {"region": r.get("geo_name"), "values": dict(zip(keywords, [_num(v) for v in r.get("values") or []]))}
         for r in (combined or {}).get("data") or []
         if r.get("geo_name") and any(r.get("values") or [])
     ]
+    regions = [r for r in regions if any(r["values"].values())]
     regions.sort(key=lambda r: -max(r["values"].values()))
 
     return {

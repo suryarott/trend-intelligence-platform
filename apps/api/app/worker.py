@@ -156,6 +156,7 @@ from app.tasks import lifecycle  # noqa: E402,F401 — registers compute_lifecyc
 from app.tasks import mapping  # noqa: E402,F401 — registers map_products_to_trends_task
 from app.tasks import news  # noqa: E402,F401 — registers classify_news_task
 from app.tasks import opportunity  # noqa: E402,F401 — registers score_opportunities_task
+from app.tasks import trend_cleanup  # noqa: E402,F401 — registers retire_unrelated_rising_signals_task (run on demand)
 from app.tasks import price_checks  # noqa: E402,F401 — registers plan_price_checks_task / poll_price_checks_task
 from app.tasks import product_enrichment  # noqa: E402,F401 — registers poll_product_enrichments_task
 from app.tasks import purchase_recommendation  # noqa: E402,F401 — registers compute_purchase_recommendations_task

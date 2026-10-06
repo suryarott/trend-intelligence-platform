@@ -8,7 +8,8 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Sparkles, ChevronRight } from "lucide-react";
 import { ACTION_STYLES, LIFECYCLE_STYLES, formatAction, formatNumber } from "@/lib/utils";
 import { useRequireSession } from "@/lib/session";
-import { getRelevantTrends, RelevantTrend, ApiError } from "@/lib/api";
+import { getRelevantTrends, getYourProductsTrends, ProductDemandTrend, RelevantTrend, ApiError } from "@/lib/api";
+import { ProductDemandSection } from "@/components/ProductDemandSection";
 
 const ACTION_OPTIONS = ["ALL", "ACT_NOW", "TEST", "MARKET", "MONITOR", "IGNORE"];
 
@@ -19,6 +20,22 @@ export default function RelevantTrendsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filterAction, setFilterAction] = useState<string>("ALL");
+  const [productDemand, setProductDemand] = useState<ProductDemandTrend[]>([]);
+
+  // The client's own products and where their Google search interest is heading. Independent of the filter below,
+  // and a failure here must not hide the matched trends (it is a supplement), so it is best effort.
+  useEffect(() => {
+    if (!ready || !session) return;
+    let cancelled = false;
+    getYourProductsTrends(session.accessToken)
+      .then((data) => {
+        if (!cancelled) setProductDemand(data);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, session]);
 
   useEffect(() => {
     if (!ready || !session) return;
@@ -80,7 +97,15 @@ export default function RelevantTrendsPage() {
           </div>
         </div>
 
+        <ProductDemandSection items={productDemand} />
+
         {/* Content */}
+        {productDemand.length > 0 && (
+          <div>
+            <h2 className="text-base font-semibold text-white">Trends matched to your products</h2>
+            <p className="text-xs text-white/50">Outside trends (from news, search and social) that fit something you sell.</p>
+          </div>
+        )}
         {error ? (
           <GlassCard className="p-8 text-center">
             <p className="text-sm text-rose-400">{error}</p>
@@ -92,8 +117,17 @@ export default function RelevantTrendsPage() {
             ))}
           </div>
         ) : items.length === 0 ? (
-          <GlassCard className="p-12 text-center">
-            <p className="text-sm text-white/40">No relevant trends yet.</p>
+          <GlassCard className="p-10 text-center space-y-2">
+            <p className="text-sm text-white/70">
+              {filterAction === "ALL" ? "No outside trend has matched your products yet." : "Nothing matches this filter."}
+            </p>
+            {filterAction === "ALL" && (
+              <p className="mx-auto max-w-xl text-xs text-white/40">
+                A trend has to be seen by at least two independent sources before we match it against your catalogue, and we check
+                every two hours. This is normal for a new account: your catalogue is being searched for now.
+                {productDemand.length > 0 ? " Your products' own search demand is shown above in the meantime." : ""}
+              </p>
+            )}
           </GlassCard>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -30,6 +30,7 @@ from app.catalog_fields import (
     clean_price,
     clean_rate,
     clean_sku,
+    sniff_delimiter,
     split_category,
 )
 from app.db import fresh_worker_session, set_tenant
@@ -37,7 +38,9 @@ from app.llm import get_llm_client
 from app.models import CatalogUpload, Product, ProductInventory
 from app.worker import celery_app
 
-REQUIRED_COLUMNS = ("name", "description")
+# Only the product name is required. Most product exports have no description; when it is missing the name
+# stands in, so categorising and matching still work (2026-10-05: a client's file was refused for lacking it).
+REQUIRED_COLUMNS = ("name",)
 # Optional: sku (re-uploading a SKU updates that product instead of adding
 # a duplicate — and it's how sales rows are matched to products),
 # category (a CATEGORY_TAXONOMY key, or the client's own label), image_url,
@@ -54,18 +57,26 @@ INVENTORY_FIELDS = ("current_stock", "avg_weekly_sell_through", "lead_time_days"
 _EXTRACTION_CONCURRENCY = 4
 
 _HEADER_ALIASES = {
-    "product_name": "name",
-    "product_title": "name",
-    "title": "name",
-    "product_description": "description",
-    "stock": "current_stock",
-    "stock_on_hand": "current_stock",
-    "avg_wkly_sell_through": "avg_weekly_sell_through",
-    "avg_weekly_sales": "avg_weekly_sell_through",
-    "weekly_sell_through": "avg_weekly_sell_through",
-    "lead_time": "lead_time_days",
-    "minimum_order_quantity": "moq",
-    "min_order_quantity": "moq",
+    # name
+    "product_name": "name", "product_title": "name", "title": "name", "item_name": "name", "item": "name",
+    "product": "name", "article": "name", "article_name": "name",
+    # description
+    "product_description": "description", "desc": "description", "details": "description", "long_description": "description",
+    # sku
+    "item_code": "sku", "product_code": "sku", "sku_code": "sku", "article_number": "sku", "item_number": "sku",
+    # price
+    "unit_price": "price", "selling_price": "price", "retail_price": "price", "sale_price": "price", "mrp": "price",
+    # stock
+    "stock": "current_stock", "stock_on_hand": "current_stock", "qty_on_hand": "current_stock", "on_hand": "current_stock",
+    "inventory": "current_stock", "quantity": "current_stock", "qty": "current_stock", "stock_qty": "current_stock",
+    # sell-through
+    "avg_wkly_sell_through": "avg_weekly_sell_through", "avg_weekly_sales": "avg_weekly_sell_through",
+    "weekly_sell_through": "avg_weekly_sell_through", "weekly_sales": "avg_weekly_sell_through",
+    "avg_weekly_sale": "avg_weekly_sell_through", "units_per_week": "avg_weekly_sell_through",
+    # lead time and minimum order
+    "lead_time": "lead_time_days", "leadtime": "lead_time_days", "lead_time_in_days": "lead_time_days",
+    "minimum_order_quantity": "moq", "min_order_quantity": "moq", "min_order_qty": "moq",
+    "safety_stock": "safety_stock_days",
 }
 
 
@@ -160,7 +171,7 @@ async def _parse_catalog_csv(upload_id: str, organization_id: str, csv_content: 
 
 
 async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_content: str) -> dict:
-    reader = csv.DictReader(io.StringIO(csv_content))
+    reader = csv.DictReader(io.StringIO(csv_content), delimiter=sniff_delimiter(csv_content))
     fieldnames = reader.fieldnames or []
     colmap = {h: canonical_header(h) for h in fieldnames if h}
     missing_columns = [c for c in REQUIRED_COLUMNS if c not in set(colmap.values())]
@@ -168,8 +179,16 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
         upload.status = "failed"
         upload.total_rows = 0
         upload.error_count = 1
+        found = ", ".join(h.strip() for h in fieldnames if h and h.strip()) or "no column headings"
         upload.errors = [
-            {"row": 0, "severity": "error", "message": f"Missing required column(s): {', '.join(missing_columns)}"}
+            {
+                "row": 0,
+                "severity": "error",
+                "message": (
+                    "We could not find a product name column. "
+                    f"We found: {found}. Please rename the column that holds the product names to \"Product Name\" and upload again."
+                ),
+            }
         ]
         upload.completed_at = datetime.now(timezone.utc)
         await db.commit()
@@ -186,9 +205,9 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
         total_rows += 1
         row = _canonical_row(row, colmap)
         name = (row.get("name") or "").strip()
-        description = (row.get("description") or "").strip()
+        description = (row.get("description") or "").strip() or name  # no description: the name stands in
 
-        missing = [c for c in REQUIRED_COLUMNS if not (row.get(c) or "").strip()]
+        missing =[c for c in REQUIRED_COLUMNS if not (row.get(c) or "").strip()]
         if missing:
             row_errors += 1
             entries.append(

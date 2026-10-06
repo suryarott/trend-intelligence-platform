@@ -248,9 +248,14 @@ async def _recompute_trend_stats(db, trend: Trend) -> None:
     load test (Sprint 10's NFR pass) without revisiting.
     """
     members = (await db.execute(select(RawSignal).where(RawSignal.trend_id == trend.id))).scalars().all()
+    if not members:  # every signal was detached (spam cleanup): nothing to average
+        trend.signal_count = trend.source_count = trend.total_engagement = 0
+        trend.centroid_embedding = None
+        return
     trend.signal_count = len(members)
     trend.source_count = len(distinct_source_families(m.source for m in members))
-    trend.centroid_embedding = _mean_embedding([m.embedding for m in members])
+    embedded = [m.embedding for m in members if m.embedding is not None]  # a member without a vector must not make the centroid NaN
+    trend.centroid_embedding = _mean_embedding(embedded) if embedded else None
     # §13's explicit merge rule: sum, don't average — averaging a viral
     # cluster into a quiet one dilutes the true velocity signal.
     trend.total_engagement = sum(m.engagement or 0 for m in members)

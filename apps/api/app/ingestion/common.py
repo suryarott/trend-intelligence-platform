@@ -18,8 +18,9 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.llm import get_embedding_client
+from app.llm import get_embedding_client, get_llm_client
 from app.models import RawSignal, TrendSource
+from app.query_relevance import is_unrelated, parse_rising_query
 
 _MIN_TEXT_LENGTH = 12
 _MIN_ALPHA_RATIO = 0.4
@@ -36,6 +37,18 @@ def _looks_like_spam(text: str) -> bool:
         return True
     letters = sum(c.isalpha() for c in stripped)
     return (letters / len(stripped)) < _MIN_ALPHA_RATIO
+
+
+async def looks_unrelated(text: str) -> bool:
+    """A "rising search" signal whose query is not about its product (see app/query_relevance.py). The model
+    is only asked for the few that need it; with no model configured the rule alone decides."""
+    if parse_rising_query(text) is None:
+        return False
+    try:
+        llm = get_llm_client()
+    except Exception:  # noqa: BLE001 — no model configured (tests, a fresh environment)
+        llm = None
+    return await is_unrelated(text, llm)
 
 
 async def is_source_enabled(db: AsyncSession, source_name: str) -> bool:
@@ -90,7 +103,7 @@ async def ingest_raw_signals(db: AsyncSession, items: list[tuple]) -> dict:
             skipped_existing += 1
             continue
 
-        is_spam = _looks_like_spam(raw_text)
+        is_spam = _looks_like_spam(raw_text) or await looks_unrelated(raw_text)
         try:
             language = langdetect.detect(raw_text) if not is_spam else None
         except langdetect.LangDetectException:
