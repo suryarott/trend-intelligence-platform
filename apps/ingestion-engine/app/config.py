@@ -90,6 +90,9 @@ class Settings(BaseSettings):
     # Shared across every platform — bounds items *requested* per day,
     # not actual spend (Apify's sync endpoint returns no billing data).
     apify_daily_item_budget: int = 500
+    # Search only what the clients sell (not the fixed category keyword lists), and skip Reddit, whose search is by
+    # fixed subreddit and so never reaches a client's product.
+    apify_client_keywords_only: bool = True
     apify_max_concurrent_runs: int = 4  # Apify's free plan caps concurrent runs at 5
     # Items the platform says were published longer ago than this are
     # dropped (already paid for, but kept out of trend detection): live,
@@ -99,6 +102,18 @@ class Settings(BaseSettings):
     # Live, 10 Reddit items cost $0.068, so $0.50 covers ~50 items on the
     # priciest Actor while still stopping a runaway run.
     apify_max_charge_usd_per_run: float = 0.50
+
+    # Weekly hashtag counters (app/connectors/apify_counters.py): total posts (Instagram) and total
+    # posts and views (TikTok) per hashtag, plus TikTok's trending hashtags. About $0.009 a hashtag a
+    # week, and the history a take-off model learns from (docs/APIFY_PROBE_2026-10.md). Off by default
+    # because it spends Apify credit; the same Tier 2 vendor-scraping category as the social pull above.
+    social_counters_enabled: bool = False
+    social_counters_max_hashtags: int = 100  # the clients' own keywords first, then the fixed query sets
+    social_counters_trending: bool = True  # one extra run, about $0.09
+    # The counters job refuses to start once the Apify account has used this much this billing month
+    # (the account's own usage limit in the Apify console is a second, separate stop).
+    apify_monthly_budget_usd: float = 18.0
+
     # The generic web scraper (Playwright + httpx). Off by default in the
     # sense that matters — SCRAPE_TARGETS_JSON ships pointed at two pages
     # on books.toscrape.com (a real site built specifically for scraping
@@ -110,7 +125,9 @@ class Settings(BaseSettings):
     # call, added here explicitly — same pattern as GOOGLE_TRENDS_
     # CONNECTOR_ENABLED/REDDIT_CONNECTOR_ENABLED being the operator's own
     # switch to flip, not this code's default.
-    scrape_connector_enabled: bool = True
+    # Off by default: the shipped targets are practice pages (books.toscrape.com), nothing a client sells, and an
+    # enabled source wakes every 2 hours for nothing. Turn it on only with targets of your own in SCRAPE_TARGETS_JSON.
+    scrape_connector_enabled: bool = False
     # needs_js pinned explicitly to False on both shipped targets —
     # known-static pages that don't need the Router Agent's probe request
     # on every run. Omit it on a target you add yourself to let the

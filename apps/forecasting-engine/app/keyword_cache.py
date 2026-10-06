@@ -61,6 +61,34 @@ async def get_search_volume(keywords: list[str]) -> dict[str, dict]:
     return combined
 
 
+async def refresh_search_volume_for(keywords: list[str]) -> dict:
+    """Search volume (and its 3-month trend) for just these keywords, now, for a client's new products: the same
+    cache and connector as get_search_volume, plus what it cost. A keyword with a fresh cached value is not paid for."""
+    unique = sorted({" ".join(str(k).lower().split()) for k in keywords if k})[:200]
+    out: dict = {"keywords": len(unique), "fetched": 0, "already_fresh": 0, "errors": [], "cost_usd": 0.0}
+    if not unique:
+        return out
+    now = datetime.now(timezone.utc)
+    cached = await _read_cache(unique)
+    misses = [k for k in unique if k not in cached or cached[k]["fetched_at"] < now - CACHE_TTL]
+    out["already_fresh"] = len(unique) - len(misses)
+    if not misses:
+        return out
+    if not settings_enabled():
+        out["errors"].append("DataForSEO is switched off")
+        return out
+    try:
+        connector = DataForSeoClickstreamConnector()
+    except RuntimeError as exc:
+        out["errors"].append(str(exc))
+        return out
+    fetched, errors = await connector.fetch_search_volume(misses)
+    if fetched:
+        await _write_cache(fetched)
+    out.update(fetched=len(fetched), errors=errors, cost_usd=round(connector.cost_usd, 4))
+    return out
+
+
 def settings_enabled() -> bool:
     from app.config import settings
 

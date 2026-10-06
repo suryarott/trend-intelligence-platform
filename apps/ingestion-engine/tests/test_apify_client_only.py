@@ -1,0 +1,324 @@
+"""The paid social pull searches only what the clients sell (not the fixed category lists), skips Reddit (searched by
+fixed subreddit), refuses to start once the month's Apify budget is reached, and can be run on demand for a client's new
+products. Mocked Apify (httpx.MockTransport): no network, no token, no spend."""
+
+import asyncio
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+import httpx
+import pytest
+
+import app.tasks as tasks
+from app import query_sets
+from app.config import settings
+from app.connectors import apify_social as mod
+from test_apify_social import DATASETS, FakeApify
+
+RECENT = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat().replace("+00:00", "Z")
+
+
+@pytest.fixture
+def apify(monkeypatch):
+    api = FakeApify()
+    state = {"usage": 1.0}
+    real_client = httpx.AsyncClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v2/users/me/usage/monthly":
+            return httpx.Response(200, json={"data": {"totalUsageCreditsUsdAfterVolumeDiscount": state["usage"]}})
+        return api(request)
+
+    monkeypatch.setattr(mod.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+
+    async def always(*a, **k):
+        return True
+
+    monkeypatch.setattr(mod, "try_reserve", always)
+    monkeypatch.setattr(mod, "COST_SETTLE_SECONDS", 0)
+    monkeypatch.setattr(settings, "apify_connector_enabled", True)
+    monkeypatch.setattr(settings, "apify_api_token", "test-token")
+    monkeypatch.setattr(settings, "apify_max_items_per_platform", 10)
+    monkeypatch.setattr(settings, "apify_monthly_budget_usd", 18.0)
+    monkeypatch.setattr(settings, "apify_platforms", "reddit,instagram,tiktok,youtube")
+    monkeypatch.setattr(settings, "ingestion_query_categories", "footwear,outdoor")
+    monkeypatch.setattr(settings, "apify_client_keywords_only", True)
+    query_sets.set_client_keywords(["dog bed", "cricket bat"])
+    yield api, state
+    query_sets.set_client_keywords([])
+
+
+# --- what is searched ---------------------------------------------------------------------------------------------
+
+
+def test_only_the_clients_products_are_searched_and_reddit_is_left_out(apify):
+    api, _ = apify
+    connector = mod.ApifySocialConnector()
+    assert [p.key for p in connector.platforms] == ["instagram", "tiktok", "youtube"]  # Reddit searches fixed subreddits
+    asyncio.run(connector.fetch_all())
+    runs = {actor: run_input for actor, _, run_input in api.starts}
+    assert runs["apify~instagram-hashtag-scraper"]["hashtags"] == ["dogbed", "cricketbat"]
+    assert runs["clockworks~tiktok-scraper"]["searchQueries"] == ["dog bed", "cricket bat"]
+    assert runs["streamers~youtube-scraper"]["searchQueries"] == ["dog bed", "cricket bat"]
+    assert not any("reddit" in actor for actor, _, _ in api.starts)
+
+
+def test_the_old_behaviour_is_still_there_when_switched_back(apify, monkeypatch):
+    api, _ = apify
+    monkeypatch.setattr(settings, "apify_client_keywords_only", False)
+    connector = mod.ApifySocialConnector()
+    assert "reddit" in [p.key for p in connector.platforms]
+    asyncio.run(connector.fetch_all())
+    searched = next(i for a, _, i in api.starts if a == "clockworks~tiktok-scraper")["searchQueries"]
+    assert searched[:2] == ["dog bed", "cricket bat"]  # the clients' words first
+    assert any(k in searched for k in ("barefoot shoes", "platform sneakers", "hiking gear", "camping gear"))  # then the fixed lists
+
+
+def test_with_no_client_products_the_daily_task_skips_quietly_and_spends_nothing(apify):
+    api, _ = apify
+    query_sets.set_client_keywords([])
+    assert asyncio.run(tasks._run_apify_social()) == {"skipped_disabled": True}  # no reason: not a failure, no Monitoring row
+    assert api.starts == []
+
+
+# --- the monthly budget ---------------------------------------------------------------------------------------------
+
+
+def test_nothing_is_started_once_the_months_budget_is_reached(apify):
+    api, state = apify
+    state["usage"] = 18.2
+    with pytest.raises(mod.ApifyBudgetReached, match=r"\$18.20 used this month of \$18.00"):
+        asyncio.run(mod.ApifySocialConnector().fetch_all())
+    assert api.starts == []
+
+
+def test_the_daily_task_reports_a_reached_budget_as_a_reason_and_starts_nothing(apify, monkeypatch):
+    api, state = apify
+    state["usage"] = 18.0
+
+    async def everything_on(names):
+        return set(names)
+
+    async def keep_clients(*a, **k):
+        return None
+
+    monkeypatch.setattr(mod, "enabled_in_admin", everything_on)
+    monkeypatch.setattr(tasks, "refresh_client_keywords", keep_clients)  # the task re-reads the database's list; keep the test's
+    out = asyncio.run(tasks._run_apify_social())
+    assert out["skipped_disabled"] is True and "Apify budget reached" in out["reason"]  # a reason shows as a failed run in Monitoring
+    assert api.starts == []
+
+
+def test_spend_under_the_budget_runs_normally(apify):
+    _, state = apify
+    state["usage"] = 17.99
+    results = asyncio.run(mod.ApifySocialConnector().fetch_all())
+    assert set(results) == {"apify_instagram", "apify_tiktok", "apify_youtube"}
+
+
+# --- an on-demand pull for a client's new products --------------------------------------------------------------
+
+
+def test_an_on_demand_pull_runs_once_per_phrase_and_platform_and_keeps_the_view_counts(apify):
+    api, _ = apify
+    connector = mod.ApifySocialConnector()
+    results = asyncio.run(connector.fetch_for_keywords(["dog bed", "cat toys"], ["tiktok", "youtube"], 15, max_cost_usd=5.0))
+    tiktok = [i for a, _, i in api.starts if a == "clockworks~tiktok-scraper"]
+    assert [i["searchQueries"] for i in tiktok] == [["dog bed"], ["cat toys"]]  # one phrase per run: several in one under-deliver
+    assert all(i["resultsPerPage"] == 15 for i in tiktok)
+    signal = next(s for s in results["apify_tiktok"].signals if s["external_id"] == "apify_tiktok-tt1")
+    assert signal["metrics"]["views"] == 999999 and signal["metrics"]["shares"] == 5  # what a virality score reads
+    assert set(results) == {"apify_tiktok", "apify_youtube"}
+    assert not any("instagram" in a for a, _, _ in api.starts)  # only the platforms asked for
+
+
+def test_an_on_demand_pull_stops_when_its_own_budget_is_spent(apify):
+    api, _ = apify
+    results = asyncio.run(mod.ApifySocialConnector().fetch_for_keywords(["dog bed", "cat toys", "yoga mat"], ["tiktok"], 15, max_cost_usd=0.0001))
+    assert len([1 for a, _, _ in api.starts if a == "clockworks~tiktok-scraper"]) == 1  # the first phrase ran; the rest did not
+    assert any("stopped at" in note for note in results["apify_tiktok"].failed)
+
+
+def test_an_on_demand_pull_also_refuses_when_the_months_budget_is_reached(apify):
+    api, state = apify
+    state["usage"] = 19.0
+    with pytest.raises(mod.ApifyBudgetReached):
+        asyncio.run(mod.ApifySocialConnector().fetch_for_keywords(["dog bed"], ["tiktok"], 15, max_cost_usd=5.0))
+    assert api.starts == []
+
+
+# --- the two on-demand tasks apps/api calls --------------------------------------------------------------------------
+
+
+def test_phrases_from_another_service_are_cleaned():
+    assert tasks._clean_keywords(["  Dog   Bed ", "dog bed", "x", "", "a" * 101, None, "Cricket Bat"]) == ["dog bed", "cricket bat"]
+    assert len(tasks._clean_keywords([f"keyword {i}" for i in range(100)])) == 60
+    assert tasks._clean_keywords(None) == []
+
+
+@dataclass
+class FakeTrends:
+    cost_usd: float = 0.022
+    seen: list = field(default_factory=list)
+
+    async def fetch_for(self, keywords, max_cost):
+        self.seen.append((keywords, max_cost))
+        return [{"source": "google_trends", "external_id": f"gt-{k}"} for k in keywords], []
+
+
+@dataclass
+class FakeKeywords:
+    last_cost_usd: float = 0.09
+    seen: list = field(default_factory=list)
+
+    async def fetch_signals(self, keywords=None):
+        self.seen.append(keywords)
+        return [{"source": "dataforseo_keywords", "external_id": f"kw-{k}"} for k in keywords], []
+
+
+@pytest.fixture
+def signals(monkeypatch):
+    inserted = []
+
+    async def insert(items):
+        inserted.extend(items)
+        return len(items)
+
+    async def enabled(name):
+        return True
+
+    monkeypatch.setattr(tasks, "insert_raw_signals", insert)
+    monkeypatch.setattr(tasks, "is_enabled_in_admin", enabled)
+    monkeypatch.setattr(settings, "google_trends_connector_enabled", True)
+    monkeypatch.setattr(settings, "dataforseo_connector_enabled", True)
+    trends, keywords = FakeTrends(), FakeKeywords()
+    import app.connectors.dataforseo_keywords as dfs
+    import app.connectors.google_trends as gt
+
+    monkeypatch.setattr(gt, "GoogleTrendsConnector", lambda: trends)
+    monkeypatch.setattr(dfs, "DataForSeoKeywordsConnector", lambda: keywords)
+    return inserted, trends, keywords
+
+
+def test_the_signals_task_collects_for_just_the_given_phrases_and_adds_up_the_cost(signals):
+    inserted, trends, keywords = signals
+    out = asyncio.run(tasks._collect_for_keywords(["dog bed", "cat toys"], 0.5))
+    assert trends.seen == [(["dog bed", "cat toys"], 0.5)] and keywords.seen == [["dog bed", "cat toys"]]
+    assert out["google_trends"]["inserted"] == 2 and out["dataforseo_keywords"]["inserted"] == 2 and len(inserted) == 4
+    assert out["cost_usd"] == pytest.approx(0.112)
+
+
+def test_the_signals_task_says_what_it_skipped_and_why(signals, monkeypatch):
+    monkeypatch.setattr(settings, "google_trends_connector_enabled", False)
+    out = asyncio.run(tasks._collect_for_keywords(["dog bed"], 0.5))
+    assert out["google_trends"] == {"skipped": "Google Trends is switched off"} and out["dataforseo_keywords"]["inserted"] == 1
+    assert asyncio.run(tasks._collect_for_keywords([], 0.5))["note"] == "no keywords"
+
+
+def test_the_signals_task_skips_the_paid_keyword_run_when_its_budget_is_already_spent(signals):
+    _, trends, keywords = signals
+    trends.cost_usd = 0.6
+    out = asyncio.run(tasks._collect_for_keywords(["dog bed"], 0.5))
+    assert out["dataforseo_keywords"] == {"skipped": "this pull's budget is used up"} and keywords.seen == []
+
+
+def test_one_source_failing_does_not_stop_the_other(signals, monkeypatch):
+    _, trends, _ = signals
+
+    async def boom(keywords, max_cost):
+        raise RuntimeError("DataForSEO 500")
+
+    monkeypatch.setattr(trends, "fetch_for", boom)
+    out = asyncio.run(tasks._collect_for_keywords(["dog bed"], 0.5))
+    assert "DataForSEO 500" in out["google_trends"]["failed"] and out["dataforseo_keywords"]["inserted"] == 1
+
+
+@dataclass
+class Counted:
+    counters: list = field(default_factory=lambda: [{"platform": "instagram", "hashtag": "dogbed", "posts_total": 887000}])
+    failed: list = field(default_factory=list)
+    cost_usd: float = 0.0083
+
+
+@pytest.fixture
+def social(monkeypatch):
+    log = {"counters": [], "signals": [], "collect_calls": []}
+
+    async def insert_counters(rows):
+        log["counters"].extend(rows)
+        return len(rows)
+
+    async def insert_signals(items):
+        log["signals"].extend(items)
+        return len(items)
+
+    async def collect(hashtags, today=None, include_trending=None):
+        log["collect_calls"].append((hashtags, include_trending))
+        return Counted()
+
+    import app.connectors.apify_counters as counters
+
+    monkeypatch.setattr(tasks, "insert_social_counters", insert_counters)
+    monkeypatch.setattr(tasks, "insert_raw_signals", insert_signals)
+    monkeypatch.setattr(counters, "collect", collect)
+    monkeypatch.setattr(settings, "apify_api_token", "test-token")
+    monkeypatch.setattr(settings, "social_counters_enabled", True)
+    monkeypatch.setattr(settings, "apify_connector_enabled", True)
+    return log
+
+
+class FakeSocial:
+    def __init__(self, cost=0.075):
+        self.cost = cost
+        self.calls = []
+
+    async def drop_disabled_platforms(self):
+        return ["apify_x"]
+
+    async def fetch_for_keywords(self, keywords, platforms, per_keyword, max_cost_usd):
+        self.calls.append((keywords, platforms, per_keyword, max_cost_usd))
+        return {
+            "apify_tiktok": mod.PlatformResult([{"external_id": "tt1", "metrics": {"views": 5}}], [], cost_usd=self.cost * len(keywords)),
+            "apify_youtube": mod.PlatformResult([], ["1 item(s) failed to parse"], cost_usd=0.0),
+        }
+
+
+def test_the_social_task_takes_todays_counters_without_the_trending_feed_and_samples_videos_for_a_few_phrases(social, monkeypatch):
+    fake = FakeSocial()
+    monkeypatch.setattr(mod, "ApifySocialConnector", lambda: fake)
+    out = asyncio.run(tasks._collect_social_for_keywords(["dog bed", "cricket bat", "yoga mat"], ["dog bed", "cricket bat"], 2.0))
+    assert social["collect_calls"] == [(["dogbed", "cricketbat", "yogamat"], False)]  # the trending feed is extra money, not needed here
+    assert fake.calls == [(["dog bed", "cricket bat"], ["tiktok", "youtube"], 15, pytest.approx(2.0 - 0.0083))]
+    assert out["counters"]["inserted"] == 1 and out["videos"]["apify_tiktok"]["inserted"] == 1 and out["videos"]["switched_off"] == ["apify_x"]
+    assert out["cost_usd"] == pytest.approx(0.0083 + 0.15)
+
+
+def test_the_social_task_skips_what_is_switched_off_and_reports_a_reached_budget(social, monkeypatch):
+    monkeypatch.setattr(settings, "social_counters_enabled", False)
+    out = asyncio.run(tasks._collect_social_for_keywords(["dog bed"], [], 2.0))
+    assert out["counters"] == {"skipped": "hashtag counters are switched off"} and out["videos"]["skipped"].startswith("no phrases")
+
+    monkeypatch.setattr(settings, "social_counters_enabled", True)
+
+    async def over_budget(hashtags, today=None, include_trending=None):
+        raise mod.ApifyBudgetReached("Apify budget reached: $18.20 used this month of $18.00")
+
+    import app.connectors.apify_counters as counters
+
+    monkeypatch.setattr(counters, "collect", over_budget)
+    monkeypatch.setattr(mod, "ApifySocialConnector", lambda: FakeSocial())
+    out = asyncio.run(tasks._collect_social_for_keywords(["dog bed"], ["dog bed"], 2.0))
+    assert "Apify budget reached" in out["counters"]["skipped"]  # and the videos still run: they check the same budget themselves
+
+
+def test_the_social_task_does_nothing_without_an_apify_token(social, monkeypatch):
+    monkeypatch.setattr(settings, "apify_api_token", "")
+    assert asyncio.run(tasks._collect_social_for_keywords(["dog bed"], ["dog bed"], 2.0))["note"] == "Apify is not configured"
+    assert social["collect_calls"] == []
+
+
+def test_the_video_pull_is_limited_by_what_is_left_of_the_budget(social, monkeypatch):
+    fake = FakeSocial()
+    monkeypatch.setattr(mod, "ApifySocialConnector", lambda: fake)
+    asyncio.run(tasks._collect_social_for_keywords(["dog bed"], ["dog bed"], 0.0083))  # the counters used all of it
+    assert fake.calls == []

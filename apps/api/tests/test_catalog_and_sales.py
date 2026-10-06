@@ -214,3 +214,22 @@ async def test_catalog_import_extracts_attributes_in_parallel_without_mixing_up_
         assert rows["Broken one"]["category"] is None and "attribute extraction failed" in up["errors"]
     finally:
         await admin_conn.execute("DELETE FROM catalog_uploads WHERE organization_id = $1", org_id)
+
+
+async def test_a_catalog_upload_that_lands_products_starts_the_analysis_and_one_with_no_products_does_not(admin_conn, make_org, monkeypatch):
+    from app.tasks import onboarding
+
+    started = []
+
+    async def fake_start(org_id, trigger, upload_id=None, user_id=None):
+        started.append((str(org_id), trigger, upload_id))
+
+    monkeypatch.setattr(onboarding, "start_onboarding_run", fake_start)
+    org_id = await make_org()
+    try:
+        await _upload(admin_conn, "catalog_uploads", org_id, "name,description\n,only a blank name\n", catalog_task._parse_catalog_csv)
+        assert started == []
+        up = await _upload(admin_conn, "catalog_uploads", org_id, "name,description\nTrail Runner,Light shoe\n", catalog_task._parse_catalog_csv)
+        assert started == [(str(org_id), "catalog_upload", up["id"])]
+    finally:
+        await admin_conn.execute("DELETE FROM catalog_uploads WHERE organization_id = $1", org_id)

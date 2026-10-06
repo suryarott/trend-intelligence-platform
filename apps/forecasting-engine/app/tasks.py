@@ -9,11 +9,14 @@ category-keyword lookups are warm cache hits, not a second paid call for
 the same keywords.
 """
 
+import asyncio
+
 from app.celery_app import celery_app
 from app.jobs.category_popularity import run_category_popularity_rollup_sync
 from app.jobs.demand_signal import run_demand_signal_computation_sync
 from app.jobs.forecast_outcomes import run_forecast_outcomes_tracking_sync
-from app.jobs.market_trend_refresh import run_market_trend_refresh_sync
+from app.jobs.market_trend_refresh import refresh_market_trends_for_sync, run_market_trend_refresh_sync
+from app.keyword_cache import refresh_search_volume_for
 from app.jobs.product_keyword_refresh import run_product_keyword_refresh_sync
 
 
@@ -27,6 +30,18 @@ def ping() -> str:
 @celery_app.task(name="app.tasks.run_market_trend_refresh")
 def run_market_trend_refresh() -> dict:
     return run_market_trend_refresh_sync()
+
+
+@celery_app.task(name="app.tasks.run_market_trend_refresh_for")
+def run_market_trend_refresh_for(keywords: list[str], max_cost_usd: float = 0.5) -> dict:
+    """Called by apps/api when a client uploads products: the Google Trends curve for just those keywords, now."""
+    return refresh_market_trends_for_sync(keywords, float(max_cost_usd))
+
+
+@celery_app.task(name="app.tasks.run_search_volume_for")
+def run_search_volume_for(keywords: list[str]) -> dict:
+    """Called by apps/api when a client uploads products: search volume and its trend for just those keywords, now."""
+    return asyncio.run(refresh_search_volume_for(list(keywords or [])))
 
 
 @celery_app.task(name="app.tasks.run_product_keyword_refresh")

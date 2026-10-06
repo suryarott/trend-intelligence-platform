@@ -196,6 +196,16 @@ class Settings(BaseSettings):
     # Competitor pricing (docs/COMPETITOR_PRICING_PLAN.md): a Google Shopping search per
     # tracked product's phrase, $0.002 each, shared between clients that track the same phrase.
     # Kill switch: off stops new checks and the hourly planner (readings already stored still show).
+    # The analysis that runs when a client uploads their products (app/tasks/onboarding.py).
+    onboarding_pipeline_enabled: bool = True
+    onboarding_budget_usd: float = 3.0  # the most one run may spend on paid data in all
+    onboarding_social_budget_usd: float = 2.0  # of which the Apify (social) part, also bounded by the account's monthly budget
+    onboarding_video_keywords: int = 6  # phrases that also get a sample of recent TikTok and YouTube videos (a virality score reads them)
+    onboarding_max_keywords: int = 40
+    onboarding_engine_timeout_seconds: int = 900
+    # Where the two engines listen. Empty = this app's Redis URL with the engine's database index (ingestion /1, forecasting /2).
+    ingestion_broker_url: str = ""
+    forecasting_broker_url: str = ""
     competitor_pricing_enabled: bool = True
     # Markets switched on, comma separated (app/pricing_markets.py). The phase 0 data check passed
     # in US, UK, IN and DE; the US launches first, the others are switched on one at a time.

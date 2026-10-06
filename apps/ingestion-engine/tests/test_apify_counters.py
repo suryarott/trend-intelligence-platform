@@ -1,0 +1,252 @@
+"""Weekly hashtag counters against a mocked Apify API (httpx.MockTransport): no network, no token, no
+spend. Field shapes are the real ones seen in the 2026-10-04 probe (docs/APIFY_PROBE_2026-10.md)."""
+
+import asyncio
+import itertools
+import json
+import os
+import uuid
+from datetime import date
+
+import asyncpg
+import httpx
+import pytest
+
+from app import db, tasks
+from app.config import settings
+from app.connectors import apify_counters as mod
+
+TODAY = date(2026, 10, 6)
+TRENDING = [
+    {"hashtagId": "220389", "hashtag": "reggie", "country": "US", "periodDays": 7, "industryId": None, "rank": 1, "posts": 79067,
+     "views": 890542254, "momentum": 47.44, "trendStage": "rising", "volatility": 28.44,
+     "popularityCurve": [{"timestamp": "2026-09-27T00:00:00.000Z", "value": 0}, {"timestamp": "2026-09-28T00:00:00.000Z", "value": 62.2}]},
+    {"hashtagId": "9376388", "hashtag": "mandiri", "country": "US", "periodDays": 7, "industryId": "10000000000", "rank": 2, "posts": 4364,
+     "views": 45362441, "momentum": -15.18, "trendStage": "fading", "volatility": 34.16, "popularityCurve": "not a list"},
+]
+
+
+class FakeApify:
+    def __init__(self):
+        self.run_ids = itertools.count()
+        self.runs = {}  # run id -> (actor, input)
+        self.starts = []  # (actor, params, input)
+        self.failed_actors = set()
+        self.tiktok_missing = set()
+        self.monthly_usage = 1.0
+
+    def _items(self, actor, run_input):
+        if actor.startswith("apify~instagram-hashtag-analytics"):
+            return [{"name": h, "posts": f"{100 + i}.5 K", "postsCount": (100 + i) * 100_000, "related": [{"hash": "#cricket", "info": "45.25 m"}, "junk"]}
+                    for i, h in enumerate(run_input["hashtags"])]
+        if actor.startswith("parseforge"):
+            tags = [h for h in run_input["hashtags"] if h not in self.tiktok_missing]
+            return [{"hashtagName": h, "publishCountAllTime": 1000 + i, "videoViewsAllTime": 5_000_000 + i} for i, h in enumerate(tags)]
+        return TRENDING
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        assert request.headers.get("authorization") == "Bearer test-token"
+        if request.method == "POST" and path.endswith("/runs"):
+            actor = path.split("/acts/")[1].split("/")[0]
+            assert "/" not in actor and "~" in actor, actor
+            run_input = json.loads(request.content)
+            self.starts.append((actor, dict(request.url.params), run_input))
+            rid = f"r{next(self.run_ids)}"
+            self.runs[rid] = (actor, run_input)
+            return httpx.Response(201, json={"data": {"id": rid, "status": "READY", "defaultDatasetId": f"ds-{rid}"}})
+        if path.startswith("/v2/actor-runs/"):
+            rid = path.rsplit("/", 1)[1]
+            actor = self.runs[rid][0]
+            status, msg = ("FAILED", "Actor crashed") if actor in self.failed_actors else ("SUCCEEDED", "ok")
+            return httpx.Response(200, json={"data": {"id": rid, "status": status, "statusMessage": msg, "defaultDatasetId": f"ds-{rid}", "usageTotalUsd": 0.02}})
+        if path == "/v2/users/me/usage/monthly":
+            return httpx.Response(200, json={"data": {"totalUsageCreditsUsdAfterVolumeDiscount": self.monthly_usage}})
+        if path.startswith("/v2/datasets/"):
+            return httpx.Response(200, json=self._items(*self.runs[path.split("/")[3][3:]]))
+        raise AssertionError(f"unexpected {request.method} {path}")
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    api = FakeApify()
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(mod.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(api), **kw))
+    monkeypatch.setattr(mod, "COST_SETTLE_SECONDS", 0)
+    monkeypatch.setattr(settings, "apify_api_token", "test-token")
+    monkeypatch.setattr(settings, "apify_max_charge_usd_per_run", 0.5)
+    monkeypatch.setattr(settings, "apify_monthly_budget_usd", 45.0)
+    monkeypatch.setattr(settings, "social_counters_trending", True)
+    return api
+
+
+def _collect(hashtags):
+    return asyncio.run(mod.collect(hashtags, today=TODAY))
+
+
+def test_a_tag_is_the_keyword_without_spaces_or_symbols():
+    assert mod.hashtag_for("Dog Bed") == "dogbed"
+    assert mod.hashtag_for("usb-c cable (6ft)") == "usbccable6ft"
+    assert mod.hashtag_for("ab") is None and mod.hashtag_for("!!!") is None and mod.hashtag_for("x" * 41) is None
+
+
+def test_counts_in_every_shape_the_actors_send():
+    assert [mod._count(v) for v in ("587.36 K", "45.25 m", "1.2 B", "1,234", 5, 5.0, "—", "", None, True, -1)] == [
+        587360, 45250000, 1200000000, 1234, 5, 5, None, None, None, None, None]
+
+
+def test_instagram_text_is_parsed_not_the_inflated_posts_count_field():
+    row = mod.parse_instagram({"name": "CricketBat", "posts": "587.36 K", "postsCount": 58736000,
+                               "related": [{"hash": "#cricket", "info": "45.25 m"}, {"hash": "#icc", "info": "—"}, "junk"]})
+    assert (row["hashtag"], row["posts_total"], row["views_total"]) == ("cricketbat", 587360, None)  # not 58,736,000
+    assert row["related"] == [{"hashtag": "cricket", "posts": 45250000}, {"hashtag": "icc", "posts": None}]
+    assert mod.parse_instagram({"name": "x", "posts": "—"}) is None  # no usable count: no row
+
+
+def test_tiktok_and_trending_rows():
+    assert mod.parse_tiktok({"hashtagName": "dogbed", "publishCountAllTime": 173406, "videoViewsAllTime": 1762813589}) == {
+        "platform": "tiktok", "hashtag": "dogbed", "posts_total": 173406, "views_total": 1762813589, "related": None}
+    overall, sliced = (mod.parse_trending(i) for i in TRENDING)
+    assert (overall["industry_id"], overall["rank"], overall["trend_stage"], overall["momentum"]) == ("", 1, "rising", 47.44)
+    assert len(overall["curve"]) == 2 and sliced["curve"] is None and sliced["industry_id"] == "10000000000"
+
+
+def test_full_snapshot_is_chunked_capped_and_costed(fake):
+    tags = [f"tag{i:02d}" for i in range(10)]
+    fake.tiktok_missing = {"tag03"}
+    result = _collect(tags)
+
+    actors = [s[0] for s in fake.starts]
+    assert actors.count("apify~instagram-hashtag-analytics-scraper") == 1  # one run for up to 50 hashtags
+    assert actors.count("parseforge~tiktok-hashtag-analytics-scraper") == 2  # 8 + 2: inside the run time limit
+    assert actors.count("webdata_labs~tiktok-hashtag-trends-scraper") == 1
+    for _, params, _ in fake.starts:  # Apify enforces the dollar cap and the item cap on every run
+        assert float(params["maxTotalChargeUsd"]) == 0.5 and int(params["maxItems"]) >= 1
+    tiktok_inputs = [s[2] for s in fake.starts if s[0].startswith("parseforge")]
+    assert [len(i["hashtags"]) for i in tiktok_inputs] == [8, 2] and all(i["period"] == 7 for i in tiktok_inputs)
+
+    ig = [r for r in result.counters if r["platform"] == "instagram"]
+    tt = [r for r in result.counters if r["platform"] == "tiktok"]
+    assert len(ig) == 10 and ig[0]["posts_total"] == 100_500 and ig[0]["related"][0] == {"hashtag": "cricket", "posts": 45250000}
+    assert len(tt) == 9 and "tag03" not in {r["hashtag"] for r in tt}
+    assert all(r["captured_on"] == TODAY and r["collector_run_id"] for r in result.counters)
+    assert result.failed == ["tiktok: 1 of 10 hashtags returned no counts"]  # not lost silently
+    assert [(r["industry_id"], r["hashtag"]) for r in result.trending] == [("", "reggie"), ("10000000000", "mandiri")]
+    assert result.cost_usd == pytest.approx(0.02 * 4) and result.monthly_usage_usd == 1.0
+
+
+def test_one_failed_run_keeps_its_partial_data_and_does_not_stop_the_others(fake):
+    fake.failed_actors = {"parseforge~tiktok-hashtag-analytics-scraper"}
+    result = _collect(["tag01", "tag02"])
+    assert len([r for r in result.counters if r["platform"] == "instagram"]) == 2  # Instagram unaffected
+    assert len([r for r in result.counters if r["platform"] == "tiktok"]) == 2  # a failed run's dataset was already billed: read it
+    assert result.failed == ["tiktok: run FAILED: Actor crashed"] and len(result.trending) == 2
+
+
+def test_the_trending_run_is_optional(fake, monkeypatch):
+    monkeypatch.setattr(settings, "social_counters_trending", False)
+    result = _collect(["tag01"])
+    assert not any(s[0].startswith("webdata") for s in fake.starts) and result.trending == []
+
+
+def test_nothing_starts_once_the_monthly_budget_is_used(fake):
+    fake.monthly_usage = 45.0
+    with pytest.raises(mod.ApifyBudgetReached, match=r"\$45\.00 used this month of \$45\.00"):
+        _collect(["tag01"])
+    assert fake.starts == []  # no run, so no spend
+
+
+def test_the_tag_list_puts_the_clients_keywords_first_and_is_capped(monkeypatch):
+    monkeypatch.setattr(mod, "active_keywords", lambda: ["Dog Bed", "dog  bed", "cricket bat", "ab", "yoga mat"])
+    monkeypatch.setattr(settings, "social_counters_max_hashtags", 2)
+    assert mod.counter_hashtags() == ["dogbed", "cricketbat"]  # de-duplicated, too-short tags dropped, then capped
+
+
+def _task_env(monkeypatch, **overrides):
+    async def no_refresh():
+        return []
+
+    monkeypatch.setattr(tasks, "refresh_client_keywords", no_refresh)
+    monkeypatch.setattr(settings, "social_counters_enabled", True)
+    monkeypatch.setattr(settings, "apify_api_token", "test-token")
+    for k, v in overrides.items():
+        monkeypatch.setattr(settings, k, v)
+
+
+def test_the_task_is_off_by_default_and_reports_a_missing_token(monkeypatch):
+    monkeypatch.setattr(settings, "social_counters_enabled", False)
+    assert asyncio.run(tasks._run_social_counters()) == {"skipped_disabled": True}
+    _task_env(monkeypatch, apify_api_token="")
+    result = asyncio.run(tasks._run_social_counters())
+    assert result["skipped_disabled"] and "apify_api_token" in result["reason"]  # shows as a failed run in Monitoring
+
+
+def test_the_task_inserts_both_tables_and_reports_the_cost(monkeypatch):
+    _task_env(monkeypatch)
+    monkeypatch.setattr(mod, "active_keywords", lambda: ["dog bed"])
+    seen = {}
+
+    async def fake_collect(hashtags):
+        seen["tags"] = hashtags
+        return mod.CounterResult(counters=[{"platform": "tiktok"}], trending=[{"hashtag": "a"}, {"hashtag": "b"}], failed=["x"], cost_usd=0.12, monthly_usage_usd=2.0)
+
+    async def insert_counters(rows):
+        return len(rows)
+
+    async def insert_trending(rows):
+        return len(rows)
+
+    monkeypatch.setattr(mod, "collect", fake_collect)
+    monkeypatch.setattr(tasks, "insert_social_counters", insert_counters)
+    monkeypatch.setattr(tasks, "insert_trending_hashtags", insert_trending)
+    result = asyncio.run(tasks._run_social_counters())
+    assert seen["tags"] == ["dogbed"]
+    assert result == {"hashtags": 1, "inserted_counters": 1, "inserted_trending": 2, "failed": ["x"], "cost_usd": 0.12, "monthly_usage_usd": 2.0}
+
+
+def test_a_budget_stop_is_recorded_as_a_failed_run_not_hidden(monkeypatch):
+    _task_env(monkeypatch)
+    monkeypatch.setattr(mod, "active_keywords", lambda: ["dog bed"])
+
+    async def over_budget(hashtags):
+        raise mod.ApifyBudgetReached("Apify budget reached: $46.00 used this month of $45.00")
+
+    monkeypatch.setattr(mod, "collect", over_budget)
+    result = asyncio.run(tasks._run_social_counters())
+    assert result["skipped_disabled"] and "budget reached" in result["reason"]
+
+
+ADMIN_DSN = os.environ.get("TEST_ADMIN_DATABASE_URL", "")
+
+
+@pytest.mark.skipif(not ADMIN_DSN, reason="TEST_ADMIN_DATABASE_URL not set — DB test skipped")
+def test_snapshots_are_idempotent_per_day_and_the_series_grows_one_row_a_week():
+    for url in (settings.database_url, ADMIN_DSN):
+        assert url.rsplit("/", 1)[-1].split("?", 1)[0].endswith(("_ci", "_test")), "use a throwaway *_ci database"
+    tag = f"zz{uuid.uuid4().hex[:8]}"
+
+    def counter(day, posts):
+        return {"platform": "instagram", "hashtag": tag, "posts_total": posts, "views_total": None, "related": [{"hashtag": "x", "posts": 1}],
+                "captured_on": day, "collector_run_id": "r1"}
+
+    def trending(day):
+        return {"country": "US", "period_days": 7, "industry_id": "", "rank": 1, "hashtag": tag, "hashtag_id": "1", "posts": 5, "views": 9,
+                "momentum": 12.5, "trend_stage": "rising", "volatility": 3.0, "curve": [{"timestamp": "t", "value": 1}],
+                "captured_on": day, "collector_run_id": "r1"}
+
+    async def cleanup():
+        conn = await asyncpg.connect(ADMIN_DSN.replace("postgresql+asyncpg://", "postgresql://"))
+        try:
+            await conn.execute("DELETE FROM social_hashtag_counters WHERE hashtag = $1", tag)
+            await conn.execute("DELETE FROM tiktok_trending_hashtags WHERE hashtag = $1", tag)
+        finally:
+            await conn.close()
+
+    try:
+        assert asyncio.run(db.insert_social_counters([counter(TODAY, 1000)])) == 1
+        assert asyncio.run(db.insert_social_counters([counter(TODAY, 1000)])) == 0  # a retry the same day adds nothing
+        assert asyncio.run(db.insert_social_counters([counter(date(2026, 10, 13), 1450)])) == 1  # next week: a new point
+        assert asyncio.run(db.insert_trending_hashtags([trending(TODAY)])) == 1
+        assert asyncio.run(db.insert_trending_hashtags([trending(TODAY)])) == 0
+    finally:
+        asyncio.run(cleanup())

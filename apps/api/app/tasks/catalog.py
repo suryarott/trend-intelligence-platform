@@ -349,5 +349,10 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
         from app.tasks.client_graph import build_client_graph_task
 
         build_client_graph_task.delay(organization_id)
+        # Then the analysis of the new products: Google history, volume, social buzz, prices, matching and forecasts,
+        # in one go instead of over the next day's schedules (app/pipeline.py).
+        from app.tasks.onboarding import start_onboarding_run
+
+        await start_onboarding_run(uuid.UUID(organization_id), "catalog_upload", upload_id=upload.id)
 
     return {"success_count": upload.success_count, "error_count": row_errors}

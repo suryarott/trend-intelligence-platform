@@ -1477,3 +1477,59 @@ export interface AdminOutcomes {
 export function getAdminOutcomes(token: string, weeks = 26) {
   return request<AdminOutcomes>(`/admin/outcomes?weeks=${weeks}`, { token });
 }
+
+// --- The analysis that runs after a catalog upload (apps/api app/pipeline.py, app/insights.py) ---
+
+export interface PipelineStep {
+  key: string;
+  label: string;
+  status: "pending" | "running" | "done" | "skipped" | "failed";
+  detail: string;
+  cost_usd: number;
+}
+
+export interface PipelineRun {
+  id: string;
+  trigger: "catalog_upload" | "manual";
+  status: "running" | "completed" | "failed";
+  steps: PipelineStep[];
+  product_count: number;
+  budget_usd: number;
+  spent_usd: number;
+  created_at: string;
+  finished_at: string | null;
+  error: string | null;
+}
+
+export interface ProductInsight {
+  product_id: string;
+  name: string;
+  sku: string | null;
+  category: string | null;
+  keyword: string | null;
+  market: { score: number; direction: "rising" | "steady" | "falling" | null; momentum_4w: number | null; yoy: number | null; read_as: string | null; curve: number[] } | null;
+  volume: { monthly: number | null; growth_pct: number | null } | null;
+  virality: {
+    score: number | null;
+    label: "taking_off" | "heating_up" | "steady" | "quiet" | "building";
+    label_text: string;
+    basis: "growth" | "velocity" | "both" | null;
+    agrees_with_google: "agree" | "disagree" | null;
+  } | null;
+  price: { state: string; median: number | null; currency: string; own_price: number | null; position: "low" | "typical" | "high" | null } | null;
+  forecast: { state: string; basis: "own" | "early" | null; weekly: number | null; weeks_of_history: number };
+  opportunity: { matched_trends: number; best_action: string | null; top_trend: string | null };
+  restock: { recommended_qty: number; risk_level: string; trend_driven: boolean } | null;
+}
+
+export function getLatestPipelineRun(token: string) {
+  return request<PipelineRun | null>("/pipeline/latest", { token });
+}
+
+export function startPipelineRun(token: string) {
+  return request<PipelineRun>("/pipeline/run", { method: "POST", token });
+}
+
+export function getPipelineInsights(token: string) {
+  return request<{ generated_at: string; products: ProductInsight[] }>("/pipeline/insights", { token });
+}

@@ -27,6 +27,7 @@ from app.routers import (
     opportunities,
     forecasting,
     organizations,
+    pipeline,
     pricing,
     products,
     reports,
@@ -56,6 +57,7 @@ app.include_router(products.router)
 app.include_router(pricing.router)
 app.include_router(forecasting.router)
 app.include_router(demand_events.router)
+app.include_router(pipeline.router)
 app.include_router(trends.router)
 app.include_router(opportunities.router)
 app.include_router(alerts.router)

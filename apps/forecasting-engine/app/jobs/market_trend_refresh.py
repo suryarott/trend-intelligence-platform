@@ -128,13 +128,16 @@ async def _save_failure(keyword: str, error: str) -> None:
         await db.commit()
 
 
-@track_job("market_trend_refresh")
-async def run_market_trend_refresh() -> dict:
-    wanted = await _wanted_keywords()
-    todo = (await _needs_reading(wanted))[: settings.market_trend_max_keywords_per_run] if wanted else []
+async def _refresh(todo: list[str], max_cost_usd: float | None = None) -> dict:
+    """Reads Google Trends for each keyword in `todo` and saves the result. With max_cost_usd, stops starting new
+    keywords once that much is spent (they are reported as `skipped_budget`)."""
     counts = {"ok": 0, "broader": 0, "no_data": 0, "failed": 0}
     cost = 0.0
+    skipped_budget = 0
     for keyword in todo:
+        if max_cost_usd is not None and cost >= max_cost_usd:
+            skipped_budget += 1
+            continue
         spent = 0.0
         read_as = None
         try:
@@ -172,10 +175,30 @@ async def run_market_trend_refresh() -> dict:
             series=[[d.isoformat(), v] for d, v in series[-SERIES_KEPT:]],
         )
         counts[status] += 1
-    return {
-        "keywords_wanted": len(wanted), "already_fresh": len(wanted) - len(todo) if wanted else 0,
-        "fetched": len(todo), **counts, "cost_usd": round(cost, 4),
-    }
+    return {"fetched": len(todo) - skipped_budget, "skipped_budget": skipped_budget, **counts, "cost_usd": round(cost, 4)}
+
+
+@track_job("market_trend_refresh")
+async def run_market_trend_refresh() -> dict:
+    wanted = await _wanted_keywords()
+    todo = (await _needs_reading(wanted))[: settings.market_trend_max_keywords_per_run] if wanted else []
+    summary = await _refresh(todo)
+    return {"keywords_wanted": len(wanted), "already_fresh": len(wanted) - len(todo) if wanted else 0, **summary}
+
+
+@track_job("market_trend_refresh_for_keywords")
+async def refresh_market_trends_for(keywords: list[str], max_cost_usd: float = 0.5) -> dict:
+    """A reading for just these keywords (a client's new products), now: apps/api calls this when products are
+    uploaded. The per-organisation and per-run caps of the scheduled job do not apply (the budget is the limit);
+    a keyword with a fresh reading is left alone."""
+    clean = list(dict.fromkeys(" ".join(str(k).lower().split()) for k in keywords if k))[:60]
+    todo = await _needs_reading(clean) if clean else []
+    summary = await _refresh(todo, max_cost_usd)
+    return {"keywords": len(clean), "already_fresh": len(clean) - len(todo), **summary}
+
+
+def refresh_market_trends_for_sync(keywords: list[str], max_cost_usd: float = 0.5) -> dict:
+    return asyncio.run(refresh_market_trends_for(keywords, max_cost_usd))
 
 
 def run_market_trend_refresh_sync() -> dict:

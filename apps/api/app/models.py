@@ -91,7 +91,7 @@ import uuid
 from datetime import date, datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import ARRAY, TIMESTAMP, Boolean, Date, Float, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import ARRAY, TIMESTAMP, BigInteger, Boolean, Date, Float, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -1726,3 +1726,57 @@ class DemandEvent(Base):
     notified_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     notify_status: Mapped[str | None] = mapped_column(String, nullable=True)  # sent | failed | skipped
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class OnboardingRun(Base):
+    """Migration 0059 — one run of the analysis that starts when a client uploads their products
+    (app/tasks/onboarding.py), with each step's status and cost. Tenant-scoped (RLS)."""
+
+    __tablename__ = "onboarding_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    trigger: Mapped[str] = mapped_column(String, nullable=False)  # catalog_upload | manual
+    upload_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="running")  # running | completed | failed
+    steps: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    keywords: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    product_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    budget_usd: Mapped[float] = mapped_column(Numeric(8, 2), nullable=False)
+    spent_usd: Mapped[float] = mapped_column(Numeric(8, 4), nullable=False, server_default="0")
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
+class KeywordSearchVolume(Base):
+    """Migration 0025 — search volume per keyword (and its 3-month trend), written by the forecasting engine, read here.
+    Global (no RLS): a keyword's volume is nobody's data."""
+
+    __tablename__ = "keyword_search_volume"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    keyword: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    search_volume: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    search_volume_growth_pct: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    source: Mapped[str] = mapped_column(String, nullable=False, server_default="dataforseo_clickstream_bulk")
+    fetched_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class SocialHashtagCounter(Base):
+    """Migration 0058 — total posts (and TikTok views) for a hashtag on one day, from the ingestion engine's Apify counters
+    (app/connectors/apify_counters.py). The change between two snapshots is a real growth figure. Global (no RLS)."""
+
+    __tablename__ = "social_hashtag_counters"
+    __table_args__ = (UniqueConstraint("platform", "hashtag", "captured_on", name="uq_social_counters_platform_hashtag_day"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    platform: Mapped[str] = mapped_column(String, nullable=False)  # instagram | tiktok
+    hashtag: Mapped[str] = mapped_column(String, nullable=False)
+    posts_total: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    views_total: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    related: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    captured_on: Mapped[date] = mapped_column(Date, nullable=False)
+    captured_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    collector_run_id: Mapped[str | None] = mapped_column(String, nullable=True)

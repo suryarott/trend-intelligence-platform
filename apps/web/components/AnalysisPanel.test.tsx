@@ -1,0 +1,153 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PipelineRun, ProductInsight } from "@/lib/api";
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return { ...actual, getLatestPipelineRun: vi.fn(), getPipelineInsights: vi.fn(), startPipelineRun: vi.fn() };
+});
+
+import { ApiError, getLatestPipelineRun, getPipelineInsights, startPipelineRun } from "@/lib/api";
+import { AnalysisPanel } from "@/components/AnalysisPanel";
+
+const latest = vi.mocked(getLatestPipelineRun);
+const insights = vi.mocked(getPipelineInsights);
+const start = vi.mocked(startPipelineRun);
+
+const step = (key: string, label: string, status: PipelineRun["steps"][number]["status"], detail = "", cost_usd = 0) => ({ key, label, status, detail, cost_usd });
+
+const running: PipelineRun = {
+  id: "r1", trigger: "catalog_upload", status: "running", product_count: 3, budget_usd: 3, spent_usd: 0.03, created_at: "2026-10-06T12:00:00Z", finished_at: null, error: null,
+  steps: [
+    step("products", "Reading your products", "done", "3 products, 3 search phrases, 2 categories"),
+    step("history", "Pulling Google search history", "running"),
+    step("volume", "Checking search volume", "pending"),
+  ],
+};
+const completed: PipelineRun = {
+  ...running, id: "r2", status: "completed", spent_usd: 0.98, finished_at: "2026-10-06T12:04:00Z",
+  steps: [
+    step("products", "Reading your products", "done", "3 products"),
+    step("history", "Pulling Google search history", "done", "3 Google curves read", 0.033),
+    step("social", "Measuring social buzz and virality", "failed", "Apify budget reached"),
+    step("prices", "Checking competitor prices", "skipped", "Competitor price tracking is switched off."),
+  ],
+};
+
+const row = (over: Partial<ProductInsight> = {}): ProductInsight => ({
+  product_id: "p1", name: "Yoga Mat", sku: "YM-1", category: "fitness", keyword: "yoga mat",
+  market: { score: 72.4, direction: "rising", momentum_4w: 18, yoy: 40, read_as: "Rising", curve: [40, 44, 50, 61] },
+  volume: { monthly: 33100, growth_pct: 12.5 },
+  virality: { score: 90, label: "taking_off", label_text: "Taking off", basis: "both", agrees_with_google: "agree" },
+  price: { state: "ready", median: 59.99, currency: "USD", own_price: 65.39, position: "typical" },
+  forecast: { state: "ready", basis: "own", weekly: 40.4, weeks_of_history: 30 },
+  opportunity: { matched_trends: 2, best_action: "TEST", top_trend: "yoga mat revival" },
+  restock: null, ...over,
+});
+
+beforeEach(() => {
+  latest.mockReset();
+  insights.mockReset();
+  start.mockReset();
+  insights.mockResolvedValue({ generated_at: "2026-10-06T12:00:00Z", products: [] });
+});
+afterEach(() => vi.useRealTimers());
+
+describe("AnalysisPanel", () => {
+  it("shows each step of a running analysis with its detail and cost", async () => {
+    latest.mockResolvedValue(running);
+    render(<AnalysisPanel token="tok" role="client_admin" productCount={3} />);
+    expect(await screen.findByText("Analysing your products…")).toBeTruthy();
+    expect(screen.getByText("3 products, 3 search phrases, 2 categories")).toBeTruthy();
+    expect(screen.getByLabelText("running")).toBeTruthy();
+    expect(screen.getByLabelText("waiting")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /analyse again/i })).toBeNull();
+  });
+
+  it("polls while running, then shows the summary and reloads what it found", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    latest.mockResolvedValueOnce(running).mockResolvedValue(completed);
+    render(<AnalysisPanel token="tok" role="client_admin" productCount={3} />);
+    await screen.findByText("Analysing your products…");
+    insights.mockClear();
+    insights.mockResolvedValue({ generated_at: "x", products: [row()] });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3100);
+    });
+    expect(await screen.findByText("Analysis complete")).toBeTruthy();
+    expect(screen.getByText(/used \$0\.98 of the \$3\.00 budget · 1 step had problems/)).toBeTruthy();
+    await waitFor(() => expect(insights).toHaveBeenCalled());
+    expect(await screen.findByText("Yoga Mat")).toBeTruthy();
+  });
+
+  it("keeps the step list behind Details once finished, and marks failed and skipped steps", async () => {
+    latest.mockResolvedValue(completed);
+    render(<AnalysisPanel token="tok" role="client_admin" productCount={3} />);
+    await screen.findByText("Analysis complete");
+    expect(screen.queryByText("3 Google curves read")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /details/i }));
+    expect(screen.getByText("3 Google curves read")).toBeTruthy();
+    expect(screen.getByText("$0.033")).toBeTruthy();
+    expect(screen.getByLabelText("failed")).toBeTruthy();
+    expect(screen.getByLabelText("skipped")).toBeTruthy();
+  });
+
+  it("puts each product's market, volume, social buzz, price, forecast and trends in one row", async () => {
+    latest.mockResolvedValue(completed);
+    insights.mockResolvedValue({
+      generated_at: "x",
+      products: [
+        row(),
+        row({ product_id: "p2", name: "Mystery Box", keyword: null, market: null, volume: null, price: null,
+          virality: { score: null, label: "building", label_text: "Building a baseline", basis: null, agrees_with_google: null },
+          forecast: { state: "insufficient", basis: null, weekly: null, weeks_of_history: 0 },
+          opportunity: { matched_trends: 0, best_action: null, top_trend: null } }),
+        row({ product_id: "p3", name: "Dog Bed", virality: { score: 10, label: "quiet", label_text: "Quiet", basis: "velocity", agrees_with_google: "disagree" },
+          forecast: { state: "insufficient", basis: "early", weekly: 12.2, weeks_of_history: 6 }, price: { state: "ready", median: 40, currency: "USD", own_price: 80, position: "high" } }),
+      ],
+    });
+    render(<AnalysisPanel token="tok" role="viewer" productCount={3} />);
+    const mat = (await screen.findByText("Yoga Mat")).closest("tr") as HTMLElement;
+    for (const text of ["72", "33,100", "+13%", "Taking off", "In line", "median $59.99", "40 units / week", "from your sales", "2 matched", "yoga mat revival"]) {
+      expect(within(mat).getByText(new RegExp(text.replace(/[$+.]/g, "\\$&")))).toBeTruthy();
+    }
+    expect(within(mat).getByLabelText("rising")).toBeTruthy();
+    const empty = screen.getByText("Mystery Box").closest("tr") as HTMLElement;
+    for (const text of ["no search phrase", "Building a baseline", "Not followed", "Needs sales history", "None yet"]) expect(within(empty).getByText(text)).toBeTruthy();
+    const dog = screen.getByText("Dog Bed").closest("tr") as HTMLElement;
+    expect(within(dog).getByText("Differs from Google")).toBeTruthy();
+    expect(within(dog).getByText("Above market")).toBeTruthy();
+    expect(within(dog).getByText(/~12 units \/ week/)).toBeTruthy();
+    expect(within(dog).getByText(/early read, 6 weeks of sales/)).toBeTruthy();
+  });
+
+  it("lets editors run the analysis again, and viewers only look", async () => {
+    latest.mockResolvedValue(completed);
+    start.mockResolvedValue({ ...running, id: "r3" });
+    const { unmount } = render(<AnalysisPanel token="tok" role="viewer" productCount={3} />);
+    await screen.findByText("Analysis complete");
+    expect(screen.queryByRole("button", { name: /analyse again/i })).toBeNull();
+    unmount();
+
+    render(<AnalysisPanel token="tok" role="client_manager" productCount={3} />);
+    await userEvent.click(await screen.findByRole("button", { name: /analyse again/i }));
+    expect(start).toHaveBeenCalledWith("tok");
+    expect(await screen.findByText("Analysing your products…")).toBeTruthy();
+  });
+
+  it("tells the user when an analysis is already running", async () => {
+    latest.mockResolvedValue(completed);
+    start.mockRejectedValue(new ApiError(409, "An analysis is already running."));
+    render(<AnalysisPanel token="tok" role="client_admin" productCount={3} />);
+    await userEvent.click(await screen.findByRole("button", { name: /analyse again/i }));
+    expect(await screen.findByText("An analysis is already running.")).toBeTruthy();
+  });
+
+  it("shows nothing when there are no products and no analysis", async () => {
+    latest.mockResolvedValue(null);
+    const { container } = render(<AnalysisPanel token="tok" role="client_admin" productCount={0} />);
+    await waitFor(() => expect(latest).toHaveBeenCalled());
+    expect(container.innerHTML).toBe("");
+  });
+});

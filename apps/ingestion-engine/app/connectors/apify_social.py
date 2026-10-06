@@ -42,6 +42,7 @@ one platform among many; its SOURCE_NAME (`apify_reddit`) is unchanged.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import math
 import time
 from dataclasses import dataclass, field
@@ -53,10 +54,28 @@ import httpx
 
 from app.config import settings
 from app.db import enabled_in_admin
-from app.query_sets import QUERY_SET_VERSION, active_hashtags, active_keywords, active_subreddits, client_keywords
+from app.query_sets import QUERY_SET_VERSION, active_subreddits, client_keywords, social_hashtags, social_keywords
 from app.quota import try_reserve
 
 API_BASE = "https://api.apify.com/v2"
+
+
+class ApifyBudgetReached(RuntimeError):
+    """The Apify account has used its month's budget; nothing more is started."""
+
+
+async def check_monthly_budget(client: "httpx.AsyncClient") -> float | None:
+    """Raises ApifyBudgetReached when the account's spend this billing month is at settings.apify_monthly_budget_usd.
+    Returns the spend, or None when Apify could not be asked (the account's own usage limit is the second stop)."""
+    try:
+        used = (await _read(client, f"{API_BASE}/users/me/usage/monthly"))["data"].get("totalUsageCreditsUsdAfterVolumeDiscount")
+    except Exception:  # noqa: BLE001 — best-effort
+        return None
+    if used is not None and used >= settings.apify_monthly_budget_usd:
+        raise ApifyBudgetReached(f"Apify budget reached: ${used:.2f} used this month of ${settings.apify_monthly_budget_usd:.2f}")
+    return used
+
+
 # One shared daily budget across every platform, so enabling more
 # platforms can't silently multiply spend past what the operator set.
 BUDGET_KEY = "apify"
@@ -186,6 +205,8 @@ class Platform:
     # Cap on queries per pull, for Actors that bill per query as well as
     # per item (X). None = as many as the item cap allows.
     max_queries: int | None = None
+    # False for a platform that is searched by something other than the clients' products (Reddit: fixed subreddits).
+    client_linked: bool = True
 
 
 def _parse_reddit(item: dict) -> Parsed:
@@ -284,6 +305,7 @@ PLATFORMS: dict[str, Platform] = {
             source="apify_reddit",
             actor_id="trudax/reddit-scraper-lite",
             seeds=active_subreddits,
+            client_linked=False,
             # Field names from the Actor's own input schema (read live).
             # `sort` only applies to its search mode, so "hot" goes in the
             # URL instead. includeMediaLinks is what adds upVotes/
@@ -309,7 +331,7 @@ PLATFORMS: dict[str, Platform] = {
             key="instagram",
             source="apify_instagram",
             actor_id="apify/instagram-hashtag-scraper",
-            seeds=active_hashtags,
+            seeds=social_hashtags,
             build_runs=lambda seeds, cap: [{"hashtags": seeds, "resultsType": "posts", "resultsLimit": _per_seed(cap, seeds)}],
             parse=_parse_instagram,
         ),
@@ -317,7 +339,7 @@ PLATFORMS: dict[str, Platform] = {
             key="tiktok",
             source="apify_tiktok",
             actor_id="clockworks/tiktok-scraper",
-            seeds=active_keywords,
+            seeds=social_keywords,
             build_runs=lambda seeds, cap: [{"searchQueries": seeds, "resultsPerPage": _per_seed(cap, seeds)}],
             parse=_parse_tiktok,
         ),
@@ -325,7 +347,7 @@ PLATFORMS: dict[str, Platform] = {
             key="x",
             source="apify_x",
             actor_id="apidojo/tweet-scraper",
-            seeds=active_keywords,
+            seeds=social_keywords,
             build_runs=lambda seeds, cap: [{"searchTerms": seeds, "maxItems": cap, "sort": "Top", "tweetLanguage": "en"}],
             parse=_parse_x,
             min_items=50,
@@ -335,7 +357,7 @@ PLATFORMS: dict[str, Platform] = {
             key="youtube",
             source="apify_youtube",
             actor_id="streamers/youtube-scraper",
-            seeds=active_keywords,
+            seeds=social_keywords,
             build_runs=lambda seeds, cap: [
                 {"searchQueries": seeds, "maxResults": _per_seed(cap, seeds), "maxResultsShorts": 0, "maxResultStreams": 0}
             ],
@@ -345,7 +367,7 @@ PLATFORMS: dict[str, Platform] = {
             key="pinterest",
             source="apify_pinterest",
             actor_id="bovi/pinterest-scraper",
-            seeds=active_keywords,
+            seeds=social_keywords,
             # maxItems is per keyword, not total (live run: 58 items
             # against a cap of 10) — split the cap like every other Actor.
             build_runs=lambda seeds, cap: [{"keywords": seeds, "maxItems": _per_seed(cap, seeds)}],
@@ -355,7 +377,7 @@ PLATFORMS: dict[str, Platform] = {
             key="threads",
             source="apify_threads",
             actor_id="themineworks/threads-scraper",
-            seeds=active_keywords,
+            seeds=social_keywords,
             build_runs=lambda seeds, cap: [
                 {"mode": "search", "searchQuery": query, "maxPosts": _per_seed(cap, seeds), "resultType": "top"}
                 for query in seeds
@@ -479,6 +501,8 @@ class ApifySocialConnector:
         if unknown:
             raise RuntimeError(f"Unknown apify_platforms {unknown} — valid: {sorted(PLATFORMS)}")
         self.platforms = [PLATFORMS[key] for key in keys]
+        if settings.apify_client_keywords_only:
+            self.platforms = [p for p in self.platforms if p.client_linked]
         self.monthly_usage_usd: float | None = None
 
     async def drop_disabled_platforms(self) -> list[str]:
@@ -499,6 +523,7 @@ class ApifySocialConnector:
         headers = {"Authorization": f"Bearer {settings.apify_api_token}"}
         # Every request is short now (a poll waits at most 60s server-side).
         async with httpx.AsyncClient(timeout=POLL_WAIT_SECONDS + 30, headers=headers) as client:
+            await check_monthly_budget(client)  # before anything is started, not after it is billed
             gathered = await asyncio.gather(
                 *(self._fetch_platform(client, semaphore, p) for p in self.platforms), return_exceptions=True
             )
@@ -536,12 +561,56 @@ class ApifySocialConnector:
         except Exception:  # noqa: BLE001 — best-effort
             return None
 
-    async def _fetch_platform(self, client: httpx.AsyncClient, semaphore: asyncio.Semaphore, platform: Platform) -> PlatformResult:
+    async def fetch_for_keywords(
+        self, keywords: list[str], platform_keys: list[str], items_per_keyword: int, max_cost_usd: float,
+    ) -> dict[str, PlatformResult]:
+        """An on-demand pull for just these keywords (a client's new products), one Actor run per keyword and platform
+        (several keywords in one TikTok run under-deliver), stopping once max_cost_usd is spent. {source: result}."""
+        wanted = [p for p in self.platforms if p.key in platform_keys]
+        semaphore = asyncio.Semaphore(settings.apify_max_concurrent_runs)
+        headers = {"Authorization": f"Bearer {settings.apify_api_token}"}
+        results = {p.source: PlatformResult([], []) for p in wanted}
+        async with httpx.AsyncClient(timeout=POLL_WAIT_SECONDS + 30, headers=headers) as client:
+            await check_monthly_budget(client)
+            spent = 0.0
+            for keyword in keywords:
+                if spent >= max_cost_usd:
+                    for result in results.values():
+                        result.failed.append(f"stopped at ${spent:.2f}: the budget for this pull is ${max_cost_usd:.2f}")
+                    break
+                single = [
+                    dataclasses.replace(p, seeds=lambda keyword=keyword: [keyword]) for p in wanted
+                ]
+                gathered = await asyncio.gather(
+                    *(self._fetch_platform(client, semaphore, p, cap=max(items_per_keyword, p.min_items)) for p in single),
+                    return_exceptions=True,
+                )
+                for platform, outcome in zip(wanted, gathered):
+                    result = results[platform.source]
+                    if not isinstance(outcome, PlatformResult):
+                        result.failed.append(f"{type(outcome).__name__}: {outcome}")
+                        continue
+                    result.signals.extend(outcome.signals)
+                    result.failed.extend(outcome.failed)
+                    result.run_ids.extend(outcome.run_ids)
+                    result.stale_dropped += outcome.stale_dropped
+                    result.cost_usd += outcome.cost_usd
+                    spent += outcome.cost_usd
+            if any(r.run_ids for r in results.values()):
+                await asyncio.sleep(COST_SETTLE_SECONDS)
+                for result in results.values():
+                    await self._settle_cost(client, result)
+            self.monthly_usage_usd = await self._monthly_usage(client)
+        return results
+
+    async def _fetch_platform(
+        self, client: httpx.AsyncClient, semaphore: asyncio.Semaphore, platform: Platform, cap: int | None = None,
+    ) -> PlatformResult:
         seeds = platform.seeds()
         if not seeds:
             return PlatformResult([], ["no seeds configured"])
 
-        cap = max(settings.apify_max_items_per_platform, platform.min_items)
+        cap = cap or max(settings.apify_max_items_per_platform, platform.min_items)
         own = {k.lower() for k in client_keywords()}
         pinned = 0
         while pinned < len(seeds) and seeds[pinned].lower() in own:  # the clients' keywords lead the list

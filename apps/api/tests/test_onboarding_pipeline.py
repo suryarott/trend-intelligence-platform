@@ -1,0 +1,421 @@
+"""The analysis that runs after a client uploads products (app/pipeline.py), against the database with the two engines and the
+paid price search faked: every step is recorded with its cost and detail, a failing step never stops the next, the run's budget
+is handed down to the paid steps, one run at a time per client, and the screen's three endpoints (app/routers/pipeline.py)."""
+
+import json
+import uuid
+from datetime import date, datetime, timedelta, timezone
+
+import httpx
+import pytest
+
+from app import engines, pipeline
+from app.auth.session import issue_app_token
+from app.config import settings
+from app.db import fresh_worker_session, set_tenant
+from app.engines import EngineError
+from app.models import OnboardingRun
+import app.worker  # noqa: F401 — loads the task modules in the order the worker does (detection alone is a circular import)
+from app.tasks import detection, mapping, onboarding, opportunity, price_checks, purchase_recommendation, relevance
+
+TODAY = date.today()
+THIS_MONDAY = TODAY - timedelta(days=TODAY.weekday())
+GOOD = {
+    "app.tasks.run_market_trend_refresh_for": {"ok": 3, "broader": 0, "failed": 0, "no_data": 0, "cost_usd": 0.033},
+    "app.tasks.run_search_volume_for": {"fetched": 3, "already_fresh": 0, "errors": [], "cost_usd": 0.02},
+    "app.tasks.collect_for_keywords": {"google_trends": {"inserted": 3}, "dataforseo_keywords": {"inserted": 6}, "cost_usd": 0.05},
+    "app.tasks.collect_social_for_keywords": {"counters": {"inserted": 6}, "videos": {"apify_tiktok": {"inserted": 30}, "apify_youtube": {"inserted": 30}}, "cost_usd": 0.9},
+}
+
+
+class FakeEngines:
+    """Stands in for app.engines.call_engine: answers by task name and remembers what it was asked."""
+
+    def __init__(self, **answers):
+        self.answers = {**GOOD, **answers}
+        self.calls: list[tuple[str, dict]] = []
+
+    async def __call__(self, engine, task, kwargs, timeout=None):
+        self.calls.append((task, kwargs))
+        out = self.answers[task]
+        if isinstance(out, Exception):
+            raise out
+        return out
+
+    def asked(self, task):
+        return [kw for t, kw in self.calls if t == task]
+
+
+@pytest.fixture
+def quiet(monkeypatch):
+    """No paid prices, no real analysis, no hourly-job side effects: each test turns on only what it checks."""
+    monkeypatch.setattr(settings, "competitor_pricing_enabled", False)
+    monkeypatch.setattr(settings, "onboarding_budget_usd", 3.0)
+    monkeypatch.setattr(settings, "onboarding_social_budget_usd", 2.0)
+
+    async def noop(*a, **k):
+        return {}
+
+    monkeypatch.setattr("app.tasks.client_keywords.publish_client_seed_keywords", noop)
+
+    async def analysis(ctx):
+        return pipeline.StepResult("done", "stubbed")
+
+    monkeypatch.setitem(pipeline.HANDLERS, "analysis", analysis)
+
+
+@pytest.fixture
+def engines_ok(monkeypatch):
+    fake = FakeEngines()
+    monkeypatch.setattr(engines, "call_engine", fake)
+    return fake
+
+
+@pytest.fixture
+async def world(admin_conn, make_org):
+    cleanup: list[str] = []
+
+    async def product(org_id, name, category, phrase=None, weeks=0, weekly=60, price=None):
+        attrs = {"search_query": [phrase]} if phrase else {}
+        pid = await admin_conn.fetchval(
+            "INSERT INTO products (organization_id, name, sku, source, status, category, price, attributes) VALUES ($1, $2, $3, 'manual', 'active', $4, $5, $6::jsonb) RETURNING id",
+            org_id, name, f"SKU-{uuid.uuid4().hex[:6]}", category, price, json.dumps(attrs))
+        start = THIS_MONDAY - timedelta(weeks=weeks)
+        for w in range(weeks):
+            for d in range(7):
+                day = start + timedelta(weeks=w, days=d)
+                await admin_conn.execute(
+                    "INSERT INTO sales_history (organization_id, product_id, sku, sale_date, units_sold, source, external_id) VALUES ($1, $2, 'S', $3, $4, 'csv_upload', $5)",
+                    org_id, pid, day, weekly // 7 + (1 if d < weekly % 7 else 0), f"{pid}:{w}:{d}")
+        return pid
+
+    async def user(org_id, role="client_admin"):
+        uid = await admin_conn.fetchval(
+            "INSERT INTO users (organization_id, role_id, email) VALUES ($1, (SELECT id FROM roles WHERE name = $2), $3) RETURNING id",
+            org_id, role, f"{uuid.uuid4().hex[:8]}@test.invalid")
+        return issue_app_token(uid, org_id, role)
+
+    async def new_run(org_id, trigger="catalog_upload"):
+        async with fresh_worker_session() as db:
+            await set_tenant(db, org_id)
+            run = await pipeline.create_run(db, org_id, trigger)
+            run_id = run.id if run else None
+            await db.commit()
+        return run_id
+
+    async def run_row(org_id, run_id):
+        async with fresh_worker_session() as db:
+            await set_tenant(db, org_id)
+            return await db.get(OnboardingRun, run_id)
+
+    def remember(keyword=None, tag=None):
+        if keyword:
+            cleanup.append(f"DELETE FROM keyword_market_trends WHERE keyword = '{keyword}'")
+            cleanup.append(f"DELETE FROM keyword_search_volume WHERE keyword = '{keyword}'")
+            cleanup.append(f"DELETE FROM raw_signals WHERE query = '{keyword}'")
+        if tag:
+            cleanup.append(f"DELETE FROM social_hashtag_counters WHERE hashtag = '{tag}'")
+
+    yield type("W", (), {"org": staticmethod(make_org), "product": staticmethod(product), "user": staticmethod(user), "new_run": staticmethod(new_run),
+                         "run_row": staticmethod(run_row), "remember": staticmethod(remember)})
+    for sql in cleanup:
+        await admin_conn.execute(sql)
+
+
+def steps(row):
+    return {s["key"]: s for s in row.steps}
+
+
+# --- the run ----------------------------------------------------------------------------------------------------------------
+
+
+async def test_a_run_records_every_step_with_its_cost_and_what_each_engine_was_asked(world, quiet, engines_ok):
+    org = await world.org()
+    for name, cat, phrase in [("Yoga Mat", "Fitness", "Yoga Mat"), ("Resistance Bands", "Fitness", "resistance  bands"), ("Dog Bed", "Pets", "dog bed"), ("Phone Case", None, None)]:
+        await world.product(org, name, cat, phrase)
+    run_id = await world.new_run(org)
+
+    result = await pipeline.run_pipeline(org, run_id)
+
+    row = await world.run_row(org, run_id)
+    assert row.status == "completed" and row.finished_at and result["status"] == "completed"
+    got = steps(row)
+    assert [s["status"] for s in row.steps] == ["done", "done", "done", "done", "done", "skipped", "done", "done"]
+    assert got["history"]["detail"].startswith("3 Google curves read") and got["social"]["detail"] == "6 hashtag counts, 60 recent videos sampled"
+    assert got["products"]["detail"].startswith("4 products, 4 search phrases") and "1 without an AI-written search phrase" in got["products"]["detail"]
+    assert float(row.spent_usd) == pytest.approx(0.033 + 0.02 + 0.05 + 0.9) and row.keywords == ["yoga mat", "resistance bands", "dog bed", "phone case"]
+    assert [round(s["cost_usd"], 3) for s in row.steps] == [0, 0.033, 0.02, 0.05, 0.9, 0, 0, 0]
+    # one video keyword per category first (Fitness, Pets, "other"), then the rest
+    assert engines_ok.asked("app.tasks.collect_social_for_keywords")[0]["video_keywords"] == ["yoga mat", "dog bed", "phone case", "resistance bands"]
+
+
+async def test_the_budget_left_is_what_each_paid_step_may_spend(world, quiet, engines_ok, monkeypatch):
+    org = await world.org()
+    await world.product(org, "Yoga Mat", "Fitness", "yoga mat")
+    engines_ok.answers["app.tasks.run_market_trend_refresh_for"] = {"ok": 1, "cost_usd": 0.7}
+    engines_ok.answers["app.tasks.collect_for_keywords"] = {"google_trends": {"inserted": 1}, "dataforseo_keywords": {"inserted": 1}, "cost_usd": 0.6}
+    run_id = await world.new_run(org)
+
+    await pipeline.run_pipeline(org, run_id)
+
+    assert engines_ok.asked("app.tasks.run_market_trend_refresh_for")[0]["max_cost_usd"] == 0.75  # a step never gets more than its own cap
+    assert engines_ok.asked("app.tasks.collect_for_keywords")[0]["max_cost_usd"] == pytest.approx(0.6)
+    assert engines_ok.asked("app.tasks.collect_social_for_keywords")[0]["max_cost_usd"] == pytest.approx(1.68)  # 3.00 - 0.70 - 0.02 - 0.60, under the 2.00 social cap
+
+    # a run whose budget is spent skips the social step instead of calling Apify
+    engines_ok.calls.clear()
+    monkeypatch.setattr(settings, "onboarding_budget_usd", 1.0)
+    run_id = await world.new_run(org)
+    await pipeline.run_pipeline(org, run_id)
+    social = steps(await world.run_row(org, run_id))["social"]
+    assert social["status"] == "skipped" and "budget" in social["detail"].lower() and not engines_ok.asked("app.tasks.collect_social_for_keywords")
+
+
+async def test_a_failing_step_is_recorded_and_the_next_steps_still_run(world, quiet, engines_ok):
+    org = await world.org()
+    await world.product(org, "Yoga Mat", "Fitness", "yoga mat")
+    engines_ok.answers["app.tasks.run_market_trend_refresh_for"] = EngineError("the forecasting engine did not answer within 900 seconds")
+    engines_ok.answers["app.tasks.collect_for_keywords"] = {"google_trends": {"failed": "HTTP 500"}, "dataforseo_keywords": {}, "cost_usd": 0}
+    run_id = await world.new_run(org)
+
+    await pipeline.run_pipeline(org, run_id)
+
+    row = await world.run_row(org, run_id)
+    got = steps(row)
+    assert row.status == "completed"
+    assert got["history"]["status"] == "failed" and "did not answer" in got["history"]["detail"]
+    assert got["signals"]["status"] == "failed" and "HTTP 500" in got["signals"]["detail"]
+    assert got["volume"]["status"] == got["social"]["status"] == got["forecast"]["status"] == "done"
+
+
+async def test_social_data_that_is_switched_off_or_over_budget_is_skipped_not_failed(world, quiet, engines_ok):
+    org = await world.org()
+    await world.product(org, "Yoga Mat", "Fitness", "yoga mat")
+    engines_ok.answers["app.tasks.collect_social_for_keywords"] = {"counters": {"skipped": "switched off"}, "videos": {"skipped": "Apify budget reached"}, "cost_usd": 0}
+    run_id = await world.new_run(org)
+    await pipeline.run_pipeline(org, run_id)
+    assert steps(await world.run_row(org, run_id))["social"]["status"] == "skipped"
+
+
+async def test_with_no_products_every_step_says_so_and_no_engine_is_called(world, quiet, engines_ok):
+    org = await world.org()
+    run_id = await world.new_run(org)
+
+    await pipeline.run_pipeline(org, run_id)
+
+    row = await world.run_row(org, run_id)
+    assert row.status == "completed" and {s["status"] for s in row.steps} == {"skipped"} and row.product_count == 0
+    assert engines_ok.calls == [] and float(row.spent_usd) == 0
+
+
+async def test_a_run_that_is_not_running_is_left_alone(world, quiet, engines_ok):
+    org = await world.org()
+    await world.product(org, "Yoga Mat", "Fitness", "yoga mat")
+    run_id = await world.new_run(org)
+    await pipeline.run_pipeline(org, run_id)
+    engines_ok.calls.clear()
+    assert (await pipeline.run_pipeline(org, run_id)) == {"skipped": "no running analysis with that id"} and engines_ok.calls == []
+
+
+async def test_forecast_step_saves_ready_and_early_reads_and_counts_those_waiting(world, quiet, engines_ok, admin_conn):
+    org = await world.org()
+    ready = await world.product(org, "Ready", "Fitness", "ready thing", weeks=30)
+    early = await world.product(org, "Early", "Pets", "early thing", weeks=6)
+    await world.product(org, "Nothing", "Home", "nothing yet", weeks=0)
+    run_id = await world.new_run(org)
+
+    await pipeline.run_pipeline(org, run_id)
+
+    detail = steps(await world.run_row(org, run_id))["forecast"]["detail"]
+    assert detail.startswith("1 with a forecast, 1 early reads, 1 waiting for sales") and "Upload your sales history" in detail
+    rows = await admin_conn.fetch("SELECT product_id, basis, count(*) AS n FROM product_forecasts WHERE organization_id = $1 GROUP BY 1, 2", org)
+    assert {(r["product_id"], r["basis"]) for r in rows} == {(ready, "own"), (early, "early")}
+
+
+# --- the analysis step -----------------------------------------------------------------------------------------------------
+
+
+async def test_analysis_runs_signals_to_trends_to_matching_in_order_and_one_failure_does_not_stop_the_rest(world, monkeypatch):
+    org = await world.org()
+    pid = await world.product(org, "Yoga Mat", "Fitness", "yoga mat")
+    order: list[str] = []
+
+    monkeypatch.setattr(detection, "_ingest", lambda: _record(order, "ingest", {"inserted": 12}))
+    monkeypatch.setattr(detection, "_detect_trends", lambda: _record(order, "detect"))
+    monkeypatch.setattr(detection, "_classify_trends", lambda: _record(order, "classify"))
+    monkeypatch.setattr(detection, "_dedup_trends", lambda: _record(order, "dedup"))
+    monkeypatch.setattr(mapping, "_map_products_for_org", lambda o: _record(order, "map", boom=True))
+    monkeypatch.setattr(relevance, "_score_org", lambda o, v, p: _record(order, "relevance"))
+    monkeypatch.setattr(opportunity, "_score_org", lambda o, v, p: _record(order, "opportunity"))
+    monkeypatch.setattr(purchase_recommendation, "_compute_org", lambda o, v, p, e: _record(order, "restock"))
+
+    out = await pipeline.step_analysis(pipeline.Context(org_id=org, run_id=uuid.uuid4(), budget=3.0, product_ids=[pid]))
+
+    assert order == ["ingest", "detect", "classify", "dedup", "map", "relevance", "opportunity", "restock"]
+    assert out.status == "done" and out.detail.startswith("12 new signals; 0 of 1 products matched") and "Needs a look: matching: RuntimeError" in out.detail
+
+
+async def _record(order, name, result=None, boom=False):
+    order.append(name)
+    if boom:
+        raise RuntimeError("nope")
+    return result or {}
+
+
+# --- following each product's market (paid Google Shopping search) -------------------------------------------------------------
+
+
+async def test_prices_step_follows_each_products_market_and_counts_the_searches_it_paid_for(world, monkeypatch, admin_conn):
+    from test_price_checks import FakeDataForSEO  # the same fake as the price-check tests (a real captured response)
+    from app.connectors import dataforseo_merchant as merchant
+
+    org = await world.org()
+    phrases = [f"cricket bat {uuid.uuid4().hex[:8]}" for _ in range(2)]
+    pids = [await world.product(org, f"Bat {i}", "Sports", p, price=65.39) for i, p in enumerate(phrases)]
+    monkeypatch.setattr(settings, "competitor_pricing_enabled", True)
+    monkeypatch.setattr(settings, "competitor_pricing_markets", "US")
+    monkeypatch.setattr(settings, "price_checks_per_day", 10_000)
+    monkeypatch.setattr(settings, "dataforseo_login", "x")
+    monkeypatch.setattr(settings, "dataforseo_password", "y")
+    monkeypatch.setattr(pipeline, "PRICE_POLL_SECONDS", 0)
+    fake = FakeDataForSEO()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(fake))
+    monkeypatch.setattr(price_checks, "MerchantAPI", lambda: merchant.MerchantAPI(client))
+    ctx = pipeline.Context(org_id=org, run_id=uuid.uuid4(), budget=3.0, product_ids=pids)
+    try:
+        out = await pipeline.step_prices(ctx)
+        assert out.status == "done" and out.detail == "Following 2 products' markets; 2 searches posted" and out.cost == pytest.approx(0.004)
+        assert sorted(p["keyword"] for p in fake.posted) == sorted(phrases)
+        assert await admin_conn.fetchval("SELECT count(*) FROM product_price_tracking WHERE organization_id = $1 AND status = 'active'", org) == 2
+        # a second run finds them already followed and pays for nothing
+        again = await pipeline.step_prices(ctx)
+        assert again.cost == 0 and len(fake.posted) == 2
+    finally:
+        for p in phrases:
+            await admin_conn.execute("DELETE FROM merchant_search_prices WHERE keyword = $1", p)
+
+
+async def test_prices_step_stops_when_the_run_has_no_budget_left(world, monkeypatch, admin_conn):
+    org = await world.org()
+    pid = await world.product(org, "Bat", "Sports", f"cricket bat {uuid.uuid4().hex[:8]}", price=10)
+    monkeypatch.setattr(settings, "competitor_pricing_enabled", True)
+    out = await pipeline.step_prices(pipeline.Context(org_id=org, run_id=uuid.uuid4(), budget=1.0, spent=0.999, product_ids=[pid]))
+    assert out.cost == 0 and await admin_conn.fetchval("SELECT count(*) FROM product_price_tracking WHERE organization_id = $1", org) == 0
+
+
+# --- one run at a time, and the upload hook --------------------------------------------------------------------------------
+
+
+async def test_only_one_run_at_a_time_and_a_lost_one_is_expired_after_two_hours(world, admin_conn):
+    org = await world.org()
+    first = await world.new_run(org)
+    assert first is not None and await world.new_run(org) is None
+    await admin_conn.execute("UPDATE onboarding_runs SET created_at = now() - interval '3 hours' WHERE id = $1", first)
+    second = await world.new_run(org)
+    assert second is not None and second != first
+    old = await world.run_row(org, first)
+    assert old.status == "failed" and "interrupted" in old.error and old.finished_at
+
+
+async def test_runs_of_different_clients_do_not_block_each_other_or_leak(world, admin_conn):
+    a, b = await world.org(), await world.org()
+    ra, rb = await world.new_run(a), await world.new_run(b)
+    assert ra and rb and (await world.run_row(a, rb)) is None
+
+
+async def test_starting_a_run_queues_the_task_once_and_does_nothing_when_switched_off(world, monkeypatch):
+    org = await world.org()
+    queued = []
+    monkeypatch.setattr(onboarding.run_onboarding_pipeline_task, "delay", lambda *a: queued.append(a))
+    monkeypatch.setattr(settings, "onboarding_pipeline_enabled", False)
+    assert await onboarding.start_onboarding_run(org, "catalog_upload") is None and queued == []
+    monkeypatch.setattr(settings, "onboarding_pipeline_enabled", True)
+    run_id = await onboarding.start_onboarding_run(org, "catalog_upload")
+    assert run_id and queued == [(str(org), str(run_id))]
+    assert await onboarding.start_onboarding_run(org, "catalog_upload") is None and len(queued) == 1  # already running
+
+
+# --- the endpoints ----------------------------------------------------------------------------------------------------------
+
+
+async def test_latest_is_null_until_a_run_exists_and_a_lost_run_shows_as_failed(world, asgi_app, admin_conn):
+    org = await world.org()
+    token = await world.user(org, "viewer")
+    h = {"Authorization": f"Bearer {token}"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        assert (await client.get("/pipeline/latest", headers=h)).json() is None
+        run_id = await world.new_run(org)
+        body = (await client.get("/pipeline/latest", headers=h)).json()
+        assert body["id"] == str(run_id) and body["status"] == "running" and len(body["steps"]) == 8 and body["budget_usd"] == 3.0
+        await admin_conn.execute("UPDATE onboarding_runs SET created_at = now() - interval '3 hours' WHERE id = $1", run_id)
+        lost = (await client.get("/pipeline/latest", headers=h)).json()
+        assert lost["status"] == "failed" and lost["error"] == "The analysis was interrupted."
+
+
+async def test_viewers_cannot_start_a_run_managers_can_and_a_second_one_is_refused(world, asgi_app, monkeypatch):
+    org = await world.org()
+    viewer, manager = await world.user(org, "viewer"), await world.user(org, "client_manager")
+    queued = []
+    monkeypatch.setattr(onboarding.run_onboarding_pipeline_task, "delay", lambda *a: queued.append(a))
+    monkeypatch.setattr(settings, "onboarding_pipeline_enabled", True)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        h = lambda tok: {"Authorization": f"Bearer {tok}"}  # noqa: E731
+        assert (await client.post("/pipeline/run", headers=h(viewer))).status_code == 403
+        ok = await client.post("/pipeline/run", headers=h(manager))
+        assert ok.status_code == 202 and ok.json()["status"] == "running" and ok.json()["trigger"] == "manual" and len(queued) == 1
+        assert (await client.post("/pipeline/run", headers=h(manager))).status_code == 409 and len(queued) == 1
+        monkeypatch.setattr(settings, "onboarding_pipeline_enabled", False)
+        assert (await client.post("/pipeline/run", headers=h(manager))).status_code == 503
+
+
+# --- what the screen shows ------------------------------------------------------------------------------------------------
+
+
+async def test_insights_put_each_products_market_search_volume_virality_forecast_and_trend_matches_in_one_row(world, asgi_app, admin_conn, make_trend):
+    org, other = await world.org(), await world.org()
+    kw = f"yoga mat {uuid.uuid4().hex[:6]}"
+    tag = "".join(c for c in kw if c.isalnum())
+    world.remember(kw, tag)
+    mine = await world.product(org, "Yoga Mat", "Fitness", kw, weeks=30, weekly=40, price=30)
+    await world.product(org, "Mystery Box", "Home", f"mystery box {uuid.uuid4().hex[:6]}")  # nothing collected for it yet
+    await world.product(other, "Someone else's product", "Fitness", kw)
+    await admin_conn.execute(
+        "INSERT INTO keyword_market_trends (keyword, status, source, score, direction, metrics, series) VALUES ($1, 'ok', 'dataforseo', 72.5, 'rising', $2::jsonb, $3::jsonb)",
+        kw, json.dumps({"momentum_4w": 18.0, "yoy": 40.0, "read_as": "Rising"}), json.dumps([[f"2026-0{m}-01", 40 + m] for m in range(1, 8)]))
+    await admin_conn.execute("INSERT INTO keyword_search_volume (keyword, search_volume, search_volume_growth_pct) VALUES ($1, 33100, 12.5)", kw)
+    for days_ago, posts in ((10, 100_000), (0, 120_000)):
+        await admin_conn.execute("INSERT INTO social_hashtag_counters (platform, hashtag, posts_total, captured_on) VALUES ('tiktok', $1, $2, current_date - $3::int)", tag, posts, days_ago)
+    for i in range(4):
+        await admin_conn.execute(
+            "INSERT INTO raw_signals (source, external_id, raw_text, query, published_at, metrics) VALUES ('apify_tiktok', $1, 'video', $2, now() - interval '2 days', $3::jsonb)",
+            f"v-{uuid.uuid4()}", kw, json.dumps({"views": 200_000, "likes": 9000, "comments": 500, "shares": 500}))
+    trend = await make_trend("yoga mat revival")
+    await admin_conn.execute("INSERT INTO trend_product_mapping (trend_id, product_id, organization_id, match_score, semantic_sim, attribute_overlap, category_match) VALUES ($1, $2, $3, 0.9, 0.9, 0.5, 1.0)", trend, mine, org)
+    score_id = await admin_conn.fetchval(
+        "INSERT INTO trend_relevance_scores (trend_id, organization_id, trend_strength, client_relevance, opportunity, scoring_rules_version, computed_at) VALUES ($1, $2, 60, 70, 61, 'v3', now()) RETURNING id", trend, org)
+    await admin_conn.execute("INSERT INTO opportunities (trend_relevance_score_id, trend_id, organization_id, action) VALUES ($1, $2, $3, 'TEST')", score_id, trend, org)
+    token = await world.user(org, "viewer")
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        body = (await client.get("/pipeline/insights", headers={"Authorization": f"Bearer {token}"})).json()
+
+    rows = {r["name"]: r for r in body["products"]}
+    assert set(rows) == {"Yoga Mat", "Mystery Box"}  # the other client's product is not shown
+    mat = rows["Yoga Mat"]
+    assert mat["market"]["score"] == 72.5 and mat["market"]["direction"] == "rising" and len(mat["market"]["curve"]) == 7
+    assert mat["volume"] == {"monthly": 33100, "growth_pct": 12.5}
+    assert mat["virality"]["label"] == "taking_off" and mat["virality"]["basis"] == "both" and mat["virality"]["agrees_with_google"] == "agree"
+    assert mat["virality"]["latest"]["tiktok_posts"] == 120_000
+    assert mat["forecast"]["state"] == "ready" and mat["forecast"]["basis"] == "own" and mat["forecast"]["weekly"] == pytest.approx(40, abs=2)
+    assert mat["opportunity"] == {"matched_trends": 1, "best_action": "TEST", "top_trend": "yoga mat revival"}
+    assert mat["price"] is None  # not followed
+    empty = rows["Mystery Box"]
+    assert empty["market"] is None and empty["volume"] is None and empty["virality"]["label"] == "building" and empty["forecast"]["state"] == "insufficient"
+    assert empty["opportunity"]["matched_trends"] == 0 and empty["restock"] is None
+
+
+async def test_insights_with_no_products_is_an_empty_list(world, asgi_app):
+    org = await world.org()
+    token = await world.user(org, "viewer")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        assert (await client.get("/pipeline/insights", headers={"Authorization": f"Bearer {token}"})).json()["products"] == []

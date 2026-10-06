@@ -1,0 +1,290 @@
+"use client";
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { AlertCircle, ArrowDownRight, ArrowRight, ArrowUpRight, Check, ChevronDown, Circle, Loader2, Minus, Play } from "lucide-react";
+import { GlassCard } from "@/components/GlassCard";
+import { StatusBadge, StatusVariant } from "@/components/StatusBadge";
+import {
+  ApiError,
+  PipelineRun,
+  PipelineStep,
+  ProductInsight,
+  getLatestPipelineRun,
+  getPipelineInsights,
+  startPipelineRun,
+} from "@/lib/api";
+
+const EDITOR_ROLES = ["client_admin", "client_manager"];
+const POLL_MS = 3000;
+
+const SOCIAL_VARIANT: Record<string, StatusVariant> = {
+  taking_off: "emerald",
+  heating_up: "amber",
+  steady: "sky",
+  quiet: "neutral",
+  building: "neutral",
+};
+const ACTION_LABEL: Record<string, string> = { ACT_NOW: "Act now", TEST: "Test", MARKET: "Market it", MONITOR: "Watch", IGNORE: "Ignore" };
+
+function money(value: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(value);
+  } catch {
+    return `${value.toFixed(2)} ${currency}`;
+  }
+}
+
+function StepIcon({ status }: { status: PipelineStep["status"] }) {
+  if (status === "running") return <Loader2 className="h-4 w-4 animate-spin text-teal-300" aria-label="running" />;
+  if (status === "done") return <Check className="h-4 w-4 text-emerald-400" aria-label="done" />;
+  if (status === "failed") return <AlertCircle className="h-4 w-4 text-rose-400" aria-label="failed" />;
+  if (status === "skipped") return <Minus className="h-4 w-4 text-white/30" aria-label="skipped" />;
+  return <Circle className="h-3.5 w-3.5 text-white/20" aria-label="waiting" />;
+}
+
+function Sparkline({ values }: { values: number[] }) {
+  if (values.length < 2) return null;
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const span = hi - lo || 1;
+  const points = values.map((v, i) => `${((i / (values.length - 1)) * 60).toFixed(1)},${(18 - ((v - lo) / span) * 16 - 1).toFixed(1)}`).join(" ");
+  return (
+    <svg viewBox="0 0 60 18" className="h-[18px] w-[60px] text-teal-300" aria-hidden="true">
+      <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function Direction({ value }: { value: "rising" | "steady" | "falling" | null }) {
+  if (value === "rising") return <ArrowUpRight className="h-3.5 w-3.5 text-emerald-400" aria-label="rising" />;
+  if (value === "falling") return <ArrowDownRight className="h-3.5 w-3.5 text-rose-400" aria-label="falling" />;
+  return <ArrowRight className="h-3.5 w-3.5 text-white/40" aria-label="steady" />;
+}
+
+function priceCell(p: ProductInsight["price"]): React.ReactNode {
+  if (!p) return <span className="text-white/30">Not followed</span>;
+  if (p.state !== "ready" || p.median == null) return <span className="text-white/40">Checking…</span>;
+  const where = p.position === "low" ? "Below market" : p.position === "high" ? "Above market" : p.position === "typical" ? "In line" : null;
+  return (
+    <div>
+      <div className="text-white/80">{where ?? "Market"}</div>
+      <div className="text-[11px] text-white/40">median {money(p.median, p.currency)}</div>
+    </div>
+  );
+}
+
+function forecastCell(f: ProductInsight["forecast"]): React.ReactNode {
+  if (f.weekly == null) return <span className="text-white/40">Needs sales history</span>;
+  return (
+    <div>
+      <div className="text-white/80">{f.basis === "early" ? "~" : ""}{Math.round(f.weekly)} units / week</div>
+      <div className="text-[11px] text-white/40">{f.basis === "early" ? `early read, ${f.weeks_of_history} weeks of sales` : "from your sales"}</div>
+    </div>
+  );
+}
+
+function InsightsTable({ rows }: { rows: ProductInsight[] }) {
+  return (
+    <GlassCard className="overflow-x-auto">
+      <table className="w-full text-xs">
+        <thead>
+          <tr className="text-left text-[10px] uppercase tracking-wider text-white/40 border-b border-white/[0.06]">
+            <th className="px-4 py-3 font-medium">Product</th>
+            <th className="px-4 py-3 font-medium">Google demand</th>
+            <th className="px-4 py-3 font-medium">Searches / month</th>
+            <th className="px-4 py-3 font-medium">Social buzz</th>
+            <th className="px-4 py-3 font-medium">Price vs market</th>
+            <th className="px-4 py-3 font-medium">Forecast</th>
+            <th className="px-4 py-3 font-medium">Trends</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.product_id} className="border-b border-white/[0.04] last:border-0 align-top">
+              <td className="px-4 py-3">
+                <div className="font-semibold text-white">{r.name}</div>
+                <div className="text-[11px] text-white/40">{r.keyword ?? "no search phrase"}</div>
+              </td>
+              <td className="px-4 py-3">
+                {r.market ? (
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-white">{Math.round(r.market.score)}</span>
+                    <Direction value={r.market.direction} />
+                    <Sparkline values={r.market.curve} />
+                  </div>
+                ) : (
+                  <span className="text-white/30">—</span>
+                )}
+              </td>
+              <td className="px-4 py-3 font-mono">
+                {r.volume?.monthly != null ? (
+                  <>
+                    <span className="text-white/80">{r.volume.monthly.toLocaleString("en-US")}</span>
+                    {r.volume.growth_pct != null && (
+                      <span className={`ml-1.5 text-[11px] ${r.volume.growth_pct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                        {r.volume.growth_pct >= 0 ? "+" : ""}
+                        {r.volume.growth_pct.toFixed(0)}%
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-white/30">—</span>
+                )}
+              </td>
+              <td className="px-4 py-3">
+                {r.virality ? (
+                  <div className="space-y-1">
+                    <StatusBadge label={r.virality.label_text} variant={SOCIAL_VARIANT[r.virality.label] ?? "neutral"} size="sm" />
+                    {r.virality.agrees_with_google === "disagree" && <div className="text-[11px] text-amber-300/80">Differs from Google</div>}
+                  </div>
+                ) : (
+                  <span className="text-white/30">—</span>
+                )}
+              </td>
+              <td className="px-4 py-3">{priceCell(r.price)}</td>
+              <td className="px-4 py-3">{forecastCell(r.forecast)}</td>
+              <td className="px-4 py-3">
+                {r.opportunity.matched_trends ? (
+                  <div>
+                    <div className="text-white/80">
+                      {r.opportunity.matched_trends} matched
+                      {r.opportunity.best_action && <span className="text-teal-300"> · {ACTION_LABEL[r.opportunity.best_action] ?? r.opportunity.best_action}</span>}
+                    </div>
+                    {r.opportunity.top_trend && <div className="text-[11px] text-white/40 line-clamp-1 max-w-[12rem]">{r.opportunity.top_trend}</div>}
+                  </div>
+                ) : (
+                  <span className="text-white/30">None yet</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </GlassCard>
+  );
+}
+
+/** Progress of the analysis that runs when products are uploaded, and what it found for each product. */
+export function AnalysisPanel({ token, role, productCount }: { token: string; role: string; productCount: number }) {
+  const [run, setRun] = useState<PipelineRun | null>(null);
+  const [insights, setInsights] = useState<ProductInsight[] | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [showSteps, setShowSteps] = useState(false);
+  const wasRunning = useRef(false);
+  const canEdit = EDITOR_ROLES.includes(role);
+
+  const loadInsights = useCallback(async () => {
+    try {
+      setInsights((await getPipelineInsights(token)).products);
+    } catch {
+      /* the table is optional: the catalog still works without it */
+    }
+  }, [token]);
+
+  const loadRun = useCallback(async () => {
+    try {
+      const latest = await getLatestPipelineRun(token);
+      setRun(latest);
+      const running = latest?.status === "running";
+      if (wasRunning.current && !running) loadInsights();
+      wasRunning.current = running;
+    } catch {
+      /* keep the last known state; the next poll tries again */
+    }
+  }, [token, loadInsights]);
+
+  // A new upload changes the product count: look for the run it started and refresh the table.
+  useEffect(() => {
+    loadRun();
+    loadInsights();
+  }, [loadRun, loadInsights, productCount]);
+
+  const running = run?.status === "running";
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(loadRun, POLL_MS);
+    return () => clearInterval(timer);
+  }, [running, loadRun]);
+
+  async function runAgain() {
+    setStarting(true);
+    setNote(null);
+    try {
+      const started = await startPipelineRun(token);
+      wasRunning.current = true;
+      setRun(started);
+    } catch (err) {
+      setNote(err instanceof ApiError ? err.message : "Couldn't start the analysis.");
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  if (productCount === 0 && !run) return null;
+
+  const finishedAt = run?.finished_at ? new Date(run.finished_at).toLocaleString() : null;
+  const problems = run?.steps.filter((s) => s.status === "failed").length ?? 0;
+  const stepsOpen = running || showSteps;
+
+  return (
+    <div className="space-y-4">
+      {run && (
+        <GlassCard className="p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-white">
+                {running ? "Analysing your products…" : run.status === "failed" ? "The last analysis didn't finish" : "Analysis complete"}
+              </h3>
+              <p className="text-[11px] text-white/50">
+                {running
+                  ? "Collecting Google history, search volume, social buzz and prices. This takes a few minutes."
+                  : `${finishedAt ? `Finished ${finishedAt} · ` : ""}used $${run.spent_usd.toFixed(2)} of the $${run.budget_usd.toFixed(2)} budget${problems ? ` · ${problems} step${problems === 1 ? "" : "s"} had problems` : ""}`}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {!running && (
+                <button
+                  onClick={() => setShowSteps((v) => !v)}
+                  aria-expanded={showSteps}
+                  className="flex items-center gap-1 rounded-lg border border-white/[0.1] px-3 py-1.5 text-xs text-white/70 hover:text-white"
+                >
+                  <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showSteps ? "rotate-180" : ""}`} />
+                  Details
+                </button>
+              )}
+              {canEdit && !running && (
+                <button
+                  onClick={runAgain}
+                  disabled={starting}
+                  className="flex items-center gap-1.5 rounded-lg bg-teal-400 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50"
+                >
+                  {starting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                  Analyse again
+                </button>
+              )}
+            </div>
+          </div>
+          {note && <div className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">{note}</div>}
+          {stepsOpen && (
+            <ol className="space-y-2 pt-1">
+              {run.steps.map((s) => (
+                <li key={s.key} className="flex items-start gap-3 text-xs">
+                  <span className="mt-0.5 shrink-0">
+                    <StepIcon status={s.status} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className={s.status === "pending" ? "text-white/40" : "text-white/90"}>{s.label}</div>
+                    {s.detail && <div className={`text-[11px] ${s.status === "failed" ? "text-rose-300/80" : "text-white/45"}`}>{s.detail}</div>}
+                  </div>
+                  {s.cost_usd > 0 && <span className="shrink-0 font-mono text-[11px] text-white/40">${s.cost_usd.toFixed(3)}</span>}
+                </li>
+              ))}
+            </ol>
+          )}
+        </GlassCard>
+      )}
+      {insights && insights.length > 0 && <InsightsTable rows={insights} />}
+    </div>
+  );
+}

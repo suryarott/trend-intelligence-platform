@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { AnalysisPanel } from "@/components/AnalysisPanel";
 import { AppShell } from "@/components/AppShell";
 import { DataTable, Column } from "@/components/DataTable";
 import { GlassCard } from "@/components/GlassCard";
@@ -210,6 +211,10 @@ export default function CatalogPage() {
 
         {batchNote && (
           <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">{batchNote}</div>
+        )}
+
+        {session && !loading && !error && all.length > 0 && (
+          <AnalysisPanel token={session.accessToken} role={session.role} productCount={all.length} />
         )}
 
         {error && !loading && (

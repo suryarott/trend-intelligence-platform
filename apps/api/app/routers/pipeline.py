@@ -1,0 +1,80 @@
+"""The analysis that runs when a client uploads their products (app/pipeline.py): its progress, a way to run it again, and what
+it found for each product (app/insights.py). Tenant-scoped by row-level security."""
+
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
+from app.config import settings
+from app.db import get_db
+from app.insights import build_insights
+from app.models import OnboardingRun, Organization
+from app.pipeline import STALE_AFTER, create_run
+
+router = APIRouter(prefix="/pipeline", tags=["pipeline"])
+
+
+class RunOut(BaseModel):
+    id: uuid.UUID
+    trigger: str
+    status: str  # running | completed | failed
+    steps: list[dict]
+    product_count: int
+    budget_usd: float
+    spent_usd: float
+    created_at: datetime
+    finished_at: datetime | None
+    error: str | None
+
+
+def _out(run: OnboardingRun) -> RunOut:
+    status_, error = run.status, run.error
+    if status_ == "running" and run.created_at < datetime.now(timezone.utc) - STALE_AFTER:
+        status_, error = "failed", "The analysis was interrupted."  # shown as such without waiting for the next run to clean it up
+    return RunOut(
+        id=run.id, trigger=run.trigger, status=status_, steps=run.steps or [], product_count=run.product_count,
+        budget_usd=float(run.budget_usd), spent_usd=float(run.spent_usd), created_at=run.created_at, finished_at=run.finished_at, error=error,
+    )
+
+
+@router.get("/latest", response_model=RunOut | None)
+async def latest_run(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> RunOut | None:
+    """The most recent analysis, or null when there has not been one."""
+    run = await db.scalar(select(OnboardingRun).order_by(OnboardingRun.created_at.desc()).limit(1))
+    return None if run is None else _out(run)
+
+
+@router.post("/run", response_model=RunOut, status_code=status.HTTP_202_ACCEPTED)
+async def run_again(
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
+    db: AsyncSession = Depends(get_db),
+) -> RunOut:
+    """Runs the analysis now (for example after adding products one by one). It costs a little (the run's budget is shown)."""
+    if not settings.onboarding_pipeline_enabled:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The analysis is switched off.")
+    run = await create_run(db, current_user.organization_id, "manual", None, current_user.user_id)
+    if run is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "An analysis is already running.")
+    out = _out(run)
+    await db.commit()
+    from app.tasks.onboarding import run_onboarding_pipeline_task
+
+    run_onboarding_pipeline_task.delay(str(current_user.organization_id), str(run.id))
+    return out
+
+
+@router.get("/insights")
+async def insights(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    org = await db.get(Organization, current_user.organization_id)
+    return {"generated_at": datetime.now(timezone.utc), "products": await build_insights(db, org)}

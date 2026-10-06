@@ -55,6 +55,7 @@ class DataForSeoClickstreamConnector:
                 "dataforseo_connector_enabled=True but dataforseo_login and/or dataforseo_password "
                 "is not set — get them from the API Access tab at https://app.dataforseo.com/api-access."
             )
+        self.cost_usd = 0.0  # what DataForSEO charged for the calls made through this object
 
     async def fetch_search_volume(self, keywords: list[str]) -> tuple[dict[str, dict], list[str]]:
         """Returns ({keyword: {search_volume, search_volume_growth_pct}}, errors).
@@ -99,6 +100,7 @@ class DataForSeoClickstreamConnector:
                     return {}, [f"DataForSEO error {body.get('status_code')}: {body.get('status_message')}"]
 
                 task = (body.get("tasks") or [{}])[0]
+                self.cost_usd += float(task.get("cost") or 0)
                 if task.get("status_code") != 20000:
                     return {}, [f"DataForSEO task error {task.get('status_code')}: {task.get('status_message')}"]
                 # task["result"] is one wrapper PER location_code

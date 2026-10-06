@@ -104,6 +104,9 @@ def fake(monkeypatch):
     monkeypatch.setattr(settings, "apify_max_items_per_platform", 10)
     monkeypatch.setattr(settings, "apify_max_charge_usd_per_run", 0.5)
     monkeypatch.setattr(settings, "apify_platforms", "reddit,instagram,tiktok,x,youtube,pinterest,threads")
+    # These tests exercise the original behaviour (fixed category keyword lists, Reddit included); the client-only
+    # default is covered in tests/test_apify_client_only.py.
+    monkeypatch.setattr(settings, "apify_client_keywords_only", False)
     return api
 
 

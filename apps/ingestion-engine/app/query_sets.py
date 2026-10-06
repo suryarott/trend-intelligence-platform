@@ -119,6 +119,17 @@ def active_keywords() -> list[str]:
     return _dedupe([*_client_keywords, *(k for qs in _active() for k in qs.keywords)])
 
 
+def social_keywords() -> list[str]:
+    """What the paid social pull (Apify) searches. By default only what the clients sell: the fixed category lists are
+    for the cheap Google sources, and a prepaid Apify credit should not be spent on generic keywords no client asked
+    about (APIFY_CLIENT_KEYWORDS_ONLY=false restores the old behaviour)."""
+    return client_keywords() if settings.apify_client_keywords_only else active_keywords()
+
+
+def social_hashtags() -> list[str]:
+    return _dedupe(k.replace(" ", "").lower() for k in social_keywords())
+
+
 def active_subreddits() -> list[str]:
     return _dedupe(s for qs in _active() for s in qs.subreddits)
 

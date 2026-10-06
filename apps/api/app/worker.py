@@ -177,6 +177,7 @@ from app.tasks import opportunity  # noqa: E402,F401 — registers score_opportu
 from app.tasks import forecasting  # noqa: E402,F401 — registers snapshot_forecasts_task
 from app.tasks import outcomes  # noqa: E402,F401 — registers score_outcomes_task
 from app.tasks import demand_sensing  # noqa: E402,F401 — registers sense_demand_task
+from app.tasks import onboarding  # noqa: E402,F401 — registers run_onboarding_pipeline_task
 from app.tasks import trend_cleanup  # noqa: E402,F401 — registers retire_unrelated_rising_signals_task (run on demand)
 from app.tasks import price_checks  # noqa: E402,F401 — registers plan_price_checks_task / poll_price_checks_task
 from app.tasks import product_enrichment  # noqa: E402,F401 — registers poll_product_enrichments_task

@@ -10,8 +10,16 @@ import logging
 
 from app.celery_app import celery_app
 from app.client_keywords import refresh_client_keywords
+from app.query_sets import client_keywords
 from app.config import settings
-from app.db import insert_news_articles, insert_products, insert_raw_signals, is_enabled_in_admin
+from app.db import (
+    insert_news_articles,
+    insert_products,
+    insert_raw_signals,
+    insert_social_counters,
+    insert_trending_hashtags,
+    is_enabled_in_admin,
+)
 from app.job_runs import DISABLED_IN_ADMIN_REASON, track_run
 
 logger = logging.getLogger(__name__)
@@ -113,6 +121,127 @@ async def _run_dataforseo_keywords() -> dict:
     return {"inserted": inserted, "failed": failed, "cost_usd": connector.last_cost_usd}
 
 
+def _clean_keywords(keywords) -> list[str]:
+    """Lower-cased, de-duplicated, sane-length search phrases (at most 60): this is input from another service."""
+    seen: list[str] = []
+    for k in keywords or []:
+        if k is None:
+            continue
+        k = " ".join(str(k).lower().split())
+        if 2 <= len(k) <= 100 and k not in seen:
+            seen.append(k)
+    return seen[:60]
+
+
+@celery_app.task(name="app.tasks.collect_for_keywords")
+def collect_for_keywords(keywords: list[str], max_cost_usd: float = 0.5) -> dict:
+    """Called by apps/api when a client uploads products (app/tasks/onboarding.py): collect Google Trends signals and
+    DataForSEO keyword volumes for just those products' search phrases, now instead of at the next scheduled run."""
+    return asyncio.run(track_run("collect_for_client_keywords", _collect_for_keywords(_clean_keywords(keywords), float(max_cost_usd))))
+
+
+async def _collect_for_keywords(keywords: list[str], max_cost_usd: float) -> dict:
+    out: dict = {"keywords": len(keywords), "cost_usd": 0.0}
+    if not keywords:
+        return {**out, "note": "no keywords"}
+
+    # Google Trends (DataForSEO route)
+    if not settings.google_trends_connector_enabled or not await is_enabled_in_admin("google_trends"):
+        out["google_trends"] = {"skipped": "Google Trends is switched off"}
+    else:
+        from app.connectors.google_trends import GoogleTrendsConnector
+
+        try:
+            connector = GoogleTrendsConnector()
+            items, failed = await connector.fetch_for(keywords, max_cost_usd)
+            out["google_trends"] = {"inserted": await insert_raw_signals(items), "not_fetched": failed, "cost_usd": round(connector.cost_usd, 4)}
+            out["cost_usd"] += connector.cost_usd
+        except Exception as exc:  # noqa: BLE001 — one source's failure never stops the others
+            out["google_trends"] = {"failed": f"{type(exc).__name__}: {exc}"}
+
+    # DataForSEO keyword volumes
+    if not settings.dataforseo_connector_enabled or not await is_enabled_in_admin("dataforseo_keywords"):
+        out["dataforseo_keywords"] = {"skipped": "DataForSEO keywords is switched off"}
+    elif out["cost_usd"] >= max_cost_usd:
+        out["dataforseo_keywords"] = {"skipped": "this pull's budget is used up"}
+    else:
+        from app.connectors.dataforseo_keywords import DataForSeoKeywordsConnector
+
+        try:
+            connector = DataForSeoKeywordsConnector()
+            items, failed = await connector.fetch_signals(keywords=keywords)
+            out["dataforseo_keywords"] = {"inserted": await insert_raw_signals(items), "failed": failed, "cost_usd": connector.last_cost_usd}
+            out["cost_usd"] += float(connector.last_cost_usd or 0)
+        except Exception as exc:  # noqa: BLE001
+            out["dataforseo_keywords"] = {"failed": f"{type(exc).__name__}: {exc}"}
+    out["cost_usd"] = round(out["cost_usd"], 4)
+    return out
+
+
+@celery_app.task(name="app.tasks.collect_social_for_keywords")
+def collect_social_for_keywords(keywords: list[str], video_keywords: list[str] | None = None, max_cost_usd: float = 2.0) -> dict:
+    """Called by apps/api when a client uploads products: the Instagram and TikTok hashtag counters for every phrase,
+    and a small sample of recent TikTok and YouTube videos (views, likes, shares) for a few of them, the data a
+    virality score reads. Stops at max_cost_usd and at the Apify account's monthly budget."""
+    return asyncio.run(
+        track_run("collect_social_for_client_keywords", _collect_social_for_keywords(_clean_keywords(keywords), _clean_keywords(video_keywords), float(max_cost_usd)))
+    )
+
+
+async def _collect_social_for_keywords(keywords: list[str], video_keywords: list[str], max_cost_usd: float) -> dict:
+    from app.connectors.apify_counters import hashtag_for
+    from app.connectors.apify_social import ApifyBudgetReached
+
+    out: dict = {"keywords": len(keywords), "cost_usd": 0.0}
+    if not settings.apify_api_token:
+        return {**out, "note": "Apify is not configured"}
+
+    # Weekly-style counters: total posts (and views) per hashtag, today's snapshot.
+    hashtags = list(dict.fromkeys(t for t in (hashtag_for(k) for k in keywords) if t))
+    if not settings.social_counters_enabled:
+        out["counters"] = {"skipped": "hashtag counters are switched off"}
+    elif hashtags:
+        from app.connectors.apify_counters import collect
+
+        try:
+            result = await collect(hashtags, include_trending=False)
+            out["counters"] = {
+                "hashtags": len(hashtags), "inserted": await insert_social_counters(result.counters),
+                "failed": result.failed, "cost_usd": round(result.cost_usd, 4),
+            }
+            out["cost_usd"] += result.cost_usd
+        except ApifyBudgetReached as exc:
+            out["counters"] = {"skipped": str(exc)}
+        except Exception as exc:  # noqa: BLE001
+            out["counters"] = {"failed": f"{type(exc).__name__}: {exc}"}
+
+    # Recent videos, for the few phrases chosen: what a virality score reads
+    if not video_keywords:
+        out["videos"] = {"skipped": "no phrases chosen for video samples"}
+    elif not settings.apify_connector_enabled:
+        out["videos"] = {"skipped": "the Apify social collector is switched off"}
+    elif out["cost_usd"] >= max_cost_usd:
+        out["videos"] = {"skipped": "this pull's budget is used up"}
+    else:
+        from app.connectors.apify_social import ApifySocialConnector
+
+        try:
+            connector = ApifySocialConnector()
+            skipped = await connector.drop_disabled_platforms()  # the Admin -> Sources switches still apply
+            results = await connector.fetch_for_keywords(video_keywords, ["tiktok", "youtube"], 15, max_cost_usd - out["cost_usd"])
+            videos: dict = {"switched_off": skipped}
+            for source, result in results.items():
+                videos[source] = {"inserted": await insert_raw_signals(result.signals), "failed": result.failed, "cost_usd": round(result.cost_usd, 4)}
+                out["cost_usd"] += result.cost_usd
+            out["videos"] = videos
+        except ApifyBudgetReached as exc:
+            out["videos"] = {"skipped": str(exc)}
+        except Exception as exc:  # noqa: BLE001
+            out["videos"] = {"failed": f"{type(exc).__name__}: {exc}"}
+    out["cost_usd"] = round(out["cost_usd"], 4)
+    return out
+
+
 @celery_app.task(name="app.tasks.run_news")
 def run_news() -> dict:
     return asyncio.run(track_run("collect_news", _run_news()))
@@ -128,6 +257,40 @@ async def _run_news() -> dict:
     return {"fetched": len(articles), "inserted": await insert_news_articles(articles), "failed_feeds": failed}
 
 
+@celery_app.task(name="app.tasks.run_social_counters")
+def run_social_counters() -> dict:
+    return asyncio.run(track_run("collect_social_counters", _run_social_counters()))
+
+
+async def _run_social_counters() -> dict:
+    # Not a trend source (nothing goes to raw_signals), so no Admin -> Sources toggle: the env
+    # switch is the kill switch, and apify_monthly_budget_usd is the spend stop.
+    if not settings.social_counters_enabled:
+        return {"skipped_disabled": True}
+    if not settings.apify_api_token:
+        return {"skipped_disabled": True, "reason": "social_counters_enabled but apify_api_token is not set"}
+    from app.connectors.apify_counters import ApifyBudgetReached, collect, counter_hashtags
+
+    await refresh_client_keywords()
+    hashtags = counter_hashtags()
+    if not hashtags:
+        return {"hashtags": 0}
+    try:
+        result = await collect(hashtags)
+    except ApifyBudgetReached as exc:  # shown as a failed run in Admin -> Monitoring on purpose
+        return {"skipped_disabled": True, "reason": str(exc)}
+    summary = {
+        "hashtags": len(hashtags),
+        "inserted_counters": await insert_social_counters(result.counters),
+        "inserted_trending": await insert_trending_hashtags(result.trending),
+        "failed": result.failed,
+        "cost_usd": round(result.cost_usd, 4),
+        "monthly_usage_usd": result.monthly_usage_usd,
+    }
+    logger.info("social_counters: %s", summary)
+    return summary
+
+
 @celery_app.task(name="app.tasks.run_apify_social")
 def run_apify_social() -> dict:
     return asyncio.run(track_run("collect_apify_social", _run_apify_social()))
@@ -136,7 +299,7 @@ def run_apify_social() -> dict:
 async def _run_apify_social() -> dict:
     if not settings.apify_connector_enabled:
         return {"skipped_disabled": True}
-    from app.connectors.apify_social import ApifySocialConnector
+    from app.connectors.apify_social import ApifyBudgetReached, ApifySocialConnector
 
     try:
         connector = ApifySocialConnector()
@@ -144,14 +307,20 @@ async def _run_apify_social() -> dict:
         logger.info("apify_social: %s", exc)
         return {"skipped_disabled": True, "reason": str(exc)}
 
+    await refresh_client_keywords()
+    if settings.apify_client_keywords_only and not client_keywords():
+        return {"skipped_disabled": True}  # nothing a client sells to search for yet: not a failure, not a row in Monitoring
     # Kill switch per platform: only platforms enabled in Admin -> Sources run.
     skipped = await connector.drop_disabled_platforms()
     summary: dict[str, dict] = {source: _DISABLED_IN_ADMIN for source in skipped}
     if not connector.platforms:
         return summary
-    await refresh_client_keywords()
     total_cost = 0.0
-    for source, result in (await connector.fetch_all()).items():
+    try:
+        fetched = await connector.fetch_all()
+    except ApifyBudgetReached as exc:  # shown as a failed run in Admin -> Monitoring on purpose
+        return {"skipped_disabled": True, "reason": str(exc)}
+    for source, result in fetched.items():
         summary[source] = {
             "fetched": len(result.signals),
             "inserted": await insert_raw_signals(result.signals),

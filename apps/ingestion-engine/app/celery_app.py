@@ -31,7 +31,7 @@ celery_app.conf.beat_schedule = {
     # Scraping is heavier (a real page fetch, sometimes a real browser)
     # and the whole point of a target list is that it's operator-curated,
     # not urgent breaking-news polling — a slower, gentler cadence.
-    "run-scrape": {"task": "app.tasks.run_scrape", "schedule": crontab(minute=0, hour="*/2")},
+    # (added below only when SCRAPE_CONNECTOR_ENABLED: off by default, see app/config.py)
     # DataForSEO Keywords (app/connectors/dataforseo_keywords.py) — every 6 hours (was
     # once a day until 2026-10-04), 01:15/07:15/13:15/19:15 UTC. Costs ~$0.09 a run. Its
     # signals are keyed per keyword, not per day, so a repeat run adds nothing for a
@@ -44,4 +44,11 @@ celery_app.conf.beat_schedule = {
     # enabled platform in one task. Pay-per-result, so cost (not
     # freshness) is what a tighter cadence would trade against.
     "run-apify-social": {"task": "app.tasks.run_apify_social", "schedule": crontab(minute=30, hour=7)},
+    # Weekly hashtag counters (app/connectors/apify_counters.py): Tuesday 04:00 UTC. One snapshot a
+    # week is the series a growth / take-off model reads; about $0.009 a hashtag, so ~$4 a month for
+    # 100 hashtags. Off unless SOCIAL_COUNTERS_ENABLED.
+    "run-social-counters": {"task": "app.tasks.run_social_counters", "schedule": crontab(minute=0, hour=4, day_of_week=2)},
 }
+
+if settings.scrape_connector_enabled:
+    celery_app.conf.beat_schedule["run-scrape"] = {"task": "app.tasks.run_scrape", "schedule": crontab(minute=0, hour="*/2")}

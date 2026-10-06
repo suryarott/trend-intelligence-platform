@@ -20,6 +20,9 @@ from app.config import settings
 
 _SAFE_SUFFIXES = ("_ci", "_test")
 
+# The analysis a catalog upload starts (app/pipeline.py) calls the engines and paid APIs: off for every test but its own.
+settings.onboarding_pipeline_enabled = False
+
 
 def _db_name(url: str) -> str:
     return url.rsplit("/", 1)[-1].split("?", 1)[0]
@@ -78,7 +81,7 @@ async def make_org(admin_conn):
 
     yield _make
     for org_id in created:
-        for table in ("alert_history", "alert_rules", "opportunities", "trend_relevance_scores", "forecast_outcomes", "demand_signal_snapshots", "product_demand_signals", "sales_history",
+        for table in ("onboarding_runs", "alert_history", "alert_rules", "opportunities", "trend_relevance_scores", "forecast_outcomes", "demand_signal_snapshots", "product_demand_signals", "sales_history",
                       "shopify_connections", "catalog_uploads", "sales_uploads", "product_enrichments",
                       "product_inventory", "purchase_recommendations", "research_reports", "trend_product_mapping",
                       "product_price_tracking", "product_stockouts", "purchase_recommendation_outcomes", "purchase_recommendation_snapshots",

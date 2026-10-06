@@ -47,7 +47,7 @@ Cost scales with distinct keywords, about $0.55 per keyword per month for everyt
 
 ## Still to do
 
-1. A second snapshot of the counters a few days later, to confirm that weekly growth is measurable above the rounding (`scripts/apify_probe.py snap2 ig_hashtag_stats tiktok_hashtag_stats`, about $0.03).
+1. A second snapshot of the counters two days after the first, to confirm that growth is measurable above the rounding. **The cheap-tier weekly collector is built** (branch `feature/apify-weekly-counters`, `app/connectors/apify_counters.py`); snapshot 1 ran on 2026-10-04 and snapshot 2 is a scheduled task for 2026-10-06 19:30 local. After snapshot 1: TikTok totals had already moved since the probe a few hours earlier (#bluetoothspeaker +29 posts, +126,507 views; #dogbed +6 posts, +39,359 views); Instagram totals were identical to the probe, which snapshot 2 will clarify.
 2. Raise the Apify usage limit to match the budget (a setting in the Apify console, not changed here).
-3. Decide whether to build the weekly collector, starting with the cheap tier.
+3. Merge and deploy the collector, switch it on in the server's `.env` (`SOCIAL_COUNTERS_ENABLED=true`), then build the video evidence samples (TikTok and YouTube, 15 per keyword) on top of it.
 4. Legal tier is unchanged: all of this is vendor-mediated scraping of public pages (Tier 2). The Creative Center feed reads TikTok's public business pages, and no source in the recommended set needs a login.

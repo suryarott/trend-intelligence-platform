@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import Boolean, Column, Float, Integer, MetaData, Numeric, String, Table, Text, TIMESTAMP, func, select
+from sqlalchemy import BigInteger, Boolean, Column, Date, Float, Integer, MetaData, Numeric, String, Table, Text, TIMESTAMP, func, select
 from sqlalchemy.dialects.postgresql import JSONB, UUID, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -110,6 +110,41 @@ news_articles = Table(
     Column("fetched_at", TIMESTAMP(timezone=True), server_default=func.now()),
 )
 
+# INSERT-only (migration 0058) — weekly snapshots from app/connectors/apify_counters.py.
+social_hashtag_counters = Table(
+    "social_hashtag_counters",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()),
+    Column("platform", String, nullable=False),
+    Column("hashtag", String, nullable=False),
+    Column("posts_total", BigInteger, nullable=True),
+    Column("views_total", BigInteger, nullable=True),
+    Column("related", JSONB, nullable=True),
+    Column("captured_on", Date, nullable=False),
+    Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
+    Column("collector_run_id", String, nullable=True),
+)
+tiktok_trending_hashtags = Table(
+    "tiktok_trending_hashtags",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()),
+    Column("captured_on", Date, nullable=False),
+    Column("country", String, nullable=False),
+    Column("period_days", Integer, nullable=False),
+    Column("industry_id", String, nullable=False, server_default=""),
+    Column("rank", Integer, nullable=True),
+    Column("hashtag", String, nullable=False),
+    Column("hashtag_id", String, nullable=True),
+    Column("posts", BigInteger, nullable=True),
+    Column("views", BigInteger, nullable=True),
+    Column("momentum", Numeric(8, 2), nullable=True),
+    Column("trend_stage", String, nullable=True),
+    Column("volatility", Numeric(8, 2), nullable=True),
+    Column("curve", JSONB, nullable=True),
+    Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
+    Column("collector_run_id", String, nullable=True),
+)
+
 # NullPool: every Celery task body runs under its own asyncio.run(), i.e. a
 # brand-new event loop per task. A pooled asyncpg connection is bound to the
 # loop that opened it, so reusing one in the next task raised "attached to
@@ -178,6 +213,35 @@ async def insert_products(rows: list[dict]) -> int:
     # Rows skipped as duplicates are NOT counted — this used to return
     # len(rows), so a re-pull of the same posts reported them as new.
     return inserted
+
+
+async def _insert_snapshot_rows(table: Table, rows: list[dict], conflict_columns: list[str]) -> int:
+    """Idempotent bulk insert for the weekly snapshot tables: a second run on the same day (a retry)
+    adds nothing. Returns the number of rows actually inserted."""
+    if not rows:
+        return 0
+    async with session() as db:
+        stmt = (
+            pg_insert(table)
+            .values([{**r, "id": uuid.uuid4()} for r in rows])
+            .on_conflict_do_nothing(index_elements=conflict_columns)
+            .returning(table.c.id)
+        )
+        inserted = len((await db.execute(stmt)).all())
+        await db.commit()
+    return inserted
+
+
+async def insert_social_counters(rows: list[dict]) -> int:
+    """rows: [{platform, hashtag, posts_total, views_total, related, captured_on, collector_run_id}]."""
+    return await _insert_snapshot_rows(social_hashtag_counters, rows, ["platform", "hashtag", "captured_on"])
+
+
+async def insert_trending_hashtags(rows: list[dict]) -> int:
+    """rows: one per hashtag per industry slice, with captured_on and the trend fields."""
+    return await _insert_snapshot_rows(
+        tiktok_trending_hashtags, rows, ["captured_on", "country", "period_days", "industry_id", "hashtag"]
+    )
 
 
 async def insert_news_articles(rows: list[dict]) -> int:

@@ -184,13 +184,35 @@ class GoogleTrendsConnector:
 
         return items, failed
 
-    async def _fetch_dataforseo(self, keyword: str, today: date) -> list[dict] | None:
+    async def fetch_for(self, keywords: list[str], max_cost_usd: float) -> tuple[list[dict], list[str]]:
+        """An on-demand pull for just these keywords (a client's new products): through DataForSEO only, without
+        the per-day cap of the scheduled run (the caller's budget is the limit) and without the slow pytrends
+        fallback. Returns (signals, keywords not fetched: refused, or over the budget)."""
+        today = datetime.now(timezone.utc).date()
+        done = await done_today(DONE_KEY)
+        items: list[dict] = []
+        failed: list[str] = []
+        for keyword in keywords:
+            if keyword in done:
+                continue  # collected earlier today: nothing to add
+            if self.cost_usd >= max_cost_usd:
+                failed.append(keyword)
+                continue
+            got = await self._fetch_dataforseo(keyword, today, capped=False)
+            if got is None:
+                failed.append(keyword)
+                continue
+            items.extend(got)
+            await mark_done(DONE_KEY, keyword)
+        return items, failed
+
+    async def _fetch_dataforseo(self, keyword: str, today: date, capped: bool = True) -> list[dict] | None:
         """DataForSEO's Google Trends data for one keyword, last 7 days. None means this route
         is unavailable right now (not configured, over today's budget, or the call failed) and
         the caller falls back to pytrends."""
         if not (settings.dataforseo_connector_enabled and settings.dataforseo_login and settings.dataforseo_password):
             return None
-        if not await try_reserve(DFS_BUDGET_KEY, settings.google_trends_dataforseo_keywords_per_day, period="day"):
+        if capped and not await try_reserve(DFS_BUDGET_KEY, settings.google_trends_dataforseo_keywords_per_day, period="day"):
             return None
         task = {
             "keywords": [keyword], "location_code": LOCATION_CODE, "language_code": "en", "time_range": "past_7_days",
