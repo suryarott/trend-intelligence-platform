@@ -208,7 +208,13 @@ async def step_social(ctx: Context) -> StepResult:
     if not counters.get("inserted") and not posted and reasons:
         return StepResult("skipped" if all("switched off" in r or "budget" in r.lower() for r in reasons) else "failed", str(reasons[0])[:220], float(out.get("cost_usd") or 0))
     detail = f"{counters.get('inserted', 0)} hashtag counts, {posted} recent videos sampled"
-    return StepResult("done", detail + (f"; {reasons[0]}" if reasons else ""), float(out.get("cost_usd") or 0))
+    reused = []  # a repeat run does not pay for what was collected a moment ago
+    if counters.get("already_fresh"):
+        reused.append(f"{counters['already_fresh']} hashtags already counted today")
+    if videos.get("already_fresh"):
+        reused.append(f"{videos['already_fresh']} phrases' videos already sampled in the last 3 days")
+    notes = reused + reasons[:1]
+    return StepResult("done", detail + (f"; {'; '.join(notes)}" if notes else ""), float(out.get("cost_usd") or 0))
 
 
 def _merchant_api():

@@ -258,8 +258,18 @@ def social(monkeypatch):
 
     import app.connectors.apify_counters as counters
 
+    log["counted_today"], log["sampled"] = set(), set()
+
+    async def counted_today(hashtags):
+        return log["counted_today"] & set(hashtags)
+
+    async def sampled(keywords, days=3):
+        return log["sampled"] & set(keywords)
+
     monkeypatch.setattr(tasks, "insert_social_counters", insert_counters)
     monkeypatch.setattr(tasks, "insert_raw_signals", insert_signals)
+    monkeypatch.setattr(tasks, "hashtags_counted_today", counted_today)
+    monkeypatch.setattr(tasks, "keywords_sampled_recently", sampled)
     monkeypatch.setattr(counters, "collect", collect)
     monkeypatch.setattr(settings, "apify_api_token", "test-token")
     monkeypatch.setattr(settings, "social_counters_enabled", True)
@@ -322,3 +332,24 @@ def test_the_video_pull_is_limited_by_what_is_left_of_the_budget(social, monkeyp
     monkeypatch.setattr(mod, "ApifySocialConnector", lambda: fake)
     asyncio.run(tasks._collect_social_for_keywords(["dog bed"], ["dog bed"], 0.0083))  # the counters used all of it
     assert fake.calls == []
+
+
+def test_a_repeat_pull_does_not_pay_again_for_hashtags_counted_today_or_phrases_sampled_in_the_last_days(social, monkeypatch):
+    fake = FakeSocial()
+    monkeypatch.setattr(mod, "ApifySocialConnector", lambda: fake)
+    social["counted_today"] = {"dogbed"}
+    social["sampled"] = {"dog bed"}
+    out = asyncio.run(tasks._collect_social_for_keywords(["dog bed", "cricket bat"], ["dog bed", "cricket bat"], 2.0))
+    assert social["collect_calls"] == [(["cricketbat"], False)]
+    assert fake.calls[0][0] == ["cricket bat"]
+    assert out["counters"]["already_fresh"] == 1 and out["videos"]["already_fresh"] == 1
+
+
+def test_a_pull_where_everything_is_fresh_calls_apify_for_nothing(social, monkeypatch):
+    fake = FakeSocial()
+    monkeypatch.setattr(mod, "ApifySocialConnector", lambda: fake)
+    social["counted_today"] = {"dogbed"}
+    social["sampled"] = {"dog bed"}
+    out = asyncio.run(tasks._collect_social_for_keywords(["dog bed"], ["dog bed"], 2.0))
+    assert social["collect_calls"] == [] and fake.calls == [] and out["cost_usd"] == 0
+    assert out["counters"] == {"hashtags": 1, "inserted": 0, "already_fresh": 1} and out["videos"] == {"already_fresh": 1}

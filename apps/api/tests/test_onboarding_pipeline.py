@@ -197,6 +197,18 @@ async def test_social_data_that_is_switched_off_or_over_budget_is_skipped_not_fa
     assert steps(await world.run_row(org, run_id))["social"]["status"] == "skipped"
 
 
+async def test_a_repeat_run_says_what_it_did_not_pay_for_again(world, quiet, engines_ok):
+    org = await world.org()
+    await world.product(org, "Yoga Mat", "Fitness", "yoga mat")
+    engines_ok.answers["app.tasks.collect_social_for_keywords"] = {
+        "counters": {"inserted": 0, "already_fresh": 12}, "videos": {"already_fresh": 6}, "cost_usd": 0}
+    run_id = await world.new_run(org)
+    await pipeline.run_pipeline(org, run_id)
+    social = steps(await world.run_row(org, run_id))["social"]
+    assert social["status"] == "done" and social["cost_usd"] == 0
+    assert social["detail"] == "0 hashtag counts, 0 recent videos sampled; 12 hashtags already counted today; 6 phrases' videos already sampled in the last 3 days"
+
+
 async def test_with_no_products_every_step_says_so_and_no_engine_is_called(world, quiet, engines_ok):
     org = await world.org()
     run_id = await world.new_run(org)

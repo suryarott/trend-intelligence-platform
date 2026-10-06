@@ -13,12 +13,14 @@ from app.client_keywords import refresh_client_keywords
 from app.query_sets import client_keywords
 from app.config import settings
 from app.db import (
+    hashtags_counted_today,
     insert_news_articles,
     insert_products,
     insert_raw_signals,
     insert_social_counters,
     insert_trending_hashtags,
     is_enabled_in_admin,
+    keywords_sampled_recently,
 )
 from app.job_runs import DISABLED_IN_ADMIN_REASON, track_run
 
@@ -196,7 +198,8 @@ async def _collect_social_for_keywords(keywords: list[str], video_keywords: list
     if not settings.apify_api_token:
         return {**out, "note": "Apify is not configured"}
 
-    # Weekly-style counters: total posts (and views) per hashtag, today's snapshot.
+    # Weekly-style counters: total posts (and views) per hashtag, today's snapshot. A second upload the same day
+    # (or "Analyse again") does not pay for the hashtags already counted.
     hashtags = list(dict.fromkeys(t for t in (hashtag_for(k) for k in keywords) if t))
     if not settings.social_counters_enabled:
         out["counters"] = {"skipped": "hashtag counters are switched off"}
@@ -204,12 +207,17 @@ async def _collect_social_for_keywords(keywords: list[str], video_keywords: list
         from app.connectors.apify_counters import collect
 
         try:
-            result = await collect(hashtags, include_trending=False)
-            out["counters"] = {
-                "hashtags": len(hashtags), "inserted": await insert_social_counters(result.counters),
-                "failed": result.failed, "cost_usd": round(result.cost_usd, 4),
-            }
-            out["cost_usd"] += result.cost_usd
+            counted = await hashtags_counted_today(hashtags)
+            todo = [h for h in hashtags if h not in counted]
+            if not todo:
+                out["counters"] = {"hashtags": len(hashtags), "inserted": 0, "already_fresh": len(counted)}
+            else:
+                result = await collect(todo, include_trending=False)
+                out["counters"] = {
+                    "hashtags": len(todo), "inserted": await insert_social_counters(result.counters),
+                    "failed": result.failed, "cost_usd": round(result.cost_usd, 4), "already_fresh": len(counted),
+                }
+                out["cost_usd"] += result.cost_usd
         except ApifyBudgetReached as exc:
             out["counters"] = {"skipped": str(exc)}
         except Exception as exc:  # noqa: BLE001
@@ -225,15 +233,20 @@ async def _collect_social_for_keywords(keywords: list[str], video_keywords: list
     else:
         from app.connectors.apify_social import ApifySocialConnector
 
+        sampled = await keywords_sampled_recently(video_keywords)  # pulled in the last 3 days: not paid for twice
+        fresh_videos = [k for k in video_keywords if k not in sampled]
         try:
-            connector = ApifySocialConnector()
-            skipped = await connector.drop_disabled_platforms()  # the Admin -> Sources switches still apply
-            results = await connector.fetch_for_keywords(video_keywords, ["tiktok", "youtube"], 15, max_cost_usd - out["cost_usd"])
-            videos: dict = {"switched_off": skipped}
-            for source, result in results.items():
-                videos[source] = {"inserted": await insert_raw_signals(result.signals), "failed": result.failed, "cost_usd": round(result.cost_usd, 4)}
-                out["cost_usd"] += result.cost_usd
-            out["videos"] = videos
+            if not fresh_videos:
+                out["videos"] = {"already_fresh": len(sampled)}
+            else:
+                connector = ApifySocialConnector()
+                skipped = await connector.drop_disabled_platforms()  # the Admin -> Sources switches still apply
+                results = await connector.fetch_for_keywords(fresh_videos, ["tiktok", "youtube"], 15, max_cost_usd - out["cost_usd"])
+                videos: dict = {"switched_off": skipped, "already_fresh": len(sampled)}
+                for source, result in results.items():
+                    videos[source] = {"inserted": await insert_raw_signals(result.signals), "failed": result.failed, "cost_usd": round(result.cost_usd, 4)}
+                    out["cost_usd"] += result.cost_usd
+                out["videos"] = videos
         except ApifyBudgetReached as exc:
             out["videos"] = {"skipped": str(exc)}
         except Exception as exc:  # noqa: BLE001

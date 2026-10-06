@@ -12,6 +12,7 @@ through the migration itself as the single source of truth.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import BigInteger, Boolean, Column, Date, Float, Integer, MetaData, Numeric, String, Table, Text, TIMESTAMP, func, select
 from sqlalchemy.dialects.postgresql import JSONB, UUID, insert as pg_insert
@@ -235,6 +236,36 @@ async def _insert_snapshot_rows(table: Table, rows: list[dict], conflict_columns
 async def insert_social_counters(rows: list[dict]) -> int:
     """rows: [{platform, hashtag, posts_total, views_total, related, captured_on, collector_run_id}]."""
     return await _insert_snapshot_rows(social_hashtag_counters, rows, ["platform", "hashtag", "captured_on"])
+
+
+async def hashtags_counted_today(hashtags: list[str]) -> set[str]:
+    """Hashtags that already have today's counter snapshot, so a second upload the same day does not pay for them again."""
+    if not hashtags:
+        return set()
+    async with session() as db:
+        rows = await db.execute(
+            select(social_hashtag_counters.c.hashtag)
+            .where(social_hashtag_counters.c.hashtag.in_(hashtags), social_hashtag_counters.c.captured_on == datetime.now(timezone.utc).date())
+            .distinct()
+        )
+        return {r[0] for r in rows}
+
+
+async def keywords_sampled_recently(keywords: list[str], days: int = 3) -> set[str]:
+    """Phrases whose TikTok or YouTube videos were already pulled in the last `days` days (the paid part of a social pull)."""
+    if not keywords:
+        return set()
+    async with session() as db:
+        rows = await db.execute(
+            select(staged_raw_signals.c.query)
+            .where(
+                staged_raw_signals.c.source.in_(("apify_tiktok", "apify_youtube")),
+                staged_raw_signals.c.query.in_(keywords),
+                staged_raw_signals.c.scraped_at >= datetime.now(timezone.utc) - timedelta(days=days),
+            )
+            .distinct()
+        )
+        return {r[0] for r in rows}
 
 
 async def insert_trending_hashtags(rows: list[dict]) -> int:
