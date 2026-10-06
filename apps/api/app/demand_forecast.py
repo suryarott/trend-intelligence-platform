@@ -27,6 +27,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 
+# Written on every saved forecast, so outcomes can be sliced by the code that produced them. Bump it when the maths changes.
+ENGINE_VERSION = "df-1"
 MIN_WEEKS = 12  # below this there is not enough to forecast and check: say so
 STALE_DAYS = 42  # sales data that ended more than 6 weeks ago says nothing about the next weeks: ask for newer data
 HORIZON = 12  # weeks ahead
@@ -45,6 +47,16 @@ STOCKOUT_CENSOR_DAYS = 5  # this many days out of stock: the week tells us nothi
 IMPUTE_NEIGHBOURS = 4
 
 METHOD_LABELS = {"naive": "recent average", "ses": "smoothing", "holt": "trend", "seasonal": "last year"}
+
+# The early read for a product with too few weeks to forecast properly (EARLY_MIN_WEEKS to MIN_WEEKS - 1 of them): its
+# recent level with a wide range from how much its weeks vary. Nothing here can be checked against held-back weeks (that
+# is exactly what is missing), so it is labelled rough, never used for a restock quantity, and saved to the outcome
+# ledger so its real accuracy is measured as the weeks pass.
+EARLY_MIN_WEEKS = 3
+EARLY_LEVEL_WEEKS = 6  # the level is the median of this many recent weeks (robust to a part-week at launch and to one-off spikes)
+EARLY_HORIZON = 8
+# 90th percentile of Student's t by degrees of freedom (n - 1): the fewer the weeks, the wider the range.
+T90 = {2: 1.886, 3: 1.638, 4: 1.533, 5: 1.476, 6: 1.440, 7: 1.415}
 
 
 @dataclass
@@ -300,11 +312,50 @@ def _widening(step: int, growth: float) -> float:
 # --- the whole thing ---------------------------------------------------------------------------------------
 
 
+def _median(values: list[float]) -> float:
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    return ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2
+
+
+def build_early_read(weeks: list[Week], y: list[float]) -> dict | None:
+    """A rough look ahead for a product with EARLY_MIN_WEEKS to MIN_WEEKS - 1 clean weeks: flat at its recent level, with a
+    range that is wide because the weeks are few. None when there is too little to say anything."""
+    if not EARLY_MIN_WEEKS <= len(y) < MIN_WEEKS:
+        return None
+    recent = y[-EARLY_LEVEL_WEEKS:]
+    n = len(recent)
+    level = _median(recent)
+    if level <= 0:
+        return None
+    mad = _median([abs(v - level) for v in recent])
+    sd = max(1.4826 * mad, math.sqrt(level), 0.2 * level)  # at least counting noise, and at least a fifth of the level
+    half = T90[n - 1] * sd * math.sqrt(1 + 1 / n)
+    first_week = weeks[-1].start + timedelta(weeks=1)
+    forecast = []
+    for step in range(1, EARLY_HORIZON + 1):
+        widen = 1 + 0.04 * (step - 1)
+        forecast.append({
+            "week_start": (first_week + timedelta(weeks=step - 1)).isoformat(), "units": round(level, 1),
+            "low": round(max(0.0, level - half * widen), 1), "high": round(level + half * widen, 1),
+        })
+    return {
+        "method": "early read", "basis": "early", "baseline_weekly": round(level, 2), "naive_weekly": round(level, 2),
+        "engine_version": ENGINE_VERSION, "forecast": forecast, "weeks_used": n,
+        "history": [{"week_start": w.start.isoformat(), "units": w.units, "clean": round(v, 1)} for w, v in zip(weeks, y)],
+    }
+
+
 def build_forecast(rows: list[dict], stockouts: list[tuple[date, date | None]], today: date, horizon: int = HORIZON) -> dict:
     weeks = build_weeks(rows, stockouts, today)
     base = {"weeks_of_history": len(weeks), "min_weeks": MIN_WEEKS}
     if len(weeks) < MIN_WEEKS:
-        return {"state": "insufficient", "weeks_needed": MIN_WEEKS - len(weeks), **base}
+        out = {"state": "insufficient", "weeks_needed": MIN_WEEKS - len(weeks), "early": None, **base}
+        if weeks and (today - (weeks[-1].start + timedelta(days=6))).days <= STALE_DAYS:
+            y, _ = clean_series(weeks)
+            out["early"] = build_early_read(weeks, y)
+            out["data_through"] = (weeks[-1].start + timedelta(days=6)).isoformat()
+        return out
 
     data_through = weeks[-1].start + timedelta(days=6)
     if (today - data_through).days > STALE_DAYS:
@@ -341,6 +392,9 @@ def build_forecast(rows: list[dict], stockouts: list[tuple[date, date | None]], 
         "state": "ready",
         "method": METHOD_LABELS[chosen],
         "baseline_weekly": round(_mean([p["units"] for p in forecast[:NAIVE_WEEKS]]), 2),
+        # What the plain 4-week average says for every future week: the yardstick each saved forecast is later scored against.
+        "naive_weekly": round(_mean(y[-NAIVE_WEEKS:]), 2),
+        "engine_version": ENGINE_VERSION,
         "forecast": forecast,
         "history": [
             {"week_start": w.start.isoformat(), "units": w.units, "clean": round(v, 1) if v != w.units else w.units}

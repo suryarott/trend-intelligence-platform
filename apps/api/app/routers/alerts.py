@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.db import get_db
 from app.models import AlertHistory, AlertRule
+from app.webhook_safety import webhook_url_problem
 
 router = APIRouter(prefix="/alerts", tags=["alerts"])
 
@@ -103,6 +104,14 @@ async def list_alert_rules(
     return [_to_response(r) for r in rules]
 
 
+async def _check_webhook_address(channel: str, webhook_url: str | None) -> None:
+    """A webhook address is where the server will POST: it must be https and public (app/webhook_safety.py)."""
+    if channel == "webhook" and webhook_url:
+        problem = await webhook_url_problem(webhook_url)
+        if problem:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=problem)
+
+
 @router.post("", response_model=AlertRuleResponse, status_code=status.HTTP_201_CREATED)
 async def create_alert_rule(
     payload: AlertRuleCreateRequest,
@@ -116,6 +125,7 @@ async def create_alert_rule(
     evaluation cycle, same tolerance as every other optional integration
     field in this codebase.
     """
+    await _check_webhook_address(payload.channel, payload.webhook_url)
     rule = AlertRule(
         organization_id=current_user.organization_id,
         name=payload.name,
@@ -149,7 +159,10 @@ async def update_alert_rule(
     """§27.13 "[Edit]" — also how a rule gets toggled active/inactive
     (`active` is just another field here, no separate endpoint for it)."""
     rule = await _get_own_rule(rule_id, db)
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    if "channel" in changes or "webhook_url" in changes:
+        await _check_webhook_address(changes.get("channel", rule.channel), changes.get("webhook_url", rule.webhook_url))
+    for field, value in changes.items():
         setattr(rule, field, value)
     await db.commit()
     return _to_response(rule)

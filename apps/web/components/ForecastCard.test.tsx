@@ -16,7 +16,7 @@ vi.mock("recharts", () => ({
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, getProductForecast: vi.fn(), addStockout: vi.fn(), deleteStockout: vi.fn() };
+  return { ...actual, getProductForecast: vi.fn(), addStockout: vi.fn(), deleteStockout: vi.fn(), dismissStockoutSuggestion: vi.fn() };
 });
 
 import { ApiError, addStockout, deleteStockout, getProductForecast } from "@/lib/api";
@@ -35,7 +35,7 @@ const base: ProductForecast = {
   quality: { stockout_weeks_adjusted: 2, promo_weeks_adjusted: 1, promo_uplift_pct: 35, returned_units: 12 },
   trend_adjustment: { multiplier: 1.2, trend_name: "Whey protein isolate", trend_driven: true },
   restock: { rate_source: "sales", weekly_rate: 96, recommended_qty: 500, risk_level: "WARNING" },
-  typed_weekly_rate: 50, stockouts: [],
+  typed_weekly_rate: 50, stockouts: [], early: null, lookalikes: [], stockout_suggestions: [],
 };
 
 function show(data: Partial<ProductForecast>, role = "client_admin") {

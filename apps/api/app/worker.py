@@ -112,6 +112,18 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.forecasting.snapshot_forecasts_task",
         "schedule": crontab(minute=30, hour=2, day_of_week=1),
     },
+    "score-outcomes": {
+        # Scores the saved forecasts and recommendations against what sold (app/tasks/outcomes.py). Idempotent:
+        # only what is due and not yet scored is written, so daily is plenty.
+        "task": "app.tasks.outcomes.score_outcomes_task",
+        "schedule": crontab(minute=20, hour=3),
+    },
+    "sense-demand": {
+        # Demand sensing on the clients' own products (app/tasks/demand_sensing.py): selling faster than normal, search
+        # interest surging, a matched trend accelerating. Daily, after the morning's sales syncs and market-trend reads.
+        "task": "app.tasks.demand_sensing.sense_demand_task",
+        "schedule": crontab(minute=40, hour=6),
+    },
     "plan-price-checks": {
         # Competitor pricing (app/tasks/price_checks.py): posts a Google Shopping search for each
         # tracked phrase whose reading is a week old; reads the shared cache otherwise (free).
@@ -163,6 +175,8 @@ from app.tasks import mapping  # noqa: E402,F401 — registers map_products_to_t
 from app.tasks import news  # noqa: E402,F401 — registers classify_news_task
 from app.tasks import opportunity  # noqa: E402,F401 — registers score_opportunities_task
 from app.tasks import forecasting  # noqa: E402,F401 — registers snapshot_forecasts_task
+from app.tasks import outcomes  # noqa: E402,F401 — registers score_outcomes_task
+from app.tasks import demand_sensing  # noqa: E402,F401 — registers sense_demand_task
 from app.tasks import trend_cleanup  # noqa: E402,F401 — registers retire_unrelated_rising_signals_task (run on demand)
 from app.tasks import price_checks  # noqa: E402,F401 — registers plan_price_checks_task / poll_price_checks_task
 from app.tasks import product_enrichment  # noqa: E402,F401 — registers poll_product_enrichments_task

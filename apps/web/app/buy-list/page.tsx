@@ -2,7 +2,8 @@
 
 import React, { useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { AccuracyPanel, BuyListPanel, ChangesPanel, DownloadButton } from "@/components/BuyList";
+import { AccuracyPanel, BuyListPanel, ChangesPanel, DownloadButton, ScorecardPanel } from "@/components/BuyList";
+import { DemandEvents } from "@/components/DemandEvents";
 import { ShoppingCart } from "lucide-react";
 import { ApiError, downloadBuyListCsv } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
@@ -67,8 +68,18 @@ export default function BuyListPage() {
           ))}
         </div>
 
-        {tab === "list" && <BuyListPanel token={session.accessToken} role={session.role} />}
-        {tab === "accuracy" && <AccuracyPanel token={session.accessToken} />}
+        {tab === "list" && (
+          <>
+            <DemandEvents token={session.accessToken} role={session.role} />
+            <BuyListPanel token={session.accessToken} role={session.role} />
+          </>
+        )}
+        {tab === "accuracy" && (
+          <>
+            <ScorecardPanel token={session.accessToken} />
+            <AccuracyPanel token={session.accessToken} />
+          </>
+        )}
         {tab === "changes" && <ChangesPanel token={session.accessToken} />}
       </div>
     </AppShell>

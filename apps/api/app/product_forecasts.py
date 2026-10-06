@@ -48,16 +48,17 @@ async def save_weekly_forecast(db, organization_id: uuid.UUID, product_id: uuid.
     """Upserts the 12 forecast weeks of a ready forecast under `made_on` (re-running the same Monday replaces them)."""
     if result.get("state") != "ready":
         return 0
-    for point in result["forecast"]:
+    for step, point in enumerate(result["forecast"], start=1):
         values = dict(
             organization_id=organization_id, product_id=product_id, made_on=made_on,
             week_start=date.fromisoformat(point["week_start"]), units=point["units"], low=point["low"], high=point["high"],
-            method=result["method"],
+            method=result["method"], naive_units=result.get("naive_weekly"), engine_version=result.get("engine_version"),
+            basis=result.get("basis", "own"), step=step,
         )
         await db.execute(
             pg_insert(ProductForecast).values(**values).on_conflict_do_update(
                 constraint="uq_product_forecasts_made_week",
-                set_={k: values[k] for k in ("units", "low", "high", "method")},
+                set_={k: values[k] for k in ("units", "low", "high", "method", "naive_units", "engine_version", "basis", "step")},
             )
         )
     return len(result["forecast"])

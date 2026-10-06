@@ -78,10 +78,11 @@ async def make_org(admin_conn):
 
     yield _make
     for org_id in created:
-        for table in ("opportunities", "trend_relevance_scores", "forecast_outcomes", "demand_signal_snapshots", "product_demand_signals", "sales_history",
+        for table in ("alert_history", "alert_rules", "opportunities", "trend_relevance_scores", "forecast_outcomes", "demand_signal_snapshots", "product_demand_signals", "sales_history",
                       "shopify_connections", "catalog_uploads", "sales_uploads", "product_enrichments",
                       "product_inventory", "purchase_recommendations", "research_reports", "trend_product_mapping",
-                      "product_price_tracking", "product_stockouts", "product_forecasts", "purchase_overrides", "products"):
+                      "product_price_tracking", "product_stockouts", "purchase_recommendation_outcomes", "purchase_recommendation_snapshots",
+                      "forecast_week_outcomes", "product_forecasts", "purchase_overrides", "stockout_dismissals", "demand_events", "products"):
             await admin_conn.execute(f"DELETE FROM {table} WHERE organization_id = $1", org_id)
         await admin_conn.execute("DELETE FROM users WHERE organization_id = $1", org_id)
         await admin_conn.execute("DELETE FROM organizations WHERE id = $1", org_id)
@@ -104,10 +105,12 @@ async def make_trend(admin_conn):
         # Tenant rows pointing at this trend may outlive make_org's own
         # cleanup (fixture teardown order), so clear them here first.
         await admin_conn.execute(
+            "DELETE FROM alert_history WHERE opportunity_id IN (SELECT id FROM opportunities WHERE trend_id = $1)", trend_id)
+        await admin_conn.execute(
             "DELETE FROM forecast_outcomes WHERE demand_signal_snapshot_id IN "
             "(SELECT id FROM demand_signal_snapshots WHERE trend_id = $1)", trend_id)
         for table in ("opportunities", "trend_relevance_scores", "demand_signal_snapshots", "product_demand_signals",
-                      "trend_lifecycle_events", "trend_metrics", "trend_aliases", "trend_product_mapping"):
+                      "trend_lifecycle_events", "trend_metrics", "trend_aliases", "trend_product_mapping", "purchase_recommendations"):
             await admin_conn.execute(f"DELETE FROM {table} WHERE trend_id = $1", trend_id)
         await admin_conn.execute("UPDATE raw_signals SET trend_id = NULL WHERE trend_id = $1", trend_id)
         await admin_conn.execute("DELETE FROM trends WHERE id = $1", trend_id)

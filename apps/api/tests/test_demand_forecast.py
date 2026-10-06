@@ -211,3 +211,63 @@ def test_sales_data_that_ended_long_ago_is_not_used_to_forecast_the_next_weeks()
     recent = df.build_forecast(daily_rows([100] * 30), [], today_after(30) + timedelta(weeks=3))  # three weeks ago: still fine
     assert recent["state"] == "ready"
 
+
+
+# --- the early read for a product with too few weeks ---------------------------------------------------
+
+
+def early(weekly, today_weeks=None):
+    result = df.build_forecast(daily_rows(weekly), [], today_after(today_weeks or len(weekly)))
+    return result
+
+
+def test_a_product_with_eight_weeks_gets_a_rough_early_read_not_a_proper_forecast():
+    result = early([50, 52, 48, 51, 49, 50, 53, 47])
+    assert result["state"] == "insufficient" and result["weeks_needed"] == 4  # still says it needs 12 weeks
+    e = result["early"]
+    assert e["method"] == "early read" and e["basis"] == "early" and len(e["forecast"]) == 8 and e["weeks_used"] == 6
+    assert e["baseline_weekly"] == pytest.approx(50, abs=2)
+    assert e["forecast"][0]["week_start"] == (MONDAY + timedelta(weeks=8)).isoformat()
+    for point in e["forecast"]:
+        assert point["low"] < point["units"] < point["high"]
+    assert result["data_through"] == (MONDAY + timedelta(weeks=8, days=-1)).isoformat()
+
+
+def test_the_early_read_is_wider_the_fewer_weeks_it_has_and_widens_with_distance():
+    three = early([50, 52, 48])["early"]["forecast"]
+    six = early([50, 52, 48, 51, 49, 50])["early"]["forecast"]
+    assert (three[0]["high"] - three[0]["low"]) > (six[0]["high"] - six[0]["low"])
+    assert (six[-1]["high"] - six[-1]["low"]) > (six[0]["high"] - six[0]["low"])
+
+
+@pytest.mark.parametrize("weekly", [[50, 52], [], [0, 0, 0, 0, 0]])
+def test_too_few_weeks_or_no_sales_gives_no_early_read(weekly):
+    assert early(weekly)["early"] is None
+
+
+def test_a_part_week_at_launch_and_a_one_off_spike_do_not_move_the_level():
+    assert early([15, 50, 50, 50, 50, 50])["early"]["baseline_weekly"] == pytest.approx(50, abs=1)  # launched on a Thursday
+    assert early([50, 50, 300, 50, 50, 50])["early"]["baseline_weekly"] == pytest.approx(50, abs=1)
+
+
+def test_no_early_read_from_sales_that_stopped_long_ago_and_none_once_there_are_twelve_weeks():
+    stale = df.build_forecast(daily_rows([50] * 6), [], today_after(6) + timedelta(days=90))
+    assert stale["early"] is None
+    assert df.build_forecast(daily_rows([50] * 14), [], today_after(14))["state"] == "ready"
+
+
+def test_the_early_range_is_conservative_for_steady_products_and_still_holds_for_noisy_ones():
+    """Measured on 400 crafted products per setting: the range held the next 8 weeks about 91-100% of the time at a 10-20%
+    week-to-week spread and 78-89% at 30-40%; an 80% range should not fall much below 80% anywhere."""
+    rng = random.Random(11)
+    for cv in (0.2, 0.3, 0.4):
+        hit = total = 0
+        for _ in range(250):
+            k = rng.choice([3, 5, 8, 11])
+            ys = [max(0.0, rng.gauss(100, cv * 100)) for _ in range(k + 8)]
+            weeks = [df.Week(MONDAY + timedelta(weeks=i), v) for i, v in enumerate(ys[:k])]
+            e = df.build_early_read(weeks, ys[:k])
+            for i, point in enumerate(e["forecast"]):
+                total += 1
+                hit += point["low"] <= ys[k + i] <= point["high"]
+        assert hit / total >= 0.74, (cv, hit / total)

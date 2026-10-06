@@ -27,15 +27,15 @@ to a forecast from the client's own sales as that data arrives.* Both halves tog
 | **Backtest on held-out data; report MAPE, bias, WMAPE** | Built 2026-10-05: rolling-origin backtest per product; WMAPE, MAPE and bias on the product page and the Forecast accuracy tab | **Built** |
 | **Start with a naive baseline, then prove complexity adds value** (FVA) | Built: the 4-week average is the baseline; another method is used only if it beats it by 3% on unseen weeks, and the screen says by how much | **Built** |
 | **Demand decomposition: baseline vs promotion uplift** | Built: `promo` column; promotion weeks set apart and the uplift reported; trend push shown apart from the normal rate | **Built** (channel-level split not built) |
-| **Stockout history, so a stockout is not read as low demand** | Built: client-entered out-of-stock periods are put back to the normal rate | **Built** (entered by hand, no automatic detection) |
+| **Stockout history, so a stockout is not read as low demand** | Built: out-of-stock periods are put back to the normal rate; probable ones are suggested from gaps in sales for one-click confirmation (2026-10-06) | **Built** (no detection from stock levels) |
 | **Returns** (25 to 40% in apparel) | Built: `returns` column; returns come off the demand | **Built** |
 | **Multi-channel view and cannibalisation** | Channel is stored; nothing uses it | Partial |
 | **Lead times, safety stock, MOQ** | Yes: lead time, safety days and MOQ per product; lead-time-aware order quantity built (off until scoring rule v3.1 is published) | Have |
 | **Search trends as a leading indicator** | Yes: Google Trends curve per product, market-trend score, rising related queries | Have |
 | **Social, news, viral signals** | News feed, Apify social collectors, trend detection with lifecycle stages | Have (social still thin, see the Apify probe) |
 | **Competitor pricing and assortment** | Yes: market price band, closest matches, history (US live; UK, India, Germany measured) | Have |
-| **Demand sensing alerts for viral spikes** | Alert rules (webhook, email) on trends and opportunities | Partial: no "this product's trend just spiked" alert tied to the client's own SKUs |
-| **New-product cold start** | Fallback chain: product, then category, then a neutral prior; "market ideas" for adjacent products | Partial: no look-alike (analog) matching |
+| **Demand sensing alerts for viral spikes** | Built 2026-10-06: daily events on the client's own products (selling faster, searches rising, trend accelerating), shown in the app and sent through the client's own alert rule | **Built** |
+| **New-product cold start** | Built 2026-10-06: an early read from 3 weeks of sales (rough, labelled, scored over time) beside the client's similar products. Fallback chain and market ideas as before | **Partial**: a launch-curve look-alike forecast needs launch dates a sales file cannot give |
 | **Explainability for planner trust** | Every opportunity carries evidence, risks and a next step | Have, a strength |
 | **Weekly purchase-order output** | Built: `/buy-list`, most urgent first, last day to order, why, CSV download | **Built** |
 | **Planner overrides and their value** | Built: change a quantity with a required reason; later scored against what was needed (Your changes tab) | **Built** |
@@ -46,8 +46,10 @@ to a forecast from the client's own sales as that data arrives.* Both halves tog
 ## The most important finding (verified in the code) - fixed 2026-10-05
 
 Status: slices 1, 1b, 2, 3 and 4 below are built and tested locally (not yet deployed). The restock rate now comes from sales when
-nothing is typed, and for every client once scoring rule v3.1 is published. Not built: demand-sensing alert on a client's own
-product, look-alike forecasts for new products (slice 5).
+nothing is typed, and for every client once scoring rule v3.1 is published. Added 2026-10-06: demand-sensing events on the client's
+own products, suggested stockouts, an early read plus similar-products reference for new products, and the outcome ledger that scores
+every forecast and recommendation against what happened (`docs/OUTCOME_LEDGER.md`). Not built: a launch-curve look-alike forecast
+(needs launch dates), and a model trained on pooled outcomes (slice 5, needs real client data).
 
 **The restock quantity does not use the client's sales history.** The sales rate it multiplies
 (`avg_weekly_sell_through`) is a number the client types in or uploads in the catalogue sheet.

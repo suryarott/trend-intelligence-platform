@@ -37,6 +37,7 @@ from app.email import EmailDeliveryError, EmailNotConfiguredError, org_notificat
 from app.jobs import track_job
 from app.org_status import active_organization_ids
 from app.models import AlertHistory, AlertRule, Opportunity, Organization, Trend, TrendRelevanceScore
+from app.webhook_safety import webhook_url_problem
 from app.worker import celery_app
 
 
@@ -75,7 +76,7 @@ async def _evaluate_org(organization_id: str) -> dict:
 
         opportunity_rows = (
             await db.execute(
-                select(Opportunity, Trend.name, TrendRelevanceScore.opportunity)
+                select(Opportunity, Trend.name, TrendRelevanceScore.opportunity, Trend.category)
                 .join(Trend, Trend.id == Opportunity.trend_id)
                 .join(TrendRelevanceScore, TrendRelevanceScore.id == Opportunity.trend_relevance_score_id)
                 .where(Opportunity.organization_id == org_uuid)
@@ -84,13 +85,13 @@ async def _evaluate_org(organization_id: str) -> dict:
 
         dispatched, skipped_dismissed = 0, 0
         for rule in rules:
-            for opp, trend_name, opportunity_score in opportunity_rows:
+            for opp, trend_name, opportunity_score, trend_categories in opportunity_rows:
                 # BR-008, second half: never fire for an already-dismissed opportunity.
                 if opp.status in ("dismissed", "expired"):
                     skipped_dismissed += 1
                     continue
 
-                if not _rule_matches(rule.rule_json, opp.action, opportunity_score):
+                if not _rule_matches(rule.rule_json, opp.action, opportunity_score, trend_categories):
                     continue
 
                 dispatched_now = await _dispatch(db, rule, opp, trend_name, opportunity_score)
@@ -101,13 +102,21 @@ async def _evaluate_org(organization_id: str) -> dict:
         return {"rules": len(rules), "dispatched": dispatched, "skipped_dismissed": skipped_dismissed}
 
 
-def _rule_matches(rule_json: dict, action: str, opportunity_score: float | None) -> bool:
+def _rule_matches(rule_json: dict, action: str, opportunity_score: float | None, categories: list[str] | None = None) -> bool:
+    # An optional category narrows any rule to trends in that category.
+    wanted = str(rule_json.get("category") or "").strip().lower()
+    if wanted and wanted not in {str(c).strip().lower() for c in (categories or [])}:
+        return False
     metric = rule_json.get("metric")
+    threshold = rule_json.get("threshold")
+    operator = rule_json.get("operator", ">")
+    if metric is None and "min_opportunity" in rule_json:
+        # The shape the Alert Rules screen saved before it was fixed to send {"metric": "opportunity", ...}: the same
+        # condition, "opportunity score of at least this", so rules already saved keep working.
+        metric, operator, threshold = "opportunity", ">=", rule_json["min_opportunity"]
     if metric == "opportunity":
         if opportunity_score is None:
             return False
-        operator = rule_json.get("operator", ">")
-        threshold = rule_json.get("threshold")
         if threshold is None:
             return False
         if operator == ">":
@@ -159,6 +168,10 @@ async def _dispatch(db, rule: AlertRule, opportunity_row: Opportunity, trend_nam
 
 async def _attempt_channel_delivery(db, rule: AlertRule, message: str) -> tuple[str, str]:
     if rule.channel == "webhook" and rule.webhook_url:
+        # Checked again here, not only when the rule was saved: DNS can change, and rules saved before the check existed.
+        problem = await webhook_url_problem(rule.webhook_url)
+        if problem:
+            return "failed", f" (webhook address not allowed: {problem})"
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
                 response = await client.post(rule.webhook_url, json={"message": message})

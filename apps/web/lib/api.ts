@@ -1232,6 +1232,38 @@ export interface ProductForecast {
   restock: { rate_source: "typed" | "sales"; weekly_rate: number | null; recommended_qty: number; risk_level: string } | null;
   typed_weekly_rate: number | null;
   stockouts: { id: string; start_date: string; end_date: string | null; note: string | null }[];
+  early: EarlyRead | null; // 3-11 weeks of sales: a rough look ahead from the product's own recent weeks
+  lookalikes: Lookalike[]; // the client's similar products, shown beside an early read
+  stockout_suggestions: StockoutSuggestion[]; // stretches with no sales that look like out-of-stock periods
+}
+
+export interface EarlyRead {
+  method: string;
+  basis: string;
+  baseline_weekly: number;
+  weeks_used: number;
+  forecast: ForecastPoint[];
+  history: { week_start: string; units: number; clean: number }[];
+}
+
+export interface Lookalike {
+  product_id: string;
+  name: string;
+  similarity: number;
+  weekly: number;
+  weeks_of_history: number;
+}
+
+export interface StockoutSuggestion {
+  start_date: string;
+  end_date: string;
+  days: number;
+  normal_per_week: number;
+  reason: string;
+}
+
+export function dismissStockoutSuggestion(token: string, productId: string, body: { start_date: string; end_date: string }) {
+  return request<{ dismissed: boolean }>(`/products/${productId}/stockout-suggestions/dismiss`, { method: "POST", token, json: body });
 }
 
 export function getProductForecast(token: string, productId: string) {
@@ -1340,4 +1372,108 @@ export async function downloadBuyListCsv(token: string): Promise<void> {
   a.download = `buy-list-${new Date().toISOString().slice(0, 10)}.csv`;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+// --- the scorecard: what we actually said, scored (apps/api/app/outcomes.py) ---
+
+export interface ScorecardGroup {
+  scored: number;
+  wmape: number | null;
+  naive_wmape: number | null;
+  range_coverage: number | null;
+  weeks_ahead?: number;
+  method?: string;
+  month?: string;
+}
+
+export interface ForecastScorecard {
+  scored_weeks: number;
+  products: number;
+  wmape: number | null;
+  naive_wmape: number | null;
+  improvement_pct: number;
+  bias_pct: number | null;
+  range_coverage: number | null;
+  range_target: number;
+  by_weeks_ahead: ScorecardGroup[];
+  by_method: ScorecardGroup[];
+  over_time: ScorecardGroup[];
+}
+
+export interface RecommendationScorecard {
+  scored: number;
+  right_sized: number;
+  too_little: number;
+  too_much: number;
+  unclear: number;
+  pct_right: number | null;
+  units_over: number;
+  units_short: number;
+  by_rate_source: { rate_source: string; scored: number; right_sized: number; pct_right: number | null }[];
+  by_trend_driven: { trend_driven: boolean; scored: number; right_sized: number; pct_right: number | null }[];
+}
+
+export interface Scorecard {
+  forecasts: ForecastScorecard;
+  recommendations: RecommendationScorecard;
+  waiting: {
+    forecast_weeks: number;
+    first_forecast_week_to_score: string | null;
+    recommendations: number;
+    next_recommendation_verdict_on: string | null;
+  };
+}
+
+export function getScorecard(token: string) {
+  return request<Scorecard>("/outcomes/scorecard", { token });
+}
+
+// --- demand-sensing events on the client's own products ---
+
+export type DemandEventKind = "sales_surge" | "search_surge" | "trend_surge";
+
+export interface DemandEvent {
+  id: string;
+  product_id: string;
+  product_name: string;
+  kind: DemandEventKind;
+  headline: string;
+  details: Record<string, unknown>;
+  created_at: string;
+  acknowledged: boolean;
+}
+
+export function getDemandEvents(token: string, productId?: string) {
+  return request<DemandEvent[]>(`/demand-events${query({ product_id: productId })}`, { token });
+}
+
+export function acknowledgeDemandEvent(token: string, eventId: string) {
+  return request<void>(`/demand-events/${eventId}/acknowledge`, { method: "POST", token });
+}
+
+// --- admin: how forecasts and recommendations have done across all clients ---
+
+export interface AdminOutcomesOrg {
+  organization_id: string;
+  organization_name: string;
+  forecast_weeks_scored: number;
+  wmape: number | null;
+  naive_wmape: number | null;
+  improvement_pct: number;
+  range_coverage: number | null;
+  recommendations_scored: number;
+  pct_right: number | null;
+}
+
+export interface AdminOutcomes {
+  window_weeks: number;
+  forecasts: ForecastScorecard;
+  recommendations: RecommendationScorecard;
+  by_engine_version: { engine_version: string; scored: number; wmape: number | null; naive_wmape: number | null; range_coverage: number | null }[];
+  by_rules_version: { rules_version: string; scored: number; pct_right: number | null; units_over: number; units_short: number }[];
+  organizations: AdminOutcomesOrg[];
+}
+
+export function getAdminOutcomes(token: string, weeks = 26) {
+  return request<AdminOutcomes>(`/admin/outcomes?weeks=${weeks}`, { token });
 }

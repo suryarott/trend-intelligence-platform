@@ -6,7 +6,17 @@ import { Area, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis }
 import { Activity, Trash2 } from "lucide-react";
 import { GlassCard } from "./GlassCard";
 import { StatusBadge } from "./StatusBadge";
-import { addStockout, ApiError, deleteStockout, getProductForecast, ProductForecast } from "@/lib/api";
+import {
+  addStockout,
+  ApiError,
+  deleteStockout,
+  dismissStockoutSuggestion,
+  EarlyRead,
+  getProductForecast,
+  Lookalike,
+  ProductForecast,
+  StockoutSuggestion,
+} from "@/lib/api";
 import { plural } from "@/lib/utils";
 
 const EDITOR_ROLES = ["client_admin", "client_manager"];
@@ -33,7 +43,78 @@ function Tile({ label, value, sub }: { label: string; value: React.ReactNode; su
   );
 }
 
+/** What sold each week (white), the look ahead (dashed) and its likely range (shaded). */
+function ForecastChart({
+  history,
+  forecast,
+}: {
+  history: { week_start: string; clean: number }[];
+  forecast: { week_start: string; units: number; low: number; high: number }[];
+}) {
+  const chart = useMemo(() => {
+    const past = history.slice(-52).map((h) => ({ date: h.week_start, history: h.clean, forecast: null as number | null, range: null as [number, number] | null }));
+    const last = past[past.length - 1];
+    if (last) last.forecast = last.history; // join the two lines
+    const ahead = forecast.map((f) => ({ date: f.week_start, history: null as number | null, forecast: f.units, range: [f.low, f.high] as [number, number] }));
+    return [...past, ...ahead];
+  }, [history, forecast]);
+  return (
+    <div className="h-52 w-full">
+      <ResponsiveContainer width="100%" height="100%">
+        <ComposedChart data={chart}>
+          <XAxis dataKey="date" tickFormatter={shortDate} tick={{ fontSize: 10, fill: "rgba(255,255,255,0.4)" }} minTickGap={32} />
+          <YAxis tick={{ fontSize: 10, fill: "rgba(255,255,255,0.4)" }} width={36} />
+          <Tooltip contentStyle={{ background: "#0d1117", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 12 }} labelFormatter={(label) => `Week of ${shortDate(String(label))}`} />
+          <Area type="monotone" dataKey="range" name="Range" stroke="none" fill="#2dd4bf" fillOpacity={0.15} connectNulls={false} />
+          <Line type="monotone" dataKey="history" name="Sold" stroke="#e2e8f0" strokeWidth={1.75} dot={false} connectNulls={false} />
+          <Line type="monotone" dataKey="forecast" name="Forecast" stroke="#2dd4bf" strokeWidth={2} strokeDasharray="5 4" dot={false} connectNulls={false} />
+        </ComposedChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+/** For a product with a few weeks of sales but too few to forecast properly: a rough look ahead from its own recent weeks,
+ *  and how the client's similar products are selling. Labelled rough; it never feeds a restock quantity. */
+function EarlyReadPanel({ early, lookalikes }: { early: EarlyRead; lookalikes: Lookalike[] }) {
+  const first = early.forecast[0];
+  return (
+    <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-4 space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-white">Early read</span>
+        <StatusBadge label="Rough: too few weeks to check" variant="amber" />
+      </div>
+      <p className="text-sm text-white/80">
+        Going on its last {plural(early.weeks_used, "week")}, we would guess about <span className="font-semibold text-white">{units(first?.units)}</span> a week, most
+        likely between {units(first?.low)} and {units(first?.high)}.
+      </p>
+      <ForecastChart history={early.history} forecast={early.forecast} />
+      <p className="text-[11px] text-white/40">
+        With this little to go on it cannot be checked against past weeks, so treat it as a rough guide. It does not change your restock quantity. We keep it and
+        score it as the weeks pass.
+      </p>
+      {lookalikes.length > 0 && (
+        <div className="space-y-1 border-t border-white/[0.06] pt-3">
+          <p className="text-xs font-semibold text-white/70">Products like it in your catalog</p>
+          <ul className="space-y-0.5 text-xs text-white/60">
+            {lookalikes.map((l) => (
+              <li key={l.product_id}>
+                <Link href={`/products/${l.product_id}`} className="text-teal-300 hover:text-teal-200">
+                  {l.name}
+                </Link>{" "}
+                sells about {units(l.weekly)} a week
+              </li>
+            ))}
+          </ul>
+          <p className="text-[11px] text-white/30">A sense check only: they are older products, so they may sell differently from a new one.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function StockoutManager({ token, data, canEdit, onChange }: { token: string; data: ProductForecast; canEdit: boolean; onChange: () => void }) {
+  const suggestions: StockoutSuggestion[] = data.stockout_suggestions ?? [];
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [note, setNote] = useState("");
@@ -70,6 +151,20 @@ function StockoutManager({ token, data, canEdit, onChange }: { token: string; da
     }
   }
 
+  async function answer(s: StockoutSuggestion, wasOutOfStock: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      if (wasOutOfStock) await addStockout(token, data.product_id, { start_date: s.start_date, end_date: s.end_date, note: "Confirmed from a suggestion" });
+      else await dismissStockoutSuggestion(token, data.product_id, { start_date: s.start_date, end_date: s.end_date });
+      onChange();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not save your answer.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="space-y-2 border-t border-white/[0.06] pt-4">
       <h4 className="text-xs font-semibold uppercase tracking-wider text-white/50">Out-of-stock periods</h4>
@@ -77,6 +172,28 @@ function StockoutManager({ token, data, canEdit, onChange }: { token: string; da
         Days the product was out of stock sold little because there was nothing to sell, not because nobody wanted it. Tell us when, and the
         forecast will not read those weeks as low demand.
       </p>
+      {suggestions.length > 0 && (
+        <div className="space-y-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.05] p-3">
+          <p className="text-xs font-medium text-amber-200">Looks like it was out of stock</p>
+          {suggestions.map((s) => (
+            <div key={s.start_date} className="flex flex-wrap items-center justify-between gap-2 text-xs text-white/70">
+              <span>
+                {shortDate(s.start_date)} to {shortDate(s.end_date)}: {s.reason}
+              </span>
+              {canEdit && (
+                <span className="flex gap-2">
+                  <button type="button" disabled={busy} onClick={() => answer(s, true)} className="rounded-lg bg-teal-500/15 px-2.5 py-1 text-[11px] font-medium text-teal-300 hover:bg-teal-500/25 disabled:opacity-50">
+                    Yes, it was out of stock
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => answer(s, false)} className="rounded-lg border border-white/[0.1] px-2.5 py-1 text-[11px] text-white/60 hover:text-white disabled:opacity-50">
+                    No
+                  </button>
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
       {data.stockouts.length === 0 && <p className="text-xs text-white/30">None recorded.</p>}
       <ul className="space-y-1">
         {data.stockouts.map((s) => (
@@ -140,15 +257,6 @@ export function ForecastCard({ token, productId, role }: { token: string; produc
     load();
   }, [load]);
 
-  const chart = useMemo(() => {
-    if (!data || data.state !== "ready") return [];
-    const history = data.history.slice(-52).map((h) => ({ date: h.week_start, history: h.clean, forecast: null as number | null, range: null as [number, number] | null }));
-    const last = history[history.length - 1];
-    if (last) last.forecast = last.history; // join the two lines
-    const ahead = data.forecast.map((f) => ({ date: f.week_start, history: null as number | null, forecast: f.units, range: [f.low, f.high] as [number, number] }));
-    return [...history, ...ahead];
-  }, [data]);
-
   if (!data && !error) return null;
 
   const trend = data?.trend_adjustment;
@@ -180,6 +288,7 @@ export function ForecastCard({ token, productId, role }: { token: string; produc
           <Link href="/sales" className="text-xs text-teal-400 hover:text-teal-300">
             Upload your sales history
           </Link>
+          {data.early && <EarlyReadPanel early={data.early} lookalikes={data.lookalikes ?? []} />}
         </div>
       )}
 
@@ -201,21 +310,7 @@ export function ForecastCard({ token, productId, role }: { token: string; produc
             {units(data.forecast[0]?.low)} to {units(data.forecast[0]?.high)}), based on {data.weeks_of_history} weeks of your sales.
           </p>
 
-          <div className="h-52 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={chart}>
-                <XAxis dataKey="date" tickFormatter={shortDate} tick={{ fontSize: 10, fill: "rgba(255,255,255,0.4)" }} minTickGap={32} />
-                <YAxis tick={{ fontSize: 10, fill: "rgba(255,255,255,0.4)" }} width={36} />
-                <Tooltip
-                  contentStyle={{ background: "#0d1117", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 12 }}
-                  labelFormatter={(label) => `Week of ${shortDate(String(label))}`}
-                />
-                <Area type="monotone" dataKey="range" name="Range" stroke="none" fill="#2dd4bf" fillOpacity={0.15} connectNulls={false} />
-                <Line type="monotone" dataKey="history" name="Sold" stroke="#e2e8f0" strokeWidth={1.75} dot={false} connectNulls={false} />
-                <Line type="monotone" dataKey="forecast" name="Forecast" stroke="#2dd4bf" strokeWidth={2} strokeDasharray="5 4" dot={false} connectNulls={false} />
-              </ComposedChart>
-            </ResponsiveContainer>
-          </div>
+          <ForecastChart history={data.history} forecast={data.forecast} />
           <p className="text-[11px] text-white/40">White: what sold each week (with stockout and promotion weeks put back to normal). Dashed: the forecast. Shaded: the likely range.</p>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">

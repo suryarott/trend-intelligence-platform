@@ -18,22 +18,33 @@ from datetime import date, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.db import get_db
 from app.market_watchlist import WATCH_STATUS
 from app.models import (
+    ForecastWeekOutcome,
     Product,
+    ProductForecast,
     ProductInventory,
     ProductStockout,
     PurchaseOverride,
     PurchaseRecommendation,
+    PurchaseRecommendationOutcome,
+    PurchaseRecommendationSnapshot,
     ScoringRule,
+    StockoutDismissal,
     Trend,
 )
+from app.outcome_ledger import best_recommendation as _best_recommendation
+from app.outcomes import SETTLE_DAYS, forecast_scorecard, needed_units, recommendation_scorecard
+from app.lookalikes import pick_lookalikes
+from app.market_trend import search_keyword
 from app.product_forecasts import forecast_product, load_inputs, reconcile, today_utc
+from app.stockout_detect import suggest_stockouts
 
 router = APIRouter(tags=["forecast"])
 
@@ -70,6 +81,12 @@ class ProductForecastResponse(BaseModel):
     restock: dict | None = None  # the weekly rate the restock quantity actually used, and where it came from
     typed_weekly_rate: float | None = None
     stockouts: list[StockoutOut] = []
+    # Too few weeks to forecast properly: a rough look ahead from its own recent sales (never used for a restock quantity),
+    # and a sense check from the client's similar products.
+    early: dict | None = None
+    lookalikes: list[dict] = []
+    # Stretches with no sales that look like out-of-stock periods, for the client to confirm or dismiss.
+    stockout_suggestions: list[dict] = []
 
 
 async def _product(db: AsyncSession, product_id: uuid.UUID) -> Product:
@@ -77,11 +94,6 @@ async def _product(db: AsyncSession, product_id: uuid.UUID) -> Product:
     if product is None or product.status == WATCH_STATUS:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found")
     return product
-
-
-def _best_recommendation(rows: list[PurchaseRecommendation]) -> PurchaseRecommendation | None:
-    """The row that asks for the most (a trend-driven one over a routine one on a tie)."""
-    return max(rows, key=lambda r: (r.recommended_qty, r.trend_driven), default=None) if rows else None
 
 
 @router.get("/products/{product_id}/forecast", response_model=ProductForecastResponse)
@@ -109,12 +121,69 @@ async def get_product_forecast(
     stockouts = (
         await db.execute(select(ProductStockout).where(ProductStockout.product_id == product_id).order_by(ProductStockout.start_date.desc()))
     ).scalars().all()
+    today = today_utc()
+    dismissed = [
+        (s, e) for s, e in (await db.execute(select(StockoutDismissal.start_date, StockoutDismissal.end_date).where(StockoutDismissal.product_id == product_id))).all()
+    ]
+    suggestions = suggest_stockouts(rows.get(product_id, []), stockout_map.get(product_id, []), dismissed, today)
+    lookalikes = await _lookalikes(db, product, today) if result.get("early") else []
     return ProductForecastResponse(
         product_id=product_id, **{k: v for k, v in result.items() if k in ProductForecastResponse.model_fields},
         trend_adjustment=trend_adjustment, restock=restock,
         typed_weekly_rate=float(inventory.avg_weekly_sell_through) if inventory and inventory.avg_weekly_sell_through is not None else None,
         stockouts=[StockoutOut(id=s.id, start_date=s.start_date, end_date=s.end_date, note=s.note) for s in stockouts],
+        lookalikes=lookalikes, stockout_suggestions=suggestions,
     )
+
+
+async def _lookalikes(db: AsyncSession, product: Product, today: date) -> list[dict]:
+    """The client's other products most like this one, with what each sells a week now: a sense check for a product that
+    is too new to forecast, never a forecast (see app/lookalikes.py)."""
+    others = [p for p in (await db.execute(select(Product).where(Product.status != WATCH_STATUS, Product.id != product.id))).scalars().all()]
+
+    def meta(p: Product) -> dict:
+        return {"category": p.category, "embedding": None if p.description_embedding is None else list(p.description_embedding),
+                "price": None if p.price is None else float(p.price)}
+
+    picked = pick_lookalikes(meta(product), {p.id: meta(p) for p in others}, limit=6)
+    if not picked:
+        return []
+    rows, stockouts = await load_inputs(db, [pid for pid, _ in picked])
+    by_id = {p.id: p for p in others}
+    out = []
+    for pid, score in picked:
+        forecast = forecast_product(rows, stockouts, pid, today)
+        if forecast["state"] == "ready":
+            out.append({"product_id": str(pid), "name": by_id[pid].name, "similarity": score, "weekly": round(forecast["baseline_weekly"], 1),
+                        "weeks_of_history": forecast["weeks_of_history"], "search_phrase": search_keyword(by_id[pid])})
+    return out[:3]
+
+
+class StockoutDismissIn(BaseModel):
+    start_date: date
+    end_date: date
+
+
+@router.post("/products/{product_id}/stockout-suggestions/dismiss", status_code=status.HTTP_201_CREATED)
+async def dismiss_stockout_suggestion(
+    product_id: uuid.UUID,
+    payload: StockoutDismissIn,
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """"That was not a stockout": the stretch is not suggested again."""
+    await _product(db, product_id)
+    if payload.end_date < payload.start_date or (payload.end_date - payload.start_date).days > MAX_STOCKOUT_DAYS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "That is not a valid stretch of days.")
+    row = StockoutDismissal(organization_id=current_user.organization_id, product_id=product_id, start_date=payload.start_date, end_date=payload.end_date)
+    db.add(row)
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()  # already dismissed: nothing to do
+        return {"dismissed": True}
+    await db.commit()
+    return {"dismissed": True}
 
 
 class StockoutIn(BaseModel):
@@ -228,6 +297,71 @@ async def get_forecast_accuracy(
         "products": len({s["product_id"] for s in snapshots}),
     }
     return AccuracyResponse(portfolio=portfolio, products=entries, reconciliation=reconciliation)
+
+
+# --- the scorecard: what we actually said, scored ------------------------------------------------------------------
+
+
+SCORECARD_WEEKS = 26  # the forecast weeks and 52-week recommendation window the scorecard looks back over
+# ponytail: loads the scored rows and pools them in Python (fine for hundreds of products x 26 weeks); switch to SQL
+# GROUP BY (same fields) if a client ever has thousands of products.
+
+
+class ScorecardResponse(BaseModel):
+    forecasts: dict
+    recommendations: dict
+    waiting: dict
+
+
+@router.get("/outcomes/scorecard", response_model=ScorecardResponse)
+async def get_scorecard(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ScorecardResponse:
+    """How the forecasts and restock recommendations we actually made have done, from the ledger (every weekly forecast
+    and recommendation is kept and scored once, never revised). Unlike the backtest on the Forecast accuracy tab, which
+    asks how the method would have done on past weeks, this is what we really said at the time."""
+    today = today_utc()
+    since = today - timedelta(weeks=SCORECARD_WEEKS)
+    o = ForecastWeekOutcome
+    forecast_rows = [
+        {"product_id": r[0], "week_start": r[1], "weeks_ahead": r[2], "method": r[3], "forecast": float(r[4]), "actual": float(r[5]),
+         "abs_error": float(r[6]), "naive_abs_error": None if r[7] is None else float(r[7]), "in_range": r[8]}
+        for r in (await db.execute(
+            select(o.product_id, o.week_start, o.weeks_ahead, o.method, o.forecast, o.actual, o.abs_error, o.naive_abs_error, o.in_range)
+            .where(o.week_start >= since)
+        )).all()
+    ]
+    ro, rs = PurchaseRecommendationOutcome, PurchaseRecommendationSnapshot
+    rec_rows = [
+        {"verdict": r[0], "recommended_qty": r[1], "needed_units": r[2], "rate_source": r[3], "trend_driven": r[4]}
+        for r in (await db.execute(
+            select(ro.verdict, ro.recommended_qty, ro.needed_units, rs.rate_source, rs.trend_driven)
+            .join(rs, rs.id == ro.snapshot_id).where(ro.window_start >= today - timedelta(weeks=52))
+        )).all()
+    ]
+    waiting_forecasts = await db.scalar(
+        select(func.count()).select_from(ProductForecast).outerjoin(
+            o, (o.product_id == ProductForecast.product_id) & (o.made_on == ProductForecast.made_on) & (o.week_start == ProductForecast.week_start)
+        ).where(o.id.is_(None))
+    )
+    waiting_recs = (await db.execute(
+        select(rs.snapshot_date, rs.horizon_days).outerjoin(ro, ro.snapshot_id == rs.id).where(ro.id.is_(None))
+    )).all()
+    next_verdict = min((d + timedelta(days=h + SETTLE_DAYS) for d, h in waiting_recs), default=None)
+    first_forecast = await db.scalar(select(func.min(ProductForecast.week_start)).outerjoin(
+        o, (o.product_id == ProductForecast.product_id) & (o.made_on == ProductForecast.made_on) & (o.week_start == ProductForecast.week_start)
+    ).where(o.id.is_(None)))
+    return ScorecardResponse(
+        forecasts=forecast_scorecard(forecast_rows),
+        recommendations=recommendation_scorecard(rec_rows),
+        waiting={
+            "forecast_weeks": int(waiting_forecasts or 0),
+            "first_forecast_week_to_score": None if first_forecast is None else (first_forecast + timedelta(days=6 + SETTLE_DAYS + 1)).isoformat(),
+            "recommendations": len(waiting_recs),
+            "next_recommendation_verdict_on": None if next_verdict is None else next_verdict.isoformat(),
+        },
+    )
 
 
 # --- the buy list ---------------------------------------------------------------------------------------------
@@ -409,7 +543,7 @@ async def get_overrides(
         }
         if end <= today:  # the covered days [decided, end) are all over
             sold = sum(r["units_sold"] - r["returned_units"] for r in rows.get(o.product_id, []) if decided <= r["sale_date"] < end)
-            needed = max(0, sold + o.safety_stock_units - o.stock_at_decision)
+            needed = needed_units(sold, o.safety_stock_units, o.stock_at_decision)
             e_rec, e_over = abs(o.recommended_qty - needed), abs(o.override_qty - needed)
             winner = "override" if e_over < e_rec else "recommendation" if e_rec < e_over else "same"
             entry.update(status="evaluated", needed=needed, winner=winner)

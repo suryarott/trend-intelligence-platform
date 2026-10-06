@@ -1583,6 +1583,12 @@ class ProductForecast(Base):
     low: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
     high: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
     method: Mapped[str] = mapped_column(String, nullable=False)
+    # Migration 0057: the plain 4-week average for the same week (the yardstick it is later scored against), the code
+    # version that made it, and whether it came from the product's own sales ('own') or look-alikes ('analog').
+    naive_units: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    engine_version: Mapped[str | None] = mapped_column(String, nullable=True)
+    basis: Mapped[str] = mapped_column(String, nullable=False, server_default="own")
+    step: Mapped[int | None] = mapped_column(Integer, nullable=True)  # weeks after the last week of data (1 = the next week)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
@@ -1605,3 +1611,118 @@ class PurchaseOverride(Base):
     decided_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
+
+class PurchaseRecommendationSnapshot(Base):
+    """Migration 0057 — one Monday's restock recommendation for a product, with everything it was based on. Append-only
+    (the app role cannot update or delete it): the record of what we said, as it was said. Tenant-scoped (RLS)."""
+
+    __tablename__ = "purchase_recommendation_snapshots"
+    __table_args__ = (UniqueConstraint("product_id", "snapshot_date", name="uq_rec_snapshots_product_date"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    snapshot_date: Mapped[date] = mapped_column(Date, nullable=False)
+    trend_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    recommended_qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    risk_level: Mapped[str] = mapped_column(String, nullable=False)
+    trend_driven: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    demand_uplift_multiplier: Mapped[float] = mapped_column(Numeric, nullable=False)
+    weekly_rate: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    rate_source: Mapped[str] = mapped_column(String, nullable=False)
+    stock_at_decision: Mapped[int] = mapped_column(Integer, nullable=False)
+    safety_stock_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    lead_time_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    moq: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    horizon_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    scoring_rules_version: Mapped[str] = mapped_column(String, nullable=False)
+    forecast_method: Mapped[str | None] = mapped_column(String, nullable=True)
+    engine_version: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class PurchaseRecommendationOutcome(Base):
+    """Migration 0057 — the verdict on a snapshot once the days its order had to cover are over (app/outcomes.py).
+    Written once, never revised. Tenant-scoped (RLS)."""
+
+    __tablename__ = "purchase_recommendation_outcomes"
+    __table_args__ = (UniqueConstraint("snapshot_id", name="uq_rec_outcomes_snapshot"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    snapshot_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("purchase_recommendation_snapshots.id", ondelete="CASCADE"), nullable=False
+    )
+    window_start: Mapped[date] = mapped_column(Date, nullable=False)
+    window_end: Mapped[date] = mapped_column(Date, nullable=False)
+    units_sold: Mapped[int] = mapped_column(Integer, nullable=False)
+    needed_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    recommended_qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    stockout_days: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    verdict: Mapped[str] = mapped_column(String, nullable=False)
+    scored_on: Mapped[date] = mapped_column(Date, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class ForecastWeekOutcome(Base):
+    """Migration 0057 — one forecast week scored against what sold, once the week is over. Written once, never
+    revised; holds a copy of the forecast as it was made. Tenant-scoped (RLS)."""
+
+    __tablename__ = "forecast_week_outcomes"
+    __table_args__ = (UniqueConstraint("product_id", "made_on", "week_start", name="uq_forecast_week_outcomes"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    made_on: Mapped[date] = mapped_column(Date, nullable=False)
+    week_start: Mapped[date] = mapped_column(Date, nullable=False)
+    weeks_ahead: Mapped[int] = mapped_column(Integer, nullable=False)
+    method: Mapped[str] = mapped_column(String, nullable=False)
+    basis: Mapped[str] = mapped_column(String, nullable=False, server_default="own")
+    engine_version: Mapped[str | None] = mapped_column(String, nullable=True)
+    forecast: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    low: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    high: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    naive: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    actual: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    abs_error: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    naive_abs_error: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    in_range: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    scored_on: Mapped[date] = mapped_column(Date, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class StockoutDismissal(Base):
+    """Migration 0057 — a stretch of days the client said was not a stockout, so it is not suggested again.
+    Tenant-scoped (RLS)."""
+
+    __tablename__ = "stockout_dismissals"
+    __table_args__ = (UniqueConstraint("product_id", "start_date", "end_date", name="uq_stockout_dismissals"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class DemandEvent(Base):
+    """Migration 0057 — a demand-sensing event on one of the client's own products: selling faster than normal, search
+    interest surging, or a matched trend accelerating (app/demand_sensing.py). One per product, kind and week. Tenant-scoped (RLS)."""
+
+    __tablename__ = "demand_events"
+    __table_args__ = (UniqueConstraint("product_id", "kind", "period_start", name="uq_demand_events_product_kind_week"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)  # sales_surge | search_surge | trend_surge
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    headline: Mapped[str] = mapped_column(String, nullable=False)
+    details: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    acknowledged_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    notified_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    notify_status: Mapped[str | None] = mapped_column(String, nullable=True)  # sent | failed | skipped
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())

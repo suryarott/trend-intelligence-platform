@@ -18,6 +18,7 @@ import {
 } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
 import { formatRelativeTime } from "@/lib/utils";
+import { AlertTrigger, buildRuleJson, describeRule } from "@/lib/alerts";
 
 const CHANNEL_OPTIONS = [
   { value: "webhook", label: "Webhook (HTTP POST)" },
@@ -38,6 +39,7 @@ export default function AlertsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [name, setName] = useState("");
+  const [trigger, setTrigger] = useState<AlertTrigger>("opportunity");
   const [category, setCategory] = useState("");
   const [minOpportunity, setMinOpportunity] = useState(70);
   const [channel, setChannel] = useState<"webhook" | "email">("webhook");
@@ -70,6 +72,7 @@ export default function AlertsPage() {
 
   const resetForm = () => {
     setName("");
+    setTrigger("opportunity");
     setCategory("");
     setMinOpportunity(70);
     setChannel("webhook");
@@ -83,9 +86,7 @@ export default function AlertsPage() {
     setSubmitting(true);
     setFormError(null);
     try {
-      const rule_json: Record<string, unknown> = {};
-      if (category.trim()) rule_json.category = category.trim();
-      rule_json.min_opportunity = minOpportunity;
+      const rule_json = buildRuleJson(trigger, { minOpportunity, category });
 
       const created = await createAlertRule(session.accessToken, {
         name,
@@ -141,9 +142,7 @@ export default function AlertsPage() {
           </div>
           <div>
             <span className="font-semibold text-white text-sm">{r.name}</span>
-            <div className="text-[11px] font-mono text-white/40 truncate max-w-[320px]">
-              {JSON.stringify(r.rule_json)}
-            </div>
+            <div className="text-[11px] text-white/40 max-w-[320px]">{describeRule(r.rule_json)}</div>
           </div>
         </div>
       ),
@@ -339,29 +338,52 @@ export default function AlertsPage() {
                 </div>
 
                 <div>
-                  <label className="block text-white/60 mb-1">Trend Category (optional)</label>
-                  <input
-                    type="text"
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    placeholder="e.g. wellness, apparel"
-                    className="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] px-3.5 py-2 text-sm text-white focus:outline-none focus:border-teal-400"
-                  />
+                  <label htmlFor="alert-trigger" className="block text-white/60 mb-1">Alert me when</label>
+                  <select
+                    id="alert-trigger"
+                    value={trigger}
+                    onChange={(e) => setTrigger(e.target.value as AlertTrigger)}
+                    className="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] px-3 py-2 text-sm text-white focus:outline-none"
+                  >
+                    <option value="opportunity" className="bg-[#0d1117]">A trend scores high enough for me</option>
+                    <option value="demand_event" className="bg-[#0d1117]">A product of mine has a demand signal</option>
+                  </select>
+                  {trigger === "demand_event" && (
+                    <p className="mt-1 text-[11px] text-white/40">
+                      A demand signal is one of your products selling much faster than usual, searches for it climbing, or a matching trend accelerating. They also
+                      appear on your Buy List and product pages whether or not you set up an alert.
+                    </p>
+                  )}
                 </div>
 
-                <div>
-                  <label className="block text-white/60 mb-1">
-                    Minimum Opportunity Score: <span className="text-teal-400 font-mono">{minOpportunity}</span>
-                  </label>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={minOpportunity}
-                    onChange={(e) => setMinOpportunity(Number(e.target.value))}
-                    className="w-full accent-teal-400"
-                  />
-                </div>
+                {trigger === "opportunity" && (
+                  <>
+                    <div>
+                      <label className="block text-white/60 mb-1">Trend Category (optional)</label>
+                      <input
+                        type="text"
+                        value={category}
+                        onChange={(e) => setCategory(e.target.value)}
+                        placeholder="e.g. wellness, apparel"
+                        className="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] px-3.5 py-2 text-sm text-white focus:outline-none focus:border-teal-400"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-white/60 mb-1">
+                        Minimum Opportunity Score: <span className="text-teal-400 font-mono">{minOpportunity}</span>
+                      </label>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={minOpportunity}
+                        onChange={(e) => setMinOpportunity(Number(e.target.value))}
+                        className="w-full accent-teal-400"
+                      />
+                    </div>
+                  </>
+                )}
 
                 <div>
                   <label className="block text-white/60 mb-1">Channel</label>

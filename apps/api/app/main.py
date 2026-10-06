@@ -13,6 +13,7 @@ from app.routers import (
     admin_ingestion,
     admin_monitoring,
     admin_organizations,
+    admin_outcomes,
     admin_pilot_metrics,
     admin_scoring_rules,
     admin_sources,
@@ -20,6 +21,7 @@ from app.routers import (
     alerts,
     auth,
     business_profiles,
+    demand_events,
     integrations_shopify,
     news,
     opportunities,
@@ -53,6 +55,7 @@ app.include_router(business_profiles.router)
 app.include_router(products.router)
 app.include_router(pricing.router)
 app.include_router(forecasting.router)
+app.include_router(demand_events.router)
 app.include_router(trends.router)
 app.include_router(opportunities.router)
 app.include_router(alerts.router)
@@ -69,6 +72,7 @@ app.include_router(admin_scoring_rules.router)
 app.include_router(admin_forecast_rules.router)
 app.include_router(admin_data_sufficiency.router)
 app.include_router(admin_pilot_metrics.router)
+app.include_router(admin_outcomes.router)
 app.include_router(admin_monitoring.router)
 app.include_router(admin_monitoring.audit_router)
 app.include_router(integrations_shopify.router)

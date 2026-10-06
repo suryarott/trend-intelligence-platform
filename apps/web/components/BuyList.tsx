@@ -10,11 +10,15 @@ import {
   BuyList as BuyListData,
   BuyListItem,
   ForecastAccuracyReport,
+  ForecastScorecard,
   OverrideEntry,
+  RecommendationScorecard,
+  Scorecard,
   Urgency,
   getBuyList,
   getForecastAccuracy,
   getOverrides,
+  getScorecard,
   setOverride,
 } from "@/lib/api";
 import { shortDate } from "./ForecastCard";
@@ -259,7 +263,7 @@ export function AccuracyPanel({ token }: { token: string }) {
   return (
     <div className="space-y-4">
       <GlassCard variant="glow" className="p-5 space-y-2">
-        <p className="text-sm font-semibold text-white">How close the forecasts are</p>
+        <p className="text-sm font-semibold text-white">Backtest: how the method does on past weeks</p>
         {p.wmape === null ? (
           <p className="text-xs text-white/50">
             No product has enough sales to check yet ({p.insufficient} too new, {p.stale} with old data). A product needs 12 complete weeks of sales.
@@ -418,6 +422,119 @@ export function ChangesPanel({ token }: { token: string }) {
         </table>
       </GlassCard>
     </div>
+  );
+}
+
+/** "Typically off by 12% ... a plain average was off by 20%, so ours is 40% better." */
+export function forecastSentence(f: ForecastScorecard): string {
+  const base = `Typically off by ${pct(f.wmape)} across ${plural(f.scored_weeks, "product-week")} (${plural(f.products, "product")}). A plain average of the last 4 weeks was off by ${pct(f.naive_wmape)}`;
+  return f.improvement_pct > 0 ? `${base}, so ours is ${f.improvement_pct}% better.` : `${base}; ours is no better so far.`;
+}
+
+/** Whether the "likely range" really holds the actual week as often as it claims. */
+export function coverageSentence(f: ForecastScorecard): string {
+  if (f.range_coverage === null) return "";
+  const base = `The likely range held the real week ${pct(f.range_coverage)} of the time; it should hold about ${pct(f.range_target)}.`;
+  if (f.range_coverage < f.range_target - 0.1) return `${base} It is too tight.`;
+  if (f.range_coverage > f.range_target + 0.12) return `${base} It is wider than it needs to be.`;
+  return base;
+}
+
+export function recommendationSentence(r: RecommendationScorecard): string {
+  const judged = r.scored - r.unclear;
+  const parts = [`Of ${plural(judged, "recommendation")} that could be judged, ${pct(r.pct_right)} were about right (within 20% of what was needed).`];
+  parts.push(`Too little: ${r.too_little}. Too much: ${r.too_much}.`);
+  if (r.unclear > 0) parts.push(`${plural(r.unclear, "product")} ran out during the period, so ${r.unclear === 1 ? "it" : "they"} could not be judged.`);
+  return parts.join(" ");
+}
+
+/** What we actually said, scored: every Monday each product's forecast and restock recommendation is kept exactly as given, and
+ *  scored against what sold once the weeks have passed. Unlike the backtest below it, nothing here is revised afterwards. */
+export function ScorecardPanel({ token }: { token: string }) {
+  const [data, setData] = useState<Scorecard | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getScorecard(token)
+      .then(setData)
+      .catch((err) => setError(err instanceof ApiError ? err.message : "Couldn't load the scorecard."));
+  }, [token]);
+
+  if (error) return <Notice>{error}</Notice>;
+  if (!data) return <div className="h-40 rounded-2xl bg-white/[0.04] animate-pulse" />;
+  const { forecasts: f, recommendations: r, waiting: w } = data;
+
+  return (
+    <GlassCard variant="glow" className="p-5 space-y-3">
+      <p className="text-sm font-semibold text-white">Scorecard: what we actually said</p>
+      <p className="text-xs text-white/50">
+        Every Monday we keep each product&apos;s forecast and restock recommendation exactly as we gave it. Once the weeks have passed we score them against what
+        really sold. Nothing here is revised afterwards.
+      </p>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="space-y-2 rounded-xl bg-white/[0.03] border border-white/[0.06] p-4">
+          <p className="text-xs font-semibold text-white">Forecasts</p>
+          {f.scored_weeks === 0 ? (
+            <p className="text-xs text-white/50">
+              None scored yet. {plural(w.forecast_weeks, "forecast week")} saved and waiting
+              {w.first_forecast_week_to_score ? `; the first can be scored from ${shortDate(w.first_forecast_week_to_score)}` : ""}.
+            </p>
+          ) : (
+            <>
+              <p className="text-sm text-white/80">{forecastSentence(f)}</p>
+              <p className="text-xs text-white/50">{coverageSentence(f)}</p>
+              {f.bias_pct !== null && Math.abs(f.bias_pct) >= 3 && (
+                <p className="text-xs text-white/50">On the whole it forecast too {f.bias_pct > 0 ? "high" : "low"} by about {Math.abs(Math.round(f.bias_pct))}%.</p>
+              )}
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-left text-[11px] uppercase tracking-wider text-white/40">
+                    <th className="py-1.5 font-medium">Weeks ahead</th>
+                    <th className="py-1.5 font-medium text-right">Scored</th>
+                    <th className="py-1.5 font-medium text-right">Typical miss</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.05] text-white/80">
+                  {f.by_weeks_ahead.map((g) => (
+                    <tr key={g.weeks_ahead}>
+                      <td className="py-1.5">{g.weeks_ahead}</td>
+                      <td className="py-1.5 text-right tabular-nums">{g.scored}</td>
+                      <td className="py-1.5 text-right tabular-nums">{pct(g.wmape)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {f.by_method.length > 1 && (
+                <p className="text-[11px] text-white/40">By method: {f.by_method.map((g) => `${g.method} ${pct(g.wmape)} (${g.scored})`).join(", ")}.</p>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="space-y-2 rounded-xl bg-white/[0.03] border border-white/[0.06] p-4">
+          <p className="text-xs font-semibold text-white">Restock recommendations</p>
+          {r.scored === 0 ? (
+            <p className="text-xs text-white/50">
+              None scored yet. {plural(w.recommendations, "recommendation")} saved
+              {w.next_recommendation_verdict_on ? `; the first verdict comes on ${shortDate(w.next_recommendation_verdict_on)}, once the days its order had to cover are over` : ""}.
+            </p>
+          ) : (
+            <>
+              <p className="text-sm text-white/80">{recommendationSentence(r)}</p>
+              <p className="text-xs text-white/50">
+                Across them we were short by {plural(r.units_short, "unit")} and over by {plural(r.units_over, "unit")}.
+              </p>
+              {r.by_rate_source.length > 1 && (
+                <p className="text-[11px] text-white/40">
+                  {r.by_rate_source.map((g) => `${g.rate_source === "sales" ? "From your sales" : "From the rate you entered"}: ${pct(g.pct_right)} right (${g.scored})`).join(" · ")}
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </GlassCard>
   );
 }
 

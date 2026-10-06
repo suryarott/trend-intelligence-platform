@@ -1,9 +1,10 @@
-"""Save every product's weekly forecast, so a week can later be compared with what actually sold.
+"""Save every product's weekly forecast and restock recommendation: the record that is later scored against what
+actually happened (app/outcome_ledger.py), and the Scorecard on the Accuracy screen.
 
 Runs each Monday (app/worker.py). For every active organization and every product with enough sales history, the next
-12 weeks are saved under that Monday's date; running it again the same day replaces them. The forecast is computed
-from the sales data as it is, so it costs nothing and calls nothing outside. The comparison itself is
-app/product_forecasts.py::reconcile and the Accuracy screen.
+12 weeks are saved under that Monday's date; running it again the same day replaces them. Each product's current restock
+recommendation is saved too (the first run of a day stands). Everything is computed from data already held, so it costs
+nothing and calls nothing outside. Scoring is app/tasks/outcomes.py.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from app.jobs import track_job
 from app.market_watchlist import WATCH_STATUS
 from app.models import Product
 from app.org_status import active_organization_ids
+from app.outcome_ledger import save_recommendation_snapshots
 from app.product_forecasts import forecast_product, load_inputs, save_weekly_forecast, today_utc
 from app.worker import celery_app
 
@@ -37,22 +39,33 @@ async def snapshot_forecasts() -> dict:
     made_on = today - timedelta(days=today.weekday())  # this Monday
     async with fresh_worker_session() as db:
         org_ids = (await db.execute(active_organization_ids())).scalars().all()
-    saved_products = skipped = failed = 0
+    saved_products = skipped = failed = snapshots = early_saved = 0
     for org_id in org_ids:
         try:
             async with fresh_worker_session() as db:
                 await set_tenant(db, org_id)
                 ids = list((await db.execute(select(Product.id).where(Product.status != WATCH_STATUS))).scalars().all())
                 rows, stockouts = await load_inputs(db, ids)
+                forecasts = {}
                 for product_id in ids:
                     result = forecast_product(rows, stockouts, product_id, today)
+                    forecasts[product_id] = result
                     if result["state"] == "ready":
                         await save_weekly_forecast(db, uuid.UUID(str(org_id)), product_id, result, made_on)
                         saved_products += 1
+                    elif result.get("early"):
+                        # A product with 3-11 weeks: its rough early read is saved too (basis 'early'), so its real
+                        # accuracy is measured as the weeks pass.
+                        await save_weekly_forecast(db, uuid.UUID(str(org_id)), product_id, {**result["early"], "state": "ready"}, made_on)
+                        early_saved += 1
                     else:
                         skipped += 1
+                snapshots += await save_recommendation_snapshots(db, uuid.UUID(str(org_id)), made_on, forecasts)
                 await db.commit()
         except Exception:  # noqa: BLE001 — one organization's failure isolated
             logger.exception("forecast snapshot failed for organization %s", org_id)
             failed += 1
-    return {"products_saved": saved_products, "products_skipped": skipped, "organizations_failed": failed, "made_on": made_on.isoformat()}
+    return {
+        "products_saved": saved_products, "early_reads_saved": early_saved, "products_skipped": skipped, "recommendations_saved": snapshots,
+        "organizations_failed": failed, "made_on": made_on.isoformat(),
+    }
