@@ -52,7 +52,11 @@ social, which is in line. Videos are most of it. A repeat run costs a few cents:
 - **Video yield.** The pull never asked Apify for recent videos: it paid for old ones and dropped them (unfiltered TikTok: 2 of 15
   videos under 14 days old, ages up to 674 days). Now TikTok asks for the past week, most liked (`searchSection=/video` is required
   with the filters), YouTube for the week by views: 8 of 8 from the last week, none dropped. Live check: 32 videos for $0.13, where
-  the first run got 21 for $0.55. Phrases are pulled four at a time, so 15 phrases take minutes, not a quarter of an hour.
+  the first run got 21 for $0.55. Phrases are pulled in a rolling pool of 10
+  Actor runs (the account allows 32 jobs and 64 GB; the TikTok Actor uses 4 GB a run) and the counters and the videos run at the
+  same time. The third production run (2026-10-07) showed why: groups of four that each waited for their slowest TikTok run (20 s to
+  3 minutes, some returning nothing), with counters first and videos after, took over 20 minutes and the step timed out at 15. Live
+  timing after the change: 6 fresh phrases, counters and 88 videos, 313 seconds, $0.40.
 - **Virality baseline.** Videos for every phrase (not 6) give a velocity score from day one. The hashtag counters now run daily and
   count only what is due (never counted, or counted 6 days ago), so a new product's second count, and with it growth, comes 6 days
   after its first instead of up to 13. Until then the cell shows how big the conversation is ("1.8M TikTok views · 30K Instagram

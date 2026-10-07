@@ -583,43 +583,47 @@ class ApifySocialConnector:
         self, keywords: list[str], platform_keys: list[str], items_per_keyword: int, max_cost_usd: float,
     ) -> dict[str, PlatformResult]:
         """An on-demand pull for just these keywords (a client's new products), one Actor run per keyword and platform
-        (several keywords in one TikTok run under-deliver), a few keywords at a time, stopping between groups once
-        max_cost_usd is spent. {source: result}."""
+        (several keywords in one TikTok run under-deliver), `apify_max_concurrent_runs` at a time as soon as a slot frees (a
+        TikTok run takes 20 s to 3 minutes, and groups that each waited for their slowest took 15 minutes for 15 phrases).
+        A run is not started once max_cost_usd has been spent; those already running finish. {source: result}."""
         wanted = [p for p in self.platforms if p.key in platform_keys]
-        semaphore = asyncio.Semaphore(settings.apify_max_concurrent_runs)
+        gate = asyncio.Semaphore(max(1, settings.apify_max_concurrent_runs))
+        inner = asyncio.Semaphore(max(1, len(keywords) * len(wanted)))  # _fetch_platform's own limit: the gate above is the real one
         headers = {"Authorization": f"Bearer {settings.apify_api_token}"}
         results = {p.source: PlatformResult([], []) for p in wanted}
+        spent = 0.0
+        stopped = False
+
+        async def one(client: httpx.AsyncClient, keyword: str, platform: Platform) -> PlatformResult | None:
+            nonlocal spent, stopped
+            async with gate:
+                if spent >= max_cost_usd:  # checked when the run is about to start, not when it was queued
+                    stopped = True
+                    return None
+                single = dataclasses.replace(platform, seeds=lambda: [keyword])
+                outcome = await self._fetch_platform(client, inner, single, cap=max(items_per_keyword, platform.min_items))
+                spent += outcome.cost_usd
+                return outcome
+
         async with httpx.AsyncClient(timeout=POLL_WAIT_SECONDS + 30, headers=headers) as client:
             await check_monthly_budget(client)
-            spent = 0.0
-            group = max(1, settings.apify_max_concurrent_runs)  # keywords in flight together: 15 phrases one by one took 8 minutes
-            for start in range(0, len(keywords), group):
-                if spent >= max_cost_usd:
-                    for result in results.values():
-                        result.failed.append(f"stopped at ${spent:.2f}: the budget for this pull is ${max_cost_usd:.2f}")
-                    break
-                jobs = [(keyword, p) for keyword in keywords[start:start + group] for p in wanted]
-                gathered = await asyncio.gather(
-                    *(
-                        self._fetch_platform(
-                            client, semaphore, dataclasses.replace(p, seeds=lambda keyword=keyword: [keyword]),
-                            cap=max(items_per_keyword, p.min_items),
-                        )
-                        for keyword, p in jobs
-                    ),
-                    return_exceptions=True,
-                )
-                for (keyword, platform), outcome in zip(jobs, gathered):
-                    result = results[platform.source]
-                    if not isinstance(outcome, PlatformResult):
-                        result.failed.append(f"{type(outcome).__name__}: {outcome}")
-                        continue
-                    result.signals.extend(outcome.signals)
-                    result.failed.extend(outcome.failed)
-                    result.run_ids.extend(outcome.run_ids)
-                    result.stale_dropped += outcome.stale_dropped
-                    result.cost_usd += outcome.cost_usd
-                    spent += outcome.cost_usd
+            jobs = [(keyword, p) for keyword in keywords for p in wanted]
+            gathered = await asyncio.gather(*(one(client, keyword, p) for keyword, p in jobs), return_exceptions=True)
+            for (keyword, platform), outcome in zip(jobs, gathered):
+                result = results[platform.source]
+                if outcome is None:
+                    continue
+                if not isinstance(outcome, PlatformResult):
+                    result.failed.append(f"{type(outcome).__name__}: {outcome}")
+                    continue
+                result.signals.extend(outcome.signals)
+                result.failed.extend(outcome.failed)
+                result.run_ids.extend(outcome.run_ids)
+                result.stale_dropped += outcome.stale_dropped
+                result.cost_usd += outcome.cost_usd
+            if stopped:
+                for result in results.values():
+                    result.failed.append(f"stopped at ${spent:.2f}: the budget for this pull is ${max_cost_usd:.2f}")
             if any(r.run_ids for r in results.values()):
                 await asyncio.sleep(COST_SETTLE_SECONDS)
                 for result in results.values():

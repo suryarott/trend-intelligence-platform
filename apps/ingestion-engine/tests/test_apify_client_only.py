@@ -305,7 +305,8 @@ def test_the_social_task_takes_todays_counters_without_the_trending_feed_and_sam
     monkeypatch.setattr(mod, "ApifySocialConnector", lambda: fake)
     out = asyncio.run(tasks._collect_social_for_keywords(["dog bed", "cricket bat", "yoga mat"], ["dog bed", "cricket bat"], 2.0))
     assert social["collect_calls"] == [(["dogbed", "cricketbat", "yogamat"], False)]  # the trending feed is extra money, not needed here
-    assert fake.calls == [(["dog bed", "cricket bat"], ["tiktok", "youtube"], 8, pytest.approx(2.0 - 0.0083))]  # 8 of each per phrase
+    # 8 of each per phrase; the videos get the budget minus what the counters may need (about a cent a phrase, 3 phrases), because both run at once
+    assert fake.calls == [(["dog bed", "cricket bat"], ["tiktok", "youtube"], 8, pytest.approx(2.0 - 3 * 0.012))]
     assert out["counters"]["inserted"] == 1 and out["videos"]["apify_tiktok"]["inserted"] == 1 and out["videos"]["switched_off"] == ["apify_x"]
     assert out["cost_usd"] == pytest.approx(0.0083 + 0.15)
 
@@ -384,11 +385,34 @@ def test_the_filters_can_be_switched_off(apify, monkeypatch):
     assert not ({"dateFilter", "sortingOrder"} & set(youtube))
 
 
-def test_phrases_are_pulled_a_few_at_a_time_and_the_budget_is_checked_between_groups(apify, monkeypatch):
-    api, _ = apify
+def _slow_platform_runs(monkeypatch, cost, seconds=0.05):
+    """Replace one platform run with a slow fake that remembers how many were in flight at once."""
+    state = {"started": [], "in_flight": 0, "peak": 0}
+
+    async def fake(self, client, semaphore, platform, cap=None):
+        state["started"].append(platform.seeds()[0])
+        state["in_flight"] += 1
+        state["peak"] = max(state["peak"], state["in_flight"])
+        await asyncio.sleep(seconds)
+        state["in_flight"] -= 1
+        return mod.PlatformResult([], [], cost_usd=cost)
+
+    monkeypatch.setattr(mod.ApifySocialConnector, "_fetch_platform", fake)
+    return state
+
+
+def test_phrases_are_pulled_in_a_rolling_pool_so_a_slow_run_does_not_hold_up_the_rest(apify, monkeypatch):
+    monkeypatch.setattr(settings, "apify_max_concurrent_runs", 3)
+    state = _slow_platform_runs(monkeypatch, cost=0.01)
+    asyncio.run(mod.ApifySocialConnector().fetch_for_keywords([f"phrase {i}" for i in range(9)], ["tiktok"], 8, max_cost_usd=5.0))
+    assert len(state["started"]) == 9 and state["peak"] == 3  # all of them, three at a time (never more)
+
+
+def test_the_budget_is_checked_when_a_run_is_about_to_start_not_when_it_was_queued(apify, monkeypatch):
     monkeypatch.setattr(settings, "apify_max_concurrent_runs", 2)
-    results = asyncio.run(mod.ApifySocialConnector().fetch_for_keywords(["a b c", "d e f", "g h i", "j k l"], ["tiktok"], 8, max_cost_usd=0.0001))
-    assert len([1 for a, _, _ in api.starts if a == "clockworks~tiktok-scraper"]) == 2  # the first group of two ran, then the budget stopped it
+    state = _slow_platform_runs(monkeypatch, cost=1.0)
+    results = asyncio.run(mod.ApifySocialConnector().fetch_for_keywords([f"phrase {i}" for i in range(6)], ["tiktok"], 8, max_cost_usd=1.0))
+    assert len(state["started"]) == 2  # the first two started together, then $2.00 was spent and nothing else started
     assert any("stopped at" in note for note in results["apify_tiktok"].failed)
 
 
@@ -414,3 +438,35 @@ def test_a_phrase_whose_tag_comes_back_empty_is_counted_once_under_a_broader_tag
     social["known"] = {"laptopstand"}
     asyncio.run(tasks._collect_social_for_keywords(["foldable aluminum laptop stand"], [], 2.0))
     assert asked == [["laptopstand"]]
+
+
+def test_counters_and_videos_run_at_the_same_time_not_one_after_the_other(social, monkeypatch):
+    """Together they took over 15 minutes for 15 phrases; each is minutes of waiting on Apify, so neither waits for the other."""
+    import app.connectors.apify_counters as counters
+
+    events = []
+
+    async def slow_collect(hashtags, today=None, include_trending=None):
+        events.append("counters start")
+        await asyncio.sleep(0.05)
+        events.append("counters end")
+        return Counted()
+
+    class SlowSocial(FakeSocial):
+        async def fetch_for_keywords(self, keywords, platforms, per_keyword, max_cost_usd):
+            events.append("videos start")
+            await asyncio.sleep(0.05)
+            events.append("videos end")
+            return await super().fetch_for_keywords(keywords, platforms, per_keyword, max_cost_usd)
+
+    monkeypatch.setattr(counters, "collect", slow_collect)
+    monkeypatch.setattr(mod, "ApifySocialConnector", lambda: SlowSocial())
+    asyncio.run(tasks._collect_social_for_keywords(["dog bed"], ["dog bed"], 2.0))
+    assert sorted(events[:2]) == ["counters start", "videos start"] and sorted(events[2:]) == ["counters end", "videos end"]
+
+
+def test_the_video_budget_leaves_room_for_the_counters_and_a_tiny_budget_skips_the_videos(social, monkeypatch):
+    fake = FakeSocial()
+    monkeypatch.setattr(mod, "ApifySocialConnector", lambda: fake)
+    out = asyncio.run(tasks._collect_social_for_keywords(["a b", "c d", "e f"], ["a b"], 0.03))  # 3 phrases reserve $0.036 for counters
+    assert fake.calls == [] and out["videos"] == {"skipped": "this pull's budget is used up"}

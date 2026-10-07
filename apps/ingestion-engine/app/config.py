@@ -93,7 +93,9 @@ class Settings(BaseSettings):
     # Search only what the clients sell (not the fixed category keyword lists), and skip Reddit, whose search is by
     # fixed subreddit and so never reaches a client's product.
     apify_client_keywords_only: bool = True
-    apify_max_concurrent_runs: int = 4  # Apify's free plan caps concurrent runs at 5
+    # Actor runs in flight at once. The Starter account allows 32 jobs and 64 GB; the TikTok video Actor runs at 4 GB each, so 10 is
+    # at most 40 GB. (4 made a 15-phrase upload take over 15 minutes, 2026-10-07; a free plan caps concurrent runs at 5.)
+    apify_max_concurrent_runs: int = 10
     # Items the platform says were published longer ago than this are
     # dropped (already paid for, but kept out of trend detection): live,
     # "top" searches returned a 2022 YouTube video and a 2024 tweet. 0 = keep all.

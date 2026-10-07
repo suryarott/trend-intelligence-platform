@@ -207,13 +207,21 @@ async def _collect_social_for_keywords(keywords: list[str], video_keywords: list
     if not settings.apify_api_token:
         return {**out, "note": "Apify is not configured"}
 
-    # Counters: total posts (and views) per hashtag, today's snapshot. A phrase is counted under the most specific tag that has
-    # returned counts before, else its own; a phrase whose tag comes back empty is tried once under a broader tag
-    # ("foldable aluminum laptop stand" -> #laptopstand). A second upload the same day (or "Analyse again") does not pay for the
-    # hashtags already counted.
-    if not settings.social_counters_enabled:
-        out["counters"] = {"skipped": "hashtag counters are switched off"}
-    elif keywords:
+    # Counters and videos are independent and each takes minutes (a TikTok hashtag count is about 30 s, a TikTok video search 20 s to 3
+    # minutes), so they run together: one after the other took 15+ minutes for 15 phrases. The videos get what the counters will
+    # not need (about a cent a phrase, counted up front) so the two together stay inside max_cost_usd.
+    counters_reserve = len(keywords) * 0.012
+
+    async def counters_part() -> None:
+        # Counters: total posts (and views) per hashtag, today's snapshot. A phrase is counted under the most specific tag that has
+        # returned counts before, else its own; a phrase whose tag comes back empty is tried once under its broadest tag
+        # ("foldable aluminum laptop stand" -> #laptopstand). A second upload the same day (or "Analyse again") does not pay for the
+        # hashtags already counted.
+        if not settings.social_counters_enabled:
+            out["counters"] = {"skipped": "hashtag counters are switched off"}
+            return
+        if not keywords:
+            return
         from app.connectors.apify_counters import collect
 
         try:
@@ -228,7 +236,6 @@ async def _collect_social_for_keywords(keywords: list[str], video_keywords: list
                 counters["inserted"] += await insert_social_counters(result.counters)
                 counters["failed"] += result.failed
                 counters["cost_usd"] += result.cost_usd
-                out["cost_usd"] += result.cost_usd
                 answered = {c["hashtag"] for c in result.counters if (c.get("posts_total") or 0) >= settings.social_counters_min_tag_posts}
                 retry: list[str] = []
                 for k in keywords:  # nothing came back for its tag: the broadest tag (the one most likely to exist), once
@@ -236,50 +243,54 @@ async def _collect_social_for_keywords(keywords: list[str], video_keywords: list
                     broadest = (hashtag_candidates(k) or [tag])[-1]
                     if tag in todo and tag not in answered and broadest != tag and broadest not in hashtags and broadest not in retry:
                         retry.append(broadest)
-                if retry and out["cost_usd"] < max_cost_usd:
+                if retry:
                     again = await collect(retry, include_trending=False)
                     counters["inserted"] += await insert_social_counters(again.counters)
                     counters["cost_usd"] += again.cost_usd
-                    out["cost_usd"] += again.cost_usd
                     counters["retried_broader"] = {"asked": len(retry), "answered": len({c["hashtag"] for c in again.counters if (c.get("posts_total") or 0) >= settings.social_counters_min_tag_posts})}
             counters["cost_usd"] = round(counters["cost_usd"], 4)
             out["counters"] = counters
+            out["cost_usd"] += counters["cost_usd"]
         except ApifyBudgetReached as exc:
             out["counters"] = {"skipped": str(exc)}
         except Exception as exc:  # noqa: BLE001
             out["counters"] = {"failed": f"{type(exc).__name__}: {exc}"}
 
-    # Recent videos, for the phrases chosen: what a virality score reads
-    if not video_keywords:
-        out["videos"] = {"skipped": "no phrases chosen for video samples"}
-    elif not settings.apify_connector_enabled:
-        out["videos"] = {"skipped": "the Apify social collector is switched off"}
-    elif out["cost_usd"] >= max_cost_usd:
-        out["videos"] = {"skipped": "this pull's budget is used up"}
-    else:
-        from app.connectors.apify_social import ApifySocialConnector
+    async def videos_part() -> None:
+        # Recent videos, for the phrases chosen: what a virality score reads
+        budget = max_cost_usd - counters_reserve
+        if not video_keywords:
+            out["videos"] = {"skipped": "no phrases chosen for video samples"}
+        elif not settings.apify_connector_enabled:
+            out["videos"] = {"skipped": "the Apify social collector is switched off"}
+        elif budget <= 0:
+            out["videos"] = {"skipped": "this pull's budget is used up"}
+        else:
+            from app.connectors.apify_social import ApifySocialConnector
 
-        sampled = await keywords_sampled_recently(video_keywords)  # pulled in the last 3 days: not paid for twice
-        fresh_videos = [k for k in video_keywords if k not in sampled]
-        try:
-            if not fresh_videos:
-                out["videos"] = {"already_fresh": len(sampled)}
-            else:
-                connector = ApifySocialConnector()
-                skipped = await connector.drop_disabled_platforms()  # the Admin -> Sources switches still apply
-                results = await connector.fetch_for_keywords(fresh_videos, ["tiktok", "youtube"], videos_per_phrase, max_cost_usd - out["cost_usd"])
-                videos: dict = {"switched_off": skipped, "already_fresh": len(sampled), "phrases": len(fresh_videos)}
-                for source, result in results.items():
-                    videos[source] = {
-                        "inserted": await insert_raw_signals(result.signals), "failed": result.failed,
-                        "cost_usd": round(result.cost_usd, 4), "stale_dropped": result.stale_dropped,
-                    }
-                    out["cost_usd"] += result.cost_usd
-                out["videos"] = videos
-        except ApifyBudgetReached as exc:
-            out["videos"] = {"skipped": str(exc)}
-        except Exception as exc:  # noqa: BLE001
-            out["videos"] = {"failed": f"{type(exc).__name__}: {exc}"}
+            sampled = await keywords_sampled_recently(video_keywords)  # pulled in the last 3 days: not paid for twice
+            fresh_videos = [k for k in video_keywords if k not in sampled]
+            try:
+                if not fresh_videos:
+                    out["videos"] = {"already_fresh": len(sampled)}
+                else:
+                    connector = ApifySocialConnector()
+                    skipped = await connector.drop_disabled_platforms()  # the Admin -> Sources switches still apply
+                    results = await connector.fetch_for_keywords(fresh_videos, ["tiktok", "youtube"], videos_per_phrase, budget)
+                    videos: dict = {"switched_off": skipped, "already_fresh": len(sampled), "phrases": len(fresh_videos)}
+                    for source, result in results.items():
+                        videos[source] = {
+                            "inserted": await insert_raw_signals(result.signals), "failed": result.failed,
+                            "cost_usd": round(result.cost_usd, 4), "stale_dropped": result.stale_dropped,
+                        }
+                        out["cost_usd"] += result.cost_usd
+                    out["videos"] = videos
+            except ApifyBudgetReached as exc:
+                out["videos"] = {"skipped": str(exc)}
+            except Exception as exc:  # noqa: BLE001
+                out["videos"] = {"failed": f"{type(exc).__name__}: {exc}"}
+
+    await asyncio.gather(counters_part(), videos_part())
     out["cost_usd"] = round(out["cost_usd"], 4)
     return out
 

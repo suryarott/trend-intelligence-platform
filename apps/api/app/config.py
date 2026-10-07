@@ -203,7 +203,7 @@ class Settings(BaseSettings):
     onboarding_video_keywords: int = 15  # phrases that also get a sample of the last week's TikTok and YouTube videos (a virality score reads them)
     onboarding_videos_per_phrase: int = 8  # of each platform: about $0.064 a phrase, so about $1 for 15 phrases
     onboarding_max_keywords: int = 40
-    onboarding_engine_timeout_seconds: int = 900
+    onboarding_engine_timeout_seconds: int = 1200  # the social pull is the slow one: about 5 minutes for 15 phrases now, 15+ before
     # Where the two engines listen. Empty = this app's Redis URL with the engine's database index (ingestion /1, forecasting /2).
     ingestion_broker_url: str = ""
     forecasting_broker_url: str = ""
