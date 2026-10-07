@@ -85,10 +85,29 @@ engine 101, forecasting engine 36, web 127.
 Lesson recorded: a failure that is hidden on purpose must still show somewhere a person looks (now the upload result), and a setting
 that code reads must be checked in the file that deploys it (now a test).
 
+## Run 5: everything deployed (2026-10-07, 17:55 UTC, client eccb324c, server 5a1ae93)
+
+| | |
+|---|---|
+| Start to finish | **4 min 37 s** from the first upload (the analysis itself 4 min 7 s); it started by itself when the catalog landed |
+| Recorded cost | **$0.126** ($0.09 market signals, $0.036 social); everything else was already cached |
+| Steps | six of eight finished within 10 seconds of starting (cached), matching trends took 10 s, social was the slowest at 4 minutes: the run lasts as long as its slowest step, as designed |
+| Social attention | all 15 products ranked among the 19 phrases we track by views a day on recent videos (from #1, "t shirt" at 72,168 a day, to #17, "wireless charging stand" at 149), each as of the day its videos were collected; momentum shows "next count 2026-10-13" for all (one count so far) |
+| Search volume | all 15 products have one, none 0 |
+| Matching | 9 of 15 products matched to market trends, 2 active opportunities |
+
+This was a warm run (the same 15 phrases had been collected earlier that day, so 15 hashtags and 15 phrases' videos were reused). A client
+with unseen products is the case the parallel steps are for; expect about 6 minutes (the slowest step, social, about 4 to 5 minutes, plus
+history and signals running beside it).
+
+New small finding: market signals cost $0.09 even though they added nothing (0 inserted), because the keyword-volume call is paid again
+for phrases already collected that day. Cheap, but worth skipping.
+
 ## Still open
 
 - Three products still get a four-word phrase ("slow feeder dog bowl", "cat scratcher lounge", "pour over coffee dripper").
 - A step that times out still records $0 even though the engine keeps spending; the 20-minute wait makes this rare.
+- A repeat run pays about $0.09 for market signals it already collected that day.
 - Virality thresholds, the 100-post hashtag minimum and the 40-signal cap are assumptions to tune with real data.
 - The slow steps run one after another (history 1 to 3.5 minutes, signals 1 to 3, social 5). They are independent and could run
   together, which would cut a cold run from about 12 minutes to about 6.
