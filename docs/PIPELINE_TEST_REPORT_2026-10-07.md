@@ -76,6 +76,15 @@ created).
 Every fix has a test, and breaking each one on purpose made a test fail. Final test counts: API suite all passing, ingestion
 engine 101, forecasting engine 36, web 127.
 
+## Found by the fifth run, after the later fixes
+
+| # | What was wrong | Fix | Commit |
+|---|---|---|---|
+| 12 | After the release that added the daily spend guard, **no upload started an analysis**. The guard reads spend across all clients through a cross-tenant database login; the AWS compose file gave it to the API and the migration service but not to the worker that runs the import. The worker looked for a database on localhost; the error was swallowed by design so an import never fails, so nothing showed. Found because the run's output stopped after the catalog upload | the worker gets the login; a guard that cannot be read no longer stops the analysis (it logs and starts the run); the upload result tells the client when the analysis could not start; a test fails if the API, worker or migration service lacks the login in the compose file (it fails on the file as it was) | 5a1ae93 |
+
+Lesson recorded: a failure that is hidden on purpose must still show somewhere a person looks (now the upload result), and a setting
+that code reads must be checked in the file that deploys it (now a test).
+
 ## Still open
 
 - Three products still get a four-word phrase ("slow feeder dog bowl", "cat scratcher lounge", "pour over coffee dripper").
