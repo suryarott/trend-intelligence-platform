@@ -268,15 +268,14 @@ async def test_forecast_step_saves_ready_and_early_reads_and_counts_those_waitin
 # --- the analysis step -----------------------------------------------------------------------------------------------------
 
 
-async def test_analysis_runs_signals_to_trends_to_matching_in_order_and_one_failure_does_not_stop_the_rest(world, monkeypatch):
+async def test_analysis_runs_only_this_clients_stages_in_order_and_one_failure_does_not_stop_the_rest(world, monkeypatch):
     org = await world.org()
     pid = await world.product(org, "Yoga Mat", "Fitness", "yoga mat")
     order: list[str] = []
 
-    monkeypatch.setattr(detection, "_ingest", lambda: _record(order, "ingest", {"inserted": 12}))
-    monkeypatch.setattr(detection, "_detect_trends", lambda: _record(order, "detect"))
-    monkeypatch.setattr(detection, "_classify_trends", lambda: _record(order, "classify"))
-    monkeypatch.setattr(detection, "_dedup_trends", lambda: _record(order, "dedup"))
+    # platform-wide detection belongs to the hourly jobs: calling any of these here is a failure
+    for name in ("_ingest", "_detect_trends", "_classify_trends", "_dedup_trends"):
+        monkeypatch.setattr(detection, name, lambda *a, _n=name: _record(order, "PLATFORM-WIDE" + _n))
     monkeypatch.setattr(mapping, "_map_products_for_org", lambda o: _record(order, "map", boom=True))
     monkeypatch.setattr(relevance, "_score_org", lambda o, v, p: _record(order, "relevance"))
     monkeypatch.setattr(opportunity, "_score_org", lambda o, v, p: _record(order, "opportunity"))
@@ -284,8 +283,9 @@ async def test_analysis_runs_signals_to_trends_to_matching_in_order_and_one_fail
 
     out = await pipeline.step_analysis(pipeline.Context(org_id=org, run_id=uuid.uuid4(), budget=3.0, product_ids=[pid]))
 
-    assert order == ["ingest", "detect", "classify", "dedup", "map", "relevance", "opportunity", "restock"]
-    assert out.status == "done" and out.detail.startswith("12 new signals; 0 of 1 products matched") and "Needs a look: matching: RuntimeError" in out.detail
+    assert order == ["map", "relevance", "opportunity", "restock"]
+    assert out.status == "done" and out.detail.startswith("0 of 1 products matched") and "Needs a look: matching: RuntimeError" in out.detail
+    assert "within the hour" in out.detail
 
 
 async def _record(order, name, result=None, boom=False):

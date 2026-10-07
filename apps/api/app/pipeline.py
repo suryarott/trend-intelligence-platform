@@ -295,9 +295,11 @@ async def _active_rules():
 
 
 async def step_analysis(ctx: Context) -> StepResult:
-    """New signals -> trends -> matched to the products -> opportunities and restock advice. The same functions the scheduled jobs
-    run (platform-wide ones for signals and trends, this organization's for the rest), in the order they depend on each other."""
-    from app.tasks import detection, mapping, opportunity, purchase_recommendation, relevance
+    """The trends that exist -> matched to the products -> relevance, opportunities and restock advice: this organization's stages of
+    the scheduled jobs, in the order they depend on each other. Turning NEW signals into trends (ingest, detection, classification,
+    merging) is platform-wide work the hourly jobs already do. Run inline here it made one upload wait over 40 minutes on the first
+    production run (a model call for each signal on the platform), so the new signals become trends at the next hourly run instead."""
+    from app.tasks import mapping, opportunity, purchase_recommendation, relevance
 
     problems: list[str] = []
 
@@ -309,10 +311,6 @@ async def step_analysis(ctx: Context) -> StepResult:
             problems.append(f"{label}: {type(exc).__name__}")
             return None
 
-    ingested = await attempt("signals", detection._ingest())
-    await attempt("trends", detection._detect_trends())
-    await attempt("classification", detection._classify_trends())
-    await attempt("merging", detection._dedup_trends())
     org = str(ctx.org_id)
     version, params, external = await _active_rules()
     await attempt("matching", mapping._map_products_for_org(org))
@@ -324,13 +322,10 @@ async def step_analysis(ctx: Context) -> StepResult:
         await set_tenant(db, ctx.org_id)
         matched = await db.scalar(select(func.count(func.distinct(TrendProductMapping.product_id)))) or 0
         opps = await db.scalar(select(func.count()).select_from(Opportunity).where(Opportunity.status == "active")) or 0
-    new_signals = (ingested or {}).get("inserted") if isinstance(ingested, dict) else None
-    detail = f"{matched} of {len(ctx.product_ids)} products matched to market trends, {opps} active opportunities"
-    if new_signals:
-        detail = f"{new_signals} new signals; " + detail
+    detail = f"{matched} of {len(ctx.product_ids)} products matched to market trends, {opps} active opportunities; new signals turn into trends within the hour"
     if problems:
         detail += f". Needs a look: {', '.join(problems)}"
-    return StepResult("failed" if len(problems) >= 4 else "done", detail)
+    return StepResult("failed" if len(problems) >= 3 else "done", detail)
 
 
 async def step_forecast(ctx: Context) -> StepResult:

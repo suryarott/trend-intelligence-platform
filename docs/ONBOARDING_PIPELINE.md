@@ -25,8 +25,10 @@ run still "running" after 2 hours is marked failed) and queues the task. "Analys
 | Market signals | related rising searches, keyword volumes | ingestion engine, DataForSEO | run cap $0.60 |
 | Social buzz and virality | hashtag counters (Instagram, TikTok), then a sample of 15 recent videos each for TikTok and YouTube for up to 6 phrases (one per category first) | ingestion engine, Apify | counters about $0.0083 a phrase, TikTok videos about $0.075 a phrase, YouTube about $0.045; cap $2.00 |
 | Competitor prices | follows each product's Google Shopping market | API, DataForSEO | $0.002 a new search |
-| Matching trends | signals to trends, trends to the client's products, relevance, opportunity, restock advice | API (the scheduled jobs' own functions) | free |
+| Matching trends | the trends that exist matched to the client's products, then relevance, opportunity, restock advice | API (this client's stages of the scheduled jobs) | free |
 | Forecasting | each product's forecast (own sales), or an early read (3 to 11 weeks), or "waiting for sales"; saved to the ledger | API | free |
+
+New signals do NOT become trends inside the run: ingest, detection, classification and merging are platform-wide and make a model call per signal, which held the first production run for over 40 minutes. The hourly jobs do that; new signals are trends within the hour.
 
 Every step is isolated: one failing never stops the next. Each step records status, a plain sentence and its cost on the
 run row. The whole run stops spending at `ONBOARDING_BUDGET_USD` (3.00). Apify also has its own monthly guard
