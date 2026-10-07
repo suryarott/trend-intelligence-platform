@@ -178,7 +178,10 @@ async def step_volume(ctx: Context) -> StepResult:
     out = await engines.call_engine("forecasting", "app.tasks.run_search_volume_for", {"keywords": ctx.keywords})
     if out.get("errors") and not out.get("fetched") and not out.get("already_fresh"):
         return StepResult("skipped" if "switched off" in str(out["errors"]) else "failed", str(out["errors"][0])[:200], float(out.get("cost_usd") or 0))
-    return StepResult("done", f"{out.get('fetched', 0)} fetched, {out.get('already_fresh', 0)} already up to date", float(out.get("cost_usd") or 0))
+    detail = f"{out.get('fetched', 0)} fetched, {out.get('already_fresh', 0)} already up to date"
+    if out.get("broader"):  # phrases nobody searches for in full are read through their broader phrases
+        detail += f"; {out['broader']['phrases']} broader phrases checked for the ones with no searches"
+    return StepResult("done", detail, float(out.get("cost_usd") or 0))
 
 
 async def step_signals(ctx: Context) -> StepResult:
@@ -199,7 +202,7 @@ async def step_social(ctx: Context) -> StepResult:
         return StepResult("skipped", "No budget left for social data.")
     if not ctx.keywords:
         return StepResult("skipped", "No search phrases.")
-    out = await engines.call_engine("ingestion", "app.tasks.collect_social_for_keywords", {"keywords": ctx.keywords, "video_keywords": ctx.video_keywords, "max_cost_usd": budget})
+    out = await engines.call_engine("ingestion", "app.tasks.collect_social_for_keywords", {"keywords": ctx.keywords, "video_keywords": ctx.video_keywords, "max_cost_usd": budget, "videos_per_phrase": settings.onboarding_videos_per_phrase})
     if out.get("note"):
         return StepResult("skipped", out["note"])
     counters, videos = out.get("counters", {}), out.get("videos", {})

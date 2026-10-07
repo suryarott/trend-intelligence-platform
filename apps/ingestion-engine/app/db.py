@@ -12,7 +12,7 @@ through the migration itself as the single source of truth.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import BigInteger, Boolean, Column, Date, Float, Integer, MetaData, Numeric, String, Table, Text, TIMESTAMP, func, select
 from sqlalchemy.dialects.postgresql import JSONB, UUID, insert as pg_insert
@@ -246,6 +246,36 @@ async def hashtags_counted_today(hashtags: list[str]) -> set[str]:
         rows = await db.execute(
             select(social_hashtag_counters.c.hashtag)
             .where(social_hashtag_counters.c.hashtag.in_(hashtags), social_hashtag_counters.c.captured_on == datetime.now(timezone.utc).date())
+            .distinct()
+        )
+        return {r[0] for r in rows}
+
+
+async def latest_counter_dates(hashtags: list[str]) -> dict[str, date]:
+    """{hashtag: the day of its newest counter snapshot}, for the hashtags that have one."""
+    if not hashtags:
+        return {}
+    async with session() as db:
+        rows = await db.execute(
+            select(social_hashtag_counters.c.hashtag, func.max(social_hashtag_counters.c.captured_on))
+            .where(social_hashtag_counters.c.hashtag.in_(hashtags))
+            .group_by(social_hashtag_counters.c.hashtag)
+        )
+        return {r[0]: r[1] for r in rows}
+
+
+async def hashtags_with_counts(hashtags: list[str]) -> set[str]:
+    """The hashtags that have come back with a real conversation: at least settings.social_counters_min_tag_posts posts on one
+    platform (an empty answer stores nothing, and a made-up tag comes back with a handful of posts)."""
+    if not hashtags:
+        return set()
+    async with session() as db:
+        rows = await db.execute(
+            select(social_hashtag_counters.c.hashtag)
+            .where(
+                social_hashtag_counters.c.hashtag.in_(hashtags),
+                social_hashtag_counters.c.posts_total >= settings.social_counters_min_tag_posts,
+            )
             .distinct()
         )
         return {r[0] for r in rows}

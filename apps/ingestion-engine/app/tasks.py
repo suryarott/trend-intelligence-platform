@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 
 from app.celery_app import celery_app
 from app.client_keywords import refresh_client_keywords
@@ -14,6 +15,7 @@ from app.query_sets import client_keywords
 from app.config import settings
 from app.db import (
     hashtags_counted_today,
+    hashtags_with_counts,
     insert_news_articles,
     insert_products,
     insert_raw_signals,
@@ -21,6 +23,7 @@ from app.db import (
     insert_trending_hashtags,
     is_enabled_in_admin,
     keywords_sampled_recently,
+    latest_counter_dates,
 )
 from app.job_runs import DISABLED_IN_ADMIN_REASON, track_run
 
@@ -181,49 +184,72 @@ async def _collect_for_keywords(keywords: list[str], max_cost_usd: float) -> dic
 
 
 @celery_app.task(name="app.tasks.collect_social_for_keywords")
-def collect_social_for_keywords(keywords: list[str], video_keywords: list[str] | None = None, max_cost_usd: float = 2.0) -> dict:
+def collect_social_for_keywords(
+    keywords: list[str], video_keywords: list[str] | None = None, max_cost_usd: float = 2.0, videos_per_phrase: int = 8,
+) -> dict:
     """Called by apps/api when a client uploads products: the Instagram and TikTok hashtag counters for every phrase,
-    and a small sample of recent TikTok and YouTube videos (views, likes, shares) for a few of them, the data a
-    virality score reads. Stops at max_cost_usd and at the Apify account's monthly budget."""
+    and a sample of the last week's TikTok and YouTube videos (views, likes, shares), `videos_per_phrase` of each, for the
+    phrases in video_keywords: the data a virality score reads. Stops at max_cost_usd and at the Apify monthly budget."""
+    per_phrase = max(3, min(int(videos_per_phrase), 30))
     return asyncio.run(
-        track_run("collect_social_for_client_keywords", _collect_social_for_keywords(_clean_keywords(keywords), _clean_keywords(video_keywords), float(max_cost_usd)))
+        track_run(
+            "collect_social_for_client_keywords",
+            _collect_social_for_keywords(_clean_keywords(keywords), _clean_keywords(video_keywords), float(max_cost_usd), per_phrase),
+        )
     )
 
 
-async def _collect_social_for_keywords(keywords: list[str], video_keywords: list[str], max_cost_usd: float) -> dict:
-    from app.connectors.apify_counters import hashtag_for
+async def _collect_social_for_keywords(keywords: list[str], video_keywords: list[str], max_cost_usd: float, videos_per_phrase: int = 8) -> dict:
+    from app.connectors.apify_counters import hashtag_candidates, tag_for
     from app.connectors.apify_social import ApifyBudgetReached
 
     out: dict = {"keywords": len(keywords), "cost_usd": 0.0}
     if not settings.apify_api_token:
         return {**out, "note": "Apify is not configured"}
 
-    # Weekly-style counters: total posts (and views) per hashtag, today's snapshot. A second upload the same day
-    # (or "Analyse again") does not pay for the hashtags already counted.
-    hashtags = list(dict.fromkeys(t for t in (hashtag_for(k) for k in keywords) if t))
+    # Counters: total posts (and views) per hashtag, today's snapshot. A phrase is counted under the most specific tag that has
+    # returned counts before, else its own; a phrase whose tag comes back empty is tried once under a broader tag
+    # ("foldable aluminum laptop stand" -> #laptopstand). A second upload the same day (or "Analyse again") does not pay for the
+    # hashtags already counted.
     if not settings.social_counters_enabled:
         out["counters"] = {"skipped": "hashtag counters are switched off"}
-    elif hashtags:
+    elif keywords:
         from app.connectors.apify_counters import collect
 
         try:
+            known = await hashtags_with_counts([t for k in keywords for t in hashtag_candidates(k)])
+            chosen = {k: tag_for(k, known) for k in keywords}
+            hashtags = list(dict.fromkeys(t for t in chosen.values() if t))
             counted = await hashtags_counted_today(hashtags)
             todo = [h for h in hashtags if h not in counted]
-            if not todo:
-                out["counters"] = {"hashtags": len(hashtags), "inserted": 0, "already_fresh": len(counted)}
-            else:
+            counters: dict = {"hashtags": len(todo), "inserted": 0, "failed": [], "cost_usd": 0.0, "already_fresh": len(counted)}
+            if todo:
                 result = await collect(todo, include_trending=False)
-                out["counters"] = {
-                    "hashtags": len(todo), "inserted": await insert_social_counters(result.counters),
-                    "failed": result.failed, "cost_usd": round(result.cost_usd, 4), "already_fresh": len(counted),
-                }
+                counters["inserted"] += await insert_social_counters(result.counters)
+                counters["failed"] += result.failed
+                counters["cost_usd"] += result.cost_usd
                 out["cost_usd"] += result.cost_usd
+                answered = {c["hashtag"] for c in result.counters if (c.get("posts_total") or 0) >= settings.social_counters_min_tag_posts}
+                retry: list[str] = []
+                for k in keywords:  # nothing came back for its tag: the broadest tag (the one most likely to exist), once
+                    tag = chosen[k]
+                    broadest = (hashtag_candidates(k) or [tag])[-1]
+                    if tag in todo and tag not in answered and broadest != tag and broadest not in hashtags and broadest not in retry:
+                        retry.append(broadest)
+                if retry and out["cost_usd"] < max_cost_usd:
+                    again = await collect(retry, include_trending=False)
+                    counters["inserted"] += await insert_social_counters(again.counters)
+                    counters["cost_usd"] += again.cost_usd
+                    out["cost_usd"] += again.cost_usd
+                    counters["retried_broader"] = {"asked": len(retry), "answered": len({c["hashtag"] for c in again.counters if (c.get("posts_total") or 0) >= settings.social_counters_min_tag_posts})}
+            counters["cost_usd"] = round(counters["cost_usd"], 4)
+            out["counters"] = counters
         except ApifyBudgetReached as exc:
             out["counters"] = {"skipped": str(exc)}
         except Exception as exc:  # noqa: BLE001
             out["counters"] = {"failed": f"{type(exc).__name__}: {exc}"}
 
-    # Recent videos, for the few phrases chosen: what a virality score reads
+    # Recent videos, for the phrases chosen: what a virality score reads
     if not video_keywords:
         out["videos"] = {"skipped": "no phrases chosen for video samples"}
     elif not settings.apify_connector_enabled:
@@ -241,10 +267,13 @@ async def _collect_social_for_keywords(keywords: list[str], video_keywords: list
             else:
                 connector = ApifySocialConnector()
                 skipped = await connector.drop_disabled_platforms()  # the Admin -> Sources switches still apply
-                results = await connector.fetch_for_keywords(fresh_videos, ["tiktok", "youtube"], 15, max_cost_usd - out["cost_usd"])
-                videos: dict = {"switched_off": skipped, "already_fresh": len(sampled)}
+                results = await connector.fetch_for_keywords(fresh_videos, ["tiktok", "youtube"], videos_per_phrase, max_cost_usd - out["cost_usd"])
+                videos: dict = {"switched_off": skipped, "already_fresh": len(sampled), "phrases": len(fresh_videos)}
                 for source, result in results.items():
-                    videos[source] = {"inserted": await insert_raw_signals(result.signals), "failed": result.failed, "cost_usd": round(result.cost_usd, 4)}
+                    videos[source] = {
+                        "inserted": await insert_raw_signals(result.signals), "failed": result.failed,
+                        "cost_usd": round(result.cost_usd, 4), "stale_dropped": result.stale_dropped,
+                    }
                     out["cost_usd"] += result.cost_usd
                 out["videos"] = videos
         except ApifyBudgetReached as exc:
@@ -282,18 +311,27 @@ async def _run_social_counters() -> dict:
         return {"skipped_disabled": True}
     if not settings.apify_api_token:
         return {"skipped_disabled": True, "reason": "social_counters_enabled but apify_api_token is not set"}
-    from app.connectors.apify_counters import ApifyBudgetReached, collect, counter_hashtags
+    from app.connectors.apify_counters import ApifyBudgetReached, all_candidate_hashtags, collect, counter_hashtags
 
     await refresh_client_keywords()
-    hashtags = counter_hashtags()
+    hashtags = counter_hashtags(await hashtags_with_counts(all_candidate_hashtags()))
     if not hashtags:
         return {"hashtags": 0}
+    # Runs every day, counts only what is due: never counted, or last counted `social_counters_refresh_days` ago. A hashtag
+    # added on a Wednesday has its second count in 6 days, so growth shows a week sooner than with one fixed weekday.
+    today = datetime.now(timezone.utc).date()
+    last = await latest_counter_dates(hashtags)
+    due = [h for h in hashtags if h not in last or (today - last[h]).days >= settings.social_counters_refresh_days]
+    trending = settings.social_counters_trending and today.weekday() == 1  # the trending feed is not per hashtag: Tuesdays only
+    if not due and not trending:
+        return {"hashtags": len(hashtags), "due": 0}
     try:
-        result = await collect(hashtags)
+        result = await collect(due, include_trending=trending)
     except ApifyBudgetReached as exc:  # shown as a failed run in Admin -> Monitoring on purpose
         return {"skipped_disabled": True, "reason": str(exc)}
     summary = {
         "hashtags": len(hashtags),
+        "due": len(due),
         "inserted_counters": await insert_social_counters(result.counters),
         "inserted_trending": await insert_trending_hashtags(result.trending),
         "failed": result.failed,

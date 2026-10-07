@@ -297,6 +297,26 @@ def _parse_threads(item: dict) -> Parsed:
     )
 
 
+def _tiktok_runs(seeds: list[str], cap: int) -> list[dict]:
+    run = {"searchQueries": seeds, "resultsPerPage": _per_seed(cap, seeds)}
+    if settings.apify_tiktok_date_filter or settings.apify_tiktok_sorting:
+        run["searchSection"] = "/video"  # the Actor refuses its video filters without it
+        if settings.apify_tiktok_date_filter:
+            run["videoSearchDateFilter"] = settings.apify_tiktok_date_filter
+        if settings.apify_tiktok_sorting:
+            run["videoSearchSorting"] = settings.apify_tiktok_sorting
+    return [run]
+
+
+def _youtube_runs(seeds: list[str], cap: int) -> list[dict]:
+    run = {"searchQueries": seeds, "maxResults": _per_seed(cap, seeds), "maxResultsShorts": 0, "maxResultStreams": 0}
+    if settings.apify_youtube_date_filter:
+        run["dateFilter"] = settings.apify_youtube_date_filter
+    if settings.apify_youtube_sorting:
+        run["sortingOrder"] = settings.apify_youtube_sorting
+    return [run]
+
+
 PLATFORMS: dict[str, Platform] = {
     p.key: p
     for p in (
@@ -340,7 +360,7 @@ PLATFORMS: dict[str, Platform] = {
             source="apify_tiktok",
             actor_id="clockworks/tiktok-scraper",
             seeds=social_keywords,
-            build_runs=lambda seeds, cap: [{"searchQueries": seeds, "resultsPerPage": _per_seed(cap, seeds)}],
+            build_runs=_tiktok_runs,
             parse=_parse_tiktok,
         ),
         Platform(
@@ -358,9 +378,7 @@ PLATFORMS: dict[str, Platform] = {
             source="apify_youtube",
             actor_id="streamers/youtube-scraper",
             seeds=social_keywords,
-            build_runs=lambda seeds, cap: [
-                {"searchQueries": seeds, "maxResults": _per_seed(cap, seeds), "maxResultsShorts": 0, "maxResultStreams": 0}
-            ],
+            build_runs=_youtube_runs,
             parse=_parse_youtube,
         ),
         Platform(
@@ -565,7 +583,8 @@ class ApifySocialConnector:
         self, keywords: list[str], platform_keys: list[str], items_per_keyword: int, max_cost_usd: float,
     ) -> dict[str, PlatformResult]:
         """An on-demand pull for just these keywords (a client's new products), one Actor run per keyword and platform
-        (several keywords in one TikTok run under-deliver), stopping once max_cost_usd is spent. {source: result}."""
+        (several keywords in one TikTok run under-deliver), a few keywords at a time, stopping between groups once
+        max_cost_usd is spent. {source: result}."""
         wanted = [p for p in self.platforms if p.key in platform_keys]
         semaphore = asyncio.Semaphore(settings.apify_max_concurrent_runs)
         headers = {"Authorization": f"Bearer {settings.apify_api_token}"}
@@ -573,19 +592,24 @@ class ApifySocialConnector:
         async with httpx.AsyncClient(timeout=POLL_WAIT_SECONDS + 30, headers=headers) as client:
             await check_monthly_budget(client)
             spent = 0.0
-            for keyword in keywords:
+            group = max(1, settings.apify_max_concurrent_runs)  # keywords in flight together: 15 phrases one by one took 8 minutes
+            for start in range(0, len(keywords), group):
                 if spent >= max_cost_usd:
                     for result in results.values():
                         result.failed.append(f"stopped at ${spent:.2f}: the budget for this pull is ${max_cost_usd:.2f}")
                     break
-                single = [
-                    dataclasses.replace(p, seeds=lambda keyword=keyword: [keyword]) for p in wanted
-                ]
+                jobs = [(keyword, p) for keyword in keywords[start:start + group] for p in wanted]
                 gathered = await asyncio.gather(
-                    *(self._fetch_platform(client, semaphore, p, cap=max(items_per_keyword, p.min_items)) for p in single),
+                    *(
+                        self._fetch_platform(
+                            client, semaphore, dataclasses.replace(p, seeds=lambda keyword=keyword: [keyword]),
+                            cap=max(items_per_keyword, p.min_items),
+                        )
+                        for keyword, p in jobs
+                    ),
                     return_exceptions=True,
                 )
-                for platform, outcome in zip(wanted, gathered):
+                for (keyword, platform), outcome in zip(jobs, gathered):
                     result = results[platform.source]
                     if not isinstance(outcome, PlatformResult):
                         result.failed.append(f"{type(outcome).__name__}: {outcome}")

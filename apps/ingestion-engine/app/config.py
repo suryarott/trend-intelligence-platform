@@ -89,7 +89,7 @@ class Settings(BaseSettings):
     apify_max_items_per_platform: int = 50
     # Shared across every platform — bounds items *requested* per day,
     # not actual spend (Apify's sync endpoint returns no billing data).
-    apify_daily_item_budget: int = 500
+    apify_daily_item_budget: int = 1500  # items REQUESTED per day (not spend; apify_monthly_budget_usd is the spend stop). A 15-product upload asks for about 240
     # Search only what the clients sell (not the fixed category keyword lists), and skip Reddit, whose search is by
     # fixed subreddit and so never reaches a client's product.
     apify_client_keywords_only: bool = True
@@ -98,6 +98,14 @@ class Settings(BaseSettings):
     # dropped (already paid for, but kept out of trend detection): live,
     # "top" searches returned a 2022 YouTube video and a 2024 tweet. 0 = keep all.
     apify_max_item_age_days: int = 30
+    # Ask the Actors for recent videos only, so the pull does not pay for old ones and then drop them (live, 2026-10-07: unfiltered
+    # TikTok returned 2 videos under 14 days old out of 15, ages up to 674 days; with these, 15 of 15 from the last week, at about
+    # $0.005 a video). TikTok: PAST_24_HOURS / PAST_WEEK / PAST_MONTH, sorting LATEST / MOST_LIKED; YouTube: hour / today / week /
+    # month, sorting relevance / date / views. Empty = unfiltered. TikTok's filters need searchSection "/video" (set automatically).
+    apify_tiktok_date_filter: str = "PAST_WEEK"
+    apify_tiktok_sorting: str = "MOST_LIKED"
+    apify_youtube_date_filter: str = "week"
+    apify_youtube_sorting: str = "views"
     # Hard dollar ceiling per Actor run, enforced by Apify (maxTotalChargeUsd).
     # Live, 10 Reddit items cost $0.068, so $0.50 covers ~50 items on the
     # priciest Actor while still stopping a runaway run.
@@ -109,7 +117,15 @@ class Settings(BaseSettings):
     # because it spends Apify credit; the same Tier 2 vendor-scraping category as the social pull above.
     social_counters_enabled: bool = False
     social_counters_max_hashtags: int = 100  # the clients' own keywords first, then the fixed query sets
-    social_counters_trending: bool = True  # one extra run, about $0.09
+    social_counters_trending: bool = True  # one extra run, about $0.09, taken on Tuesdays only
+    # The counters job runs every day but counts only hashtags whose last count is at least this old (or that were never counted): a
+    # hashtag added on a Wednesday gets its second count 6 days later, not up to 13, and growth (which needs two counts at least 5 days
+    # apart) shows a week sooner. About the same spend: each hashtag is still counted about once a week.
+    social_counters_refresh_days: int = 6
+    # A hashtag with fewer posts than this is not a tag people use: TikTok answers for any string ("#foldablealuminumlaptopstand":
+    # 6 posts), so an answer alone does not mean the phrase has a conversation. Such a phrase is counted under a broader tag.
+    # Kept in step with MIN_TAG_POSTS in apps/api/app/insights.py. [ASSUMPTION]
+    social_counters_min_tag_posts: int = 100
     # The counters job refuses to start once the Apify account has used this much this billing month
     # (the account's own usage limit in the Apify console is a second, separate stop).
     apify_monthly_budget_usd: float = 18.0

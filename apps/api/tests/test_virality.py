@@ -83,3 +83,10 @@ def test_social_disagreeing_with_google_is_flagged_both_ways():
     assert virality([], [video(300, 2)] * 3, "rising", NOW)["agrees_with_google"] == "disagree"
     assert virality([], [video(300, 2)] * 3, "falling", NOW)["agrees_with_google"] == "agree"
     assert virality([], [video(3_000, 2)] * 3, "rising", NOW)["agrees_with_google"] is None  # in between: no claim
+
+
+def test_with_one_count_and_no_videos_it_says_when_the_second_count_makes_growth_measurable():
+    out = virality([counter("tiktok", 2, 5000)], [], None, NOW)
+    assert out["label"] == "building" and out["next_count_on"] == D - timedelta(days=2) + timedelta(days=6)
+    assert virality([counter("tiktok", 8, 5000), counter("tiktok", 0, 5100)], [], None, NOW)["next_count_on"] is None  # growth exists
+    assert virality([], [], None, NOW)["next_count_on"] is None  # nothing counted yet: no date to promise

@@ -19,6 +19,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.connectors.dataforseo_clickstream import DataForSeoClickstreamConnector
 from app.db import keyword_search_volume, session
+from app.phrases import broader_phrases
 
 CACHE_TTL = timedelta(days=7)
 
@@ -63,7 +64,11 @@ async def get_search_volume(keywords: list[str]) -> dict[str, dict]:
 
 async def refresh_search_volume_for(keywords: list[str]) -> dict:
     """Search volume (and its 3-month trend) for just these keywords, now, for a client's new products: the same
-    cache and connector as get_search_volume, plus what it cost. A keyword with a fresh cached value is not paid for."""
+    cache and connector as get_search_volume, plus what it cost. A keyword with a fresh cached value is not paid for.
+
+    A phrase with no volume ("foldable aluminum laptop stand": 0) is also looked up under its broader phrases ("aluminum
+    laptop stand", "laptop stand"), each cached under its own name, so apps/api can show the closest one that has data and say so
+    (app/phrases.py). Those cost about a tenth of a cent each and are shared by every client with the same kind of product."""
     unique = sorted({" ".join(str(k).lower().split()) for k in keywords if k})[:200]
     out: dict = {"keywords": len(unique), "fetched": 0, "already_fresh": 0, "errors": [], "cost_usd": 0.0}
     if not unique:
@@ -72,7 +77,7 @@ async def refresh_search_volume_for(keywords: list[str]) -> dict:
     cached = await _read_cache(unique)
     misses = [k for k in unique if k not in cached or cached[k]["fetched_at"] < now - CACHE_TTL]
     out["already_fresh"] = len(unique) - len(misses)
-    if not misses:
+    if not misses and not _without_volume(unique, cached):
         return out
     if not settings_enabled():
         out["errors"].append("DataForSEO is switched off")
@@ -82,11 +87,32 @@ async def refresh_search_volume_for(keywords: list[str]) -> dict:
     except RuntimeError as exc:
         out["errors"].append(str(exc))
         return out
-    fetched, errors = await connector.fetch_search_volume(misses)
-    if fetched:
-        await _write_cache(fetched)
-    out.update(fetched=len(fetched), errors=errors, cost_usd=round(connector.cost_usd, 4))
+    fetched: dict = {}
+    if misses:
+        fetched, errors = await connector.fetch_search_volume(misses)
+        if fetched:
+            await _write_cache(fetched)
+        out.update(fetched=len(fetched), errors=errors)
+
+    empty = _without_volume(unique, {**cached, **fetched})
+    wanted = sorted({b for k in empty for b in broader_phrases(k)})
+    if wanted:
+        have = await _read_cache(wanted)
+        need = [b for b in wanted if b not in have or have[b]["fetched_at"] < now - CACHE_TTL]
+        out["broader"] = {"phrases": len(wanted), "fetched": 0}
+        if need:
+            more, more_errors = await connector.fetch_search_volume(need)
+            if more:
+                await _write_cache(more)
+            out["broader"]["fetched"] = len(more)
+            out["errors"] = [*out["errors"], *more_errors]
+    out["cost_usd"] = round(connector.cost_usd, 4)
     return out
+
+
+def _without_volume(keywords: list[str], values: dict) -> list[str]:
+    """The keywords with no search volume (never answered, or answered 0)."""
+    return [k for k in keywords if not (values.get(k) or {}).get("search_volume")]
 
 
 def settings_enabled() -> bool:

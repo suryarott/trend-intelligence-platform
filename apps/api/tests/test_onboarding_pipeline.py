@@ -146,7 +146,9 @@ async def test_a_run_records_every_step_with_its_cost_and_what_each_engine_was_a
     assert float(row.spent_usd) == pytest.approx(0.033 + 0.02 + 0.05 + 0.9) and row.keywords == ["yoga mat", "resistance bands", "dog bed", "phone case"]
     assert [round(s["cost_usd"], 3) for s in row.steps] == [0, 0.033, 0.02, 0.05, 0.9, 0, 0, 0]
     # one video keyword per category first (Fitness, Pets, "other"), then the rest
-    assert engines_ok.asked("app.tasks.collect_social_for_keywords")[0]["video_keywords"] == ["yoga mat", "dog bed", "phone case", "resistance bands"]
+    social_call = engines_ok.asked("app.tasks.collect_social_for_keywords")[0]
+    assert social_call["video_keywords"] == ["yoga mat", "dog bed", "phone case", "resistance bands"]
+    assert social_call["videos_per_phrase"] == settings.onboarding_videos_per_phrase == 8
 
 
 async def test_the_budget_left_is_what_each_paid_step_may_spend(world, quiet, engines_ok, monkeypatch):
@@ -436,7 +438,7 @@ async def test_insights_put_each_products_market_search_volume_virality_forecast
     assert set(rows) == {"Yoga Mat", "Mystery Box"}  # the other client's product is not shown
     mat = rows["Yoga Mat"]
     assert mat["market"]["score"] == 72.5 and mat["market"]["direction"] == "rising" and len(mat["market"]["curve"]) == 7
-    assert mat["volume"] == {"monthly": 33100, "growth_pct": 12.5}
+    assert mat["volume"] == {"monthly": 33100, "growth_pct": 12.5, "read_as": None}
     assert mat["virality"]["label"] == "taking_off" and mat["virality"]["basis"] == "both" and mat["virality"]["agrees_with_google"] == "agree"
     assert mat["virality"]["latest"]["tiktok_posts"] == 120_000
     assert mat["forecast"]["state"] == "ready" and mat["forecast"]["basis"] == "own" and mat["forecast"]["weekly"] == pytest.approx(40, abs=2)
@@ -452,3 +454,52 @@ async def test_insights_with_no_products_is_an_empty_list(world, asgi_app):
     token = await world.user(org, "viewer")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
         assert (await client.get("/pipeline/insights", headers={"Authorization": f"Bearer {token}"})).json()["products"] == []
+
+
+async def test_a_phrase_with_no_searches_shows_its_closest_broader_phrase_and_its_counts_come_from_the_broader_tag(world, asgi_app, admin_conn):
+    """The first production upload had four products with 0 searches a month and several with empty hashtag counts, because the
+    AI's phrase was longer than anyone searches ("foldable aluminum laptop stand")."""
+    org = await world.org()
+    suffix = uuid.uuid4().hex[:6]
+    long_phrase, short = f"foldable aluminum laptop stand {suffix}", f"laptop stand {suffix}"
+    middle = f"aluminum laptop stand {suffix}"
+    tag = "".join(c for c in short if c.isalnum())
+    for phrase in (long_phrase, middle, short):
+        world.remember(phrase)
+    world.remember(tag=tag)
+    long_tag = "".join(c for c in long_phrase if c.isalnum())
+    world.remember(tag=long_tag)
+    await world.product(org, "Laptop Stand", "Tech", long_phrase, weeks=0)
+    await world.product(org, "Plain", "Home", f"plain thing {suffix}")
+    world.remember(f"plain thing {suffix}")
+    await admin_conn.execute("INSERT INTO keyword_search_volume (keyword, search_volume, search_volume_growth_pct) VALUES ($1, 0, NULL), ($2, 0, NULL), ($3, 5400, -3.5)", long_phrase, middle, short)
+    for days_ago, posts in ((6, 20_000), (0, 21_000)):
+        await admin_conn.execute("INSERT INTO social_hashtag_counters (platform, hashtag, posts_total, captured_on) VALUES ('tiktok', $1, $2, current_date - $3::int)", tag, posts, days_ago)
+    # TikTok answers for any string: the long tag comes back with a handful of posts, which is not a conversation (first production run: 6 posts)
+    await admin_conn.execute("INSERT INTO social_hashtag_counters (platform, hashtag, posts_total, views_total, captured_on) VALUES ('tiktok', $1, 6, 682, current_date)", long_tag)
+    token = await world.user(org, "viewer")
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        body = (await client.get("/pipeline/insights", headers={"Authorization": f"Bearer {token}"})).json()
+
+    rows = {r["name"]: r for r in body["products"]}
+    stand = rows["Laptop Stand"]
+    assert stand["volume"] == {"monthly": 5400, "growth_pct": -3.5, "read_as": short}  # says which phrase the number is for
+    assert stand["virality"]["latest"] == {"tiktok_posts": 21_000}  # the broader tag's counts
+    assert stand["virality"]["basis"] == "growth" and stand["virality"]["growth_pct"]["tiktok"] == pytest.approx(5.86, abs=0.1)
+    assert rows["Plain"]["volume"] is None  # no volume anywhere: nothing shown, not a 0
+
+
+async def test_with_one_count_the_baseline_says_when_growth_can_first_be_measured(world, asgi_app, admin_conn):
+    org = await world.org()
+    kw = f"yoga mat {uuid.uuid4().hex[:6]}"
+    tag = "".join(c for c in kw if c.isalnum())
+    world.remember(kw, tag)
+    await world.product(org, "Mat", "Fitness", kw)
+    await admin_conn.execute("INSERT INTO social_hashtag_counters (platform, hashtag, posts_total, captured_on) VALUES ('tiktok', $1, 5000, current_date - 2)", tag)
+    token = await world.user(org, "viewer")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        body = (await client.get("/pipeline/insights", headers={"Authorization": f"Bearer {token}"})).json()
+    v = body["products"][0]["virality"]
+    assert v["label"] == "building" and v["latest"] == {"tiktok_posts": 5000}
+    assert v["next_count_on"] == str(date.today() - timedelta(days=2) + timedelta(days=6))  # first count + 6 days

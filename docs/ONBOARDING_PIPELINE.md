@@ -23,7 +23,7 @@ run still "running" after 2 hours is marked failed) and queues the task. "Analys
 | Google search history | 5-year Google Trends curve per phrase, 7-day cache | forecasting engine, DataForSEO | about $0.011 a phrase, run cap $0.75 |
 | Search volume | monthly searches and 3-month trend | forecasting engine, DataForSEO clickstream | cents |
 | Market signals | related rising searches, keyword volumes | ingestion engine, DataForSEO | run cap $0.60 |
-| Social buzz and virality | hashtag counters (Instagram, TikTok), then a sample of 15 recent videos each for TikTok and YouTube for up to 6 phrases (one per category first) | ingestion engine, Apify | counters about $0.0083 a phrase, TikTok videos about $0.075 a phrase, YouTube about $0.045; cap $2.00 |
+| Social buzz and virality | hashtag counters (Instagram, TikTok), then the last week's 8 most-liked TikTok and 8 most-viewed YouTube videos for up to 15 phrases (one per category first), a few phrases at a time | ingestion engine, Apify | counters about $0.0083 a phrase, videos about $0.065 a phrase ($0.005 a TikTok video, $0.003 a YouTube video); cap $2.00 |
 | Competitor prices | follows each product's Google Shopping market | API, DataForSEO | $0.002 a new search |
 | Matching trends | the trends that exist matched to the client's products, then relevance, opportunity, restock advice | API (this client's stages of the scheduled jobs) | free |
 | Forecasting | each product's forecast (own sales), or an early read (3 to 11 weeks), or "waiting for sales"; saved to the ledger | API | free |
@@ -35,9 +35,28 @@ run row. The whole run stops spending at `ONBOARDING_BUDGET_USD` (3.00). Apify a
 (`APIFY_MONTHLY_BUDGET_USD`, 18 while the account limit is $19): the social step skips itself, saying so, once the account
 has used that much.
 
-Typical cost: 12 products in 4 categories is about $0.13 (Google history, 12 phrases) + $0.02 (volume) + $0.05 (signals) +
-$0.72 (videos for 6 phrases) + $0.10 (12 hashtag counters) + $0.02 (prices), so about $1.05. 15 products is about $1.10: the
-video sample, which does not grow with the product count, is most of it.
+Typical cost: 15 products is about $0.30 (Google history) + $0.02 (volume) + $0.26 (signals) + $0.13 (15 hashtag counters) +
+$0.98 (videos for 15 phrases) + $0.03 (prices), so about $1.70; the first production run measured $0.60 for everything but
+social, which is in line. Videos are most of it. A repeat run costs a few cents: nothing counted today or sampled in the last
+3 days is paid for again.
+
+## Fixes after the first production run (2026-10-07)
+
+- **Search phrases too specific** ("foldable aluminum laptop stand", "braided usbc cable": 0 searches a month). The AI is now asked
+  for the product type in 2 or 3 words with no material or feature words, and hyphens and "usbc" are normalised
+  (`clean_search_query`). A phrase that still has no volume is also looked up under its broader phrases (leading words dropped,
+  down to two: `app/phrases.py`, one copy per service), each cached under its own name, and the table shows the closest one that
+  has searches and says which ("for 'laptop stand'"). The same broader phrase is a hashtag fallback: a long tag that TikTok answers
+  with a handful of posts is not a conversation (`social_counters_min_tag_posts`, 100), so the phrase is counted under its broadest
+  tag.
+- **Video yield.** The pull never asked Apify for recent videos: it paid for old ones and dropped them (unfiltered TikTok: 2 of 15
+  videos under 14 days old, ages up to 674 days). Now TikTok asks for the past week, most liked (`searchSection=/video` is required
+  with the filters), YouTube for the week by views: 8 of 8 from the last week, none dropped. Live check: 32 videos for $0.13, where
+  the first run got 21 for $0.55. Phrases are pulled four at a time, so 15 phrases take minutes, not a quarter of an hour.
+- **Virality baseline.** Videos for every phrase (not 6) give a velocity score from day one. The hashtag counters now run daily and
+  count only what is due (never counted, or counted 6 days ago), so a new product's second count, and with it growth, comes 6 days
+  after its first instead of up to 13. Until then the cell shows how big the conversation is ("1.8M TikTok views · 30K Instagram
+  posts") and the date growth first shows.
 
 ## Virality (the "Social buzz" column)
 

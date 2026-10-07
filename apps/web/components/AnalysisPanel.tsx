@@ -61,6 +61,26 @@ function Direction({ value }: { value: "rising" | "steady" | "falling" | null })
   return <ArrowRight className="h-3.5 w-3.5 text-white/40" aria-label="steady" />;
 }
 
+const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+
+/** How big the conversation is, from the newest hashtag counts: "1.8M TikTok views · 30K Instagram posts". */
+function reachText(latest: Record<string, number> | undefined): string {
+  if (!latest) return "";
+  const parts: string[] = [];
+  if (latest.tiktok_views) parts.push(`${compact.format(latest.tiktok_views)} TikTok views`);
+  else if (latest.tiktok_posts) parts.push(`${compact.format(latest.tiktok_posts)} TikTok posts`);
+  if (latest.instagram_posts) parts.push(`${compact.format(latest.instagram_posts)} Instagram posts`);
+  return parts.join(" · ");
+}
+
+/** With one count there is no growth yet: say when the next count makes it measurable. */
+function growthNote(nextCountOn: string): string {
+  const day = new Date(`${nextCountOn}T00:00:00`);
+  if (Number.isNaN(day.getTime())) return "";
+  if (day.getTime() <= Date.now()) return "next count due: growth shows after it";
+  return `growth shows from ${day.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
+}
+
 function priceCell(p: ProductInsight["price"]): React.ReactNode {
   if (!p) return <span className="text-white/30">Not followed</span>;
   if (p.state !== "ready" || p.median == null) return <span className="text-white/40">Checking…</span>;
@@ -126,6 +146,7 @@ function InsightsTable({ rows }: { rows: ProductInsight[] }) {
                         {r.volume.growth_pct.toFixed(0)}%
                       </span>
                     )}
+                    {r.volume.read_as && <div className="font-sans text-[11px] text-white/40">for “{r.volume.read_as}”</div>}
                   </>
                 ) : (
                   <span className="text-white/30">—</span>
@@ -136,6 +157,8 @@ function InsightsTable({ rows }: { rows: ProductInsight[] }) {
                   <div className="space-y-1">
                     <StatusBadge label={r.virality.label_text} variant={SOCIAL_VARIANT[r.virality.label] ?? "neutral"} size="sm" />
                     {r.virality.agrees_with_google === "disagree" && <div className="text-[11px] text-amber-300/80">Differs from Google</div>}
+                    {reachText(r.virality.latest) && <div className="text-[11px] text-white/45">{reachText(r.virality.latest)}</div>}
+                    {r.virality.next_count_on && <div className="text-[11px] text-white/35">{growthNote(r.virality.next_count_on)}</div>}
                   </div>
                 ) : (
                   <span className="text-white/30">—</span>

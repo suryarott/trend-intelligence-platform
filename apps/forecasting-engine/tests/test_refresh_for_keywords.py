@@ -22,7 +22,7 @@ def weekly(values):
 async def cleanup(admin_conn):
     yield
     await admin_conn.execute("DELETE FROM keyword_market_trends WHERE keyword LIKE 'zz %'")
-    await admin_conn.execute("DELETE FROM keyword_search_volume WHERE keyword LIKE 'zz %'")
+    await admin_conn.execute("DELETE FROM keyword_search_volume WHERE keyword LIKE 'zz %' OR keyword LIKE '% zz'")
 
 
 async def test_only_the_given_keywords_are_read_and_saved_with_their_curve_and_cost(admin_conn, monkeypatch, cleanup):
@@ -133,3 +133,42 @@ def test_the_two_on_demand_tasks_are_registered_under_the_names_apps_api_calls()
     import app.tasks  # noqa: F401 — registers the tasks
 
     assert {"app.tasks.run_market_trend_refresh_for", "app.tasks.run_search_volume_for"} <= set(celery_app.tasks)
+
+
+class FakeVolumeByPhrase:
+    """Search volume from a table: phrases not in it come back with no volume (0), as Google's clickstream does for a long phrase."""
+
+    def __init__(self, table):
+        self.table, self.cost_usd, self.asked = table, 0.0, []
+
+    async def fetch_search_volume(self, keywords):
+        self.asked.append(list(keywords))
+        self.cost_usd += 0.01
+        return {k: {"search_volume": self.table.get(k, 0), "search_volume_growth_pct": None} for k in keywords}, []
+
+
+async def test_a_phrase_with_no_volume_is_also_looked_up_under_its_broader_phrases(admin_conn, monkeypatch, cleanup):
+    fake = FakeVolumeByPhrase({"laptop stand zz": 5400, "dog bed zz": 33100})  # a trailing "zz" marks the test's rows (the phrase's start is what is dropped)
+    monkeypatch.setattr(cache, "DataForSeoClickstreamConnector", lambda: fake)
+    monkeypatch.setattr(cache, "settings_enabled", lambda: True)
+    out = await cache.refresh_search_volume_for(["foldable aluminum laptop stand zz", "dog bed zz"])
+    # the long phrase has none, so its broader phrases are asked for ("dog bed zz" has volume and is not), down to two words
+    assert fake.asked[1] == ["aluminum laptop stand zz", "laptop stand zz", "stand zz"] and len(fake.asked) == 2
+    assert out["broader"] == {"phrases": 3, "fetched": 3} and out["fetched"] == 2 and out["cost_usd"] == 0.02
+    rows = {r["keyword"]: r["search_volume"] for r in await admin_conn.fetch("SELECT keyword, search_volume FROM keyword_search_volume WHERE keyword LIKE '% zz'")}
+    assert rows["laptop stand zz"] == 5400 and rows["foldable aluminum laptop stand zz"] == 0  # each phrase keeps its own number
+
+    # a repeat pays for nothing: everything, broader phrases included, is cached
+    again = await cache.refresh_search_volume_for(["foldable aluminum laptop stand zz", "dog bed zz"])
+    assert len(fake.asked) == 2 and fake.cost_usd == 0.02 and again["broader"] == {"phrases": 3, "fetched": 0}  # no new call, no new cost
+
+
+async def test_a_cached_phrase_with_no_volume_still_gets_its_broader_phrases_looked_up(monkeypatch, cleanup):
+    fake = FakeVolumeByPhrase({})
+    monkeypatch.setattr(cache, "DataForSeoClickstreamConnector", lambda: fake)
+    monkeypatch.setattr(cache, "settings_enabled", lambda: True)
+    await cache.refresh_search_volume_for(["braided usb cable 2m zz"])
+    assert fake.asked[0] == ["braided usb cable 2m zz"] and fake.asked[1] == ["2m zz", "cable 2m zz", "usb cable 2m zz"]
+    asked_before = len(fake.asked)
+    out = await cache.refresh_search_volume_for(["braided usb cable 2m zz"])  # fresh in the cache, still empty, broader ones fresh too
+    assert len(fake.asked) == asked_before and out["already_fresh"] == 1

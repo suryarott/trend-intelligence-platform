@@ -166,7 +166,15 @@ def _task_env(monkeypatch, **overrides):
     async def no_refresh():
         return []
 
+    async def never_counted(hashtags):
+        return {}
+
+    async def none_known(hashtags):
+        return set()
+
     monkeypatch.setattr(tasks, "refresh_client_keywords", no_refresh)
+    monkeypatch.setattr(tasks, "latest_counter_dates", never_counted)
+    monkeypatch.setattr(tasks, "hashtags_with_counts", none_known)
     monkeypatch.setattr(settings, "social_counters_enabled", True)
     monkeypatch.setattr(settings, "apify_api_token", "test-token")
     for k, v in overrides.items():
@@ -186,7 +194,7 @@ def test_the_task_inserts_both_tables_and_reports_the_cost(monkeypatch):
     monkeypatch.setattr(mod, "active_keywords", lambda: ["dog bed"])
     seen = {}
 
-    async def fake_collect(hashtags):
+    async def fake_collect(hashtags, include_trending=None):
         seen["tags"] = hashtags
         return mod.CounterResult(counters=[{"platform": "tiktok"}], trending=[{"hashtag": "a"}, {"hashtag": "b"}], failed=["x"], cost_usd=0.12, monthly_usage_usd=2.0)
 
@@ -201,14 +209,14 @@ def test_the_task_inserts_both_tables_and_reports_the_cost(monkeypatch):
     monkeypatch.setattr(tasks, "insert_trending_hashtags", insert_trending)
     result = asyncio.run(tasks._run_social_counters())
     assert seen["tags"] == ["dogbed"]
-    assert result == {"hashtags": 1, "inserted_counters": 1, "inserted_trending": 2, "failed": ["x"], "cost_usd": 0.12, "monthly_usage_usd": 2.0}
+    assert result == {"hashtags": 1, "due": 1, "inserted_counters": 1, "inserted_trending": 2, "failed": ["x"], "cost_usd": 0.12, "monthly_usage_usd": 2.0}
 
 
 def test_a_budget_stop_is_recorded_as_a_failed_run_not_hidden(monkeypatch):
     _task_env(monkeypatch)
     monkeypatch.setattr(mod, "active_keywords", lambda: ["dog bed"])
 
-    async def over_budget(hashtags):
+    async def over_budget(hashtags, include_trending=None):
         raise mod.ApifyBudgetReached("Apify budget reached: $46.00 used this month of $45.00")
 
     monkeypatch.setattr(mod, "collect", over_budget)
@@ -250,3 +258,91 @@ def test_snapshots_are_idempotent_per_day_and_the_series_grows_one_row_a_week():
         assert asyncio.run(db.insert_trending_hashtags([trending(TODAY)])) == 0
     finally:
         asyncio.run(cleanup())
+
+
+# --- which hashtags are counted, and when ---------------------------------------------------------------------------
+
+
+def test_a_long_phrase_may_be_counted_under_a_broader_tag_and_the_one_that_has_data_wins():
+    assert mod.hashtag_candidates("foldable aluminum laptop stand") == ["foldablealuminumlaptopstand", "aluminumlaptopstand", "laptopstand"]
+    assert mod.hashtag_candidates("dog bed") == ["dogbed"]
+    assert mod.hashtag_candidates("sleeping bag and pad") == ["sleepingbagandpad"]  # names two things: no broader tag
+    assert mod.tag_for("foldable aluminum laptop stand") == "foldablealuminumlaptopstand"  # nothing known: the most specific
+    assert mod.tag_for("foldable aluminum laptop stand", {"laptopstand"}) == "laptopstand"  # one that has returned counts before
+    assert mod.tag_for("foldable aluminum laptop stand", {"aluminumlaptopstand", "laptopstand"}) == "aluminumlaptopstand"
+
+
+class _Day:
+    """A fixed 'now' for the task: Tuesday 2026-10-06 or Wednesday 2026-10-07, 04:00 UTC."""
+
+    def __init__(self, day):
+        self.day = day
+
+    def now(self, tz=None):
+        from datetime import datetime as real
+
+        return real(2026, 10, self.day, 4, 0, tzinfo=tz)
+
+
+def _job(monkeypatch, last, day):
+    from datetime import date
+
+    _task_env(monkeypatch)
+    monkeypatch.setattr(mod, "active_keywords", lambda: ["dog bed", "cricket bat", "yoga mat"])
+    monkeypatch.setattr(tasks, "datetime", _Day(day))
+    seen = {}
+
+    async def dates(hashtags):
+        return {k: date(2026, 10, d) for k, d in last.items()}
+
+    async def fake_collect(hashtags, include_trending=None):
+        seen["tags"], seen["trending"] = hashtags, include_trending
+        return mod.CounterResult(counters=[], trending=[], failed=[], cost_usd=0.0, monthly_usage_usd=1.0)
+
+    async def insert(rows):
+        return len(rows)
+
+    monkeypatch.setattr(tasks, "latest_counter_dates", dates)
+    monkeypatch.setattr(mod, "collect", fake_collect)
+    monkeypatch.setattr(tasks, "insert_social_counters", insert)
+    monkeypatch.setattr(tasks, "insert_trending_hashtags", insert)
+    return seen
+
+
+def test_the_daily_job_counts_only_the_hashtags_that_are_due(monkeypatch):
+    # dog bed counted 6 days ago (due), cricket bat 3 days ago (not yet), yoga mat never (due); a Wednesday: no trending feed
+    seen = _job(monkeypatch, {"dogbed": 1, "cricketbat": 4}, day=7)
+    result = asyncio.run(tasks._run_social_counters())
+    assert seen["tags"] == ["dogbed", "yogamat"] and seen["trending"] is False
+    assert result["hashtags"] == 3 and result["due"] == 2
+
+
+def test_the_trending_feed_is_taken_on_tuesdays_only_and_nothing_due_means_no_run(monkeypatch):
+    seen = _job(monkeypatch, {"dogbed": 5, "cricketbat": 5, "yogamat": 5}, day=7)
+    assert asyncio.run(tasks._run_social_counters()) == {"hashtags": 3, "due": 0} and seen == {}  # no Apify run at all
+    seen = _job(monkeypatch, {"dogbed": 5, "cricketbat": 5, "yogamat": 5}, day=6)
+    result = asyncio.run(tasks._run_social_counters())
+    assert seen["tags"] == [] and seen["trending"] is True and result["due"] == 0  # Tuesday: the feed alone
+
+
+@pytest.mark.skipif(not ADMIN_DSN, reason="TEST_ADMIN_DATABASE_URL not set — DB test skipped")
+def test_a_tag_counts_as_having_data_only_with_a_real_conversation():
+    """TikTok answers for any string ("#foldablealuminumlaptopstand": 6 posts): that is not a tag people use."""
+    import asyncpg
+    from datetime import date
+
+    from app import db as database
+
+    tags = ["zzlongtag", "zzrealtag", "zzemptytag"]
+
+    async def run():
+        admin = await asyncpg.connect(ADMIN_DSN.replace("postgresql+asyncpg://", "postgresql://"))
+        try:
+            await admin.execute("DELETE FROM social_hashtag_counters WHERE hashtag = ANY($1)", tags)
+            await admin.execute("INSERT INTO social_hashtag_counters (platform, hashtag, posts_total, captured_on) VALUES ('tiktok', 'zzlongtag', 6, $1), ('tiktok', 'zzrealtag', 123716, $1), ('instagram', 'zzemptytag', NULL, $1)", date.today())
+            return await database.hashtags_with_counts(tags)
+        finally:
+            await admin.execute("DELETE FROM social_hashtag_counters WHERE hashtag = ANY($1)", tags)
+            await admin.close()
+
+    assert asyncio.run(run()) == {"zzrealtag"}

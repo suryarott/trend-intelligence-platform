@@ -30,6 +30,7 @@ from app.config import settings
 from app.connectors.apify_social import (  # noqa: F401 — ApifyBudgetReached is re-exported for callers
     API_BASE, COST_SETTLE_SECONDS, POLL_WAIT_SECONDS, ApifyBudgetReached, _read, _run_actor, check_monthly_budget,
 )
+from app.phrases import broader_phrases
 from app.query_sets import active_keywords
 from app.raw_archive import archive
 
@@ -49,12 +50,34 @@ def hashtag_for(keyword: str) -> str | None:
     return tag if MIN_TAG <= len(tag) <= MAX_TAG else None
 
 
-def counter_hashtags() -> list[str]:
+def hashtag_candidates(keyword: str) -> list[str]:
+    """The tags a phrase may be counted under, most specific first: "foldable aluminum laptop stand" ->
+    foldablealuminumlaptopstand, aluminumlaptopstand, laptopstand. A long phrase is rarely a tag anyone uses."""
+    tags: list[str] = []
+    for phrase in (keyword, *broader_phrases(keyword)):
+        tag = hashtag_for(phrase)
+        if tag and tag not in tags:
+            tags.append(tag)
+    return tags
+
+
+def tag_for(keyword: str, known: set[str] | frozenset[str] = frozenset()) -> str | None:
+    """The tag a phrase is counted under: the most specific candidate that has ever returned counts, else the most specific."""
+    candidates = hashtag_candidates(keyword)
+    return next((t for t in candidates if t in known), candidates[0] if candidates else None)
+
+
+def all_candidate_hashtags() -> list[str]:
+    """Every candidate tag of every active keyword, to ask which of them have ever returned counts."""
+    return sorted({t for keyword in active_keywords() for t in hashtag_candidates(keyword)})
+
+
+def counter_hashtags(known: set[str] | frozenset[str] = frozenset()) -> list[str]:
     """The clients' own keywords first, then the fixed query sets, de-duplicated, capped."""
     seen: set[str] = set()
     tags = []
     for keyword in active_keywords():
-        tag = hashtag_for(keyword)
+        tag = tag_for(keyword, known)
         if tag and tag not in seen:
             seen.add(tag)
             tags.append(tag)

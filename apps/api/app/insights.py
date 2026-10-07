@@ -27,10 +27,12 @@ from app.models import (
     SocialHashtagCounter, StagedRawSignal, Trend, TrendProductMapping,
 )
 from app.outcome_ledger import best_recommendation
+from app.phrases import broader_phrases
 from app.product_forecasts import forecast_product, load_inputs, today_utc
 from app.virality import VIDEO_WINDOW_DAYS, virality
 
 CURVE_WEEKS = 26
+MIN_TAG_POSTS = 100  # a hashtag with fewer posts is not one people use (TikTok answers for any string); kept in step with the ingestion engine's social_counters_min_tag_posts
 ACTION_RANK = {"ACT_NOW": 0, "TEST": 1, "MARKET": 2, "MONITOR": 3, "IGNORE": 4}
 VIDEO_SOURCES = ("apify_tiktok", "apify_youtube")
 
@@ -39,6 +41,37 @@ def hashtag_for(keyword: str) -> str | None:
     """"dog bed" -> "dogbed": the same rule as the ingestion engine's (app/connectors/apify_counters.py)."""
     tag = re.sub(r"[^a-z0-9]", "", keyword.lower())
     return tag if 3 <= len(tag) <= 40 else None
+
+
+def hashtag_candidates(keyword: str) -> list[str]:
+    """The tags a phrase may be counted under, most specific first (the engine's hashtag_candidates): a long phrase is rarely a
+    tag anyone uses, so "foldable aluminum laptop stand" may be counted as #laptopstand."""
+    tags: list[str] = []
+    for phrase in (keyword, *broader_phrases(keyword)):
+        tag = hashtag_for(phrase)
+        if tag and tag not in tags:
+            tags.append(tag)
+    return tags
+
+
+def _counters_for(candidates: list[str], counters: dict[str, list[dict]]) -> list[dict]:
+    """The counts of the most specific tag that has a real conversation (MIN_TAG_POSTS posts on a platform), else of the most
+    specific one with any count at all."""
+    established = next((t for t in candidates if any((c["posts_total"] or 0) >= MIN_TAG_POSTS for c in counters.get(t, []))), None)
+    any_count = next((t for t in candidates if t in counters), None)
+    chosen = established or any_count
+    return counters[chosen] if chosen else []
+
+
+def _volume(keyword: str, volumes: dict) -> dict | None:
+    """The phrase's own monthly searches, else those of the closest broader phrase that has any (and which one it was).
+    The clickstream has nothing for a phrase longer than people search, which showed as 0."""
+    for phrase in (keyword, *broader_phrases(keyword)):
+        row = volumes.get(phrase)
+        if row is not None and row.search_volume:
+            growth = None if row.search_volume_growth_pct is None else float(row.search_volume_growth_pct)
+            return {"monthly": row.search_volume, "growth_pct": growth, "read_as": None if phrase == keyword else phrase}
+    return None
 
 
 def _market(reading: KeywordMarketTrend | None) -> dict | None:
@@ -73,16 +106,17 @@ async def build_insights(db, org: Organization) -> list[dict]:
         return []
     keywords = {p.id: search_keyword(p) for p in products}
     wanted = sorted({k for k in keywords.values() if k})
-    tags = {k: hashtag_for(k) for k in wanted}
+    tags = {k: hashtag_candidates(k) for k in wanted}
+    volume_phrases = sorted({p for k in wanted for p in (k, *broader_phrases(k))})
 
     readings = {
         r.keyword: r for r in (await db.execute(
             select(KeywordMarketTrend).where(KeywordMarketTrend.keyword.in_(wanted), KeywordMarketTrend.status.in_(("ok", "broader")), KeywordMarketTrend.score.is_not(None))
         )).scalars().all()
     }
-    volumes = {v.keyword: v for v in (await db.execute(select(KeywordSearchVolume).where(KeywordSearchVolume.keyword.in_(wanted)))).scalars().all()}
+    volumes = {v.keyword: v for v in (await db.execute(select(KeywordSearchVolume).where(KeywordSearchVolume.keyword.in_(volume_phrases)))).scalars().all()}
     counters: dict[str, list[dict]] = {}
-    tag_set = [t for t in tags.values() if t]
+    tag_set = sorted({t for candidates in tags.values() for t in candidates})
     if tag_set:
         for c in (await db.execute(select(SocialHashtagCounter).where(SocialHashtagCounter.hashtag.in_(tag_set)))).scalars().all():
             counters.setdefault(c.hashtag, []).append({
@@ -117,8 +151,7 @@ async def build_insights(db, org: Organization) -> list[dict]:
     for p in products:
         kw = keywords[p.id]
         reading = readings.get(kw) if kw else None
-        volume = volumes.get(kw) if kw else None
-        tag_counters = counters.get(tags.get(kw) or "", []) if kw else []
+        tag_counters = _counters_for(tags.get(kw, []), counters) if kw else []
         v = virality(tag_counters, videos.get(kw or "", []), reading.direction if reading else None, now) if kw else None
         forecast = forecast_product(rows, stockouts, p.id, today)
         if forecast["state"] == "ready":
@@ -132,7 +165,7 @@ async def build_insights(db, org: Organization) -> list[dict]:
         out.append({
             "product_id": p.id, "name": p.name, "sku": p.sku, "category": p.category, "keyword": kw, "image_url": p.image_url,
             "market": _market(reading),
-            "volume": None if volume is None else {"monthly": volume.search_volume, "growth_pct": None if volume.search_volume_growth_pct is None else float(volume.search_volume_growth_pct)},
+            "volume": _volume(kw, volumes) if kw else None,
             "virality": v,
             "price": await _price(db, p, org),
             "forecast": fc,

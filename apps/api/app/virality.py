@@ -19,6 +19,7 @@ import statistics
 from datetime import date, datetime, timedelta, timezone
 
 MIN_DAYS_APART = 5  # two snapshots closer than this say nothing (counts are rounded)
+COUNT_EVERY_DAYS = 6  # the ingestion engine counts a hashtag again this many days after its last count (social_counters_refresh_days)
 # Weekly growth of a hashtag's total posts, in percent -> a 0-100 score (piecewise linear between the points).
 GROWTH_POINTS = [(0.0, 0), (0.5, 25), (2.0, 50), (5.0, 75), (10.0, 100)]
 PLATFORM_WEIGHTS = {"tiktok": 0.6, "instagram": 0.4}
@@ -103,7 +104,8 @@ def label_for(score: float) -> tuple[str, str]:
 def virality(counters: list[dict], videos: list[dict], google_direction: str | None = None, now: datetime | None = None) -> dict:
     """The virality of one phrase.
     {score (0-100 or None), label (key), label_text, basis ('growth' | 'velocity' | 'both' | None),
-     growth_pct {platform: weekly %}, velocity {...}, latest {platform: posts_total, tiktok_views}, agrees_with_google}"""
+     growth_pct {platform: weekly %}, velocity {...}, latest {platform: posts_total, tiktok_views}, agrees_with_google,
+     next_count_on (the date growth can first be measured, while there is only one count)}"""
     g, growth = growth_score(counters)
     v, velocity = velocity_score(videos, now)
     parts = [x for x in (g, v) if x is not None]
@@ -122,7 +124,10 @@ def virality(counters: list[dict], videos: list[dict], google_direction: str | N
             agrees = "agree"
         elif (google_direction == "rising" and score < 25) or (google_direction == "falling" and score >= 75):
             agrees = "disagree"
+    next_count_on = None  # with one count there is no growth yet: it comes with the second, a few days after the first
+    if g is None and counters:
+        next_count_on = min(c["captured_on"] for c in counters) + timedelta(days=COUNT_EVERY_DAYS)
     return {
         "score": score, "label": key, "label_text": text, "basis": basis, "growth_pct": growth, "velocity": velocity,
-        "latest": latest, "agrees_with_google": agrees,
+        "latest": latest, "agrees_with_google": agrees, "next_count_on": next_count_on,
     }

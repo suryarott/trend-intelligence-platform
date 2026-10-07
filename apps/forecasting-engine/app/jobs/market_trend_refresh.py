@@ -38,6 +38,7 @@ from app.connectors.google_trends import fetch_weekly_interest
 from app.db import active_organizations, keyword_market_trends, organizations, products, session, set_tenant
 from app.jobs import track_job
 from app.market_trend import compute_market_trend
+from app.phrases import broader_phrases
 from app.product_keywords import keyword_for_product
 
 # Just under a week, not exactly 7 days: a reading is stamped minutes after its run starts, so at
@@ -48,21 +49,7 @@ FAILED_RETRY = timedelta(days=1)
 SERIES_KEPT = 260  # weeks (five years)
 
 
-_CONNECTORS = {"and", "or", "with", "for", "of", "in", "&", "+"}
-
-
-def _broader(keyword: str) -> list[str]:
-    """The closest broader searches for a phrase Google has too little data on: the same
-    phrase without its leading words, down to two words ("kashmir willow cricket bat" ->
-    "willow cricket bat", "cricket bat"). English noun phrases end in what the thing is, so
-    dropping from the front keeps it. A phrase naming two things ("sleeping bag and pad") gets
-    none: its tail is not a smaller version of it. ponytail: word-dropping, no NLP; it can pick
-    an odd tail ("running vest hydration" -> "vest hydration"), which is why the card says what
-    was actually read. At most two extra calls per keyword."""
-    words = keyword.split()
-    if _CONNECTORS & set(words):
-        return []
-    return [" ".join(words[i:]) for i in range(1, len(words) - 1)]
+_broader = broader_phrases  # the same rule the volume lookup and apps/api use (app/phrases.py)
 
 
 async def _wanted_keywords() -> list[str]:

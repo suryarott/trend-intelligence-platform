@@ -38,8 +38,8 @@ const completed: PipelineRun = {
 const row = (over: Partial<ProductInsight> = {}): ProductInsight => ({
   product_id: "p1", name: "Yoga Mat", sku: "YM-1", category: "fitness", keyword: "yoga mat",
   market: { score: 72.4, direction: "rising", momentum_4w: 18, yoy: 40, read_as: "Rising", curve: [40, 44, 50, 61] },
-  volume: { monthly: 33100, growth_pct: 12.5 },
-  virality: { score: 90, label: "taking_off", label_text: "Taking off", basis: "both", agrees_with_google: "agree" },
+  volume: { monthly: 33100, growth_pct: 12.5, read_as: null },
+  virality: { score: 90, label: "taking_off", label_text: "Taking off", basis: "both", agrees_with_google: "agree", latest: { tiktok_views: 1_806_805, instagram_posts: 30_020 }, next_count_on: null },
   price: { state: "ready", median: 59.99, currency: "USD", own_price: 65.39, position: "typical" },
   forecast: { state: "ready", basis: "own", weekly: 40.4, weeks_of_history: 30 },
   opportunity: { matched_trends: 2, best_action: "TEST", top_trend: "yoga mat revival" },
@@ -100,16 +100,16 @@ describe("AnalysisPanel", () => {
       products: [
         row(),
         row({ product_id: "p2", name: "Mystery Box", keyword: null, market: null, volume: null, price: null,
-          virality: { score: null, label: "building", label_text: "Building a baseline", basis: null, agrees_with_google: null },
+          virality: { score: null, label: "building", label_text: "Building a baseline", basis: null, agrees_with_google: null, latest: {}, next_count_on: null },
           forecast: { state: "insufficient", basis: null, weekly: null, weeks_of_history: 0 },
           opportunity: { matched_trends: 0, best_action: null, top_trend: null } }),
-        row({ product_id: "p3", name: "Dog Bed", virality: { score: 10, label: "quiet", label_text: "Quiet", basis: "velocity", agrees_with_google: "disagree" },
+        row({ product_id: "p3", name: "Dog Bed", virality: { score: 10, label: "quiet", label_text: "Quiet", basis: "velocity", agrees_with_google: "disagree", latest: {}, next_count_on: null },
           forecast: { state: "insufficient", basis: "early", weekly: 12.2, weeks_of_history: 6 }, price: { state: "ready", median: 40, currency: "USD", own_price: 80, position: "high" } }),
       ],
     });
     render(<AnalysisPanel token="tok" role="viewer" productCount={3} />);
     const mat = (await screen.findByText("Yoga Mat")).closest("tr") as HTMLElement;
-    for (const text of ["72", "33,100", "+13%", "Taking off", "In line", "median $59.99", "40 units / week", "from your sales", "2 matched", "yoga mat revival"]) {
+    for (const text of ["72", "33,100", "+13%", "Taking off", "1.8M TikTok views · 30K Instagram posts", "In line", "median $59.99", "40 units / week", "from your sales", "2 matched", "yoga mat revival"]) {
       expect(within(mat).getByText(new RegExp(text.replace(/[$+.]/g, "\\$&")))).toBeTruthy();
     }
     expect(within(mat).getByLabelText("rising")).toBeTruthy();
@@ -149,5 +149,33 @@ describe("AnalysisPanel", () => {
     const { container } = render(<AnalysisPanel token="tok" role="client_admin" productCount={0} />);
     await waitFor(() => expect(latest).toHaveBeenCalled());
     expect(container.innerHTML).toBe("");
+  });
+
+  it("says which broader phrase a search volume is for, and when growth can first be measured", async () => {
+    latest.mockResolvedValue(completed);
+    const future = new Date(Date.now() + 4 * 86_400_000);
+    const iso = `${future.getFullYear()}-${String(future.getMonth() + 1).padStart(2, "0")}-${String(future.getDate()).padStart(2, "0")}`;
+    insights.mockResolvedValue({
+      generated_at: "x",
+      products: [
+        row({
+          name: "Laptop Stand", keyword: "foldable aluminum laptop stand",
+          volume: { monthly: 5400, growth_pct: null, read_as: "laptop stand" },
+          virality: { score: null, label: "building", label_text: "Building a baseline", basis: null, agrees_with_google: null, latest: { tiktok_posts: 6 }, next_count_on: iso },
+        }),
+        row({
+          product_id: "p9", name: "Old Count",
+          virality: { score: null, label: "building", label_text: "Building a baseline", basis: null, agrees_with_google: null, latest: {}, next_count_on: "2020-01-01" },
+        }),
+      ],
+    });
+    render(<AnalysisPanel token="tok" role="viewer" productCount={2} />);
+    const stand = (await screen.findByText("Laptop Stand")).closest("tr") as HTMLElement;
+    expect(within(stand).getByText("5,400")).toBeTruthy();
+    expect(within(stand).getByText("for “laptop stand”")).toBeTruthy();
+    expect(within(stand).getByText("6 TikTok posts")).toBeTruthy();
+    expect(within(stand).getByText(/^growth shows from /)).toBeTruthy();
+    const old = screen.getByText("Old Count").closest("tr") as HTMLElement;
+    expect(within(old).getByText("next count due: growth shows after it")).toBeTruthy();
   });
 });

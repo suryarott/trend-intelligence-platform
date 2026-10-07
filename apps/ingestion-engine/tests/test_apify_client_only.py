@@ -132,8 +132,9 @@ def test_an_on_demand_pull_runs_once_per_phrase_and_platform_and_keeps_the_view_
     assert not any("instagram" in a for a, _, _ in api.starts)  # only the platforms asked for
 
 
-def test_an_on_demand_pull_stops_when_its_own_budget_is_spent(apify):
+def test_an_on_demand_pull_stops_when_its_own_budget_is_spent(apify, monkeypatch):
     api, _ = apify
+    monkeypatch.setattr(settings, "apify_max_concurrent_runs", 1)  # one phrase at a time, so the budget is checked after each
     results = asyncio.run(mod.ApifySocialConnector().fetch_for_keywords(["dog bed", "cat toys", "yoga mat"], ["tiktok"], 15, max_cost_usd=0.0001))
     assert len([1 for a, _, _ in api.starts if a == "clockworks~tiktok-scraper"]) == 1  # the first phrase ran; the rest did not
     assert any("stopped at" in note for note in results["apify_tiktok"].failed)
@@ -266,10 +267,16 @@ def social(monkeypatch):
     async def sampled(keywords, days=3):
         return log["sampled"] & set(keywords)
 
+    log["known"] = set()
+
+    async def known(hashtags):
+        return log["known"] & set(hashtags)
+
     monkeypatch.setattr(tasks, "insert_social_counters", insert_counters)
     monkeypatch.setattr(tasks, "insert_raw_signals", insert_signals)
     monkeypatch.setattr(tasks, "hashtags_counted_today", counted_today)
     monkeypatch.setattr(tasks, "keywords_sampled_recently", sampled)
+    monkeypatch.setattr(tasks, "hashtags_with_counts", known)
     monkeypatch.setattr(counters, "collect", collect)
     monkeypatch.setattr(settings, "apify_api_token", "test-token")
     monkeypatch.setattr(settings, "social_counters_enabled", True)
@@ -298,7 +305,7 @@ def test_the_social_task_takes_todays_counters_without_the_trending_feed_and_sam
     monkeypatch.setattr(mod, "ApifySocialConnector", lambda: fake)
     out = asyncio.run(tasks._collect_social_for_keywords(["dog bed", "cricket bat", "yoga mat"], ["dog bed", "cricket bat"], 2.0))
     assert social["collect_calls"] == [(["dogbed", "cricketbat", "yogamat"], False)]  # the trending feed is extra money, not needed here
-    assert fake.calls == [(["dog bed", "cricket bat"], ["tiktok", "youtube"], 15, pytest.approx(2.0 - 0.0083))]
+    assert fake.calls == [(["dog bed", "cricket bat"], ["tiktok", "youtube"], 8, pytest.approx(2.0 - 0.0083))]  # 8 of each per phrase
     assert out["counters"]["inserted"] == 1 and out["videos"]["apify_tiktok"]["inserted"] == 1 and out["videos"]["switched_off"] == ["apify_x"]
     assert out["cost_usd"] == pytest.approx(0.0083 + 0.15)
 
@@ -352,4 +359,58 @@ def test_a_pull_where_everything_is_fresh_calls_apify_for_nothing(social, monkey
     social["sampled"] = {"dog bed"}
     out = asyncio.run(tasks._collect_social_for_keywords(["dog bed"], ["dog bed"], 2.0))
     assert social["collect_calls"] == [] and fake.calls == [] and out["cost_usd"] == 0
-    assert out["counters"] == {"hashtags": 1, "inserted": 0, "already_fresh": 1} and out["videos"] == {"already_fresh": 1}
+    assert (out["counters"]["hashtags"], out["counters"]["inserted"], out["counters"]["already_fresh"]) == (0, 0, 1)  # nothing left to ask for
+    assert out["videos"] == {"already_fresh": 1}
+
+
+def test_the_video_runs_ask_for_the_last_week_only_so_old_videos_are_not_paid_for(apify):
+    api, _ = apify
+    asyncio.run(mod.ApifySocialConnector().fetch_for_keywords(["dog bed"], ["tiktok", "youtube"], 8, max_cost_usd=5.0))
+    tiktok = next(i for a, _, i in api.starts if a == "clockworks~tiktok-scraper")
+    youtube = next(i for a, _, i in api.starts if a == "streamers~youtube-scraper")
+    assert tiktok["searchSection"] == "/video"  # the Actor refuses its video filters without this (found live)
+    assert (tiktok["videoSearchDateFilter"], tiktok["videoSearchSorting"], tiktok["resultsPerPage"]) == ("PAST_WEEK", "MOST_LIKED", 8)
+    assert (youtube["dateFilter"], youtube["sortingOrder"], youtube["maxResults"]) == ("week", "views", 8)
+
+
+def test_the_filters_can_be_switched_off(apify, monkeypatch):
+    api, _ = apify
+    for name in ("apify_tiktok_date_filter", "apify_tiktok_sorting", "apify_youtube_date_filter", "apify_youtube_sorting"):
+        monkeypatch.setattr(settings, name, "")
+    asyncio.run(mod.ApifySocialConnector().fetch_for_keywords(["dog bed"], ["tiktok", "youtube"], 8, max_cost_usd=5.0))
+    tiktok = next(i for a, _, i in api.starts if a == "clockworks~tiktok-scraper")
+    youtube = next(i for a, _, i in api.starts if a == "streamers~youtube-scraper")
+    assert not ({"searchSection", "videoSearchDateFilter", "videoSearchSorting"} & set(tiktok))
+    assert not ({"dateFilter", "sortingOrder"} & set(youtube))
+
+
+def test_phrases_are_pulled_a_few_at_a_time_and_the_budget_is_checked_between_groups(apify, monkeypatch):
+    api, _ = apify
+    monkeypatch.setattr(settings, "apify_max_concurrent_runs", 2)
+    results = asyncio.run(mod.ApifySocialConnector().fetch_for_keywords(["a b c", "d e f", "g h i", "j k l"], ["tiktok"], 8, max_cost_usd=0.0001))
+    assert len([1 for a, _, _ in api.starts if a == "clockworks~tiktok-scraper"]) == 2  # the first group of two ran, then the budget stopped it
+    assert any("stopped at" in note for note in results["apify_tiktok"].failed)
+
+
+def test_a_phrase_whose_tag_comes_back_empty_is_counted_once_under_a_broader_tag(social, monkeypatch):
+    fake = FakeSocial()
+    monkeypatch.setattr(mod, "ApifySocialConnector", lambda: fake)
+    import app.connectors.apify_counters as counters
+
+    asked = []
+
+    async def collect(hashtags, today=None, include_trending=None):
+        asked.append(hashtags)
+        # TikTok answers for any string: the long tag comes back with a handful of posts (a real one: 6 posts), the broader one has a conversation
+        rows = [{"platform": "tiktok", "hashtag": h, "posts_total": 6 if h == "foldablealuminumlaptopstand" else 123_716} for h in hashtags]
+        return Counted(counters=rows)
+
+    monkeypatch.setattr(counters, "collect", collect)
+    out = asyncio.run(tasks._collect_social_for_keywords(["foldable aluminum laptop stand"], [], 2.0))
+    assert asked == [["foldablealuminumlaptopstand"], ["laptopstand"]]  # the broadest tag, once (not every one in between)
+    assert out["counters"]["retried_broader"] == {"asked": 1, "answered": 1}
+    # and a tag that has returned counts before is the one used from then on
+    asked.clear()
+    social["known"] = {"laptopstand"}
+    asyncio.run(tasks._collect_social_for_keywords(["foldable aluminum laptop stand"], [], 2.0))
+    assert asked == [["laptopstand"]]

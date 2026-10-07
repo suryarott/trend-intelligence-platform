@@ -200,7 +200,8 @@ class Settings(BaseSettings):
     onboarding_pipeline_enabled: bool = True
     onboarding_budget_usd: float = 3.0  # the most one run may spend on paid data in all
     onboarding_social_budget_usd: float = 2.0  # of which the Apify (social) part, also bounded by the account's monthly budget
-    onboarding_video_keywords: int = 6  # phrases that also get a sample of recent TikTok and YouTube videos (a virality score reads them)
+    onboarding_video_keywords: int = 15  # phrases that also get a sample of the last week's TikTok and YouTube videos (a virality score reads them)
+    onboarding_videos_per_phrase: int = 8  # of each platform: about $0.064 a phrase, so about $1 for 15 phrases
     onboarding_max_keywords: int = 40
     onboarding_engine_timeout_seconds: int = 900
     # Where the two engines listen. Empty = this app's Redis URL with the engine's database index (ingestion /1, forecasting /2).

@@ -63,6 +63,7 @@ there is for Clerk and Anthropic.
 
 from __future__ import annotations
 
+import re
 import abc
 import asyncio
 import functools
@@ -122,6 +123,16 @@ CATEGORY_TAXONOMY = [
     "pet_supplies",
     "other",
 ]
+
+
+
+def clean_search_query(raw) -> list[str]:
+    """The model's search phrase as the one-item list stored on a product: lowercase, hyphens and punctuation as spaces,
+    "usbc" written "usb c" (nobody searches the joined form: it had no search volume), spaces collapsed. [] when empty."""
+    text = re.sub(r"[^a-z0-9 ]+", " ", str(raw or "").lower().replace("-", " "))
+    text = re.sub(r"\busbc\b", "usb c", text)
+    text = " ".join(text.split())
+    return [text] if text else []
 
 
 class ClassificationResult(NamedTuple):
@@ -441,9 +452,11 @@ class AnthropicLLMClient(LLMClient):
                     "search_query": {
                         "type": "string",
                         "description": (
-                            "What a shopper would type into Google to find this kind of product: 2-4 generic "
-                            "lowercase words, no brand, size, colour or model number (e.g. 'pour over coffee dripper'). "
-                            "Empty string if unclear."
+                            "What a shopper would type into Google to find this kind of product: the product type "
+                            "in 2 or 3 lowercase words, as people search it ('dog bed', 'laptop stand', 'usb c cable', "
+                            "'coffee dripper'). No brand, size, colour, material, model number or feature words "
+                            "('foldable', 'braided', 'ceramic', 'orthopedic', '2m'). Write 'usb c' and 'pour over' as "
+                            "separate words, never joined or hyphenated. Empty string if unclear."
                         ),
                     },
                     "style_tags": {
@@ -484,7 +497,7 @@ class AnthropicLLMClient(LLMClient):
                     "occasion": list(result.get("occasion", [])),
                     "target_activity": list(result.get("target_activity", [])),
                     "style_tags": list(result.get("style_tags", [])),
-                    "search_query": [q.strip().lower()] if (q := str(result.get("search_query") or "")).strip() else [],
+                    "search_query": clean_search_query(result.get("search_query")),
                 }
         raise RuntimeError("Anthropic response did not include the expected tool_use block")
 
@@ -836,9 +849,11 @@ class OllamaLLMClient(LLMClient):
                     "search_query": {
                         "type": "string",
                         "description": (
-                            "What a shopper would type into Google to find this kind of product: 2-4 generic "
-                            "lowercase words, no brand, size, colour or model number (e.g. 'pour over coffee dripper'). "
-                            "Empty string if unclear."
+                            "What a shopper would type into Google to find this kind of product: the product type "
+                            "in 2 or 3 lowercase words, as people search it ('dog bed', 'laptop stand', 'usb c cable', "
+                            "'coffee dripper'). No brand, size, colour, material, model number or feature words "
+                            "('foldable', 'braided', 'ceramic', 'orthopedic', '2m'). Write 'usb c' and 'pour over' as "
+                            "separate words, never joined or hyphenated. Empty string if unclear."
                         ),
                     },
                     "style_tags": {
@@ -883,7 +898,7 @@ class OllamaLLMClient(LLMClient):
             "occasion": list(result.get("occasion", [])),
             "target_activity": list(result.get("target_activity", [])),
             "style_tags": list(result.get("style_tags", [])),
-            "search_query": [q.strip().lower()] if (q := str(result.get("search_query") or "")).strip() else [],
+            "search_query": clean_search_query(result.get("search_query")),
         }
 
     async def infer_audience_description(self, text: str) -> str:
@@ -1174,9 +1189,11 @@ class OpenRouterLLMClient(LLMClient):
                     "search_query": {
                         "type": "string",
                         "description": (
-                            "What a shopper would type into Google to find this kind of product: 2-4 generic "
-                            "lowercase words, no brand, size, colour or model number (e.g. 'pour over coffee dripper'). "
-                            "Empty string if unclear."
+                            "What a shopper would type into Google to find this kind of product: the product type "
+                            "in 2 or 3 lowercase words, as people search it ('dog bed', 'laptop stand', 'usb c cable', "
+                            "'coffee dripper'). No brand, size, colour, material, model number or feature words "
+                            "('foldable', 'braided', 'ceramic', 'orthopedic', '2m'). Write 'usb c' and 'pour over' as "
+                            "separate words, never joined or hyphenated. Empty string if unclear."
                         ),
                     },
                     "style_tags": {
@@ -1209,7 +1226,7 @@ class OpenRouterLLMClient(LLMClient):
             "occasion": list(result.get("occasion", [])),
             "target_activity": list(result.get("target_activity", [])),
             "style_tags": list(result.get("style_tags", [])),
-            "search_query": [q.strip().lower()] if (q := str(result.get("search_query") or "")).strip() else [],
+            "search_query": clean_search_query(result.get("search_query")),
         }
 
     async def infer_audience_description(self, text: str) -> str:

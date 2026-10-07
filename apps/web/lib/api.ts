@@ -1508,13 +1508,15 @@ export interface ProductInsight {
   category: string | null;
   keyword: string | null;
   market: { score: number; direction: "rising" | "steady" | "falling" | null; momentum_4w: number | null; yoy: number | null; read_as: string | null; curve: number[] } | null;
-  volume: { monthly: number | null; growth_pct: number | null } | null;
+  volume: { monthly: number | null; growth_pct: number | null; read_as: string | null } | null; // read_as: the broader phrase the number is for
   virality: {
     score: number | null;
     label: "taking_off" | "heating_up" | "steady" | "quiet" | "building";
     label_text: string;
     basis: "growth" | "velocity" | "both" | null;
     agrees_with_google: "agree" | "disagree" | null;
+    latest: Record<string, number>; // instagram_posts, tiktok_posts, tiktok_views from the newest count
+    next_count_on: string | null; // while there is one count: the day growth can first be measured
   } | null;
   price: { state: string; median: number | null; currency: string; own_price: number | null; position: "low" | "typical" | "high" | null } | null;
   forecast: { state: string; basis: "own" | "early" | null; weekly: number | null; weeks_of_history: number };

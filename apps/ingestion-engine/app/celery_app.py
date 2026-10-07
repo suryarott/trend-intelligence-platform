@@ -44,10 +44,11 @@ celery_app.conf.beat_schedule = {
     # enabled platform in one task. Pay-per-result, so cost (not
     # freshness) is what a tighter cadence would trade against.
     "run-apify-social": {"task": "app.tasks.run_apify_social", "schedule": crontab(minute=30, hour=7)},
-    # Weekly hashtag counters (app/connectors/apify_counters.py): Tuesday 04:00 UTC. One snapshot a
-    # week is the series a growth / take-off model reads; about $0.009 a hashtag, so ~$4 a month for
-    # 100 hashtags. Off unless SOCIAL_COUNTERS_ENABLED.
-    "run-social-counters": {"task": "app.tasks.run_social_counters", "schedule": crontab(minute=0, hour=4, day_of_week=2)},
+    # Hashtag counters (app/connectors/apify_counters.py): every day at 04:00 UTC, counting only the hashtags that are due (never
+    # counted, or last counted 6 days ago), so each is counted about once a week and a new one has its second count 6 days after
+    # its first. Growth, the series a take-off model reads, needs two counts at least 5 days apart. About $0.009 a hashtag,
+    # ~$4 a month for 100 hashtags. Off unless SOCIAL_COUNTERS_ENABLED.
+    "run-social-counters": {"task": "app.tasks.run_social_counters", "schedule": crontab(minute=0, hour=4)},
 }
 
 if settings.scrape_connector_enabled:
