@@ -68,6 +68,11 @@ async def discovery(
     db: AsyncSession = Depends(get_db),
 ) -> DiscoveryOut:
     """Rising searches of the last 14 days under each of the client's phrases, newest growth first."""
+    return await discovery_for_client(db)
+
+
+async def discovery_for_client(db: AsyncSession) -> DiscoveryOut:
+    """The same for any session with the tenant already set (the weekly digest uses it too)."""
     products = (await db.execute(select(Product).where(Product.status.in_(("active", WATCH_STATUS))))).scalars().all()
     phrases: dict[str, dict] = {}
     own_words: dict[str, set[str]] = defaultdict(set)  # phrase -> words of the client's products under it

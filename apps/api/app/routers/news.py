@@ -56,6 +56,11 @@ async def list_news(
     db: AsyncSession = Depends(get_db),
 ) -> list[NewsArticleOut]:
     """The newest articles (last 45 days), each with the client's own products it mentions."""
+    return await news_for_client(db)
+
+
+async def news_for_client(db: AsyncSession) -> list[NewsArticleOut]:
+    """The same list for any session with the tenant already set (the weekly digest uses it too)."""
     cutoff = datetime.now(timezone.utc) - timedelta(days=MAX_AGE_DAYS)
     articles = (
         await db.execute(

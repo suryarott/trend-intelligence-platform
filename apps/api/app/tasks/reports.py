@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import asyncio
 import html
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 from sqlalchemy import select
 
@@ -26,9 +28,16 @@ from app.email import EmailDeliveryError, EmailNotConfiguredError, org_notificat
 from app.jobs import track_job
 from app.models import GeneratedReport, Opportunity, ScheduledReport, Trend, TrendRelevanceScore
 from app.org_status import active_organization_ids
+from app.routers.discovery import discovery_for_client
+from app.routers.news import news_for_client
 from app.worker import celery_app
 
+logger = logging.getLogger(__name__)
+
 _PERIOD_DAYS = 7
+_NEWS_IN_DIGEST = 5
+_RISING_IN_DIGEST = 6
+_RISING_PER_PHRASE = 2  # one phrase with many rising searches cannot fill the section
 
 
 @celery_app.task(name="app.tasks.reports.send_scheduled_reports_task")
@@ -94,7 +103,9 @@ async def _generate_and_record(organization_id: uuid.UUID | str, scheduled_repor
             )
         ).all()
 
-        content = _render_html(period_start, period_end, rows)
+        news = await _news_section(db, period_start)
+        rising = await _rising_section(db)
+        content = _render_html(period_start, period_end, rows, news, rising)
         email_status = await _send_report_email(db, org_uuid, content)
         report = GeneratedReport(
             organization_id=org_uuid,
@@ -125,7 +136,42 @@ async def _send_report_email(db, organization_id: uuid.UUID, content: str) -> st
         return "failed"
 
 
-def _render_html(period_start: datetime, period_end: datetime, rows: list) -> str:
+async def _news_section(db, period_start: datetime) -> list:
+    """This week's headlines that name the client's products or cover a category they sell in. The
+    section is an extra: a failure here (inside a savepoint, so the session stays usable) leaves it out."""
+    try:
+        async with db.begin_nested():
+            articles = await news_for_client(db)
+    except Exception:  # noqa: BLE001 — never block the digest on an optional section
+        logger.exception("digest: news section left out")
+        return []
+    return [a for a in articles if a.for_you and a.published_at >= period_start][:_NEWS_IN_DIGEST]
+
+
+async def _rising_section(db) -> list[tuple]:
+    """(phrase, kind, search) for the strongest rising searches under the client's phrases. A search that shares
+    no word with the phrase is mostly a brand or store, so it stays on the Discover page and out of the email."""
+    try:
+        async with db.begin_nested():
+            found = await discovery_for_client(db)
+    except Exception:  # noqa: BLE001
+        logger.exception("digest: rising searches section left out")
+        return []
+    picks = [(d.phrase, d.kind, s) for d in found.phrases for s in [s for s in d.searches if s.shares_words][:_RISING_PER_PHRASE]]
+    return sorted(picks, key=lambda p: -p[2].growth_pct)[:_RISING_IN_DIGEST]
+
+
+def _growth_text(pct: int) -> str:
+    return "5,000%+" if pct >= 5000 else f"{pct:,}%"  # Google's "Breakout" is more than 5000%
+
+
+def _link(url: str, text: str) -> str:
+    """A publisher's link as typed in its feed: only http(s) becomes a link, anything else stays plain text."""
+    label = html.escape(text)
+    return f'<a href="{html.escape(url, quote=True)}">{label}</a>' if urlsplit(url).scheme.lower() in ("http", "https") else label
+
+
+def _render_html(period_start: datetime, period_end: datetime, rows: list, news: list = (), rising: list = ()) -> str:
     if not rows:
         body = "<p>No new opportunities in this period.</p>"
     else:
@@ -138,8 +184,25 @@ def _render_html(period_start: datetime, period_end: datetime, rows: list) -> st
         )
         body = f"<ul>{items}</ul>"
 
+    sections = f"<h2>New opportunities</h2>{body}"
+    if rising:
+        items = "".join(
+            f"<li><strong>{html.escape(s.query)}</strong> — up {_growth_text(s.growth_pct)} on Google, "
+            f"next to “{html.escape(phrase)}”{' (a market idea, not in your catalogue)' if kind == 'idea' else ''}</li>"
+            for phrase, kind, s in rising
+        )
+        sections += (
+            f"<h2>Searches rising next to your products</h2><ul>{items}</ul>"
+            "<p><small>Google’s own growth figures for the last 14 days, not sales forecasts.</small></p>"
+        )
+    if news:
+        items = "".join(
+            f"<li>{_link(a.url, a.title)} <small>— {html.escape(a.source)}</small></li>" for a in news
+        )
+        sections += f"<h2>In the news for your catalogue</h2><ul>{items}</ul>"
+
     return (
         f"<h1>Trend Intelligence Digest</h1>"
         f"<p>{period_start.date().isoformat()} – {period_end.date().isoformat()}</p>"
-        f"{body}"
+        f"{sections}"
     )
