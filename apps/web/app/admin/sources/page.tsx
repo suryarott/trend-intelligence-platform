@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { GlassCard } from "@/components/GlassCard";
+import { PlatformSwitches } from "@/components/PlatformSwitches";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Radio, RotateCw, Lock } from "lucide-react";
 import { useRequireSession } from "@/lib/session";
@@ -104,6 +105,8 @@ export default function AdminSourcesPage() {
             </div>
           )}
         </div>
+
+        {session && <PlatformSwitches token={session.accessToken} />}
 
         {error && (
           <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-4 py-3 text-sm text-rose-300">

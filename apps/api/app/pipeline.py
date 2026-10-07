@@ -40,6 +40,7 @@ from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.models import ForecastRule, Opportunity, OnboardingRun, Organization, Product, ProductPriceTracking, ScoringRule, TrendProductMapping
 from app.product_forecasts import forecast_product, load_inputs, save_weekly_forecast, today_utc
+from app.switches import ANALYSIS, is_on
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +95,7 @@ class Context:
 
 
 class RunRefused(Exception):
-    """No new analysis: `reason` is "running", "client_limit" or "platform_limit"; `message` is for the person asking."""
+    """No new analysis: `reason` is "paused", "running", "client_limit" or "platform_limit"; `message` is for the person asking."""
 
     def __init__(self, reason: str, message: str):
         super().__init__(message)
@@ -143,8 +144,11 @@ async def _insert_run(db, run: OnboardingRun) -> bool:
 
 
 async def create_run(db, organization_id: uuid.UUID, trigger: str, upload_id: uuid.UUID | None = None, user_id: uuid.UUID | None = None) -> OnboardingRun:
-    """A new run. Raises RunRefused when one is already running for this organization, when this organization has used its runs for
-    the last 24 hours, or when all clients together have spent the day's budget. Caller commits. The session has the tenant set."""
+    """A new run. Raises RunRefused when an admin has paused the analysis (Admin switch), when one is already running for this
+    organization, when this organization has used its runs for the last 24 hours, or when all clients together have spent the
+    day's budget. Caller commits. The session has the tenant set."""
+    if not await is_on(db, ANALYSIS):
+        raise RunRefused("paused", "The analysis is paused by the platform for now. Your products are saved; try again later.")
     now = datetime.now(timezone.utc)
     for old in (await db.execute(select(OnboardingRun).where(OnboardingRun.status == "running"))).scalars().all():
         if is_stale(old, now):

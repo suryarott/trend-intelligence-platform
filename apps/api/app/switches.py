@@ -1,0 +1,23 @@
+"""Platform on/off switches an admin flips from the Admin screen (table platform_switches, migration 0060), so a runaway
+cost can be stopped without a deploy. A switch with no row is on; one that cannot be read is on too, with a loud log,
+because the same database being down stops everything else anyway and a guard must not switch the product off by accident."""
+
+import logging
+
+from sqlalchemy import select
+
+from app.models import PlatformSwitch
+
+logger = logging.getLogger(__name__)
+
+ANALYSIS = "onboarding_analysis"
+LABELS = {ANALYSIS: "Upload analysis: the paid market data collected when a client uploads products"}
+
+
+async def is_on(db, name: str) -> bool:
+    try:
+        enabled = await db.scalar(select(PlatformSwitch.enabled).where(PlatformSwitch.name == name))
+    except Exception:  # noqa: BLE001
+        logger.exception("could not read the %s switch: treating it as on", name)
+        return True
+    return True if enabled is None else enabled

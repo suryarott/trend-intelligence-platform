@@ -1780,3 +1780,14 @@ class SocialHashtagCounter(Base):
     captured_on: Mapped[date] = mapped_column(Date, nullable=False)
     captured_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
     collector_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class PlatformSwitch(Base):
+    """Migration 0060 — an on/off lever for an admin (app/switches.py). Platform-wide, no RLS."""
+
+    __tablename__ = "platform_switches"
+
+    name: Mapped[str] = mapped_column(String, primary_key=True)
+    enabled: Mapped[bool] = mapped_column(nullable=False, server_default="true")
+    updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)

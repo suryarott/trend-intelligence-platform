@@ -685,6 +685,23 @@ export function retryAdminSource(token: string, sourceId: string) {
   return request<AdminSource>(`/admin/sources/${sourceId}/retry`, { method: "POST", token });
 }
 
+// --- platform switches (apps/api/app/routers/admin_switches.py) ---
+
+export interface PlatformSwitch {
+  name: string;
+  label: string;
+  enabled: boolean;
+  updated_at: string | null;
+}
+
+export function listAdminSwitches(token: string) {
+  return request<PlatformSwitch[]>("/admin/switches", { token });
+}
+
+export function setAdminSwitch(token: string, name: string, enabled: boolean) {
+  return request<PlatformSwitch>(`/admin/switches/${name}`, { method: "PUT", token, json: { enabled } });
+}
+
 // --- ingestion engine ---------------------------------------------------
 
 export interface IngestionSourceSummary {

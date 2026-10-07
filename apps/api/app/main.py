@@ -17,6 +17,7 @@ from app.routers import (
     admin_pilot_metrics,
     admin_scoring_rules,
     admin_sources,
+    admin_switches,
     admin_trends,
     alerts,
     auth,
@@ -71,6 +72,7 @@ app.include_router(admin_dashboard.router)
 app.include_router(admin_organizations.router)
 app.include_router(admin_trends.router)
 app.include_router(admin_sources.router)
+app.include_router(admin_switches.router)
 app.include_router(admin_ingestion.router)
 app.include_router(admin_scoring_rules.router)
 app.include_router(admin_forecast_rules.router)
