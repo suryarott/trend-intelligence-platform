@@ -10,7 +10,7 @@
 
 | What was measured | Result |
 |---|---|
-| Listings returned | 610 unique-ASIN rows over 13 searches; each search carries 3 to 10 repeats of the same ASIN (sponsored and variation rows), so de-duplicate by ASIN |
+| Listings returned | 53 to 77 raw rows a search; 610 listings over the 13 searches after removing repeats of the same ASIN inside each search (sponsored and variation rows repeat), so de-duplicate by ASIN |
 | Listings with `bought_past_month` | **556 of 610 (91%)**; 22 of 48 for the "tiktok made me buy it" search, 33 of 46 for "hiking shorts", 43 to 51 of the others |
 | Precision of the number | Rounded: steps of 100 under 1,000, of 1,000 under 10,000, then 10,000, 20,000, 50,000, 100,000 |
 | Other fields | price, rating and review count, `is_best_seller`, `is_amazon_choice`, rank, title, ASIN, delivery |
