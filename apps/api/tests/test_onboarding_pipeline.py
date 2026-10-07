@@ -2,7 +2,9 @@
 paid price search faked: every step is recorded with its cost and detail, a failing step never stops the next, the run's budget
 is handed down to the paid steps, one run at a time per client, and the screen's three endpoints (app/routers/pipeline.py)."""
 
+import asyncio
 import json
+import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
@@ -151,7 +153,7 @@ async def test_a_run_records_every_step_with_its_cost_and_what_each_engine_was_a
     assert social_call["videos_per_phrase"] == settings.onboarding_videos_per_phrase == 8
 
 
-async def test_the_budget_left_is_what_each_paid_step_may_spend(world, quiet, engines_ok, monkeypatch):
+async def test_each_paid_step_gets_its_share_of_the_budget_up_front_because_they_run_together(world, quiet, engines_ok, monkeypatch):
     org = await world.org()
     await world.product(org, "Yoga Mat", "Fitness", "yoga mat")
     engines_ok.answers["app.tasks.run_market_trend_refresh_for"] = {"ok": 1, "cost_usd": 0.7}
@@ -162,7 +164,10 @@ async def test_the_budget_left_is_what_each_paid_step_may_spend(world, quiet, en
 
     assert engines_ok.asked("app.tasks.run_market_trend_refresh_for")[0]["max_cost_usd"] == 0.75  # a step never gets more than its own cap
     assert engines_ok.asked("app.tasks.collect_for_keywords")[0]["max_cost_usd"] == pytest.approx(0.6)
-    assert engines_ok.asked("app.tasks.collect_social_for_keywords")[0]["max_cost_usd"] == pytest.approx(1.68)  # 3.00 - 0.70 - 0.02 - 0.60, under the 2.00 social cap
+    # social gets what the others' allowances leave of the budget (3.00 - 0.75 - 0.10 - 0.60 - 0.25), under its own 2.00 cap: the steps run
+    # together, so none of them can wait to see what the others spent
+    assert engines_ok.asked("app.tasks.collect_social_for_keywords")[0]["max_cost_usd"] == pytest.approx(1.3)
+    assert sum(pipeline.ALLOWANCES.values()) + 1.3 == pytest.approx(settings.onboarding_budget_usd)  # the shares add up to the budget, not past it
 
     # a run whose budget is spent skips the social step instead of calling Apify
     engines_ok.calls.clear()
@@ -503,3 +508,73 @@ async def test_with_one_count_the_baseline_says_when_growth_can_first_be_measure
     v = body["products"][0]["virality"]
     assert v["label"] == "building" and v["latest"] == {"tiktok_posts": 5000}
     assert v["next_count_on"] == str(date.today() - timedelta(days=2) + timedelta(days=6))  # first count + 6 days
+
+
+class SlowEngines(FakeEngines):
+    """Every engine call takes `delay` seconds, and the number in flight at once is remembered."""
+
+    def __init__(self, delay, **answers):
+        super().__init__(**answers)
+        self.delay, self.in_flight, self.peak = delay, 0, 0
+        self.first_start = self.last_end = None
+
+    async def __call__(self, engine, task, kwargs, timeout=None):
+        self.in_flight += 1
+        self.peak = max(self.peak, self.in_flight)
+        self.first_start = self.first_start or time.monotonic()
+        try:
+            await asyncio.sleep(self.delay)
+            return await super().__call__(engine, task, kwargs, timeout)
+        finally:
+            self.in_flight -= 1
+            self.last_end = time.monotonic()
+
+
+async def test_the_independent_steps_run_together_so_a_run_takes_as_long_as_its_slowest_step(world, quiet, monkeypatch):
+    org = await world.org()
+    for i in range(3):
+        await world.product(org, f"Thing {i}", "Home", f"thing number {i}")
+    slow = SlowEngines(0.6)  # four engine calls: history, volume, signals, social
+    monkeypatch.setattr(engines, "call_engine", slow)
+    run_id = await world.new_run(org)
+
+    await pipeline.run_pipeline(org, run_id)
+
+    assert slow.peak == 4  # all four engine steps were waiting on their provider at the same moment
+    # from the first engine call starting to the last one ending: about one delay together, 2.4 s one after another
+    assert slow.last_end - slow.first_start < 1.2
+    row = await world.run_row(org, run_id)
+    assert row.status == "completed" and [s["status"] for s in row.steps].count("done") >= 7  # none lost an update to another finishing at once
+    assert all(s["finished_at"] for s in row.steps)
+
+
+async def test_steps_finishing_at_the_same_moment_do_not_overwrite_each_others_progress(world, quiet, monkeypatch):
+    """The run row's steps are rewritten whole on every update, so two steps ending together could lose one's result."""
+    org = await world.org()
+    await world.product(org, "Yoga Mat", "Fitness", "yoga mat")
+    monkeypatch.setattr(engines, "call_engine", SlowEngines(0.05))  # all four finish within a few milliseconds of each other
+    for _ in range(3):
+        run_id = await world.new_run(org)
+        await pipeline.run_pipeline(org, run_id)
+        row = await world.run_row(org, run_id)
+        assert [s["status"] for s in row.steps].count("running") == 0 and all(s["detail"] for s in row.steps if s["status"] == "done")
+        assert float(row.spent_usd) == pytest.approx(sum(s["cost_usd"] for s in row.steps), abs=1e-3)
+
+
+async def test_the_tag_with_the_most_posts_is_the_one_shown_whether_it_is_the_full_phrase_or_the_broad_one(world, asgi_app, admin_conn):
+    org = await world.org()
+    suffix = uuid.uuid4().hex[:6]
+    specific = f"orthopedic dog bed {suffix}"
+    broad = f"dog bed {suffix}"
+    big_tag, small_tag = "".join(c for c in specific if c.isalnum()), "".join(c for c in broad if c.isalnum())
+    for phrase in (specific, broad):
+        world.remember(phrase)
+    world.remember(tag=big_tag)
+    world.remember(tag=small_tag)
+    await world.product(org, "Orthopedic Bed", "Pets", specific)
+    # here the full phrase is the bigger tag, so it is the one used (the broad one is not always the bigger)
+    await admin_conn.execute("INSERT INTO social_hashtag_counters (platform, hashtag, posts_total, captured_on) VALUES ('instagram', $1, 5000, current_date), ('instagram', $2, 300, current_date)", big_tag, small_tag)
+    token = await world.user(org, "viewer")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        body = (await client.get("/pipeline/insights", headers={"Authorization": f"Bearer {token}"})).json()
+    assert body["products"][0]["virality"]["latest"] == {"instagram_posts": 5000}

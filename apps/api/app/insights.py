@@ -32,7 +32,6 @@ from app.product_forecasts import forecast_product, load_inputs, today_utc
 from app.virality import VIDEO_WINDOW_DAYS, virality
 
 CURVE_WEEKS = 26
-MIN_TAG_POSTS = 100  # a hashtag with fewer posts is not one people use (TikTok answers for any string); kept in step with the ingestion engine's social_counters_min_tag_posts
 ACTION_RANK = {"ACT_NOW": 0, "TEST": 1, "MARKET": 2, "MONITOR": 3, "IGNORE": 4}
 VIDEO_SOURCES = ("apify_tiktok", "apify_youtube")
 
@@ -55,12 +54,13 @@ def hashtag_candidates(keyword: str) -> list[str]:
 
 
 def _counters_for(candidates: list[str], counters: dict[str, list[dict]]) -> list[dict]:
-    """The counts of the most specific tag that has a real conversation (MIN_TAG_POSTS posts on a platform), else of the most
-    specific one with any count at all."""
-    established = next((t for t in candidates if any((c["posts_total"] or 0) >= MIN_TAG_POSTS for c in counters.get(t, []))), None)
-    any_count = next((t for t in candidates if t in counters), None)
-    chosen = established or any_count
-    return counters[chosen] if chosen else []
+    """The counts of the candidate tag with the most posts (the engine's tag_for: a bigger count shows growth sooner), the most
+    specific one on a tie."""
+    counted = [t for t in candidates if t in counters]
+    if not counted:
+        return []
+    size = lambda t: max((c["posts_total"] or 0) for c in counters[t])  # noqa: E731
+    return counters[max(counted, key=lambda t: (size(t), -candidates.index(t)))]
 
 
 def _volume(keyword: str, volumes: dict) -> dict | None:

@@ -61,23 +61,33 @@ def hashtag_candidates(keyword: str) -> list[str]:
     return tags
 
 
-def tag_for(keyword: str, known: set[str] | frozenset[str] = frozenset()) -> str | None:
-    """The tag a phrase is counted under: the most specific candidate that has ever returned counts, else the most specific."""
+def count_candidates(keyword: str) -> list[str]:
+    """The tags worth counting for a phrase: its own and its broadest ("foldable aluminum laptop stand" -> the full tag and
+    #laptopstand). The ones in between add cost, not information."""
     candidates = hashtag_candidates(keyword)
-    return next((t for t in candidates if t in known), candidates[0] if candidates else None)
+    return list(dict.fromkeys([candidates[0], candidates[-1]])) if candidates else []
+
+
+def tag_for(keyword: str, sizes: dict[str, int] | None = None) -> str | None:
+    """The tag a phrase is counted under: of its candidates that have been counted, the one with the most posts (a bigger count
+    shows growth sooner: Instagram rounds to 10 posts, so 10 posts are 7% of a 150-post tag and 0.001% of an 887,000-post one);
+    the most specific one before any has been counted."""
+    candidates = hashtag_candidates(keyword)
+    counted = [t for t in candidates if t in (sizes or {})]
+    return max(counted, key=lambda t: (sizes[t], -candidates.index(t))) if counted else (candidates[0] if candidates else None)
 
 
 def all_candidate_hashtags() -> list[str]:
-    """Every candidate tag of every active keyword, to ask which of them have ever returned counts."""
-    return sorted({t for keyword in active_keywords() for t in hashtag_candidates(keyword)})
+    """Every tag that may be counted for any active keyword, to ask which have been counted and how big they are."""
+    return sorted({t for keyword in active_keywords() for t in count_candidates(keyword)})
 
 
-def counter_hashtags(known: set[str] | frozenset[str] = frozenset()) -> list[str]:
+def counter_hashtags(sizes: dict[str, int] | None = None) -> list[str]:
     """The clients' own keywords first, then the fixed query sets, de-duplicated, capped."""
     seen: set[str] = set()
     tags = []
     for keyword in active_keywords():
-        tag = tag_for(keyword, known)
+        tag = tag_for(keyword, sizes)
         if tag and tag not in seen:
             seen.add(tag)
             tags.append(tag)

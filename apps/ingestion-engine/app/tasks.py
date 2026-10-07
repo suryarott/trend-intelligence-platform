@@ -15,7 +15,7 @@ from app.query_sets import client_keywords
 from app.config import settings
 from app.db import (
     hashtags_counted_today,
-    hashtags_with_counts,
+    hashtag_sizes,
     insert_news_articles,
     insert_products,
     insert_raw_signals,
@@ -200,7 +200,6 @@ def collect_social_for_keywords(
 
 
 async def _collect_social_for_keywords(keywords: list[str], video_keywords: list[str], max_cost_usd: float, videos_per_phrase: int = 8) -> dict:
-    from app.connectors.apify_counters import hashtag_candidates, tag_for
     from app.connectors.apify_social import ApifyBudgetReached
 
     out: dict = {"keywords": len(keywords), "cost_usd": 0.0}
@@ -213,41 +212,27 @@ async def _collect_social_for_keywords(keywords: list[str], video_keywords: list
     counters_reserve = len(keywords) * 0.012
 
     async def counters_part() -> None:
-        # Counters: total posts (and views) per hashtag, today's snapshot. A phrase is counted under the most specific tag that has
-        # returned counts before, else its own; a phrase whose tag comes back empty is tried once under its broadest tag
-        # ("foldable aluminum laptop stand" -> #laptopstand). A second upload the same day (or "Analyse again") does not pay for the
-        # hashtags already counted.
+        # Counters: total posts (and views) per hashtag, today's snapshot. A long phrase is counted under its own tag and its broadest
+        # ("foldable aluminum laptop stand" -> and #laptopstand) and the bigger of the two is the one kept from then on: TikTok answers for
+        # any string, so a made-up tag has an answer too, just a tiny one. A second upload the same day (or "Analyse again") does not pay for
+        # the hashtags already counted.
         if not settings.social_counters_enabled:
             out["counters"] = {"skipped": "hashtag counters are switched off"}
             return
         if not keywords:
             return
-        from app.connectors.apify_counters import collect
+        from app.connectors.apify_counters import collect, count_candidates
 
         try:
-            known = await hashtags_with_counts([t for k in keywords for t in hashtag_candidates(k)])
-            chosen = {k: tag_for(k, known) for k in keywords}
-            hashtags = list(dict.fromkeys(t for t in chosen.values() if t))
-            counted = await hashtags_counted_today(hashtags)
-            todo = [h for h in hashtags if h not in counted]
+            wanted = list(dict.fromkeys(t for k in keywords for t in count_candidates(k)))
+            counted = await hashtags_counted_today(wanted)
+            todo = [h for h in wanted if h not in counted]
             counters: dict = {"hashtags": len(todo), "inserted": 0, "failed": [], "cost_usd": 0.0, "already_fresh": len(counted)}
             if todo:
                 result = await collect(todo, include_trending=False)
                 counters["inserted"] += await insert_social_counters(result.counters)
                 counters["failed"] += result.failed
                 counters["cost_usd"] += result.cost_usd
-                answered = {c["hashtag"] for c in result.counters if (c.get("posts_total") or 0) >= settings.social_counters_min_tag_posts}
-                retry: list[str] = []
-                for k in keywords:  # nothing came back for its tag: the broadest tag (the one most likely to exist), once
-                    tag = chosen[k]
-                    broadest = (hashtag_candidates(k) or [tag])[-1]
-                    if tag in todo and tag not in answered and broadest != tag and broadest not in hashtags and broadest not in retry:
-                        retry.append(broadest)
-                if retry:
-                    again = await collect(retry, include_trending=False)
-                    counters["inserted"] += await insert_social_counters(again.counters)
-                    counters["cost_usd"] += again.cost_usd
-                    counters["retried_broader"] = {"asked": len(retry), "answered": len({c["hashtag"] for c in again.counters if (c.get("posts_total") or 0) >= settings.social_counters_min_tag_posts})}
             counters["cost_usd"] = round(counters["cost_usd"], 4)
             out["counters"] = counters
             out["cost_usd"] += counters["cost_usd"]
@@ -325,7 +310,7 @@ async def _run_social_counters() -> dict:
     from app.connectors.apify_counters import ApifyBudgetReached, all_candidate_hashtags, collect, counter_hashtags
 
     await refresh_client_keywords()
-    hashtags = counter_hashtags(await hashtags_with_counts(all_candidate_hashtags()))
+    hashtags = counter_hashtags(await hashtag_sizes(all_candidate_hashtags()))
     if not hashtags:
         return {"hashtags": 0}
     # Runs every day, counts only what is due: never counted, or last counted `social_counters_refresh_days` ago. A hashtag

@@ -170,11 +170,11 @@ def _task_env(monkeypatch, **overrides):
         return {}
 
     async def none_known(hashtags):
-        return set()
+        return {}
 
     monkeypatch.setattr(tasks, "refresh_client_keywords", no_refresh)
     monkeypatch.setattr(tasks, "latest_counter_dates", never_counted)
-    monkeypatch.setattr(tasks, "hashtags_with_counts", none_known)
+    monkeypatch.setattr(tasks, "hashtag_sizes", none_known)
     monkeypatch.setattr(settings, "social_counters_enabled", True)
     monkeypatch.setattr(settings, "apify_api_token", "test-token")
     for k, v in overrides.items():
@@ -263,13 +263,18 @@ def test_snapshots_are_idempotent_per_day_and_the_series_grows_one_row_a_week():
 # --- which hashtags are counted, and when ---------------------------------------------------------------------------
 
 
-def test_a_long_phrase_may_be_counted_under_a_broader_tag_and_the_one_that_has_data_wins():
+def test_a_long_phrase_is_counted_under_its_own_tag_and_its_broadest_and_the_bigger_count_wins():
     assert mod.hashtag_candidates("foldable aluminum laptop stand") == ["foldablealuminumlaptopstand", "aluminumlaptopstand", "laptopstand"]
-    assert mod.hashtag_candidates("dog bed") == ["dogbed"]
-    assert mod.hashtag_candidates("sleeping bag and pad") == ["sleepingbagandpad"]  # names two things: no broader tag
-    assert mod.tag_for("foldable aluminum laptop stand") == "foldablealuminumlaptopstand"  # nothing known: the most specific
-    assert mod.tag_for("foldable aluminum laptop stand", {"laptopstand"}) == "laptopstand"  # one that has returned counts before
-    assert mod.tag_for("foldable aluminum laptop stand", {"aluminumlaptopstand", "laptopstand"}) == "aluminumlaptopstand"
+    assert mod.count_candidates("foldable aluminum laptop stand") == ["foldablealuminumlaptopstand", "laptopstand"]  # not the one in between
+    assert mod.count_candidates("dog bed") == ["dogbed"] and mod.count_candidates("sleeping bag and pad") == ["sleepingbagandpad"]
+    assert mod.count_candidates("ab") == []
+    # nothing counted yet: the most specific; after the counts: the one with the most posts, on a tie the most specific
+    assert mod.tag_for("foldable aluminum laptop stand") == "foldablealuminumlaptopstand"
+    assert mod.tag_for("foldable aluminum laptop stand", {"foldablealuminumlaptopstand": 6, "laptopstand": 123_716}) == "laptopstand"
+    assert mod.tag_for("orthopedic dog bed", {"orthopedicdogbed": 5_000, "dogbed": 887_230}) == "dogbed"
+    assert mod.tag_for("pour over coffee dripper", {"unrelatedtag": 99}) == "pourovercoffeedripper"  # a tag that is not a candidate is ignored
+    assert mod.tag_for("cat scratcher lounge", {"catscratcherlounge": 240, "scratcherlounge": 240}) == "catscratcherlounge"  # a tie keeps the specific one
+    assert mod.tag_for("cat scratcher lounge", {"catscratcherlounge": 240, "scratcherlounge": 900}) == "scratcherlounge"
 
 
 class _Day:
@@ -326,23 +331,29 @@ def test_the_trending_feed_is_taken_on_tuesdays_only_and_nothing_due_means_no_ru
 
 
 @pytest.mark.skipif(not ADMIN_DSN, reason="TEST_ADMIN_DATABASE_URL not set — DB test skipped")
-def test_a_tag_counts_as_having_data_only_with_a_real_conversation():
-    """TikTok answers for any string ("#foldablealuminumlaptopstand": 6 posts): that is not a tag people use."""
+def test_the_size_of_a_tag_is_its_newest_count_on_the_platform_where_it_is_biggest():
     import asyncpg
-    from datetime import date
+    from datetime import date, timedelta
 
     from app import db as database
 
-    tags = ["zzlongtag", "zzrealtag", "zzemptytag"]
+    tags = ["zzlongtag", "zzrealtag", "zzemptytag", "zzgrowingtag"]
 
     async def run():
         admin = await asyncpg.connect(ADMIN_DSN.replace("postgresql+asyncpg://", "postgresql://"))
         try:
             await admin.execute("DELETE FROM social_hashtag_counters WHERE hashtag = ANY($1)", tags)
-            await admin.execute("INSERT INTO social_hashtag_counters (platform, hashtag, posts_total, captured_on) VALUES ('tiktok', 'zzlongtag', 6, $1), ('tiktok', 'zzrealtag', 123716, $1), ('instagram', 'zzemptytag', NULL, $1)", date.today())
-            return await database.hashtags_with_counts(tags)
+            today = date.today()
+            await admin.execute(
+                "INSERT INTO social_hashtag_counters (platform, hashtag, posts_total, captured_on) VALUES "
+                "('tiktok', 'zzlongtag', 6, $1), ('instagram', 'zzlongtag', 150, $1), ('tiktok', 'zzrealtag', 123716, $1), "
+                "('instagram', 'zzemptytag', NULL, $1), ('tiktok', 'zzgrowingtag', 100, $2), ('tiktok', 'zzgrowingtag', 120, $1)",
+                today, today - timedelta(days=7),
+            )
+            return await database.hashtag_sizes(tags)
         finally:
             await admin.execute("DELETE FROM social_hashtag_counters WHERE hashtag = ANY($1)", tags)
             await admin.close()
 
-    assert asyncio.run(run()) == {"zzrealtag"}
+    # the biggest platform, the newest count, and a tag that never answered is absent
+    assert asyncio.run(run()) == {"zzlongtag": 150, "zzrealtag": 123716, "zzgrowingtag": 120}

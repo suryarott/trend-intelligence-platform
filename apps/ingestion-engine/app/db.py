@@ -264,21 +264,22 @@ async def latest_counter_dates(hashtags: list[str]) -> dict[str, date]:
         return {r[0]: r[1] for r in rows}
 
 
-async def hashtags_with_counts(hashtags: list[str]) -> set[str]:
-    """The hashtags that have come back with a real conversation: at least settings.social_counters_min_tag_posts posts on one
-    platform (an empty answer stores nothing, and a made-up tag comes back with a handful of posts)."""
+async def hashtag_sizes(hashtags: list[str]) -> dict[str, int]:
+    """{hashtag: its post count on the platform where it is biggest, from the newest count}, for the hashtags counted before. A tag
+    is chosen by this size, not by a cutoff: growth can only be measured on a count big enough to show it."""
     if not hashtags:
-        return set()
+        return {}
     async with session() as db:
         rows = await db.execute(
-            select(social_hashtag_counters.c.hashtag)
-            .where(
-                social_hashtag_counters.c.hashtag.in_(hashtags),
-                social_hashtag_counters.c.posts_total >= settings.social_counters_min_tag_posts,
-            )
-            .distinct()
+            select(social_hashtag_counters.c.platform, social_hashtag_counters.c.hashtag, social_hashtag_counters.c.posts_total)
+            .where(social_hashtag_counters.c.hashtag.in_(hashtags), social_hashtag_counters.c.posts_total.is_not(None))
+            .order_by(social_hashtag_counters.c.platform, social_hashtag_counters.c.hashtag, social_hashtag_counters.c.captured_on.desc())
+            .distinct(social_hashtag_counters.c.platform, social_hashtag_counters.c.hashtag)
         )
-        return {r[0] for r in rows}
+        sizes: dict[str, int] = {}
+        for _platform, tag, posts in rows:
+            sizes[tag] = max(sizes.get(tag, 0), int(posts))
+        return sizes
 
 
 async def keywords_sampled_recently(keywords: list[str], days: int = 3) -> set[str]:

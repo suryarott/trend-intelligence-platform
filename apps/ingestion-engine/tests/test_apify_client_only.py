@@ -267,16 +267,10 @@ def social(monkeypatch):
     async def sampled(keywords, days=3):
         return log["sampled"] & set(keywords)
 
-    log["known"] = set()
-
-    async def known(hashtags):
-        return log["known"] & set(hashtags)
-
     monkeypatch.setattr(tasks, "insert_social_counters", insert_counters)
     monkeypatch.setattr(tasks, "insert_raw_signals", insert_signals)
     monkeypatch.setattr(tasks, "hashtags_counted_today", counted_today)
     monkeypatch.setattr(tasks, "keywords_sampled_recently", sampled)
-    monkeypatch.setattr(tasks, "hashtags_with_counts", known)
     monkeypatch.setattr(counters, "collect", collect)
     monkeypatch.setattr(settings, "apify_api_token", "test-token")
     monkeypatch.setattr(settings, "social_counters_enabled", True)
@@ -416,28 +410,14 @@ def test_the_budget_is_checked_when_a_run_is_about_to_start_not_when_it_was_queu
     assert any("stopped at" in note for note in results["apify_tiktok"].failed)
 
 
-def test_a_phrase_whose_tag_comes_back_empty_is_counted_once_under_a_broader_tag(social, monkeypatch):
+def test_a_long_phrase_is_counted_under_its_own_tag_and_its_broadest_a_short_one_under_one(social, monkeypatch):
+    """TikTok answers for any string, so the specific tag of a long phrase may be a made-up one (6 posts). Both are counted and the
+    bigger is kept from then on (app/connectors/apify_counters.py tag_for); no cutoff decides what is "real"."""
     fake = FakeSocial()
     monkeypatch.setattr(mod, "ApifySocialConnector", lambda: fake)
-    import app.connectors.apify_counters as counters
-
-    asked = []
-
-    async def collect(hashtags, today=None, include_trending=None):
-        asked.append(hashtags)
-        # TikTok answers for any string: the long tag comes back with a handful of posts (a real one: 6 posts), the broader one has a conversation
-        rows = [{"platform": "tiktok", "hashtag": h, "posts_total": 6 if h == "foldablealuminumlaptopstand" else 123_716} for h in hashtags]
-        return Counted(counters=rows)
-
-    monkeypatch.setattr(counters, "collect", collect)
-    out = asyncio.run(tasks._collect_social_for_keywords(["foldable aluminum laptop stand"], [], 2.0))
-    assert asked == [["foldablealuminumlaptopstand"], ["laptopstand"]]  # the broadest tag, once (not every one in between)
-    assert out["counters"]["retried_broader"] == {"asked": 1, "answered": 1}
-    # and a tag that has returned counts before is the one used from then on
-    asked.clear()
-    social["known"] = {"laptopstand"}
-    asyncio.run(tasks._collect_social_for_keywords(["foldable aluminum laptop stand"], [], 2.0))
-    assert asked == [["laptopstand"]]
+    out = asyncio.run(tasks._collect_social_for_keywords(["foldable aluminum laptop stand", "dog bed"], [], 2.0))
+    assert social["collect_calls"] == [(["foldablealuminumlaptopstand", "laptopstand", "dogbed"], False)]  # the tag in between is not worth a count
+    assert out["counters"]["hashtags"] == 3
 
 
 def test_counters_and_videos_run_at_the_same_time_not_one_after_the_other(social, monkeypatch):

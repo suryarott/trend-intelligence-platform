@@ -13,7 +13,10 @@ is on record. The steps:
   analysis   turn the new signals into trends, match them to the products, score opportunities and restock advice
   forecast   each product's demand forecast (or an early read, or "waiting for sales") and save it to the ledger
 
-Each step is isolated: one failing never stops the next. Paid steps stop at the run's budget (settings.onboarding_budget_usd).
+Reading the products comes first; every other step is independent of the others (each takes minutes waiting on a different provider)
+and they run together, so a run takes as long as its slowest step, not the sum of all of them. Each step is isolated: one failing never
+stops another. Paid steps share the run's budget (settings.onboarding_budget_usd) in fixed allowances, so running together cannot
+spend more than running one after another could.
 The engines are asked through app/engines.py; their task code is in apps/ingestion-engine and apps/forecasting-engine.
 """
 
@@ -49,6 +52,9 @@ STEPS = [
 ]
 STALE_AFTER = timedelta(hours=2)  # a run still "running" after this was lost with its worker
 PRICE_SEARCH_COST = 0.002
+# What each paid step may spend. They run together, so each is given its share up front instead of "whatever is left when it starts"
+# (which would let all of them spend the whole budget at once); social gets the rest of the budget, up to its own cap.
+ALLOWANCES = {"history": 0.75, "volume": 0.1, "signals": 0.6, "prices": 0.25}
 PRICE_POLLS, PRICE_POLL_SECONDS = 3, 25
 
 
@@ -68,10 +74,16 @@ class Context:
     keywords: list[str] = field(default_factory=list)
     video_keywords: list[str] = field(default_factory=list)
     product_ids: list[uuid.UUID] = field(default_factory=list)
+    caps: dict[str, float] = field(default_factory=dict)
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # the run row is rewritten whole, so steps finishing together must take turns
 
     @property
     def remaining(self) -> float:
         return max(0.0, self.budget - self.spent)
+
+    def cap(self, step: str) -> float:
+        """What this step may spend now: its allowance, and never more than the budget not yet spent."""
+        return min(self.caps.get(step, self.budget), self.remaining)
 
 
 # --- the run record -----------------------------------------------------------------------------------------------
@@ -97,7 +109,7 @@ async def create_run(db, organization_id: uuid.UUID, trigger: str, upload_id: uu
 
 
 async def _update(ctx: Context, index: int | None = None, **step_fields) -> None:
-    async with fresh_worker_session() as db:
+    async with ctx.lock, fresh_worker_session() as db:
         await set_tenant(db, ctx.org_id)
         run = await db.get(OnboardingRun, ctx.run_id)
         if run is None:
@@ -157,7 +169,7 @@ async def step_products(ctx: Context) -> StepResult:
 async def step_history(ctx: Context) -> StepResult:
     if not ctx.keywords:
         return StepResult("skipped", "No search phrases.")
-    out = await engines.call_engine("forecasting", "app.tasks.run_market_trend_refresh_for", {"keywords": ctx.keywords, "max_cost_usd": min(ctx.remaining, 0.75)})
+    out = await engines.call_engine("forecasting", "app.tasks.run_market_trend_refresh_for", {"keywords": ctx.keywords, "max_cost_usd": ctx.cap("history")})
     good, bad = out.get("ok", 0) + out.get("broader", 0), out.get("failed", 0)
     parts = [f"{good} Google curves read"]
     if out.get("already_fresh"):
@@ -187,7 +199,7 @@ async def step_volume(ctx: Context) -> StepResult:
 async def step_signals(ctx: Context) -> StepResult:
     if not ctx.keywords:
         return StepResult("skipped", "No search phrases.")
-    out = await engines.call_engine("ingestion", "app.tasks.collect_for_keywords", {"keywords": ctx.keywords, "max_cost_usd": min(ctx.remaining, 0.6)})
+    out = await engines.call_engine("ingestion", "app.tasks.collect_for_keywords", {"keywords": ctx.keywords, "max_cost_usd": ctx.cap("signals")})
     trends, volumes = out.get("google_trends", {}), out.get("dataforseo_keywords", {})
     if "skipped" in trends and "skipped" in volumes:
         return StepResult("skipped", "The market-signal collectors are switched off.")
@@ -197,7 +209,7 @@ async def step_signals(ctx: Context) -> StepResult:
 
 
 async def step_social(ctx: Context) -> StepResult:
-    budget = min(ctx.remaining, settings.onboarding_social_budget_usd)
+    budget = ctx.cap("social")
     if budget <= 0:
         return StepResult("skipped", "No budget left for social data.")
     if not ctx.keywords:
@@ -255,7 +267,7 @@ async def step_prices(ctx: Context) -> StepResult:
                 continue
             if room <= 0:
                 break
-            if ctx.remaining - spent < PRICE_SEARCH_COST:
+            if ctx.cap("prices") - spent < PRICE_SEARCH_COST:
                 break
             try:
                 row, new = await price_checks.ensure_reading(db, keyword, market.location_code, market.language_code, 7, api)
@@ -370,20 +382,26 @@ async def run_pipeline(organization_id: uuid.UUID, run_id: uuid.UUID) -> dict:
             return {"skipped": "no running analysis with that id"}
         budget = float(run.budget_usd)
     ctx = Context(org_id=organization_id, run_id=run_id, budget=budget)
-    failed = 0
-    for index, (key, _label) in enumerate(STEPS):
+    ctx.caps = {**ALLOWANCES, "social": max(0.0, min(settings.onboarding_social_budget_usd, budget - sum(ALLOWANCES.values())))}
+    outcomes: dict[str, str] = {}
+
+    async def run_step(index: int, key: str) -> None:
         await _update(ctx, index, status="running", started_at=datetime.now(timezone.utc).isoformat())
         if key != "products" and not ctx.product_ids:
             result = StepResult("skipped", "No products to analyse yet.")
         else:
             try:
                 result = await HANDLERS[key](ctx)
-            except Exception as exc:  # noqa: BLE001 — one step never stops the next
+            except Exception as exc:  # noqa: BLE001 — one step never stops another
                 logger.exception("onboarding step %s failed", key)
                 result = StepResult("failed", f"{type(exc).__name__}: {exc}"[:300])
         ctx.spent += result.cost
-        failed += result.status == "failed"
+        outcomes[key] = result.status
         await _update(ctx, index, status=result.status, detail=result.detail, cost_usd=round(result.cost, 4), finished_at=datetime.now(timezone.utc).isoformat())
+
+    await run_step(0, "products")  # the others need the products and their search phrases
+    await asyncio.gather(*(run_step(i, key) for i, (key, _label) in enumerate(STEPS) if key != "products"))
+    failed = sum(1 for status in outcomes.values() if status == "failed")
     done = failed < len(STEPS)
     await _finish(ctx, "completed" if done else "failed", None if done else "Every step failed.")
     return {"status": "completed" if done else "failed", "spent_usd": round(ctx.spent, 4), "failed_steps": failed}

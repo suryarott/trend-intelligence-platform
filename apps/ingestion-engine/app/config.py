@@ -124,10 +124,6 @@ class Settings(BaseSettings):
     # hashtag added on a Wednesday gets its second count 6 days later, not up to 13, and growth (which needs two counts at least 5 days
     # apart) shows a week sooner. About the same spend: each hashtag is still counted about once a week.
     social_counters_refresh_days: int = 6
-    # A hashtag with fewer posts than this is not a tag people use: TikTok answers for any string ("#foldablealuminumlaptopstand":
-    # 6 posts), so an answer alone does not mean the phrase has a conversation. Such a phrase is counted under a broader tag.
-    # Kept in step with MIN_TAG_POSTS in apps/api/app/insights.py. [ASSUMPTION]
-    social_counters_min_tag_posts: int = 100
     # The counters job refuses to start once the Apify account has used this much this billing month
     # (the account's own usage limit in the Apify console is a second, separate stop).
     apify_monthly_budget_usd: float = 18.0

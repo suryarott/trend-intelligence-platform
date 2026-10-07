@@ -13,6 +13,11 @@ progress, then a row per product.
 
 ## What happens, in order
 
+Reading the products comes first; the other seven steps are independent and run together, so a run takes as long as its slowest
+step (social, about 5 minutes) instead of the sum of all of them (about 12 to 14 for a new client). Each paid step has its share of the
+budget up front (history $0.75, volume $0.10, signals $0.60, prices $0.25, social the rest up to $2.00), so running together cannot spend
+more than running one after another could.
+
 A catalog upload that lands at least one product calls `start_onboarding_run`. It records a run (one at a time per client; a
 run still "running" after 2 hours is marked failed) and queues the task. "Analyse again" on the catalog page does the same
 (`POST /pipeline/run`, client admin and manager only).
@@ -46,9 +51,9 @@ social, which is in line. Videos are most of it. A repeat run costs a few cents:
   for the product type in 2 or 3 words with no material or feature words, and hyphens and "usbc" are normalised
   (`clean_search_query`). A phrase that still has no volume is also looked up under its broader phrases (leading words dropped,
   down to two: `app/phrases.py`, one copy per service), each cached under its own name, and the table shows the closest one that
-  has searches and says which ("for 'laptop stand'"). The same broader phrase is a hashtag fallback: a long tag that TikTok answers
-  with a handful of posts is not a conversation (`social_counters_min_tag_posts`, 100), so the phrase is counted under its broadest
-  tag.
+  has searches and says which ("for 'laptop stand'"). The same broader phrase is a hashtag option: a long phrase is counted under
+  its own tag and its broadest, and the one with more posts is kept (TikTok answers for any string, so a made-up tag has a tiny answer;
+  a 100-post cutoff I first used was removed because the data has no gap to put it in: `docs/THRESHOLD_EVIDENCE.md`).
 - **Video yield.** The pull never asked Apify for recent videos: it paid for old ones and dropped them (unfiltered TikTok: 2 of 15
   videos under 14 days old, ages up to 674 days). Now TikTok asks for the past week, most liked (`searchSection=/video` is required
   with the filters), YouTube for the week by views: 8 of 8 from the last week, none dropped. Live check: 32 videos for $0.13, where
