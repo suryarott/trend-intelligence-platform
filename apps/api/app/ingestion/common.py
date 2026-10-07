@@ -11,6 +11,7 @@ one caller and didn't need to be its own module.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 import langdetect
@@ -23,6 +24,7 @@ from app.models import RawSignal, TrendSource
 from app.query_relevance import is_unrelated, parse_rising_query
 
 _MIN_TEXT_LENGTH = 12
+_JUDGE_CONCURRENCY = 4  # model calls in flight at once, as in the catalog import
 _MIN_ALPHA_RATIO = 0.4
 
 
@@ -67,6 +69,26 @@ EVIDENCE_FIELDS = (
 )
 
 
+async def _judge_unrelated(db: AsyncSession, items: list[tuple]) -> dict[int, bool]:
+    """{index: is it unrelated} for the NEW rising-search items. Each needs one model call, which made a batch of a few hundred
+    take over ten minutes one at a time; a few at a time is several times faster. Items that already exist, that are spam
+    by the cheap rule or that are not rising searches are not asked about (the same calls as before, only concurrent)."""
+    new: list[int] = []
+    for i, item in enumerate(items):
+        source, external_id, raw_text = item[:3]
+        if _looks_like_spam(raw_text) or parse_rising_query(raw_text) is None:
+            continue
+        if await db.scalar(select(RawSignal.id).where(RawSignal.source == source, RawSignal.external_id == external_id)) is None:
+            new.append(i)
+    gate = asyncio.Semaphore(_JUDGE_CONCURRENCY)
+
+    async def judge(i: int) -> tuple[int, bool]:
+        async with gate:
+            return i, await looks_unrelated(items[i][2])
+
+    return dict(await asyncio.gather(*(judge(i) for i in new)))
+
+
 async def ingest_raw_signals(db: AsyncSession, items: list[tuple]) -> dict:
     """Schema validation, spam/language filter, then embedding — in that
     order, so a filtered-out signal never pays for an embedding call it'll
@@ -92,8 +114,9 @@ async def ingest_raw_signals(db: AsyncSession, items: list[tuple]) -> dict:
     skipped_existing = 0
     filtered_spam = 0
     filtered_language = 0
+    unrelated = await _judge_unrelated(db, items)
 
-    for item in items:
+    for index, item in enumerate(items):
         source, external_id, raw_text, engagement = item[:4]
         evidence = {k: v for k, v in (item[4] if len(item) > 4 else {}).items() if k in EVIDENCE_FIELDS}
         existing = await db.scalar(
@@ -103,7 +126,7 @@ async def ingest_raw_signals(db: AsyncSession, items: list[tuple]) -> dict:
             skipped_existing += 1
             continue
 
-        is_spam = _looks_like_spam(raw_text) or await looks_unrelated(raw_text)
+        is_spam = _looks_like_spam(raw_text) or unrelated.get(index, False)
         try:
             language = langdetect.detect(raw_text) if not is_spam else None
         except langdetect.LangDetectException:

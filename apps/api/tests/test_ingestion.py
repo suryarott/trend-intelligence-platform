@@ -111,3 +111,38 @@ async def test_staged_evidence_reaches_raw_signals(admin_conn, fake_embedder):
         await admin_conn.execute("UPDATE trend_sources SET enabled = false WHERE name = 'apify_tiktok'")
         await admin_conn.execute("DELETE FROM raw_signals WHERE external_id = $1", ext)
         await admin_conn.execute("DELETE FROM staged_raw_signals WHERE external_id = $1", ext)
+
+
+async def test_the_model_check_on_rising_searches_runs_a_few_at_a_time_and_only_for_new_ones(admin_conn, fake_embedder, monkeypatch):
+    """One model call per new rising search made a batch of a few hundred take over ten minutes one at a time (found on the
+    first production upload). They now run up to 4 at once; items already stored, spam and plain signals are not asked about."""
+    import asyncio
+
+    tag = f"rise{uuid.uuid4().hex[:8]}"
+    rising = lambda i: (f'"{tag} gadget {i}" is a rising search query related to "trail shoes" (Google Trends, US) today up {100 + i}%')  # noqa: E731
+    asked, in_flight, peak = [], [0], [0]
+
+    async def judge(text):
+        asked.append(text)
+        in_flight[0] += 1
+        peak[0] = max(peak[0], in_flight[0])
+        await asyncio.sleep(0.05)
+        in_flight[0] -= 1
+        return int(text.split(f"{tag} gadget ")[1].split('"')[0]) % 2 == 0  # even numbers are "unrelated"
+
+    monkeypatch.setattr(common, "looks_unrelated", judge)
+    try:
+        async with fresh_worker_session() as db:
+            await common.ingest_raw_signals(db, [("google_trends", f"{tag}-0", rising(0), 1)])  # already stored when the batch arrives
+        asked.clear()
+        batch = [("google_trends", f"{tag}-{i}", rising(i), 1) for i in range(0, 9)]
+        batch += [("reddit", f"{tag}-spam", "!!!", 1), ("reddit", f"{tag}-plain", f"Shoppers keep asking about {tag} trail running shoes", 1)]
+        async with fresh_worker_session() as db:
+            result = await common.ingest_raw_signals(db, batch)
+        assert sorted(asked) == sorted(rising(i) for i in range(1, 9))  # the stored one, the spam and the plain signal were not asked
+        assert 1 < peak[0] <= common._JUDGE_CONCURRENCY
+        assert result["skipped_existing"] == 1 and result["inserted"] == 10
+        flagged = {r["external_id"] for r in await admin_conn.fetch("SELECT external_id FROM raw_signals WHERE external_id LIKE $1 AND is_spam", f"{tag}-%")}
+        assert flagged == {f"{tag}-{i}" for i in (0, 2, 4, 6, 8)} | {f"{tag}-spam"}  # 0 was stored (and judged) first
+    finally:
+        await _cleanup(admin_conn, tag)

@@ -203,10 +203,16 @@ async def step_social(ctx: Context) -> StepResult:
     if out.get("note"):
         return StepResult("skipped", out["note"])
     counters, videos = out.get("counters", {}), out.get("videos", {})
+    cost = float(out.get("cost_usd") or 0)  # counted whatever the rest of this step makes of the answer
     posted = sum(v.get("inserted", 0) for k, v in videos.items() if isinstance(v, dict) and k.startswith("apify_"))
-    reasons = [r for r in (counters.get("skipped"), videos.get("skipped"), counters.get("failed"), videos.get("failed")) if r]
+    # a problem is text, or a list of texts (the engine lists each hashtag or item that came back empty)
+    reasons = [r if isinstance(r, str) else "; ".join(str(x) for x in r)
+               for r in (counters.get("skipped"), videos.get("skipped"), counters.get("failed"), videos.get("failed")) if r]
+    for source, result in videos.items():
+        if source.startswith("apify_") and isinstance(result, dict) and result.get("failed"):
+            reasons.append(result["failed"] if isinstance(result["failed"], str) else "; ".join(str(x) for x in result["failed"]))
     if not counters.get("inserted") and not posted and reasons:
-        return StepResult("skipped" if all("switched off" in r or "budget" in r.lower() for r in reasons) else "failed", str(reasons[0])[:220], float(out.get("cost_usd") or 0))
+        return StepResult("skipped" if all("switched off" in r or "budget" in r.lower() for r in reasons) else "failed", reasons[0][:220], cost)
     detail = f"{counters.get('inserted', 0)} hashtag counts, {posted} recent videos sampled"
     reused = []  # a repeat run does not pay for what was collected a moment ago
     if counters.get("already_fresh"):
@@ -214,7 +220,7 @@ async def step_social(ctx: Context) -> StepResult:
     if videos.get("already_fresh"):
         reused.append(f"{videos['already_fresh']} phrases' videos already sampled in the last 3 days")
     notes = reused + reasons[:1]
-    return StepResult("done", detail + (f"; {'; '.join(notes)}" if notes else ""), float(out.get("cost_usd") or 0))
+    return StepResult("done", (detail + (f"; {'; '.join(notes)}" if notes else ""))[:400], cost)
 
 
 def _merchant_api():

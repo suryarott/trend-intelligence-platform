@@ -112,7 +112,7 @@ async def world(admin_conn, make_org):
         if keyword:
             cleanup.append(f"DELETE FROM keyword_market_trends WHERE keyword = '{keyword}'")
             cleanup.append(f"DELETE FROM keyword_search_volume WHERE keyword = '{keyword}'")
-            cleanup.append(f"DELETE FROM raw_signals WHERE query = '{keyword}'")
+            cleanup.append(f"DELETE FROM staged_raw_signals WHERE query = '{keyword}'")
         if tag:
             cleanup.append(f"DELETE FROM social_hashtag_counters WHERE hashtag = '{tag}'")
 
@@ -207,6 +207,27 @@ async def test_a_repeat_run_says_what_it_did_not_pay_for_again(world, quiet, eng
     social = steps(await world.run_row(org, run_id))["social"]
     assert social["status"] == "done" and social["cost_usd"] == 0
     assert social["detail"] == "0 hashtag counts, 0 recent videos sampled; 12 hashtags already counted today; 6 phrases' videos already sampled in the last 3 days"
+
+
+async def test_a_social_answer_with_lists_of_problems_is_shown_and_its_cost_still_counted(world, quiet, engines_ok):
+    """The first production run failed this step on a TypeError (the engine lists each empty hashtag) and recorded $0 for what it spent."""
+    org = await world.org()
+    await world.product(org, "Yoga Mat", "Fitness", "yoga mat")
+    engines_ok.answers["app.tasks.collect_social_for_keywords"] = {
+        "counters": {"inserted": 22, "failed": ["instagram: 5 of 15 hashtags returned no counts"]},
+        "videos": {"apify_tiktok": {"inserted": 30, "failed": ["1 item(s) failed to parse"]}, "apify_youtube": {"inserted": 29, "failed": []}}, "cost_usd": 0.6526}
+    run_id = await world.new_run(org)
+    await pipeline.run_pipeline(org, run_id)
+    row = await world.run_row(org, run_id)
+    social = steps(row)["social"]
+    assert social["status"] == "done" and social["cost_usd"] == pytest.approx(0.6526)
+    assert social["detail"] == "22 hashtag counts, 59 recent videos sampled; instagram: 5 of 15 hashtags returned no counts"
+
+    engines_ok.answers["app.tasks.collect_social_for_keywords"] = {"counters": {"failed": ["instagram: nothing came back"]}, "videos": {"failed": "boom"}, "cost_usd": 0.12}
+    run_id = await world.new_run(org)
+    await pipeline.run_pipeline(org, run_id)
+    social = steps(await world.run_row(org, run_id))["social"]
+    assert social["status"] == "failed" and social["detail"] == "instagram: nothing came back" and social["cost_usd"] == pytest.approx(0.12)
 
 
 async def test_with_no_products_every_step_says_so_and_no_engine_is_called(world, quiet, engines_ok):
@@ -399,7 +420,7 @@ async def test_insights_put_each_products_market_search_volume_virality_forecast
         await admin_conn.execute("INSERT INTO social_hashtag_counters (platform, hashtag, posts_total, captured_on) VALUES ('tiktok', $1, $2, current_date - $3::int)", tag, posts, days_ago)
     for i in range(4):
         await admin_conn.execute(
-            "INSERT INTO raw_signals (source, external_id, raw_text, query, published_at, metrics) VALUES ('apify_tiktok', $1, 'video', $2, now() - interval '2 days', $3::jsonb)",
+            "INSERT INTO staged_raw_signals (source, external_id, raw_text, query, published_at, metrics) VALUES ('apify_tiktok', $1, 'video', $2, now() - interval '2 days', $3::jsonb)",
             f"v-{uuid.uuid4()}", kw, json.dumps({"views": 200_000, "likes": 9000, "comments": 500, "shares": 500}))
     trend = await make_trend("yoga mat revival")
     await admin_conn.execute("INSERT INTO trend_product_mapping (trend_id, product_id, organization_id, match_score, semantic_sim, attribute_overlap, category_match) VALUES ($1, $2, $3, 0.9, 0.9, 0.5, 1.0)", trend, mine, org)

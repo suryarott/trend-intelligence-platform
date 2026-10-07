@@ -24,7 +24,7 @@ from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.models import (
     KeywordMarketTrend, KeywordSearchVolume, Opportunity, Organization, Product, ProductPriceTracking, PurchaseRecommendation,
-    RawSignal, SocialHashtagCounter, Trend, TrendProductMapping,
+    SocialHashtagCounter, StagedRawSignal, Trend, TrendProductMapping,
 )
 from app.outcome_ledger import best_recommendation
 from app.product_forecasts import forecast_product, load_inputs, today_utc
@@ -89,8 +89,10 @@ async def build_insights(db, org: Organization) -> list[dict]:
                 "platform": c.platform, "captured_on": c.captured_on, "posts_total": c.posts_total, "views_total": c.views_total,
             })
     videos: dict[str, list[dict]] = {}
+    # From the ingestion engine's own table, not raw_signals: the videos are there the moment they are collected, while raw_signals
+    # only gets them after the (slow) ingest of everything else waiting. Rows are kept after they are processed.
     for s in (await db.execute(
-        select(RawSignal).where(RawSignal.source.in_(VIDEO_SOURCES), RawSignal.query.in_(wanted), RawSignal.published_at >= now - timedelta(days=VIDEO_WINDOW_DAYS))
+        select(StagedRawSignal).where(StagedRawSignal.source.in_(VIDEO_SOURCES), StagedRawSignal.query.in_(wanted), StagedRawSignal.published_at >= now - timedelta(days=VIDEO_WINDOW_DAYS))
     )).scalars().all():
         m = s.metrics or {}
         videos.setdefault((s.query or "").lower(), []).append({
