@@ -155,7 +155,12 @@ async def create_run(db, organization_id: uuid.UUID, trigger: str, upload_id: uu
     started = await db.scalar(select(func.count()).select_from(OnboardingRun).where(OnboardingRun.created_at >= now - timedelta(hours=24))) or 0
     if started >= settings.onboarding_runs_per_day:
         raise RunRefused("client_limit", f"The analysis has already run {started} times in the last 24 hours (the limit is {settings.onboarding_runs_per_day}). Try again tomorrow.")
-    if await platform_spend_last_day() + settings.onboarding_budget_usd > settings.onboarding_daily_budget_usd:
+    try:
+        spent_today = await platform_spend_last_day()
+    except Exception:  # noqa: BLE001 — a guard that cannot be read must not silently switch the analysis off (it did, 2026-10-07)
+        logger.exception("could not read the platform's spend for the last 24 hours: starting the run; the per-client limit and the run's own budget still apply")
+        spent_today = 0.0
+    if spent_today + settings.onboarding_budget_usd > settings.onboarding_daily_budget_usd:
         raise RunRefused("platform_limit", "The analysis is paused for today. It will be available again tomorrow.")
     count = await db.scalar(select(func.count()).select_from(Product).where(Product.status != WATCH_STATUS)) or 0
     run = OnboardingRun(

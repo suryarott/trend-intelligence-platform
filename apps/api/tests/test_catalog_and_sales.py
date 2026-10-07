@@ -2,6 +2,7 @@
 sales CSV (re-uploads replace days instead of double-counting; unmatched
 SKUs link once the product exists)."""
 
+import json
 import uuid
 
 import pytest
@@ -246,5 +247,7 @@ async def test_an_analysis_that_cannot_start_does_not_fail_the_catalog_import(ad
     try:
         up = await _upload(admin_conn, "catalog_uploads", org_id, "name,description\nTrail Runner,Light shoe\n", catalog_task._parse_catalog_csv)
         assert up["status"] == "completed" and up["success_count"] == 1  # the products are in; only the analysis did not start
+        notes = json.loads(up["errors"]) if isinstance(up["errors"], str) else up["errors"]
+        assert any(n["severity"] == "warning" and "Analyse again" in n["message"] for n in notes)  # and the client is told
     finally:
         await admin_conn.execute("DELETE FROM catalog_uploads WHERE organization_id = $1", org_id)

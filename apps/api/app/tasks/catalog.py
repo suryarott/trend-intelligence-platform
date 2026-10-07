@@ -359,5 +359,9 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
             import logging
 
             logging.getLogger(__name__).exception("could not start the analysis for organization %s", organization_id)
+            # and the client is told, not only the server log: it can be started by hand ("Analyse again")
+            await set_tenant(db, organization_id)  # the last commit ended the tenant setting (row-level security matches nothing without it)
+            upload.errors = [*(upload.errors or []), {"row": 0, "severity": "warning", "message": "Your products were imported, but the market analysis could not start. Use \"Analyse again\" on the catalog page."}]
+            await db.commit()
 
     return {"success_count": upload.success_count, "error_count": row_errors}

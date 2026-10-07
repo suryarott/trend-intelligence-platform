@@ -722,3 +722,15 @@ async def test_a_budget_smaller_than_the_steps_shares_shrinks_them_in_proportion
     caps = [engines_ok.asked("app.tasks.run_market_trend_refresh_for")[0]["max_cost_usd"], engines_ok.asked("app.tasks.collect_for_keywords")[0]["max_cost_usd"]]
     assert caps == [pytest.approx(0.75 * 1.0 / 1.7), pytest.approx(0.6 * 1.0 / 1.7)]  # 1.00 of budget against shares that add up to 1.70
     assert not engines_ok.asked("app.tasks.collect_social_for_keywords")  # nothing is left for social
+
+
+async def test_a_guard_that_cannot_be_read_does_not_stop_the_analysis_and_says_so(world, monkeypatch, caplog):
+    """On production the worker had no login for the cross-tenant read, the guard raised, and no upload started an analysis (silently)."""
+    async def unreachable():
+        raise OSError("Connect call failed ('127.0.0.1', 5432)")
+
+    monkeypatch.setattr(pipeline, "platform_spend_last_day", unreachable)
+    org = await world.org()
+    run_id = await _create(org)  # the run starts; the per-client limit and the run's budget still hold
+    assert run_id
+    assert "could not read the platform's spend" in caplog.text
