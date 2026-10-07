@@ -1,0 +1,156 @@
+"""Amazon snapshots (app/connectors/amazon_products.py and the daily task): the response is read into one row per ASIN, searches are posted
+and collected with their real cost, a phrase that fails is reported and does not stop the others, and the task takes only phrases that are
+due, only when it is switched on, and stops at its budgets."""
+
+import asyncio
+from datetime import date, timedelta
+
+import httpx
+import pytest
+
+from app import tasks
+from app.config import settings
+from app.connectors import amazon_products as ap
+
+DAY = date(2026, 10, 7)
+
+
+def item(asin, rank, **over):
+    base = {"type": "amazon_serp", "data_asin": asin, "rank_absolute": rank, "title": f"Listing {asin}", "price_from": 19.99,
+            "rating": {"value": 4.6, "votes_count": 552}, "bought_past_month": 10000, "is_best_seller": False, "is_amazon_choice": False}
+    return {**base, **over}
+
+
+def test_the_response_becomes_one_row_per_asin_with_the_best_rank_and_organic_listings_only():
+    rows = ap.parse_listings("resistance bands", DAY, [
+        item("B000000001", 3), item("B000000002", 1, bought_past_month=None, rating=None, is_best_seller=True), item("B000000001", 2),  # B1 repeats: rank 2 is kept
+        {"type": "amazon_paid", "data_asin": "B000000003", "rank_absolute": 4},  # not an organic listing
+        item(None, 5),  # no ASIN
+        item("../etc/passwd", 6),  # not an ASIN: it would end up in a link
+    ])
+    assert [(r["asin"], r["rank"]) for r in rows] == [("B000000002", 1), ("B000000001", 2)]
+    b1 = rows[1]
+    assert (b1["phrase"], b1["captured_on"], b1["price"], b1["rating"], b1["reviews"], b1["bought_past_month"]) == ("resistance bands", DAY, 19.99, 4.6, 552, 10000)
+    b2 = rows[0]
+    assert (b2["rating"], b2["reviews"], b2["bought_past_month"], b2["best_seller"]) == (None, None, None, True)  # missing fields stay empty
+
+
+def _connector(monkeypatch, handler):
+    monkeypatch.setattr(settings, "dataforseo_login", "login")
+    monkeypatch.setattr(settings, "dataforseo_password", "secret")
+    monkeypatch.setattr(settings, "amazon_poll_seconds", 12)  # two polling rounds
+    real = httpx.AsyncClient
+    monkeypatch.setattr(ap.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr(ap.asyncio, "sleep", no_sleep)
+    return ap.AmazonProductsConnector()
+
+
+def test_searches_are_posted_polled_and_costed_and_one_failure_does_not_stop_the_rest(monkeypatch):
+    polled = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/task_post"):
+            import json
+
+            posted = json.loads(request.content)
+            assert all(t["location_code"] == 2840 and t["language_code"] == "en_US" for t in posted)
+            return httpx.Response(200, json={"tasks": [
+                {"id": "t-ok", "status_code": 20100, "cost": 0.003}, {"id": "t-bad", "status_code": 40501, "status_message": "Invalid field", "cost": 0},
+                {"id": "t-slow", "status_code": 20100, "cost": 0.003}, {"id": "t-err", "status_code": 20100, "cost": 0.003}]})
+        task_id = request.url.path.rsplit("/", 1)[-1]
+        if task_id == "t-ok":
+            polled["n"] += 1
+            if polled["n"] == 1:  # queued the first time
+                return httpx.Response(200, json={"tasks": [{"status_code": 40602, "status_message": "Task In Queue"}]})
+            return httpx.Response(200, json={"tasks": [{"status_code": 20000, "result": [{"items": [item("B000000001", 1), item("B000000002", 2)]}]}]})
+        if task_id == "t-err":
+            return httpx.Response(200, json={"tasks": [{"status_code": 50000, "status_message": "Internal error"}]})
+        return httpx.Response(200, json={"tasks": [{"status_code": 40601, "status_message": "Task Handed"}]})  # t-slow never finishes
+
+    result = asyncio.run(_connector(monkeypatch, handler).fetch_for(["yoga mat", "bad phrase", "slow phrase", "err phrase"], DAY))
+    assert [(r["phrase"], r["asin"]) for r in result.rows] == [("yoga mat", "B000000001"), ("yoga mat", "B000000002")]
+    assert result.cost_usd == pytest.approx(0.009)  # what DataForSEO billed for the created tasks
+    assert sorted(f.split(":")[0] for f in result.failed) == ["bad phrase", "err phrase", "slow phrase"]
+    assert any("Invalid field" in f for f in result.failed) and any("still queued" in f for f in result.failed)
+
+
+# --- the daily task ------------------------------------------------------------------------------------------------------------
+
+
+class Stub:
+    """Replaces the engine's database and quota calls and the connector, and remembers what the task asked."""
+
+    def __init__(self, monkeypatch, phrases, last=None, switch=True, budget=True):
+        self.asked, self.reserved, self.inserted = [], [], []
+        monkeypatch.setattr(settings, "amazon_snapshots_enabled", True)
+        monkeypatch.setattr(settings, "dataforseo_connector_enabled", True)
+        monkeypatch.setattr(settings, "dataforseo_login", "login")
+        monkeypatch.setattr(settings, "dataforseo_password", "secret")
+        monkeypatch.setattr(settings, "amazon_refresh_days", 6)
+        monkeypatch.setattr(settings, "amazon_max_phrases_per_run", 60)
+        outer = self
+
+        async def seeds():
+            return phrases
+
+        async def dates(ps):
+            return {p: d for p, d in (last or {}).items() if p in ps}
+
+        async def on(name):
+            assert name == "amazon_snapshots"
+            return switch
+
+        async def reserve(source, limit, period="month", cost=1):
+            outer.reserved.append((source, cost))
+            return budget
+
+        async def insert(rows):
+            outer.inserted.extend(rows)
+            return len(rows)
+
+        class FakeConnector:
+            async def fetch_for(self, due, today):
+                outer.asked.append(list(due))
+                return ap.AmazonResult(rows=[{"phrase": p, "asin": "B1"} for p in due], failed=[], cost_usd=0.003 * len(due))
+
+        monkeypatch.setattr(tasks, "client_seed_keywords", seeds)
+        monkeypatch.setattr(tasks, "amazon_snapshot_dates", dates)
+        monkeypatch.setattr(tasks, "switch_is_on", on)
+        monkeypatch.setattr(tasks, "try_reserve", reserve)
+        monkeypatch.setattr(tasks, "insert_amazon_snapshots", insert)
+        monkeypatch.setattr(ap, "AmazonProductsConnector", FakeConnector)
+
+
+def test_the_task_takes_only_the_phrases_that_are_due(monkeypatch):
+    today = date.today()
+    stub = Stub(monkeypatch, ["new", "old", "fresh"], last={"old": today - timedelta(days=6), "fresh": today - timedelta(days=5)})
+    out = asyncio.run(tasks._run_amazon_snapshots())
+    assert stub.asked == [["new", "old"]]  # "fresh" was read 5 days ago, "old" 6
+    assert out["due"] == 2 and out["inserted"] == 2 and out["cost_usd"] == pytest.approx(0.006)
+    assert stub.reserved == [("dataforseo_amazon", 2)]  # the daily budget is claimed for what will be asked
+
+
+def test_nothing_due_means_no_paid_call_and_a_run_is_capped(monkeypatch):
+    today = date.today()
+    stub = Stub(monkeypatch, ["a", "b"], last={"a": today, "b": today})
+    assert asyncio.run(tasks._run_amazon_snapshots()) == {"phrases": 2, "due": 0} and stub.asked == [] and stub.reserved == []
+    monkeypatch.setattr(settings, "amazon_max_phrases_per_run", 2)
+    stub = Stub(monkeypatch, ["a", "b", "c", "d"])
+    monkeypatch.setattr(settings, "amazon_max_phrases_per_run", 2)
+    asyncio.run(tasks._run_amazon_snapshots())
+    assert stub.asked == [["a", "b"]]  # the clients' own products come first, the rest wait for the next run
+
+
+@pytest.mark.parametrize("what", ["env off", "no credentials", "admin switch off", "budget used up"])
+def test_the_task_does_nothing_and_says_why_when_it_is_off_or_out_of_budget(monkeypatch, what):
+    stub = Stub(monkeypatch, ["a"], switch=what != "admin switch off", budget=what != "budget used up")
+    if what == "env off":
+        monkeypatch.setattr(settings, "amazon_snapshots_enabled", False)
+    if what == "no credentials":
+        monkeypatch.setattr(settings, "dataforseo_login", "")
+    out = asyncio.run(tasks._run_amazon_snapshots())
+    assert out["skipped_disabled"] is True and stub.asked == [] and stub.inserted == []

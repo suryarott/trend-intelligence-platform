@@ -50,7 +50,7 @@ async def test_only_platform_admins_can_see_or_flip_it_and_a_flip_is_audited(adm
             assert (await client.get("/admin/switches", headers=headers(client_token))).status_code == 403
             assert (await client.put(f"/admin/switches/{switches.ANALYSIS}", json={"enabled": False}, headers=headers(client_token))).status_code == 403
             listed = (await client.get("/admin/switches", headers=headers(admin_token))).json()
-            assert [(s["name"], s["enabled"]) for s in listed] == [(switches.ANALYSIS, True)]
+            assert [(s["name"], s["enabled"]) for s in listed] == [(switches.ANALYSIS, True), (switches.AMAZON, True)]
             assert (await client.put("/admin/switches/nothing", json={"enabled": False}, headers=headers(admin_token))).status_code == 404
             off = await client.put(f"/admin/switches/{switches.ANALYSIS}", json={"enabled": False}, headers=headers(admin_token))
             assert off.status_code == 200 and off.json()["enabled"] is False

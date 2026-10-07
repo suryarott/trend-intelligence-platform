@@ -154,6 +154,17 @@ class Settings(BaseSettings):
     )
     scrape_request_delay_seconds: float = 2.0
 
+    # Amazon snapshots (app/connectors/amazon_products.py): what Amazon US shows for each client phrase, with Amazon's own rounded
+    # "bought in the past month", through DataForSEO at $0.003 a phrase (docs/VIRAL_PRODUCTS_PROBE_2026-10-07.md). Runs daily and takes
+    # only the phrases whose last snapshot is `amazon_refresh_days` old, so each is read about once a week: 40 phrases is about $0.12 a
+    # week. Off by default because it spends money; Admin -> Sources has a switch (platform_switches) that stops it at once.
+    amazon_snapshots_enabled: bool = False
+    amazon_refresh_days: int = 6
+    amazon_max_phrases_per_run: int = 60  # at most about $0.18 a run
+    amazon_depth: int = 50  # listings asked for per search (about 54 come back)
+    amazon_daily_search_budget: int = 100  # searches a day across all runs (a second stop, in Redis)
+    amazon_poll_seconds: int = 240  # how long to wait for the queued searches
+
     # E-commerce news for the clients' News page (app/connectors/news_rss.py). Public RSS
     # feeds, free; on by default. Every default was fetched live by this service on 2026-10-04.
     # Feeds that answered 403/429 (Practical Ecommerce, Retail TouchPoints, Chain Store Age,

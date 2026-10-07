@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from app.virality import growth_by_platform, rank_in_panel, social_reading, velocity, weekly_growth_pct
+from app.virality import MIN_PANEL_FOR_SIZE_FIT, attention_vs_size, growth_by_platform, rank_in_panel, social_reading, velocity, weekly_growth_pct
 
 NOW = datetime(2026, 10, 6, 12, 0, tzinfo=timezone.utc)
 D = date(2026, 10, 6)
@@ -109,6 +109,47 @@ def test_reach_carries_the_rank_the_number_and_when_it_was_measured():
     panel = {"dog bed": 25_000.0, "yoga mat": 90_000.0, "usb c cable": 4_000.0}
     out = social_reading("dog bed", [counter("tiktok", 0, 120_000, 56_000_000)], [video(50_000, 2)] * 4, panel, NOW)
     assert out["reach"] == {
-        "views_per_day": 25_000, "videos": 4, "response_rate_pct": 0.0, "measured_on": "2026-10-06", "rank": 2, "of": 3,
+        "views_per_day": 25_000, "videos": 4, "response_rate_pct": 0.0, "measured_on": "2026-10-06", "rank": 2, "of": 3, "vs_size": None,  # three phrases are too few to draw the size line
         "tiktok_views": 56_000_000, "tiktok_posts": 120_000, "instagram_posts": None,
     }
+
+
+# --- attention against size: what size does not explain -----------------------------------------------------------------------------
+
+
+def _size_panel(n=12):
+    """n phrases on the line views = searches / 10, so each has exactly the attention its size predicts."""
+    searches = {f"p{i}": 10 ** (3 + i / 3) for i in range(n)}
+    return {p: s / 10 for p, s in searches.items()}, searches
+
+
+def test_a_phrase_on_the_line_has_the_attention_its_size_predicts_and_one_above_it_has_more():
+    panel, searches = _size_panel()
+    assert attention_vs_size("p5", panel, searches) == {"times": 1.0, "phrases": 12}
+    panel["p5"] *= 10  # ten times the views of a topic that size
+    out = attention_vs_size("p5", panel, searches)
+    assert out["phrases"] == 12 and 7.0 < out["times"] < 9.5  # the line bends a little towards it, so a little under 10
+    panel["p5"] /= 100  # a hundredth of the views
+    assert attention_vs_size("p5", panel, searches)["times"] < 0.2  # a tenth, for the same reason
+
+
+def test_the_line_is_not_drawn_from_too_few_phrases_and_nothing_is_said_without_a_size_or_a_reading():
+    panel, searches = _size_panel(MIN_PANEL_FOR_SIZE_FIT - 1)
+    assert attention_vs_size("p2", panel, searches) is None  # one phrase short of a fit
+    panel, searches = _size_panel(MIN_PANEL_FOR_SIZE_FIT)
+    assert attention_vs_size("p2", panel, searches)["phrases"] == MIN_PANEL_FOR_SIZE_FIT
+    assert attention_vs_size("not tracked", panel, searches) is None
+    assert attention_vs_size("p2", panel, {k: v for k, v in searches.items() if k != "p2"}) is None  # its own size is unknown
+    # a phrase without a size does not count towards the 10 either
+    assert attention_vs_size("p2", panel, {k: v for k, v in searches.items() if k not in ("p0", "p1")}) is None
+    same_size = {p: 1000 for p in panel}
+    assert attention_vs_size("p2", panel, same_size) is None  # no spread in size: no line
+
+
+def test_social_reading_carries_attention_against_size_only_when_there_is_a_reading_and_a_fit():
+    panel, searches = _size_panel()
+    videos = [video(50_000, 2)] * 4
+    reach = social_reading("p5", [], videos, {**panel, "p5": 25_000.0}, NOW, searches)["reach"]
+    assert reach["vs_size"]["phrases"] == 12 and reach["vs_size"]["times"] > 0
+    assert social_reading("p5", [], videos, {**panel, "p5": 25_000.0}, NOW)["reach"]["vs_size"] is None  # no sizes given
+    assert social_reading("p5", [], [], panel, NOW, searches)["reach"]["vs_size"] is None  # no videos: no reading

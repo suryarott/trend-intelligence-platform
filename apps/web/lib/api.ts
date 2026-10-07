@@ -1122,11 +1122,23 @@ export interface RisingSearch {
   shares_words: boolean; // false: no word in common with the phrase, which is almost always a brand, store or model
 }
 
+export interface FastSeller {
+  asin: string;
+  title: string;
+  price: number | null;
+  reviews: number;
+  bought_past_month: number; // Amazon's own figure, rounded
+  bought_before: number | null; // the same listing's figure at least 5 days earlier, when we have it
+  url: string; // the listing on Amazon US
+}
+
 export interface DiscoveryPhrase {
   phrase: string;
   kind: "product" | "idea"; // idea: a market idea for the client's industries, not in their catalogue
   products: string[];
-  searches: RisingSearch[];
+  searches: RisingSearch[]; // may be empty when the phrase is listed for its fast sellers
+  fast_sellers: FastSeller[]; // Amazon listings selling at least as much as the typical one for this search, fewest reviews for it first
+  amazon_checked: string | null; // date of the Amazon snapshot the fast sellers come from
 }
 
 export interface Discovery {
@@ -1565,6 +1577,7 @@ export interface ProductInsight {
       measured_on: string | null; // the day the videos were collected
       rank: number | null; // 1 = the most views a day of the products we track
       of: number; // how many products we track
+      vs_size: { times: number; phrases: number } | null; // views a day against what a topic of its search size usually gets (1 = as expected); null until 10+ tracked phrases have both
       tiktok_views: number | null;
       tiktok_posts: number | null;
       instagram_posts: number | null;

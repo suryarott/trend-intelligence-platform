@@ -14,8 +14,11 @@ from app.client_keywords import refresh_client_keywords
 from app.query_sets import client_keywords
 from app.config import settings
 from app.db import (
+    amazon_snapshot_dates,
+    client_seed_keywords,
     hashtags_counted_today,
     hashtag_sizes,
+    insert_amazon_snapshots,
     insert_news_articles,
     insert_products,
     insert_raw_signals,
@@ -25,7 +28,9 @@ from app.db import (
     keyword_volume_signals_known,
     keywords_sampled_recently,
     latest_counter_dates,
+    switch_is_on,
 )
+from app.quota import try_reserve
 from app.job_runs import DISABLED_IN_ADMIN_REASON, track_run
 
 logger = logging.getLogger(__name__)
@@ -341,6 +346,42 @@ async def _run_social_counters() -> dict:
         "monthly_usage_usd": result.monthly_usage_usd,
     }
     logger.info("social_counters: %s", summary)
+    return summary
+
+
+@celery_app.task(name="app.tasks.run_amazon_snapshots")
+def run_amazon_snapshots() -> dict:
+    return asyncio.run(track_run("collect_amazon_snapshots", _run_amazon_snapshots()))
+
+
+async def _run_amazon_snapshots() -> dict:
+    """What Amazon US shows for each client phrase (app/connectors/amazon_products.py), one snapshot per phrase about every
+    `amazon_refresh_days` days. Not a trend source (nothing goes to raw_signals), so no Admin -> Sources row: the env flag, the Admin switch
+    `amazon_snapshots` (platform_switches) and the daily search budget are its stops."""
+    if not settings.amazon_snapshots_enabled:
+        return {"skipped_disabled": True}
+    if not settings.dataforseo_connector_enabled or not settings.dataforseo_login or not settings.dataforseo_password:
+        return {"skipped_disabled": True, "reason": "amazon_snapshots_enabled but DataForSEO is not configured"}
+    if not await switch_is_on("amazon_snapshots"):
+        return {"skipped_disabled": True, "reason": "switched off in Admin"}
+    from app.connectors.amazon_products import AmazonProductsConnector
+
+    phrases = await client_seed_keywords()  # the clients' own products first
+    if not phrases:
+        return {"phrases": 0}
+    today = datetime.now(timezone.utc).date()
+    last = await amazon_snapshot_dates(phrases)
+    due = [p for p in phrases if p not in last or (today - last[p]).days >= settings.amazon_refresh_days][: settings.amazon_max_phrases_per_run]
+    if not due:
+        return {"phrases": len(phrases), "due": 0}
+    if not await try_reserve("dataforseo_amazon", settings.amazon_daily_search_budget, period="day", cost=len(due)):
+        return {"skipped_disabled": True, "reason": "the daily Amazon search budget is used up"}
+    result = await AmazonProductsConnector().fetch_for(due, today)
+    summary = {
+        "phrases": len(phrases), "due": len(due), "inserted": await insert_amazon_snapshots(result.rows),
+        "failed": result.failed[:10], "cost_usd": round(result.cost_usd, 4),
+    }
+    logger.info("amazon_snapshots: %s", summary)
     return summary
 
 

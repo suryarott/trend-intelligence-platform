@@ -1791,3 +1791,24 @@ class PlatformSwitch(Base):
     enabled: Mapped[bool] = mapped_column(nullable=False, server_default="true")
     updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
     updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+
+
+class AmazonListingSnapshot(Base):
+    """Migration 0061 — one Amazon US listing as shown for a client phrase on a day, written by apps/ingestion-engine
+    (app/connectors/amazon_products.py), read by the Discover page. Public data, no organization_id, no RLS."""
+
+    __tablename__ = "amazon_listing_snapshots"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    captured_on: Mapped[date] = mapped_column(Date, nullable=False)
+    phrase: Mapped[str] = mapped_column(String, nullable=False)
+    asin: Mapped[str] = mapped_column(String, nullable=False)
+    rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    price: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+    rating: Mapped[float | None] = mapped_column(Numeric(3, 1), nullable=True)
+    reviews: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    bought_past_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    best_seller: Mapped[bool] = mapped_column(nullable=False, server_default="false")
+    amazon_choice: Mapped[bool] = mapped_column(nullable=False, server_default="false")
+    captured_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())

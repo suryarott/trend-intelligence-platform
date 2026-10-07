@@ -2,7 +2,7 @@
 
 import React from "react";
 import { GlassCard } from "@/components/GlassCard";
-import type { Discovery, RisingSearch } from "@/lib/api";
+import type { Discovery, FastSeller, RisingSearch } from "@/lib/api";
 import { cn, plural } from "@/lib/utils";
 
 const BREAKOUT = 5000; // Google reports anything above this as "Breakout"
@@ -34,6 +34,25 @@ function Row({ s }: { s: RisingSearch }) {
   );
 }
 
+function Seller({ s }: { s: FastSeller }) {
+  const sold = s.bought_past_month.toLocaleString("en-US");
+  return (
+    <li className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2 text-sm">
+      <a href={s.url} target="_blank" rel="noopener noreferrer" className="min-w-0 text-white hover:text-teal-300">
+        {s.title}
+      </a>
+      <div className="flex flex-wrap items-baseline gap-x-3 font-mono text-xs text-white/50">
+        <span className="text-teal-300">
+          {sold} bought last month
+          {s.bought_before !== null && s.bought_before !== s.bought_past_month ? ` (${s.bought_before.toLocaleString("en-US")} a week ago)` : ""}
+        </span>
+        <span>{plural(s.reviews, "review")}</span>
+        {s.price !== null && <span>${s.price.toFixed(2)}</span>}
+      </div>
+    </li>
+  );
+}
+
 export function DiscoveryList({ data }: { data: Discovery }) {
   if (data.tracked === 0) {
     return (
@@ -45,8 +64,8 @@ export function DiscoveryList({ data }: { data: Discovery }) {
   if (data.phrases.length === 0) {
     return (
       <GlassCard variant="subtle" className="p-6 text-sm text-white/50">
-        Nothing rising yet under your {plural(data.tracked, "product phrase")}. Google is asked for each phrase in turn,
-        so new products can take a day or two to show up.
+        Nothing rising or selling fast yet under your {plural(data.tracked, "product phrase")}. Each phrase is looked up in
+        turn, so new products can take a day or two to show up.
       </GlassCard>
     );
   }
@@ -61,16 +80,34 @@ export function DiscoveryList({ data }: { data: Discovery }) {
               {d.kind === "product" ? d.products.join(", ") : "market idea, not in your catalogue"}
             </span>
           </div>
-          <ul className="mt-2 divide-y divide-white/[0.06]">
-            {d.searches.map((s) => (
-              <Row key={s.query} s={s} />
-            ))}
-          </ul>
+          {d.searches.length > 0 && (
+            <ul className="mt-2 divide-y divide-white/[0.06]">
+              {d.searches.map((s) => (
+                <Row key={s.query} s={s} />
+              ))}
+            </ul>
+          )}
+          {d.fast_sellers.length > 0 && (
+            <div className={cn(d.searches.length > 0 && "mt-4 border-t border-white/[0.08] pt-3")}>
+              <h3 className="text-xs font-mono uppercase tracking-wider text-white/50">
+                Selling fast on Amazon US{d.amazon_checked ? `, read ${d.amazon_checked}` : ""}
+              </h3>
+              <ul className="mt-1 divide-y divide-white/[0.06]">
+                {d.fast_sellers.map((s) => (
+                  <Seller key={s.asin} s={s} />
+                ))}
+              </ul>
+              <p className="mt-1 text-[11px] text-white/40">
+                Amazon’s own rounded count of sales in the last month, for listings that sell at least as much as the typical one in this search,
+                fewest reviews for their sales first. Few reviews usually means a newer listing, but reviews lag: a lead to check.
+              </p>
+            </div>
+          )}
         </GlassCard>
       ))}
       {waiting > 0 && (
         <p className="text-xs text-white/40">
-          {plural(waiting, "phrase")} with nothing rising in the last 14 days (or not asked yet).
+          {plural(waiting, "phrase")} with nothing rising in the last 14 days or selling fast on Amazon (or not read yet).
         </p>
       )}
     </div>

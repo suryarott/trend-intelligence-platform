@@ -60,6 +60,29 @@ momentum as a number (`docs/ONBOARDING_PIPELINE.md`, "Social attention"). Two bu
 latest stretch (it averaged the whole history: a tag that grew fivefold and then stopped read as +14.4% a week), and the reading is
 as of the day the videos were collected (it was recomputed at read time and vanished after 14 days).
 
+## 3b. Other ways to measure virality, tried on the same data (2026-10-07)
+
+Section 3 showed that views a day measures size. Four other candidates were computed on production (14 phrases with 3+ TikTok videos in
+their newest collection; read only; each correlated, rank correlation with a permutation p, against size = monthly searches and against
+"rising" = Google 4-week momentum). With n = 14 nothing here can be called validated; the table says what each one is and what it showed.
+
+| Candidate | What it is | vs size (searches) | vs Google 4-week momentum | Verdict |
+|---|---|---|---|---|
+| Velocity (the current reach) | views a day of the 5 fastest recent videos | +0.62, p 0.022 | +0.16, p 0.61 | tracks size: kept as a rank, never a verdict |
+| Share rate | median shares / views | -0.22, p 0.44 | -0.46, p 0.11 | no support; median is 0.13% and many videos have 0 shares |
+| Save rate | median saves / views | +0.07, p 0.82 | -0.51, p 0.07 | no support (if anything the opposite sign) |
+| **Attention against size** | velocity against what the phrase's monthly searches predict (straight line through log views a day and log searches, fitted across the tracked phrases) | +0.05 (by construction) | **+0.30, p 0.33** | the only candidate with a positive sign against "rising"; not significant; **built** |
+| Reach beyond followers | views / the author's followers (a video that travelled past its author's audience) | not measured | not measured | needs the author's audience, which the collector dropped: **now stored** (`followers` in each video's metrics, TikTok `authorMeta.fans`, YouTube `numberOfSubscribers`), so this can be computed from the collections after this change |
+| Amazon sales per review | Amazon's "bought in the past month" / reviews (`docs/VIRAL_PRODUCTS_PROBE_2026-10-07.md`) | not measured | not measured | **built** as a ranking of fast sellers inside each phrase; whether it means "new" needs the week-over-week snapshots |
+
+**Built from this:** `attention_vs_size` in `app/virality.py`, shown as "N times the attention a topic of its size usually gets (from M tracked
+phrases)". It is a measured ratio, not a verdict: it is shown only when 10+ tracked phrases have both a reading and a search volume (a line
+has two parameters; this is 5 per parameter, a choice, not a finding), and the line moves as phrases are added. Top of the 14 today:
+orthopedic dog bed 5.8 times, throw blanket 4.7, oversized t shirt 3.6; bottom: bamboo drawer organizer 0.13, wireless charging stand 0.29.
+
+**Not built, on purpose:** a single "virality score" or an "n of 4 signals agree" count. Every input above is unvalidated, and a composite
+would hide that. It becomes possible when section 4's test (30+ readings checked 28 days later) shows which inputs predict anything.
+
 ## 4. How momentum will be validated
 
 Nothing can be validated today: the first second counts arrive about 6 days after each client's first one (2026-10-13), and a

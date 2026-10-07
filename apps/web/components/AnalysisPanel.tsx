@@ -173,6 +173,11 @@ function InsightsTable({ rows }: { rows: ProductInsight[] }) {
                     ) : (
                       <div className="text-white/40">No recent videos</div>
                     )}
+                    {r.social.reach.vs_size && (
+                      <div className="text-[11px] text-white/70" title={`Views a day against monthly searches, fitted across ${r.social.reach.vs_size.phrases} tracked phrases. A measurement, not a forecast.`}>
+                        {r.social.reach.vs_size.times}× what a topic of its size usually gets
+                      </div>
+                    )}
                     {totalsText(r.social.reach) && <div className="text-[11px] text-white/45">{totalsText(r.social.reach)}</div>}
                     {momentumText(r.social.momentum) ? (
                       <div className="text-[11px] text-white/70">{momentumText(r.social.momentum)}</div>

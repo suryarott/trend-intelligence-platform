@@ -149,6 +149,10 @@ async def build_insights(db, org: Organization) -> list[dict]:
             })
     collections = await _video_collections(db, now)
     panel = {phrase: v["views_per_day"] for phrase, (v, _videos, _at) in collections.items() if v}
+    more = sorted({p for k in panel for p in (k, *broader_phrases(k))} - set(volumes))  # monthly searches of the panel's phrases, for "vs size"
+    if more:
+        volumes.update({v.keyword: v for v in (await db.execute(select(KeywordSearchVolume).where(KeywordSearchVolume.keyword.in_(more)))).scalars().all()})
+    panel_searches = {phrase: v["monthly"] for phrase in panel if (v := _volume(phrase, volumes))}
 
     rows, stockouts = await load_inputs(db, [p.id for p in products])
     today = today_utc()
@@ -170,7 +174,7 @@ async def build_insights(db, org: Organization) -> list[dict]:
         reading = readings.get(kw) if kw else None
         tag_counters = _counters_for(tags.get(kw, []), counters) if kw else []
         _velocity, videos, collected_at = collections.get(kw or "", (None, [], None))
-        social = social_reading(kw, tag_counters, videos, panel, collected_at) if kw else None
+        social = social_reading(kw, tag_counters, videos, panel, collected_at, panel_searches) if kw else None
         forecast = forecast_product(rows, stockouts, p.id, today)
         if forecast["state"] == "ready":
             fc = {"state": "ready", "basis": "own", "weekly": round(forecast["baseline_weekly"], 1), "weeks_of_history": forecast["weeks_of_history"]}

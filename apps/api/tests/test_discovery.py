@@ -148,3 +148,48 @@ async def test_a_phrase_shows_at_most_eight_searches_strongest_first(admin_conn,
         assert [s.growth_pct for s in entry.searches] == [111, 110, 109, 108, 107, 106, 105, 104]
     finally:
         await admin_conn.execute("DELETE FROM raw_signals WHERE external_id LIKE $1", f"disc-{tag}-%")
+
+
+async def add_snapshot(admin_conn, phrase, day_offset, listings):
+    for asin, bought, reviews in listings:
+        await admin_conn.execute(
+            "INSERT INTO amazon_listing_snapshots (captured_on, phrase, asin, rank, title, price, rating, reviews, bought_past_month) "
+            "VALUES (current_date - $2::int, $1, $3, 1, $4, 19.99, 4.5, $5, $6)", phrase, day_offset, asin, f"Listing {asin}", reviews, bought)
+
+
+FIELD = [(f"F{i}", sales, 5000) for i, sales in enumerate([1000, 1000, 1000, 2000, 3000, 3000, 4000, 5000, 6000, 7000])]
+
+
+async def test_fast_sellers_come_from_the_phrases_newest_snapshot_with_last_weeks_figure_and_only_for_the_clients_own_phrases(admin_conn, make_org):
+    tag = uuid.uuid4().hex[:6]
+    mine, theirs = await make_org(), await make_org()
+    phrase, sparse = f"resistance bands {tag}", f"rare thing {tag}"
+    await add_product(admin_conn, mine, phrase)
+    await add_product(admin_conn, mine, sparse)
+    await add_product(admin_conn, theirs, f"cricket bat {tag}")
+    await add_snapshot(admin_conn, phrase, 7, FIELD + [("NEW", 1000, 100)])  # a week ago NEW sold 1,000
+    await add_snapshot(admin_conn, phrase, 0, FIELD + [("NEW", 4000, 200)])
+    await add_snapshot(admin_conn, sparse, 0, FIELD[:5])  # too few listings to know what a typical one sells
+    try:
+        out = await read(mine)
+        (entry,) = out.phrases  # listed although nothing is rising under it; the sparse phrase is not listed
+        assert (entry.phrase, entry.searches, entry.amazon_checked) == (phrase, [], date.today())
+        first = entry.fast_sellers[0]
+        assert (first.asin, first.bought_past_month, first.bought_before, first.reviews, first.price) == ("NEW", 4000, 1000, 200, 19.99)
+        assert first.url == "https://www.amazon.com/dp/NEW" and len(entry.fast_sellers) == 3
+        assert (await read(theirs)).phrases == []  # another client's phrases do not show them mine
+    finally:
+        await admin_conn.execute("DELETE FROM amazon_listing_snapshots WHERE phrase LIKE $1", f"%{tag}")
+
+
+async def test_a_snapshot_less_than_five_days_older_is_not_used_for_the_earlier_figure(admin_conn, make_org):
+    tag = uuid.uuid4().hex[:6]
+    org, phrase = await make_org(), f"dog bed {tag}"
+    await add_product(admin_conn, org, phrase)
+    await add_snapshot(admin_conn, phrase, 3, FIELD + [("NEW", 1000, 100)])  # only 3 days older
+    await add_snapshot(admin_conn, phrase, 0, FIELD + [("NEW", 4000, 200)])
+    try:
+        (entry,) = (await read(org)).phrases
+        assert entry.fast_sellers[0].asin == "NEW" and entry.fast_sellers[0].bought_before is None
+    finally:
+        await admin_conn.execute("DELETE FROM amazon_listing_snapshots WHERE phrase LIKE $1", f"%{tag}")

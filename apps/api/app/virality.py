@@ -3,6 +3,9 @@
   reach      how much attention the topic gets now: the views a day of its newest videos (the median of the five fastest from the last
              14 days, measured when they were collected, so it does not fade as the days pass), and where that ranks among the
              products we track ("4th of 19"). A rank is a measurement; it claims nothing beyond "more attention than those below it".
+  vs_size    how the reach compares with what a topic of that SIZE usually gets ("5.8 times"): the phrase's views a day against the straight
+             line through log(views a day) and log(monthly searches) fitted across the tracked phrases. Size is what reach mostly measures
+             (below), so this is the part of the attention that size does not explain. Shown only when 10+ tracked phrases have both.
   momentum   how fast the topic is growing: the weekly change in a hashtag's total posts between two counts at least five days
              apart (the most recent such pair), per platform, as a number. With one count there is nothing to measure yet: it says
              when the second count is due.
@@ -18,11 +21,13 @@ usable measurement, not judgements about products; each is listed in docs/THRESH
 
 from __future__ import annotations
 
+import math
 import statistics
 from datetime import date, datetime, timedelta, timezone
 
 MIN_DAYS_APART = 5  # two counts closer than this say nothing: Instagram's counts are rounded to 10 posts
 COUNT_EVERY_DAYS = 6  # the ingestion engine counts a hashtag again this many days after its last count (social_counters_refresh_days)
+MIN_PANEL_FOR_SIZE_FIT = 10  # a line has two parameters: fewer phrases than this (5 a parameter) is not a fit worth comparing against
 MIN_VIDEOS = 3  # fewer usable videos than this give no reading
 VIDEO_WINDOW_DAYS = 14  # a video older than this, when collected, is not "recent"
 MIN_VIDEO_AGE_DAYS = 0.25  # a video a few hours old has had no time: its views a day would be wild
@@ -76,6 +81,23 @@ def rank_in_panel(phrase: str, value: float, panel: dict[str, float]) -> tuple[i
     return higher + 1, len(set(panel) | {phrase})
 
 
+def attention_vs_size(phrase: str, panel: dict[str, float], searches: dict[str, int]) -> dict | None:
+    """{times, phrases}: the phrase's views a day divided by what its monthly searches predict, from the line through log10(views a day)
+    against log10(monthly searches) over the tracked phrases that have both. 1.0 is as much attention as its size usually gets, 5.8 is 5.8
+    times more. None when the phrase has no reading or searches, fewer than MIN_PANEL_FOR_SIZE_FIT phrases have both, or all have the same size."""
+    points = {p: (math.log10(v), math.log10(searches[p])) for p, v in panel.items() if v and v > 0 and searches.get(p)}
+    if phrase not in points or len(points) < MIN_PANEL_FOR_SIZE_FIT:
+        return None
+    ys, xs = [y for y, _ in points.values()], [x for _, x in points.values()]
+    mean_x, mean_y = sum(xs) / len(xs), sum(ys) / len(ys)
+    spread = sum((x - mean_x) ** 2 for x in xs)
+    if spread == 0:
+        return None
+    slope = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys)) / spread
+    y, x = points[phrase]
+    return {"times": round(10 ** (y - (mean_y + slope * (x - mean_x))), 1), "phrases": len(points)}
+
+
 def growth_by_platform(counters: list[dict]) -> dict[str, float]:
     """{platform: weekly growth %} for the platforms with a measurable pair of counts. `counters`: [{platform, captured_on,
     posts_total}] for one hashtag."""
@@ -90,12 +112,13 @@ def growth_by_platform(counters: list[dict]) -> dict[str, float]:
     return out
 
 
-def social_reading(phrase: str, counters: list[dict], videos: list[dict], panel: dict[str, float], collected_at: datetime | None = None) -> dict:
+def social_reading(phrase: str, counters: list[dict], videos: list[dict], panel: dict[str, float], collected_at: datetime | None = None, searches: dict[str, int] | None = None) -> dict:
     """What we can say about one phrase's social attention.
-    {reach: {views_per_day, videos, response_rate_pct, measured_on, rank, of, tiktok_views, tiktok_posts, instagram_posts},
+    {reach: {views_per_day, videos, response_rate_pct, measured_on, rank, of, vs_size, tiktok_views, tiktok_posts, instagram_posts},
      momentum: {growth_pct {platform: weekly %}, primary (the platform with the biggest count, whose number resolves best),
                 next_count_on (while there is one count: when growth can first be measured)}}
-    `videos` are the phrase's newest collection and `collected_at` its time; `panel` is {phrase: views_per_day} for every phrase."""
+    `videos` are the phrase's newest collection and `collected_at` its time; `panel` is {phrase: views_per_day} for every phrase and `searches`
+    {phrase: monthly searches} for the phrases that have them (for vs_size)."""
     reading = velocity(videos, collected_at or datetime.now(timezone.utc)) if videos else None
     rank = of = None
     if reading:
@@ -118,6 +141,7 @@ def social_reading(phrase: str, counters: list[dict], videos: list[dict], panel:
             "response_rate_pct": reading["response_rate_pct"] if reading else None,
             "measured_on": reading["measured_at"][:10] if reading else None,
             "rank": rank, "of": of if of is not None else len(panel),
+            "vs_size": attention_vs_size(phrase, panel, searches or {}) if reading else None,
             "tiktok_views": latest.get("tiktok_views"), "tiktok_posts": latest.get("tiktok_posts"), "instagram_posts": latest.get("instagram_posts"),
         },
         "momentum": {

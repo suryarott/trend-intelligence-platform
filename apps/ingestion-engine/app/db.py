@@ -61,6 +61,32 @@ collector_seed_keywords = Table(
     Column("rank", Integer, nullable=False),
 )
 
+# INSERT-only (migration 0061) — Amazon US listings per client phrase, from app/connectors/amazon_products.py.
+amazon_listing_snapshots = Table(
+    "amazon_listing_snapshots",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()),
+    Column("captured_on", Date, nullable=False),
+    Column("phrase", String, nullable=False),
+    Column("asin", String, nullable=False),
+    Column("rank", Integer, nullable=True),
+    Column("title", Text, nullable=True),
+    Column("price", Numeric(10, 2), nullable=True),
+    Column("rating", Numeric(3, 1), nullable=True),
+    Column("reviews", Integer, nullable=True),
+    Column("bought_past_month", Integer, nullable=True),
+    Column("best_seller", Boolean, nullable=False, server_default="false"),
+    Column("amazon_choice", Boolean, nullable=False, server_default="false"),
+    Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
+)
+# SELECT only (migration 0060/0061) — the admin on/off switches the API writes.
+platform_switches = Table(
+    "platform_switches",
+    metadata,
+    Column("name", String, primary_key=True),
+    Column("enabled", Boolean, nullable=False, server_default="true"),
+)
+
 # INSERT-only (migration 0042) — collector runs shown in Admin -> Monitoring
 # (app/job_runs.py). Mirrors apps/api's job_runs.
 job_runs = Table(
@@ -297,6 +323,31 @@ async def keywords_sampled_recently(keywords: list[str], days: int = 3) -> set[s
             .distinct()
         )
         return {r[0] for r in rows}
+
+
+async def insert_amazon_snapshots(rows: list[dict]) -> int:
+    """rows from connectors/amazon_products.parse_listings. Idempotent per (day, phrase, ASIN)."""
+    return await _insert_snapshot_rows(amazon_listing_snapshots, rows, ["captured_on", "phrase", "asin"])
+
+
+async def amazon_snapshot_dates(phrases: list[str]) -> dict[str, date]:
+    """{phrase: date of its newest snapshot} for the phrases that have one."""
+    if not phrases:
+        return {}
+    async with session() as db:
+        rows = await db.execute(
+            select(amazon_listing_snapshots.c.phrase, func.max(amazon_listing_snapshots.c.captured_on))
+            .where(amazon_listing_snapshots.c.phrase.in_(phrases))
+            .group_by(amazon_listing_snapshots.c.phrase)
+        )
+        return {phrase: day for phrase, day in rows}
+
+
+async def switch_is_on(name: str) -> bool:
+    """An admin switch (apps/api app/switches.py). No row means on. A read that fails raises: a collector that cannot check does not collect."""
+    async with session() as db:
+        enabled = await db.scalar(select(platform_switches.c.enabled).where(platform_switches.c.name == name))
+    return True if enabled is None else enabled
 
 
 async def keyword_volume_signals_known(keywords: list[str]) -> set[str]:

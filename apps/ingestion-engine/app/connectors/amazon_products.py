@@ -1,0 +1,104 @@
+"""Amazon US search results for a phrase, through DataForSEO's Merchant API: one snapshot of what a shopper sees.
+
+Probed live 2026-10-07 (docs/VIRAL_PRODUCTS_PROBE_2026-10-07.md): $0.003 a search for about 54 listings with title, price, rating and
+review count, Amazon's own rounded "bought in the past month" (on 91% of listings), best-seller and Amazon's-choice flags, and the ASIN.
+Task based: POST .../task_post (up to 100 searches a call), then GET .../task_get/advanced/{id}; status 40601/40602 means still queued.
+The same ASIN repeats inside one search (sponsored and variation rows): the best-ranked row is kept.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from dataclasses import dataclass, field
+from datetime import date
+
+import httpx
+
+from app.config import settings
+from app.raw_archive import archive
+
+API_BASE = "https://api.dataforseo.com/v3/merchant/amazon/products"
+LOCATION_CODE = 2840  # United States
+LANGUAGE_CODE = "en_US"
+READY, TASK_CREATED = 20000, 20100
+PENDING = {40601, 40602}  # queued or in progress
+POLL_SECONDS = 6
+POST_CHUNK = 100
+ASIN = re.compile(r"[A-Z0-9]{10}")  # Amazon's ids: the page links to /dp/<asin>, so nothing else is kept
+
+
+@dataclass
+class AmazonResult:
+    rows: list[dict] = field(default_factory=list)
+    failed: list[str] = field(default_factory=list)
+    cost_usd: float = 0.0
+
+
+def parse_listings(phrase: str, captured_on: date, items: list[dict]) -> list[dict]:
+    """Snapshot rows for one search: organic Amazon listings only, one row per valid ASIN (its best-ranked), in rank order."""
+    best: dict[str, dict] = {}
+    for item in items or []:
+        asin = item.get("data_asin")
+        if item.get("type") != "amazon_serp" or not ASIN.fullmatch(asin or ""):
+            continue
+        rank = item.get("rank_absolute")
+        if asin in best and (rank or 10**6) >= (best[asin]["rank"] or 10**6):
+            continue
+        rating = item.get("rating") or {}
+        best[asin] = {
+            "captured_on": captured_on, "phrase": phrase, "asin": asin, "rank": rank, "title": (item.get("title") or "")[:300] or None,
+            "price": item.get("price_from"), "rating": rating.get("value"), "reviews": rating.get("votes_count"),
+            "bought_past_month": item.get("bought_past_month"),
+            "best_seller": bool(item.get("is_best_seller")), "amazon_choice": bool(item.get("is_amazon_choice")),
+        }
+    return sorted(best.values(), key=lambda r: r["rank"] or 10**6)
+
+
+class AmazonProductsConnector:
+    def __init__(self) -> None:
+        if not settings.dataforseo_login or not settings.dataforseo_password:
+            raise RuntimeError("DataForSEO is not configured (DATAFORSEO_LOGIN / DATAFORSEO_PASSWORD)")
+        self._auth = (settings.dataforseo_login, settings.dataforseo_password)
+
+    async def fetch_for(self, phrases: list[str], captured_on: date) -> AmazonResult:
+        """One search per phrase. A phrase that fails or is still queued after settings.amazon_poll_seconds is listed in `failed`."""
+        result = AmazonResult()
+        async with httpx.AsyncClient(auth=self._auth, timeout=60.0) as client:
+            ids: dict[str, str] = {}
+            for start in range(0, len(phrases), POST_CHUNK):
+                chunk = phrases[start : start + POST_CHUNK]
+                try:
+                    body = (await client.post(f"{API_BASE}/task_post", json=[
+                        {"keyword": p, "location_code": LOCATION_CODE, "language_code": LANGUAGE_CODE, "depth": settings.amazon_depth, "priority": 2} for p in chunk
+                    ])).json()
+                except Exception as exc:  # noqa: BLE001 - a failed post leaves these phrases for the next run
+                    result.failed += [f"{p}: {type(exc).__name__}: {exc}"[:160] for p in chunk]
+                    continue
+                for phrase, task in zip(chunk, body.get("tasks") or []):
+                    result.cost_usd += float(task.get("cost") or 0)
+                    if task.get("status_code") == TASK_CREATED:
+                        ids[phrase] = task["id"]
+                    else:
+                        result.failed.append(f"{phrase}: {task.get('status_code')} {task.get('status_message')}"[:160])
+            pending = dict(ids)
+            for _ in range(max(1, settings.amazon_poll_seconds // POLL_SECONDS)):
+                if not pending:
+                    break
+                await asyncio.sleep(POLL_SECONDS)
+                for phrase, task_id in list(pending.items()):
+                    try:
+                        body = (await client.get(f"{API_BASE}/task_get/advanced/{task_id}")).json()
+                    except Exception:  # noqa: BLE001 - try again next round
+                        continue
+                    task = (body.get("tasks") or [{}])[0]
+                    if task.get("status_code") in PENDING:
+                        continue
+                    pending.pop(phrase)
+                    await archive("api", "dataforseo_amazon", body)
+                    if task.get("status_code") != READY:
+                        result.failed.append(f"{phrase}: {task.get('status_code')} {task.get('status_message')}"[:160])
+                        continue
+                    result.rows += parse_listings(phrase, captured_on, ((task.get("result") or [{}])[0]).get("items") or [])
+            result.failed += [f"{p}: still queued after {settings.amazon_poll_seconds} s" for p in pending]
+        return result

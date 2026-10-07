@@ -246,7 +246,8 @@ def _parse_tiktok(item: dict) -> Parsed:
         url=item.get("webVideoUrl"), published_at=_ts(item.get("createTimeISO") or item.get("createTime")),
         query=item.get("searchQuery"),
         metrics=_metrics(likes=item.get("diggCount"), comments=item.get("commentCount"), shares=item.get("shareCount"),
-                         views=item.get("playCount"), saves=item.get("collectCount")),
+                         views=item.get("playCount"), saves=item.get("collectCount"),
+                         followers=(item.get("authorMeta") or {}).get("fans")),  # the author's audience, to see reach beyond it
     )
 
 
@@ -270,7 +271,8 @@ def _parse_youtube(item: dict) -> Parsed:
         item["id"], f"YouTube ({channel}): {_snippet(item['title'])}",
         _engagement(item.get("likes"), item.get("commentsCount")),
         url=item.get("url"), published_at=_ts(item.get("date")), query=item.get("input"),
-        metrics=_metrics(views=item.get("viewCount"), likes=item.get("likes"), comments=item.get("commentsCount")),
+        metrics=_metrics(views=item.get("viewCount"), likes=item.get("likes"), comments=item.get("commentsCount"),
+                         followers=item.get("numberOfSubscribers")),  # the channel's audience, to see reach beyond it
     )
 
 

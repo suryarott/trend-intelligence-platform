@@ -40,3 +40,10 @@ Five seeds, United States, past 90 days, $0.011 each.
 - Build on Route 1 only: a weekly "fast sellers on Amazon" read per client phrase (about 40 phrases x $0.003 = $0.12 a week, about $0.50 a month), shown as evidence with its rounding and its limits, and with week-over-week change added once two snapshots exist.
 - Before building, repeat the 13 searches after a few days ($0.04) to see how stable the lists are and whether `bought_past_month` moves.
 - Not yet tried: TikTok shopping hashtags read by hashtag only (about $0.50 for 100 videos). The probe above makes it lower priority: Route 2 shows shopping-framed queries drift to generic content.
+
+## What was built from this (same day)
+
+- Amazon snapshots: `app/connectors/amazon_products.py` and the daily `run_amazon_snapshots` task in the ingestion engine, table `amazon_listing_snapshots` (migration 0061), an Admin switch `amazon_snapshots`, and "Selling fast on Amazon US" under each phrase on the Discover page (`app/fast_sellers.py`: listings that sell at least as much as the median listing of the search, ranked by sales per review, top 3). Off until `AMAZON_SNAPSHOTS_ENABLED=true` on the server. Details and tests: `docs/FEATURE_REGISTER.md`.
+- Repeat probe: scheduled for 2026-10-11 (the same 13 searches, about $0.04, compared with `apps/api/scripts/amazon_probe_baseline_2026-10-07.json` using `apps/api/scripts/amazon_probe.py`); it appends its findings below this section.
+- Other ways to measure virality, with the numbers: `docs/THRESHOLD_EVIDENCE.md` section 3b.
+

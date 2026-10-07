@@ -745,3 +745,27 @@ async def test_a_guard_that_cannot_be_read_does_not_stop_the_analysis_and_says_s
     run_id = await _create(org)  # the run starts; the per-client limit and the run's budget still hold
     assert run_id
     assert "could not read the platform's spend" in caplog.text
+
+
+async def test_attention_against_size_reaches_the_insights_once_enough_phrases_are_tracked(world, asgi_app, admin_conn):
+    org = await world.org()
+    tag = uuid.uuid4().hex[:6]
+    phrases = [f"topic {i} {tag}" for i in range(11)]
+    for p in phrases:
+        world.remember(p)
+    await world.product(org, "Standout", "Home", phrases[0])
+    await world.product(org, "Ordinary", "Home", phrases[5])
+    for i, p in enumerate(phrases):
+        searches = int(10 ** (3 + i / 4))
+        await admin_conn.execute("INSERT INTO keyword_search_volume (keyword, search_volume, search_volume_growth_pct) VALUES ($1, $2, NULL)", p, searches)
+        per_day = searches / 10 * (6 if i == 0 else 1)  # every phrase gets the attention its size predicts, but the first gets six times that
+        for _ in range(3):
+            await admin_conn.execute(
+                "INSERT INTO staged_raw_signals (source, external_id, raw_text, query, published_at, scraped_at, metrics) VALUES "
+                "('apify_tiktok', $1, 'video', $2, now() - interval '2 days', now(), $3::jsonb)", f"v-{uuid.uuid4()}", p, json.dumps({"views": int(per_day * 2)}))
+    token = await world.user(org, "viewer")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        products = {r["name"]: r for r in (await client.get("/pipeline/insights", headers={"Authorization": f"Bearer {token}"})).json()["products"]}
+    standout, ordinary = products["Standout"]["social"]["reach"]["vs_size"], products["Ordinary"]["social"]["reach"]["vs_size"]
+    assert standout["phrases"] >= 11 and standout["times"] > 2.5  # well above what its size predicts
+    assert 0.5 < ordinary["times"] < 1.5  # on the line, give or take the pull of the one standout

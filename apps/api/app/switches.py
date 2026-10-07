@@ -11,7 +11,11 @@ from app.models import PlatformSwitch
 logger = logging.getLogger(__name__)
 
 ANALYSIS = "onboarding_analysis"
-LABELS = {ANALYSIS: "Upload analysis: the paid market data collected when a client uploads products"}
+AMAZON = "amazon_snapshots"
+LABELS = {
+    ANALYSIS: "Upload analysis: the paid market data collected when a client uploads products",
+    AMAZON: "Amazon snapshots: the weekly paid read of Amazon's results for each client phrase (about $0.003 a phrase)",
+}
 
 
 async def is_on(db, name: str) -> bool:

@@ -37,7 +37,7 @@ const completed: PipelineRun = {
 
 type Social = NonNullable<ProductInsight["social"]>;
 const social = (reach: Partial<Social["reach"]> = {}, momentum: Partial<Social["momentum"]> = {}): Social => ({
-  reach: { views_per_day: null, videos: 0, response_rate_pct: null, measured_on: null, rank: null, of: 19, tiktok_views: null, tiktok_posts: null, instagram_posts: null, ...reach },
+  reach: { views_per_day: null, videos: 0, response_rate_pct: null, measured_on: null, rank: null, of: 19, vs_size: null, tiktok_views: null, tiktok_posts: null, instagram_posts: null, ...reach },
   momentum: { growth_pct: {}, primary: null, next_count_on: null, ...momentum },
 });
 
@@ -46,7 +46,7 @@ const row = (over: Partial<ProductInsight> = {}): ProductInsight => ({
   market: { score: 72.4, direction: "rising", momentum_4w: 18, yoy: 40, read_as: "Rising", curve: [40, 44, 50, 61] },
   volume: { monthly: 33100, growth_pct: 12.5, read_as: null },
   social: social(
-    { views_per_day: 25_000, videos: 5, rank: 4, of: 19, measured_on: "2026-10-07", tiktok_views: 1_806_805, instagram_posts: 30_020 },
+    { views_per_day: 25_000, videos: 5, rank: 4, of: 19, measured_on: "2026-10-07", vs_size: { times: 5.8, phrases: 14 }, tiktok_views: 1_806_805, instagram_posts: 30_020 },
     { growth_pct: { tiktok: 3.24, instagram: 1.1 }, primary: "tiktok" },
   ),
   price: { state: "ready", median: 59.99, currency: "USD", own_price: 65.39, position: "typical" },
@@ -118,14 +118,16 @@ describe("AnalysisPanel", () => {
     });
     render(<AnalysisPanel token="tok" role="viewer" productCount={3} />);
     const mat = (await screen.findByText("Yoga Mat")).closest("tr") as HTMLElement;
-    for (const text of ["72", "33,100", "+13%", "#4", "of 19 tracked", "25K views a day on recent videos", "Oct 7", "1.8M TikTok views · 30K Instagram posts", "+3.2% posts a week \\(TikTok\\)", "In line", "median $59.99", "40 units / week", "from your sales", "2 matched", "yoga mat revival"]) {
+    for (const text of ["72", "33,100", "+13%", "#4", "of 19 tracked", "25K views a day on recent videos", "Oct 7", "1.8M TikTok views · 30K Instagram posts", "5.8× what a topic of its size usually gets", "+3.2% posts a week \\(TikTok\\)", "In line", "median $59.99", "40 units / week", "from your sales", "2 matched", "yoga mat revival"]) {
       expect(within(mat).getByText(new RegExp(text.replace(/[$+.]/g, "\\$&")))).toBeTruthy();
     }
     expect(within(mat).getByLabelText("rising")).toBeTruthy();
+    expect(within(mat).getByTitle(/fitted across 14 tracked phrases/)).toBeTruthy(); // says what the comparison is made from
     const empty = screen.getByText("Mystery Box").closest("tr") as HTMLElement;
     for (const text of ["no search phrase", "No recent videos", "Not followed", "Needs sales history", "None yet"]) expect(within(empty).getByText(text)).toBeTruthy();
     const dog = screen.getByText("Dog Bed").closest("tr") as HTMLElement;
     expect(within(dog).getByText(/#19/)).toBeTruthy(); // the slowest of those tracked is ranked, not labelled
+    expect(within(dog).queryByText(/usually gets/)).toBeNull(); // no comparison until enough phrases are tracked
     expect(screen.queryByText(/taking off|heating up|steady|quiet/i)).toBeNull(); // no verdict anywhere: the evidence does not support one
     expect(within(dog).getByText("Above market")).toBeTruthy();
     expect(within(dog).getByText(/~12 units \/ week/)).toBeTruthy();

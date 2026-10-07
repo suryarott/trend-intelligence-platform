@@ -252,3 +252,15 @@ def test_admin_kill_switch_drops_platforms(fake, monkeypatch):
     results = asyncio.run(connector.fetch_all())
     assert list(results) == ["apify_reddit"]
     assert {a for a, _, _ in fake.starts} == {"trudax~reddit-scraper-lite"}  # disabled ones never started/billed
+
+
+def test_the_author_audience_is_kept_with_a_tiktok_and_a_youtube_video_when_the_actor_gives_it():
+    from app.connectors.apify_social import _parse_tiktok, _parse_youtube
+
+    tt = _parse_tiktok({"id": "t1", "text": "dog bed", "diggCount": 5, "playCount": 4_100_000, "authorMeta": {"name": "x", "fans": 393_000}})
+    assert tt.metrics["followers"] == 393_000 and tt.metrics["views"] == 4_100_000
+    yt = _parse_youtube({"id": "y1", "title": "dog bed review", "viewCount": 9000, "numberOfSubscribers": 12_000})
+    assert yt.metrics["followers"] == 12_000
+    # an actor version without the field, or with an author block of None, loses nothing else
+    assert "followers" not in _parse_tiktok({"id": "t2", "text": "dog bed", "playCount": 10, "authorMeta": None}).metrics
+    assert "followers" not in _parse_youtube({"id": "y2", "title": "t", "viewCount": 10}).metrics

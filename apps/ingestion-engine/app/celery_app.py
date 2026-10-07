@@ -49,6 +49,9 @@ celery_app.conf.beat_schedule = {
     # its first. Growth, the series a take-off model reads, needs two counts at least 5 days apart. About $0.009 a hashtag,
     # ~$4 a month for 100 hashtags. Off unless SOCIAL_COUNTERS_ENABLED.
     "run-social-counters": {"task": "app.tasks.run_social_counters", "schedule": crontab(minute=0, hour=4)},
+    # Amazon snapshots (app/connectors/amazon_products.py): daily at 05:00 UTC, only phrases whose last snapshot is 6 days old.
+    # Off unless AMAZON_SNAPSHOTS_ENABLED; Admin -> Sources has a switch.
+    "run-amazon-snapshots": {"task": "app.tasks.run_amazon_snapshots", "schedule": crontab(minute=0, hour=5)},
 }
 
 if settings.scrape_connector_enabled:

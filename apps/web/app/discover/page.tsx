@@ -36,7 +36,7 @@ export default function DiscoverPage() {
             ideas of your industries. The percentage is Google’s own measure against the prior period: on a small base
             a big percentage can be a handful of searches. “Seen” counts the days our collector recorded the search; each
             phrase is asked about in turn, so one day is common. These are searches, not sales: a rising search is a lead
-            to check, not a forecast.
+            to check, not a forecast. Under each phrase you may also see the Amazon listings that sell fast for how long they have been collecting reviews.
           </p>
         </div>
 

@@ -86,3 +86,29 @@ def test_keyword_volume_signals_known_finds_the_phrases_that_already_have_theirs
         assert asyncio.run(db.keyword_volume_signals_known([])) == set()
     finally:
         _admin("DELETE FROM staged_raw_signals WHERE external_id = ANY($1)", [f"keyword-{have}", f"keyword-{other_source}"])
+
+
+def test_amazon_snapshots_are_stored_once_per_day_phrase_and_asin_and_the_newest_date_is_found():
+    from datetime import date, timedelta
+
+    phrase = f"yoga mat {uuid.uuid4().hex[:6]}"
+    today = date.today()
+    row = lambda day, asin: {"captured_on": day, "phrase": phrase, "asin": asin, "rank": 1, "title": "t", "price": 9.99, "rating": 4.5, "reviews": 10,  # noqa: E731
+                             "bought_past_month": 1000, "best_seller": False, "amazon_choice": False}
+    try:
+        assert asyncio.run(db.insert_amazon_snapshots([row(today - timedelta(days=7), "B1"), row(today, "B1"), row(today, "B2")])) == 3
+        assert asyncio.run(db.insert_amazon_snapshots([row(today, "B1")])) == 0  # a retry adds nothing
+        assert asyncio.run(db.amazon_snapshot_dates([phrase, "never searched"])) == {phrase: today}
+        assert asyncio.run(db.insert_amazon_snapshots([])) == 0
+    finally:
+        _admin("DELETE FROM amazon_listing_snapshots WHERE phrase = $1", phrase)
+
+
+def test_the_engine_reads_the_admin_switch_and_a_missing_row_counts_as_on():
+    try:
+        assert asyncio.run(db.switch_is_on("amazon_snapshots")) is True  # seeded on by the migration
+        _admin("UPDATE platform_switches SET enabled = false WHERE name = 'amazon_snapshots'")
+        assert asyncio.run(db.switch_is_on("amazon_snapshots")) is False
+        assert asyncio.run(db.switch_is_on("no_such_switch")) is True
+    finally:
+        _admin("UPDATE platform_switches SET enabled = true WHERE name = 'amazon_snapshots'")

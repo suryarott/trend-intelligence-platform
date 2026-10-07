@@ -13,6 +13,11 @@ Per rising search:
   in_catalogue those added words all appear in the names or descriptions of the client's products under THIS phrase
   shares_words the search has a word in common with the phrase. Without one it is almost always a brand, store or
                model ("petco" under "dog bowl"): 36 of the 38 such searches in the production data of 2026-10-07
+
+Per phrase, `fast_sellers`: Amazon US listings that sell at least as much as the typical listing of the same search but have the fewest
+reviews for it (app/fast_sellers.py), from the engine's newest snapshot of the phrase (app/connectors/amazon_products.py in the ingestion
+engine), with Amazon's rounded sales figure from a snapshot at least 5 days earlier when there is one. Public marketplace data, the same
+for every client, read only for the client's own phrases.
 """
 
 import re
@@ -27,14 +32,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import CurrentUser, get_current_user
 from app.db import get_db
 from app.market_trend import search_keyword
+from app.fast_sellers import pick_fast_sellers
 from app.market_watchlist import WATCH_STATUS
-from app.models import Product, RawSignal
+from app.models import AmazonListingSnapshot, Product, RawSignal
 from app.query_relevance import parse_rising_query, shares_a_word, stem, stemmed_words
 
 router = APIRouter(prefix="/discovery", tags=["discovery"])
 
 WINDOW_DAYS = 14
 PER_PHRASE = 8
+SNAPSHOT_DAYS = 21  # snapshots read back: enough for the newest and one at least 5 days older
+MIN_GAP_DAYS = 5  # the earlier snapshot must be this much older for "was N a week ago" to mean something
 FILLER_WORDS = {"best", "the", "and", "for", "with", "how", "what", "near", "top"}  # not worth showing as "what is new"
 RISING_TEXT = "%is a rising search query related to%"
 
@@ -49,11 +57,23 @@ class RisingSearch(BaseModel):
     shares_words: bool
 
 
+class FastSeller(BaseModel):
+    asin: str
+    title: str
+    price: float | None
+    reviews: int
+    bought_past_month: int  # Amazon's own figure, rounded
+    bought_before: int | None  # the same listing's figure at least 5 days earlier, if we have it
+    url: str
+
+
 class DiscoveryPhrase(BaseModel):
     phrase: str
     kind: str  # product (the client sells it) | idea (a market idea for their industries)
     products: list[str]
     searches: list[RisingSearch]
+    fast_sellers: list[FastSeller]
+    amazon_checked: date | None  # the day of the Amazon snapshot the fast sellers come from
 
 
 class DiscoveryOut(BaseModel):
@@ -119,12 +139,40 @@ async def discovery_for_client(db: AsyncSession) -> DiscoveryOut:
                 shares_words=shares_a_word(query, phrase),
             )
         )
+    amazon = await _fast_sellers(db, list(phrases))
     out = [
         DiscoveryPhrase(
             phrase=phrase, kind=phrases[phrase]["kind"], products=sorted(set(phrases[phrase]["products"])),
-            searches=sorted(searches, key=lambda s: (-s.growth_pct, s.query))[:PER_PHRASE],
+            searches=sorted(found.get(phrase, []), key=lambda s: (-s.growth_pct, s.query))[:PER_PHRASE],
+            fast_sellers=amazon[phrase][1] if phrase in amazon else [], amazon_checked=amazon[phrase][0] if phrase in amazon else None,
         )
-        for phrase, searches in found.items()
+        for phrase in phrases
+        if found.get(phrase) or amazon.get(phrase, (None, []))[1]
     ]
-    out.sort(key=lambda d: (d.kind != "product", -d.searches[0].growth_pct, d.phrase))
+    out.sort(key=lambda d: (d.kind != "product", -max((s.growth_pct for s in d.searches), default=0), d.phrase))
     return DiscoveryOut(since=since.date(), tracked=len(phrases), phrases=out)
+
+
+async def _fast_sellers(db: AsyncSession, phrases: list[str]) -> dict[str, tuple[date, list[FastSeller]]]:
+    """{phrase: (day of its newest snapshot, its fast sellers)} for the phrases whose newest snapshot has any."""
+    snap = AmazonListingSnapshot
+    rows = (await db.execute(select(snap).where(snap.phrase.in_(phrases), snap.captured_on >= date.today() - timedelta(days=SNAPSHOT_DAYS)))).scalars().all()
+    by_phrase: dict[str, dict[date, list]] = defaultdict(lambda: defaultdict(list))
+    for r in rows:
+        by_phrase[r.phrase][r.captured_on].append(r)
+    out: dict[str, tuple[date, list[FastSeller]]] = {}
+    for phrase, days in by_phrase.items():
+        newest = max(days)
+        earlier = [d for d in days if (newest - d).days >= MIN_GAP_DAYS]
+        previous = {r.asin: r.bought_past_month for r in days[max(earlier)]} if earlier else {}
+        picked = pick_fast_sellers(
+            [{"asin": r.asin, "title": r.title or "", "price": None if r.price is None else float(r.price), "reviews": r.reviews, "bought": r.bought_past_month} for r in days[newest]],
+            previous,
+        )
+        if picked:
+            out[phrase] = (newest, [
+                FastSeller(asin=p["asin"], title=p["title"], price=p["price"], reviews=p["reviews"], bought_past_month=p["bought"],
+                           bought_before=p["bought_before"], url=f"https://www.amazon.com/dp/{p['asin']}")
+                for p in picked
+            ])
+    return out
