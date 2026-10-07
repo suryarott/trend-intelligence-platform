@@ -72,6 +72,47 @@ async def test_commercial_intent_is_neutral_when_the_ai_fails(admin_conn, make_t
         assert await _commercial_intent_input(db, trend) == pytest.approx(2 / 3)
 
 
+async def test_a_trend_with_hundreds_of_unclassified_signals_is_classified_a_bounded_batch_at_a_time_newest_first(admin_conn, make_trend, monkeypatch):
+    """One model call per signal, one after another, held a client's first analysis for 20+ minutes when a trend gained ~340 signals
+    at once. Now at most INTENT_CLASSIFICATIONS_PER_TREND per run, several at a time, newest first; the answers are kept for the next run."""
+    import asyncio
+
+    asked, in_flight, peak = [], [0], [0]
+
+    class FakeLLM:
+        async def classify(self, text, taxonomy, multi_label=False, max_labels=1):
+            asked.append(text)
+            in_flight[0] += 1
+            peak[0] = max(peak[0], in_flight[0])
+            await asyncio.sleep(0.01)
+            in_flight[0] -= 1
+            return type("R", (), {"labels": ["purchase_intent"] if int(text.split("-")[1]) % 2 == 0 else ["other"]})()
+
+    monkeypatch.setattr(relevance, "get_llm_client", lambda: FakeLLM())
+    trend_id = await make_trend()
+    now = datetime.now(timezone.utc)
+    for i in range(100):  # signal-0 is the oldest, signal-99 the newest
+        await admin_conn.execute(
+            "INSERT INTO raw_signals (source, external_id, raw_text, trend_id, ingested_at) VALUES ('test', $1, $2, $3, $4)",
+            f"test-{uuid.uuid4()}", f"signal-{i}", trend_id, now - timedelta(minutes=100 - i),
+        )
+    async with fresh_worker_session() as db:
+        trend = await db.get(Trend, trend_id)
+        share = await _commercial_intent_input(db, trend)
+        await db.commit()
+    limit = relevance.INTENT_CLASSIFICATIONS_PER_TREND
+    assert len(asked) == limit == 40 and 1 < peak[0] <= relevance.INTENT_CONCURRENCY
+    assert set(asked) == {f"signal-{i}" for i in range(60, 100)}  # the newest 40
+    assert share == pytest.approx(0.5)  # the ratio is read over what has been classified
+    # the next run continues with the next newest 40, and never asks again about one it has answered
+    asked.clear()
+    async with fresh_worker_session() as db:
+        trend = await db.get(Trend, trend_id)
+        await _commercial_intent_input(db, trend)
+        await db.commit()
+    assert set(asked) == {f"signal-{i}" for i in range(20, 60)}
+
+
 async def test_v3_1_is_an_inactive_draft_that_only_adds_calibration_and_lead_time_awareness(admin_conn):
     rows = {r["version"]: r for r in await admin_conn.fetch("SELECT version, active, params_json FROM scoring_rules WHERE version IN ('v3', 'v3.1')")}
     v3, v31 = (json.loads(rows[v]["params_json"]) if isinstance(rows[v]["params_json"], str) else rows[v]["params_json"] for v in ("v3", "v3.1"))

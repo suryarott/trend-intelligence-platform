@@ -62,6 +62,12 @@ social, which is in line. Videos are most of it. A repeat run costs a few cents:
   after its first instead of up to 13. Until then the cell shows how big the conversation is ("1.8M TikTok views · 30K Instagram
   posts") and the date growth first shows.
 
+**Purchase-intent classification (found on the fourth production run, 2026-10-07).** Relevance scoring asked the model about each signal
+of a trend, one at a time (about 4 seconds each). The hourly job had attached about 340 new signals to the client's trends, so the
+"Matching trends" step took over 20 minutes instead of 10 seconds. It now classifies at most 40 unclassified signals per trend per run,
+newest first, six at a time; each answer is kept on its signal, so later runs continue and the intent ratio is read over everything
+classified so far (`INTENT_CLASSIFICATIONS_PER_TREND`, an [ASSUMPTION]). The scheduled relevance job gets the same speed-up.
+
 ## Virality (the "Social buzz" column)
 
 A number we can repeat, from two measurements (`app/virality.py`, pure functions, tested):

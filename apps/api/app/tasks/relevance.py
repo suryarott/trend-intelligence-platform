@@ -186,12 +186,24 @@ def _persistence_input(trend: Trend, calibration: dict | None = None) -> float:
     return _clamp01(days / calibration_value(calibration, "persistence_days"))
 
 
+# One model call per signal, a few seconds each. A trend can gain hundreds of signals at once (a client's products pulled from Google
+# and social), and classifying them one by one held a client's first analysis for over 20 minutes (2026-10-07). So at most this many
+# unclassified signals are classified per trend per run, newest first, several at a time; the rest on later runs (each answer is kept
+# on its signal). The ratio below is read over every signal classified so far. [ASSUMPTION: 40 a run is plenty for a ratio.]
+INTENT_CLASSIFICATIONS_PER_TREND = 40
+INTENT_CONCURRENCY = 6
+
+
 async def _commercial_intent_input(db, trend: Trend) -> float:
     signals = (await db.execute(select(RawSignal).where(RawSignal.trend_id == trend.id))).scalars().all()
     if not signals:
         return 0.5  # unknown, not "no intent": neutral, like novelty/audience/price
-    for signal in signals:
-        if signal.has_purchase_intent is None:
+    unknown = [s for s in signals if s.has_purchase_intent is None]
+    unknown.sort(key=lambda s: s.ingested_at.timestamp() if s.ingested_at else 0.0, reverse=True)
+    gate = asyncio.Semaphore(INTENT_CONCURRENCY)
+
+    async def classify(signal: RawSignal) -> None:
+        async with gate:
             try:
                 result = await get_llm_client().classify(
                     signal.raw_text, PURCHASE_INTENT_TAXONOMY, multi_label=False, max_labels=1
@@ -199,6 +211,8 @@ async def _commercial_intent_input(db, trend: Trend) -> float:
                 signal.has_purchase_intent = "purchase_intent" in result.labels
             except Exception:  # noqa: BLE001 — leave unknown, excluded from the ratio below
                 pass
+
+    await asyncio.gather(*(classify(s) for s in unknown[:INTENT_CLASSIFICATIONS_PER_TREND]))
     known = [s.has_purchase_intent for s in signals if s.has_purchase_intent is not None]
     # Neutral 0.5 when the AI classification failed for every signal (was 0.0,
     # which silently scored an unknown as "no buying intent").
