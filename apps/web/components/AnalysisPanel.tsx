@@ -3,7 +3,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, ArrowDownRight, ArrowRight, ArrowUpRight, Check, ChevronDown, Circle, Loader2, Minus, Play } from "lucide-react";
 import { GlassCard } from "@/components/GlassCard";
-import { StatusBadge, StatusVariant } from "@/components/StatusBadge";
 import {
   ApiError,
   PipelineRun,
@@ -17,13 +16,6 @@ import {
 const EDITOR_ROLES = ["client_admin", "client_manager"];
 const POLL_MS = 3000;
 
-const SOCIAL_VARIANT: Record<string, StatusVariant> = {
-  taking_off: "emerald",
-  heating_up: "amber",
-  steady: "sky",
-  quiet: "neutral",
-  building: "neutral",
-};
 const ACTION_LABEL: Record<string, string> = { ACT_NOW: "Act now", TEST: "Test", MARKET: "Market it", MONITOR: "Watch", IGNORE: "Ignore" };
 
 function money(value: number, currency: string): string {
@@ -64,13 +56,21 @@ function Direction({ value }: { value: "rising" | "steady" | "falling" | null })
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
 /** How big the conversation is, from the newest hashtag counts: "1.8M TikTok views · 30K Instagram posts". */
-function reachText(latest: Record<string, number> | undefined): string {
-  if (!latest) return "";
+function totalsText(reach: NonNullable<ProductInsight["social"]>["reach"]): string {
   const parts: string[] = [];
-  if (latest.tiktok_views) parts.push(`${compact.format(latest.tiktok_views)} TikTok views`);
-  else if (latest.tiktok_posts) parts.push(`${compact.format(latest.tiktok_posts)} TikTok posts`);
-  if (latest.instagram_posts) parts.push(`${compact.format(latest.instagram_posts)} Instagram posts`);
+  if (reach.tiktok_views) parts.push(`${compact.format(reach.tiktok_views)} TikTok views`);
+  else if (reach.tiktok_posts) parts.push(`${compact.format(reach.tiktok_posts)} TikTok posts`);
+  if (reach.instagram_posts) parts.push(`${compact.format(reach.instagram_posts)} Instagram posts`);
   return parts.join(" · ");
+}
+
+const PLATFORM_NAME: Record<string, string> = { tiktok: "TikTok", instagram: "Instagram" };
+
+/** The measured weekly change in a hashtag's posts, as a number: "+3.2% posts a week (TikTok)". No verdict is attached to it. */
+function momentumText(momentum: { growth_pct: Record<string, number>; primary: string | null }): string {
+  if (!momentum.primary) return "";
+  const pct = momentum.growth_pct[momentum.primary];
+  return `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% posts a week (${PLATFORM_NAME[momentum.primary] ?? momentum.primary})`;
 }
 
 /** With one count there is no growth yet: say when the next count makes it measurable. */
@@ -112,7 +112,12 @@ function InsightsTable({ rows }: { rows: ProductInsight[] }) {
             <th className="px-4 py-3 font-medium">Product</th>
             <th className="px-4 py-3 font-medium">Google demand</th>
             <th className="px-4 py-3 font-medium">Searches / month</th>
-            <th className="px-4 py-3 font-medium">Social buzz</th>
+            <th
+              className="px-4 py-3 font-medium"
+              title="Rank by views a day on videos from the last 14 days among the products we track, and the weekly change in the hashtag's posts. A measurement, not a forecast: whether it predicts demand is still being measured."
+            >
+              Social attention
+            </th>
             <th className="px-4 py-3 font-medium">Price vs market</th>
             <th className="px-4 py-3 font-medium">Forecast</th>
             <th className="px-4 py-3 font-medium">Trends</th>
@@ -153,12 +158,27 @@ function InsightsTable({ rows }: { rows: ProductInsight[] }) {
                 )}
               </td>
               <td className="px-4 py-3">
-                {r.virality ? (
-                  <div className="space-y-1">
-                    <StatusBadge label={r.virality.label_text} variant={SOCIAL_VARIANT[r.virality.label] ?? "neutral"} size="sm" />
-                    {r.virality.agrees_with_google === "disagree" && <div className="text-[11px] text-amber-300/80">Differs from Google</div>}
-                    {reachText(r.virality.latest) && <div className="text-[11px] text-white/45">{reachText(r.virality.latest)}</div>}
-                    {r.virality.next_count_on && <div className="text-[11px] text-white/35">{growthNote(r.virality.next_count_on)}</div>}
+                {r.social ? (
+                  <div className="space-y-0.5">
+                    {r.social.reach.rank != null ? (
+                      <>
+                        <div className="text-white/85">
+                          <span className="font-semibold">#{r.social.reach.rank}</span> of {r.social.reach.of} tracked
+                        </div>
+                        <div className="text-[11px] text-white/45">
+                          {compact.format(r.social.reach.views_per_day ?? 0)} views a day on recent videos
+                          {r.social.reach.measured_on && ` · ${new Date(`${r.social.reach.measured_on}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-white/40">No recent videos</div>
+                    )}
+                    {totalsText(r.social.reach) && <div className="text-[11px] text-white/45">{totalsText(r.social.reach)}</div>}
+                    {momentumText(r.social.momentum) ? (
+                      <div className="text-[11px] text-white/70">{momentumText(r.social.momentum)}</div>
+                    ) : (
+                      r.social.momentum.next_count_on && <div className="text-[11px] text-white/35">{growthNote(r.social.momentum.next_count_on)}</div>
+                    )}
                   </div>
                 ) : (
                   <span className="text-white/30">—</span>

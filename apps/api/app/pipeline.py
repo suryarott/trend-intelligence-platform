@@ -28,7 +28,10 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app import engines
 from app.config import settings
@@ -45,12 +48,13 @@ STEPS = [
     ("history", "Pulling Google search history"),
     ("volume", "Checking search volume"),
     ("signals", "Collecting market signals"),
-    ("social", "Measuring social buzz and virality"),
+    ("social", "Measuring social attention"),
     ("prices", "Checking competitor prices"),
     ("analysis", "Matching trends to your products"),
     ("forecast", "Forecasting"),
 ]
-STALE_AFTER = timedelta(hours=2)  # a run still "running" after this was lost with its worker
+STALE_AFTER = timedelta(hours=2)  # a run still "running" after this was lost with its worker, however much progress it made
+NO_PROGRESS_AFTER = timedelta(minutes=30)  # ... or after this long with no step starting or finishing (the slowest step waits 20 minutes)
 PRICE_SEARCH_COST = 0.002
 # What each paid step may spend. They run together, so each is given its share up front instead of "whatever is left when it starts"
 # (which would let all of them spend the whole budget at once); social gets the rest of the budget, up to its own cap.
@@ -89,22 +93,78 @@ class Context:
 # --- the run record -----------------------------------------------------------------------------------------------
 
 
-async def create_run(db, organization_id: uuid.UUID, trigger: str, upload_id: uuid.UUID | None = None, user_id: uuid.UUID | None = None) -> OnboardingRun | None:
-    """A new run, or None when one is already running for this organization. Caller commits. The session has the tenant set."""
-    stale = datetime.now(timezone.utc) - STALE_AFTER
-    for old in (await db.execute(select(OnboardingRun).where(OnboardingRun.status == "running", OnboardingRun.created_at < stale))).scalars().all():
-        old.status, old.error, old.finished_at = "failed", "The analysis was interrupted (the worker stopped).", datetime.now(timezone.utc)
+class RunRefused(Exception):
+    """No new analysis: `reason` is "running", "client_limit" or "platform_limit"; `message` is for the person asking."""
+
+    def __init__(self, reason: str, message: str):
+        super().__init__(message)
+        self.reason, self.message = reason, message
+
+
+def last_progress(run: OnboardingRun) -> datetime:
+    """When a step of this run last started or finished (its creation if none has)."""
+    stamps = [run.created_at]
+    for step in run.steps or []:
+        for key in ("started_at", "finished_at"):
+            if step.get(key):
+                stamps.append(datetime.fromisoformat(step[key]))
+    return max(stamps)
+
+
+def is_stale(run: OnboardingRun, now: datetime | None = None) -> bool:
+    """A run still "running" that was lost with its worker (a deploy restarts it): too old, or no progress for a while."""
+    now = now or datetime.now(timezone.utc)
+    return run.status == "running" and (run.created_at < now - STALE_AFTER or last_progress(run) < now - NO_PROGRESS_AFTER)
+
+
+async def platform_spend_last_day() -> float:
+    """What the runs of the last 24 hours have spent across ALL clients (a run still going counted at its full budget). Reads through the
+    cross-tenant role on a connection of its own: this runs in a worker, where a shared engine would be bound to another event loop."""
+    engine = create_async_engine(settings.database_url_platform_admin, poolclass=NullPool)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            since = datetime.now(timezone.utc) - timedelta(hours=24)
+            spent = case((OnboardingRun.status == "running", OnboardingRun.budget_usd), else_=OnboardingRun.spent_usd)
+            return float(await db.scalar(select(func.coalesce(func.sum(spent), 0)).where(OnboardingRun.created_at >= since)) or 0)
+    finally:
+        await engine.dispose()
+
+
+async def _insert_run(db, run: OnboardingRun) -> bool:
+    """Adds the run; False when the database's one-running-per-client rule refused it (two starts at the same moment: the
+    check below is not atomic, the unique index is). In a savepoint, so the caller's transaction survives."""
+    try:
+        async with db.begin_nested():
+            db.add(run)
+            await db.flush()
+    except IntegrityError:
+        return False
+    return True
+
+
+async def create_run(db, organization_id: uuid.UUID, trigger: str, upload_id: uuid.UUID | None = None, user_id: uuid.UUID | None = None) -> OnboardingRun:
+    """A new run. Raises RunRefused when one is already running for this organization, when this organization has used its runs for
+    the last 24 hours, or when all clients together have spent the day's budget. Caller commits. The session has the tenant set."""
+    now = datetime.now(timezone.utc)
+    for old in (await db.execute(select(OnboardingRun).where(OnboardingRun.status == "running"))).scalars().all():
+        if is_stale(old, now):
+            old.status, old.error, old.finished_at = "failed", "The analysis was interrupted (the worker stopped).", now
     await db.flush()
     if await db.scalar(select(func.count()).select_from(OnboardingRun).where(OnboardingRun.status == "running")):
-        return None
+        raise RunRefused("running", "An analysis is already running.")
+    started = await db.scalar(select(func.count()).select_from(OnboardingRun).where(OnboardingRun.created_at >= now - timedelta(hours=24))) or 0
+    if started >= settings.onboarding_runs_per_day:
+        raise RunRefused("client_limit", f"The analysis has already run {started} times in the last 24 hours (the limit is {settings.onboarding_runs_per_day}). Try again tomorrow.")
+    if await platform_spend_last_day() + settings.onboarding_budget_usd > settings.onboarding_daily_budget_usd:
+        raise RunRefused("platform_limit", "The analysis is paused for today. It will be available again tomorrow.")
     count = await db.scalar(select(func.count()).select_from(Product).where(Product.status != WATCH_STATUS)) or 0
     run = OnboardingRun(
         organization_id=organization_id, trigger=trigger, upload_id=upload_id, created_by=user_id, product_count=count,
         budget_usd=settings.onboarding_budget_usd,
         steps=[{"key": k, "label": label, "status": "pending", "detail": "", "cost_usd": 0.0} for k, label in STEPS],
     )
-    db.add(run)
-    await db.flush()
+    if not await _insert_run(db, run):
+        raise RunRefused("running", "An analysis is already running.")
     return run
 
 
@@ -382,7 +442,9 @@ async def run_pipeline(organization_id: uuid.UUID, run_id: uuid.UUID) -> dict:
             return {"skipped": "no running analysis with that id"}
         budget = float(run.budget_usd)
     ctx = Context(org_id=organization_id, run_id=run_id, budget=budget)
-    ctx.caps = {**ALLOWANCES, "social": max(0.0, min(settings.onboarding_social_budget_usd, budget - sum(ALLOWANCES.values())))}
+    scale = min(1.0, budget / sum(ALLOWANCES.values()))  # a budget below the shares' sum shrinks them in proportion, so it still holds
+    ctx.caps = {key: share * scale for key, share in ALLOWANCES.items()}
+    ctx.caps["social"] = max(0.0, min(settings.onboarding_social_budget_usd, budget - sum(ctx.caps.values())))
     outcomes: dict[str, str] = {}
 
     async def run_step(index: int, key: str) -> None:

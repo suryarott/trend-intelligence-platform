@@ -46,7 +46,7 @@ _SUFFIX = {"k": 1_000, "m": 1_000_000, "b": 1_000_000_000}
 
 def hashtag_for(keyword: str) -> str | None:
     """"dog bed" -> "dogbed": lowercase letters and digits only, the way people write a tag."""
-    tag = re.sub(r"[^a-z0-9]", "", keyword.lower())
+    tag = re.sub(r"[\W_]+", "", keyword.lower())  # letters of any language and digits, the way people write a tag
     return tag if MIN_TAG <= len(tag) <= MAX_TAG else None
 
 

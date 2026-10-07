@@ -353,6 +353,11 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
         # in one go instead of over the next day's schedules (app/pipeline.py).
         from app.tasks.onboarding import start_onboarding_run
 
-        await start_onboarding_run(uuid.UUID(organization_id), "catalog_upload", upload_id=upload.id)
+        try:
+            await start_onboarding_run(uuid.UUID(organization_id), "catalog_upload", upload_id=upload.id)
+        except Exception:  # noqa: BLE001 — the products are imported: a broker or database hiccup starting the analysis must not fail the upload
+            import logging
+
+            logging.getLogger(__name__).exception("could not start the analysis for organization %s", organization_id)
 
     return {"success_count": upload.success_count, "error_count": row_errors}

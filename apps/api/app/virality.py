@@ -1,77 +1,54 @@
-"""How fast a product's topic is spreading on TikTok, Instagram and YouTube: a virality score from numbers we can repeat.
+"""Social attention for a product's topic on TikTok, Instagram and YouTube: two measurements, no score and no verdict.
 
-Two things are measured, each from public numbers collected by the ingestion engine (Apify):
-  growth    how fast a hashtag's total posts (Instagram, TikTok) have grown between two snapshots at least five days apart.
-            A change between two weekly snapshots is a real figure, which a pull of top posts is not.
-  velocity  how many views per day the newest videos (TikTok, YouTube, posted in the last 14 days) are getting, and whether
-            people respond to them (likes, comments and shares per view).
-With only one snapshot there is no growth yet: the score then rests on velocity, or says "building a baseline".
+  reach      how much attention the topic gets now: the views a day of its newest videos (the median of the five fastest from the last
+             14 days, measured when they were collected, so it does not fade as the days pass), and where that ranks among the
+             products we track ("4th of 19"). A rank is a measurement; it claims nothing beyond "more attention than those below it".
+  momentum   how fast the topic is growing: the weekly change in a hashtag's total posts between two counts at least five days
+             apart (the most recent such pair), per platform, as a number. With one count there is nothing to measure yet: it says
+             when the second count is due.
 
-Pure functions on plain values (no database), tested in tests/test_virality.py. Every threshold is an [ASSUMPTION]: a starting
-value to be tuned once a few weeks of counters exist (docs/APIFY_PROBE_2026-10.md says growth is measurable above the rounding;
-the first real figures decide where "taking off" starts).
+Why not a score and labels like "taking off": measured on production (docs/THRESHOLD_EVIDENCE.md), the views a day of recent videos
+tracks how big a topic is (rank correlation +0.73 with monthly searches, p=0.001) and not whether it is rising (+0.08 with Google's
+4-week momentum, p=0.75). A big, steady topic would be called "taking off". Verbal labels for momentum wait until a reading has been
+checked against what happened 28 days later (30+ readings, positive correlation, p below 0.05).
+
+Pure functions on plain values (no database), tested in tests/test_virality.py. The constants below are limits on what counts as a
+usable measurement, not judgements about products; each is listed in docs/THRESHOLD_EVIDENCE.md as not yet measured.
 """
 
 from __future__ import annotations
 
-import math
 import statistics
 from datetime import date, datetime, timedelta, timezone
 
-MIN_DAYS_APART = 5  # two snapshots closer than this say nothing (counts are rounded)
+MIN_DAYS_APART = 5  # two counts closer than this say nothing: Instagram's counts are rounded to 10 posts
 COUNT_EVERY_DAYS = 6  # the ingestion engine counts a hashtag again this many days after its last count (social_counters_refresh_days)
-# Weekly growth of a hashtag's total posts, in percent -> a 0-100 score (piecewise linear between the points).
-GROWTH_POINTS = [(0.0, 0), (0.5, 25), (2.0, 50), (5.0, 75), (10.0, 100)]
-PLATFORM_WEIGHTS = {"tiktok": 0.6, "instagram": 0.4}
-# Views per day of a recent video: log scale from 500 (score ~19) to 500,000 (score 100).
-VELOCITY_LOW, VELOCITY_HIGH = 2.0, 5.7  # log10 of views per day
-MIN_VIDEOS = 3
-VIDEO_WINDOW_DAYS = 14
-MIN_VIDEO_AGE_DAYS = 0.25  # a video a few hours old has had no time: its views per day would be wild
-TOP_VIDEOS = 5  # the median of the best few: a viral topic has some videos popping, not all
-ENGAGEMENT_BONUS_AT = 0.10  # (likes + comments + shares) / views
-ENGAGEMENT_BONUS = 10
-LABELS = [(75, "taking_off", "Taking off"), (50, "heating_up", "Heating up"), (25, "steady", "Steady"), (0, "quiet", "Quiet")]
-
-
-def _interpolate(points: list[tuple[float, float]], x: float) -> float:
-    if x <= points[0][0]:
-        return points[0][1]
-    for (x0, y0), (x1, y1) in zip(points, points[1:]):
-        if x <= x1:
-            return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
-    return points[-1][1]
+MIN_VIDEOS = 3  # fewer usable videos than this give no reading
+VIDEO_WINDOW_DAYS = 14  # a video older than this, when collected, is not "recent"
+MIN_VIDEO_AGE_DAYS = 0.25  # a video a few hours old has had no time: its views a day would be wild
+TOP_VIDEOS = 5  # the median of the fastest few: a topic with something popping, not all of it
+BATCH_HOURS = 36  # videos collected within this of a phrase's newest collection are one sample (a pull takes minutes)
 
 
 def weekly_growth_pct(snapshots: list[tuple[date, int]]) -> float | None:
-    """Weekly growth in percent between the oldest and newest snapshot, or None when they are too close together or the
-    older one is empty. `snapshots` is [(date, total)]."""
+    """Weekly growth in percent between the newest count and the most recent one at least MIN_DAYS_APART days before it (so the latest
+    stretch, not the whole history: a tag that grew for months and stopped last week reads as stopped). None with fewer than two
+    counts, with no earlier count far enough back, or when the earlier one is empty. `snapshots` is [(date, total)]."""
     points = sorted((d, v) for d, v in snapshots if v is not None and v > 0)
     if len(points) < 2:
         return None
-    (d0, v0), (d1, v1) = points[0], points[-1]
-    days = (d1 - d0).days
-    if days < MIN_DAYS_APART:
+    d1, v1 = points[-1]
+    earlier = [(d, v) for d, v in points[:-1] if (d1 - d).days >= MIN_DAYS_APART]
+    if not earlier:
         return None
-    return ((v1 / v0) ** (7 / days) - 1) * 100
+    d0, v0 = earlier[-1]
+    return ((v1 / v0) ** (7 / (d1 - d0).days) - 1) * 100
 
 
-def growth_score(counters: list[dict]) -> tuple[float | None, dict]:
-    """(0-100 or None, {platform: weekly growth %}). `counters`: [{platform, captured_on, posts_total}] for one hashtag."""
-    by_platform: dict[str, list[tuple[date, int]]] = {}
-    for c in counters:
-        by_platform.setdefault(c["platform"], []).append((c["captured_on"], c.get("posts_total")))
-    growth = {p: g for p, snaps in by_platform.items() if (g := weekly_growth_pct(snaps)) is not None}
-    if not growth:
-        return None, {}
-    total = sum(PLATFORM_WEIGHTS.get(p, 0.3) for p in growth)
-    score = sum(PLATFORM_WEIGHTS.get(p, 0.3) * _interpolate(GROWTH_POINTS, g) for p, g in growth.items()) / total
-    return score, {p: round(g, 2) for p, g in growth.items()}
-
-
-def velocity_score(videos: list[dict], now: datetime | None = None) -> tuple[float | None, dict]:
-    """(0-100 or None, details). `videos`: [{views, likes, comments, shares, published_at}] for one phrase."""
-    now = now or datetime.now(timezone.utc)
+def velocity(videos: list[dict], now: datetime) -> dict | None:
+    """The views a day of a phrase's recent videos as of `now` (the day they were collected): {views_per_day, videos,
+    response_rate_pct, measured_at}, or None with fewer than MIN_VIDEOS usable. `videos`: [{views, likes, comments, shares,
+    published_at}]. The response rate (likes, comments and shares per view) is reported, not scored."""
     rates, responses = [], []
     for v in videos:
         views, published = v.get("views"), v.get("published_at")
@@ -81,53 +58,69 @@ def velocity_score(videos: list[dict], now: datetime | None = None) -> tuple[flo
         if age < MIN_VIDEO_AGE_DAYS or age > VIDEO_WINDOW_DAYS:
             continue
         rates.append(views / age)
-        interactions = sum(v.get(k) or 0 for k in ("likes", "comments", "shares"))
-        responses.append(interactions / views)
+        responses.append(sum(v.get(k) or 0 for k in ("likes", "comments", "shares")) / views)
     if len(rates) < MIN_VIDEOS:
-        return None, {"videos": len(rates)}
-    best = sorted(rates, reverse=True)[:TOP_VIDEOS]
-    typical = statistics.median(best)
-    score = max(0.0, min(100.0, (math.log10(typical) - VELOCITY_LOW) / (VELOCITY_HIGH - VELOCITY_LOW) * 100))
-    response = statistics.median(responses)
-    if response >= ENGAGEMENT_BONUS_AT:
-        score = min(100.0, score + ENGAGEMENT_BONUS)
-    return score, {"videos": len(rates), "views_per_day": round(typical), "response_rate_pct": round(response * 100, 1)}
+        return None
+    return {
+        "views_per_day": round(statistics.median(sorted(rates, reverse=True)[:TOP_VIDEOS])),
+        "videos": len(rates),
+        "response_rate_pct": round(statistics.median(responses) * 100, 1),
+        "measured_at": now.isoformat(),
+    }
 
 
-def label_for(score: float) -> tuple[str, str]:
-    for floor, key, text in LABELS:
-        if score >= floor:
-            return key, text
-    return "quiet", "Quiet"
+def rank_in_panel(phrase: str, value: float, panel: dict[str, float]) -> tuple[int, int]:
+    """(rank, of): 1 is the highest views a day among the phrases we track; ties share a rank. The phrase counts in `of` whether or
+    not it is in the panel."""
+    higher = sum(1 for other, v in panel.items() if other != phrase and v > value)
+    return higher + 1, len(set(panel) | {phrase})
 
 
-def virality(counters: list[dict], videos: list[dict], google_direction: str | None = None, now: datetime | None = None) -> dict:
-    """The virality of one phrase.
-    {score (0-100 or None), label (key), label_text, basis ('growth' | 'velocity' | 'both' | None),
-     growth_pct {platform: weekly %}, velocity {...}, latest {platform: posts_total, tiktok_views}, agrees_with_google,
-     next_count_on (the date growth can first be measured, while there is only one count)}"""
-    g, growth = growth_score(counters)
-    v, velocity = velocity_score(videos, now)
-    parts = [x for x in (g, v) if x is not None]
-    score = round(sum(parts) / len(parts)) if parts else None
-    basis = "both" if g is not None and v is not None else "growth" if g is not None else "velocity" if v is not None else None
+def growth_by_platform(counters: list[dict]) -> dict[str, float]:
+    """{platform: weekly growth %} for the platforms with a measurable pair of counts. `counters`: [{platform, captured_on,
+    posts_total}] for one hashtag."""
+    by_platform: dict[str, list[tuple[date, int]]] = {}
+    for c in counters:
+        by_platform.setdefault(c["platform"], []).append((c["captured_on"], c.get("posts_total")))
+    out = {}
+    for platform, snaps in by_platform.items():
+        growth = weekly_growth_pct(snaps)
+        if growth is not None:
+            out[platform] = round(growth, 2)
+    return out
+
+
+def social_reading(phrase: str, counters: list[dict], videos: list[dict], panel: dict[str, float], collected_at: datetime | None = None) -> dict:
+    """What we can say about one phrase's social attention.
+    {reach: {views_per_day, videos, response_rate_pct, measured_on, rank, of, tiktok_views, tiktok_posts, instagram_posts},
+     momentum: {growth_pct {platform: weekly %}, primary (the platform with the biggest count, whose number resolves best),
+                next_count_on (while there is one count: when growth can first be measured)}}
+    `videos` are the phrase's newest collection and `collected_at` its time; `panel` is {phrase: views_per_day} for every phrase."""
+    reading = velocity(videos, collected_at or datetime.now(timezone.utc)) if videos else None
+    rank = of = None
+    if reading:
+        rank, of = rank_in_panel(phrase, reading["views_per_day"], panel)
     latest: dict = {}
     for c in sorted(counters, key=lambda c: c["captured_on"]):
         if c.get("posts_total") is not None:
             latest[f"{c['platform']}_posts"] = c["posts_total"]
         if c["platform"] == "tiktok" and c.get("views_total") is not None:
             latest["tiktok_views"] = c["views_total"]
-    key, text = label_for(score) if score is not None else ("building", "Building a baseline")
-    agrees = None  # does social agree with Google's own reading? (a flag next to the number, not an input to it)
-    if score is not None and google_direction:
-        if (google_direction == "rising" and score >= 50) or (google_direction == "falling" and score < 25):
-            agrees = "agree"
-        elif (google_direction == "rising" and score < 25) or (google_direction == "falling" and score >= 75):
-            agrees = "disagree"
-    next_count_on = None  # with one count there is no growth yet: it comes with the second, a few days after the first
-    if g is None and counters:
+    growth = growth_by_platform(counters)
+    primary = max(growth, key=lambda p: latest.get(f"{p}_posts") or 0) if growth else None
+    next_count_on = None
+    if not growth and counters:
         next_count_on = min(c["captured_on"] for c in counters) + timedelta(days=COUNT_EVERY_DAYS)
     return {
-        "score": score, "label": key, "label_text": text, "basis": basis, "growth_pct": growth, "velocity": velocity,
-        "latest": latest, "agrees_with_google": agrees, "next_count_on": next_count_on,
+        "reach": {
+            "views_per_day": reading["views_per_day"] if reading else None,
+            "videos": reading["videos"] if reading else 0,
+            "response_rate_pct": reading["response_rate_pct"] if reading else None,
+            "measured_on": reading["measured_at"][:10] if reading else None,
+            "rank": rank, "of": of if of is not None else len(panel),
+            "tiktok_views": latest.get("tiktok_views"), "tiktok_posts": latest.get("tiktok_posts"), "instagram_posts": latest.get("instagram_posts"),
+        },
+        "momentum": {
+            "growth_pct": growth, "primary": primary, "next_count_on": next_count_on,  # growth is per week, newest count against one 5+ days earlier
+        },
     }

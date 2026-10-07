@@ -100,8 +100,11 @@ async def world(admin_conn, make_org):
     async def new_run(org_id, trigger="catalog_upload"):
         async with fresh_worker_session() as db:
             await set_tenant(db, org_id)
-            run = await pipeline.create_run(db, org_id, trigger)
-            run_id = run.id if run else None
+            try:
+                run = await pipeline.create_run(db, org_id, trigger)
+            except pipeline.RunRefused:
+                return None
+            run_id = run.id
             await db.commit()
         return run_id
 
@@ -429,6 +432,12 @@ async def test_insights_put_each_products_market_search_volume_virality_forecast
         await admin_conn.execute(
             "INSERT INTO staged_raw_signals (source, external_id, raw_text, query, published_at, metrics) VALUES ('apify_tiktok', $1, 'video', $2, now() - interval '2 days', $3::jsonb)",
             f"v-{uuid.uuid4()}", kw, json.dumps({"views": 200_000, "likes": 9000, "comments": 500, "shares": 500}))
+    slower = f"water bottle {uuid.uuid4().hex[:6]}"  # another phrase we track, slower: the yoga mat ranks above it
+    world.remember(slower)
+    for i in range(3):
+        await admin_conn.execute(
+            "INSERT INTO staged_raw_signals (source, external_id, raw_text, query, published_at, metrics) VALUES ('apify_youtube', $1, 'video', $2, now() - interval '2 days', $3::jsonb)",
+            f"v-{uuid.uuid4()}", slower, json.dumps({"views": 20_000}))
     trend = await make_trend("yoga mat revival")
     await admin_conn.execute("INSERT INTO trend_product_mapping (trend_id, product_id, organization_id, match_score, semantic_sim, attribute_overlap, category_match) VALUES ($1, $2, $3, 0.9, 0.9, 0.5, 1.0)", trend, mine, org)
     score_id = await admin_conn.fetchval(
@@ -444,13 +453,16 @@ async def test_insights_put_each_products_market_search_volume_virality_forecast
     mat = rows["Yoga Mat"]
     assert mat["market"]["score"] == 72.5 and mat["market"]["direction"] == "rising" and len(mat["market"]["curve"]) == 7
     assert mat["volume"] == {"monthly": 33100, "growth_pct": 12.5, "read_as": None}
-    assert mat["virality"]["label"] == "taking_off" and mat["virality"]["basis"] == "both" and mat["virality"]["agrees_with_google"] == "agree"
-    assert mat["virality"]["latest"]["tiktok_posts"] == 120_000
+    reach, momentum = mat["social"]["reach"], mat["social"]["momentum"]
+    assert (reach["views_per_day"], reach["videos"], reach["rank"]) == (100_000, 4, 1) and reach["of"] >= 2  # 200,000 views in 2 days, first of those we track
+    assert reach["tiktok_posts"] == 120_000 and reach["measured_on"] == str(date.today())
+    assert momentum["primary"] == "tiktok" and momentum["growth_pct"]["tiktok"] == pytest.approx(13.6, abs=0.1)  # 100,000 -> 120,000 in 10 days
+    assert not ({"score", "label"} & set(mat["social"]))  # measured, not judged
     assert mat["forecast"]["state"] == "ready" and mat["forecast"]["basis"] == "own" and mat["forecast"]["weekly"] == pytest.approx(40, abs=2)
     assert mat["opportunity"] == {"matched_trends": 1, "best_action": "TEST", "top_trend": "yoga mat revival"}
     assert mat["price"] is None  # not followed
     empty = rows["Mystery Box"]
-    assert empty["market"] is None and empty["volume"] is None and empty["virality"]["label"] == "building" and empty["forecast"]["state"] == "insufficient"
+    assert empty["market"] is None and empty["volume"] is None and empty["social"]["reach"]["rank"] is None and empty["forecast"]["state"] == "insufficient"
     assert empty["opportunity"]["matched_trends"] == 0 and empty["restock"] is None
 
 
@@ -490,8 +502,8 @@ async def test_a_phrase_with_no_searches_shows_its_closest_broader_phrase_and_it
     rows = {r["name"]: r for r in body["products"]}
     stand = rows["Laptop Stand"]
     assert stand["volume"] == {"monthly": 5400, "growth_pct": -3.5, "read_as": short}  # says which phrase the number is for
-    assert stand["virality"]["latest"] == {"tiktok_posts": 21_000}  # the broader tag's counts
-    assert stand["virality"]["basis"] == "growth" and stand["virality"]["growth_pct"]["tiktok"] == pytest.approx(5.86, abs=0.1)
+    assert stand["social"]["reach"]["tiktok_posts"] == 21_000  # the broader tag's counts
+    assert stand["social"]["momentum"]["growth_pct"]["tiktok"] == pytest.approx(5.86, abs=0.1)
     assert rows["Plain"]["volume"] is None  # no volume anywhere: nothing shown, not a 0
 
 
@@ -505,9 +517,9 @@ async def test_with_one_count_the_baseline_says_when_growth_can_first_be_measure
     token = await world.user(org, "viewer")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
         body = (await client.get("/pipeline/insights", headers={"Authorization": f"Bearer {token}"})).json()
-    v = body["products"][0]["virality"]
-    assert v["label"] == "building" and v["latest"] == {"tiktok_posts": 5000}
-    assert v["next_count_on"] == str(date.today() - timedelta(days=2) + timedelta(days=6))  # first count + 6 days
+    social = body["products"][0]["social"]
+    assert social["reach"]["tiktok_posts"] == 5000 and social["reach"]["rank"] is None and social["momentum"]["growth_pct"] == {}
+    assert social["momentum"]["next_count_on"] == str(date.today() - timedelta(days=2) + timedelta(days=6))  # first count + 6 days
 
 
 class SlowEngines(FakeEngines):
@@ -577,4 +589,136 @@ async def test_the_tag_with_the_most_posts_is_the_one_shown_whether_it_is_the_fu
     token = await world.user(org, "viewer")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
         body = (await client.get("/pipeline/insights", headers={"Authorization": f"Bearer {token}"})).json()
-    assert body["products"][0]["virality"]["latest"] == {"instagram_posts": 5000}
+    assert body["products"][0]["social"]["reach"]["instagram_posts"] == 5000
+
+
+async def test_a_reading_is_as_of_the_day_the_videos_were_collected_and_only_the_newest_collection_counts(world, asgi_app, admin_conn):
+    """The first version recomputed views a day at read time, so a pull showed nothing 14 days later."""
+    org = await world.org()
+    kw = f"standing desk {uuid.uuid4().hex[:6]}"
+    world.remember(kw)
+    await world.product(org, "Desk", "Home", kw)
+
+    async def videos(views, collected_days_ago):
+        for _ in range(3):
+            await admin_conn.execute(
+                "INSERT INTO staged_raw_signals (source, external_id, raw_text, query, published_at, scraped_at, metrics) VALUES "
+                "('apify_tiktok', $1, 'video', $2, now() - make_interval(days => $3 + 2), now() - make_interval(days => $3), $4::jsonb)",
+                f"v-{uuid.uuid4()}", kw, collected_days_ago, json.dumps({"views": views}))
+
+    await videos(10_000_000, 23)  # an older collection, close enough in time that its videos would count if it were not set aside
+    await videos(50_000, 20)  # the newest: collected 20 days ago, its videos were 2 days old then
+    token = await world.user(org, "viewer")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        reach = (await client.get("/pipeline/insights", headers={"Authorization": f"Bearer {token}"})).json()["products"][0]["social"]["reach"]
+    assert reach["views_per_day"] == 25_000 and reach["videos"] == 3  # 50,000 views over 2 days, as of 20 days ago: still there, and not the old one
+    assert reach["measured_on"] == str(date.today() - timedelta(days=20))
+
+
+# --- limits on how many paid runs can be started ----------------------------------------------------------------------------------
+
+
+async def _finish(admin_conn, run_id, spent=0.1):
+    await admin_conn.execute("UPDATE onboarding_runs SET status = 'completed', spent_usd = $2, finished_at = now() WHERE id = $1", run_id, spent)
+
+
+async def _create(org, **kwargs):
+    async with fresh_worker_session() as db:
+        await set_tenant(db, org)
+        run = await pipeline.create_run(db, org, "manual", **kwargs)
+        run_id = run.id
+        await db.commit()
+    return run_id
+
+
+async def test_a_client_may_start_only_so_many_runs_in_24_hours(world, admin_conn, asgi_app, monkeypatch):
+    monkeypatch.setattr(settings, "onboarding_runs_per_day", 2)
+    monkeypatch.setattr(settings, "onboarding_pipeline_enabled", True)
+    monkeypatch.setattr(onboarding.run_onboarding_pipeline_task, "delay", lambda *a: None)
+    org = await world.org()
+    for _ in range(2):
+        await _finish(admin_conn, await _create(org))
+    with pytest.raises(pipeline.RunRefused) as refused:
+        await _create(org)
+    assert refused.value.reason == "client_limit" and "2 times in the last 24 hours" in refused.value.message
+    token = await world.user(org, "client_manager")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        reply = await client.post("/pipeline/run", headers={"Authorization": f"Bearer {token}"})
+    assert reply.status_code == 429 and "limit" in reply.json()["detail"]
+    # runs older than a day do not count
+    await admin_conn.execute("UPDATE onboarding_runs SET created_at = now() - interval '25 hours' WHERE organization_id = $1", org)
+    await _finish(admin_conn, await _create(org))
+
+
+async def test_all_clients_together_are_refused_once_the_days_budget_is_spent(world, admin_conn, asgi_app, monkeypatch):
+    monkeypatch.setattr(settings, "onboarding_pipeline_enabled", True)
+    monkeypatch.setattr(settings, "onboarding_budget_usd", 3.0)
+    monkeypatch.setattr(settings, "onboarding_daily_budget_usd", 10.0)
+    monkeypatch.setattr(onboarding.run_onboarding_pipeline_task, "delay", lambda *a: None)
+    org, other = await world.org(), await world.org()
+    spent = await admin_conn.fetchval("SELECT coalesce(sum(CASE WHEN status = 'running' THEN budget_usd ELSE spent_usd END), 0) FROM onboarding_runs WHERE created_at >= now() - interval '24 hours'")
+    earlier = await _create(other)
+    await _finish(admin_conn, earlier, spent=10.0 - float(spent) - 3.0 + 0.5)  # leaves 2.5 of the 10 for the day, and a run asks for 3
+    with pytest.raises(pipeline.RunRefused) as refused:
+        await _create(org)
+    assert refused.value.reason == "platform_limit"
+    token = await world.user(org, "client_manager")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        assert (await client.post("/pipeline/run", headers={"Authorization": f"Bearer {token}"})).status_code == 503
+    await admin_conn.execute("UPDATE onboarding_runs SET spent_usd = 1 WHERE id = $1", earlier)  # room again
+    await _finish(admin_conn, await _create(org))
+
+
+# --- a run lost with its worker ----------------------------------------------------------------------------------------------------
+
+
+def test_a_running_run_is_lost_when_it_is_old_or_has_made_no_progress_for_a_while():
+    from types import SimpleNamespace
+
+    now = datetime.now(timezone.utc)
+    ago = lambda **kw: now - timedelta(**kw)  # noqa: E731
+    step = lambda **kw: {"key": "k", "status": "running", **{k: v.isoformat() for k, v in kw.items()}}  # noqa: E731
+    run = lambda created, steps=(), status="running": SimpleNamespace(status=status, created_at=created, steps=list(steps))  # noqa: E731
+    assert not pipeline.is_stale(run(ago(minutes=2)), now)
+    assert pipeline.is_stale(run(ago(hours=3), [step(finished_at=ago(minutes=1))]), now)  # too old, whatever it did
+    assert pipeline.is_stale(run(ago(hours=1), [step(started_at=ago(minutes=50), finished_at=ago(minutes=40))]), now)  # silent for 40 minutes
+    assert not pipeline.is_stale(run(ago(hours=1), [step(started_at=ago(minutes=50), finished_at=ago(minutes=5))]), now)  # a step finished 5 minutes ago
+    assert pipeline.is_stale(run(ago(minutes=45)), now)  # never started a step
+    assert not pipeline.is_stale(run(ago(hours=5), status="completed"), now)  # only a running run can be lost
+
+
+async def test_a_run_that_stopped_making_progress_does_not_block_the_next_one_for_two_hours(world, admin_conn):
+    org = await world.org()
+    first = await _create(org)
+    started = (datetime.now(timezone.utc) - timedelta(minutes=50)).isoformat()
+    await admin_conn.execute(
+        "UPDATE onboarding_runs SET created_at = now() - interval '1 hour', steps = $2::jsonb WHERE id = $1", first,
+        json.dumps([{"key": "products", "status": "done", "started_at": started, "finished_at": started}]))
+    second = await _create(org)  # the first was lost 50 minutes ago (a deploy restarted its worker): it is marked failed, not waited for
+    assert second != first
+    old = await world.run_row(org, first)
+    assert old.status == "failed" and "interrupted" in old.error
+
+
+# --- two starts at the same moment, the budget when it is small --------------------------------------------------------------------
+
+
+async def test_a_start_that_loses_the_race_is_refused_cleanly_not_with_a_server_error(world, admin_conn):
+    org = await world.org()
+    await _create(org)  # one is running
+    async with fresh_worker_session() as db:
+        await set_tenant(db, org)
+        rival = pipeline.OnboardingRun(organization_id=org, trigger="manual", steps=[], budget_usd=3.0)
+        assert await pipeline._insert_run(db, rival) is False  # the database's one-running-per-client rule says no
+        assert await db.scalar(pipeline.select(pipeline.func.count()).select_from(pipeline.OnboardingRun)) == 1  # the session still works
+
+
+async def test_a_budget_smaller_than_the_steps_shares_shrinks_them_in_proportion(world, quiet, engines_ok, monkeypatch):
+    org = await world.org()
+    await world.product(org, "Yoga Mat", "Fitness", "yoga mat")
+    monkeypatch.setattr(settings, "onboarding_budget_usd", 1.0)
+    run_id = await world.new_run(org)
+    await pipeline.run_pipeline(org, run_id)
+    caps = [engines_ok.asked("app.tasks.run_market_trend_refresh_for")[0]["max_cost_usd"], engines_ok.asked("app.tasks.collect_for_keywords")[0]["max_cost_usd"]]
+    assert caps == [pytest.approx(0.75 * 1.0 / 1.7), pytest.approx(0.6 * 1.0 / 1.7)]  # 1.00 of budget against shares that add up to 1.70
+    assert not engines_ok.asked("app.tasks.collect_social_for_keywords")  # nothing is left for social

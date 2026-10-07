@@ -3,7 +3,8 @@
 
   market       the Google Trends reading: score (0-100, 50 = flat), direction, 4-week and yearly change, the last 26 weeks
   volume       how many searches a month, and the 3-month trend
-  virality     how fast the topic is spreading on TikTok, Instagram and YouTube (app/virality.py)
+  social       the topic's attention on TikTok, Instagram and YouTube: reach (views a day of recent videos and its rank among the
+               products we track) and momentum (weekly change in a hashtag's posts), measured, with no score (app/virality.py)
   price        where the client's price sits in the Google Shopping market (when followed)
   forecast     the product's demand forecast from its own sales, or an early read, or "waiting for sales"
   opportunity  how many market trends match it and the best action
@@ -18,7 +19,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, select
 
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
@@ -29,7 +30,7 @@ from app.models import (
 from app.outcome_ledger import best_recommendation
 from app.phrases import broader_phrases
 from app.product_forecasts import forecast_product, load_inputs, today_utc
-from app.virality import VIDEO_WINDOW_DAYS, virality
+from app.virality import BATCH_HOURS, social_reading, velocity
 
 CURVE_WEEKS = 26
 ACTION_RANK = {"ACT_NOW": 0, "TEST": 1, "MARKET": 2, "MONITOR": 3, "IGNORE": 4}
@@ -38,7 +39,7 @@ VIDEO_SOURCES = ("apify_tiktok", "apify_youtube")
 
 def hashtag_for(keyword: str) -> str | None:
     """"dog bed" -> "dogbed": the same rule as the ingestion engine's (app/connectors/apify_counters.py)."""
-    tag = re.sub(r"[^a-z0-9]", "", keyword.lower())
+    tag = re.sub(r"[\W_]+", "", keyword.lower())  # letters of any language and digits, the way people write a tag
     return tag if 3 <= len(tag) <= 40 else None
 
 
@@ -99,6 +100,30 @@ async def _price(db, product: Product, org: Organization) -> dict | None:
     }
 
 
+async def _video_collections(db, now: datetime) -> dict[str, tuple[dict | None, list[dict], datetime]]:
+    """{phrase: (its velocity, its videos, when collected)} for every phrase with videos in the last 90 days, from each phrase's NEWEST
+    collection only (its videos collected within BATCH_HOURS of the latest), read as of the day they were collected: views a day does
+    not fade as the days pass. From the ingestion engine's own table, not raw_signals: the videos are there the moment they are
+    collected, while raw_signals only gets them after the (slow) ingest of everything else waiting. Rows are kept after processing."""
+    newest = (
+        select(StagedRawSignal.query.label("phrase"), func.max(StagedRawSignal.scraped_at).label("at"))
+        .where(StagedRawSignal.source.in_(VIDEO_SOURCES), StagedRawSignal.query.is_not(None), StagedRawSignal.scraped_at >= now - timedelta(days=90))
+        .group_by(StagedRawSignal.query)
+        .subquery()
+    )
+    rows = (await db.execute(
+        select(StagedRawSignal, newest.c.at).join(
+            newest, and_(StagedRawSignal.query == newest.c.phrase, StagedRawSignal.scraped_at >= newest.c.at - timedelta(hours=BATCH_HOURS))
+        ).where(StagedRawSignal.source.in_(VIDEO_SOURCES))
+    )).all()
+    grouped: dict[str, tuple[list[dict], datetime]] = {}
+    for s, at in rows:
+        m = s.metrics or {}
+        videos, _ = grouped.setdefault((s.query or "").lower(), ([], at))
+        videos.append({"views": m.get("views"), "likes": m.get("likes"), "comments": m.get("comments"), "shares": m.get("shares"), "published_at": s.published_at})
+    return {phrase: (velocity(videos, at), videos, at) for phrase, (videos, at) in grouped.items()}
+
+
 async def build_insights(db, org: Organization) -> list[dict]:
     now = datetime.now(timezone.utc)
     products = (await db.execute(select(Product).where(Product.status != WATCH_STATUS).order_by(Product.created_at))).scalars().all()
@@ -122,16 +147,8 @@ async def build_insights(db, org: Organization) -> list[dict]:
             counters.setdefault(c.hashtag, []).append({
                 "platform": c.platform, "captured_on": c.captured_on, "posts_total": c.posts_total, "views_total": c.views_total,
             })
-    videos: dict[str, list[dict]] = {}
-    # From the ingestion engine's own table, not raw_signals: the videos are there the moment they are collected, while raw_signals
-    # only gets them after the (slow) ingest of everything else waiting. Rows are kept after they are processed.
-    for s in (await db.execute(
-        select(StagedRawSignal).where(StagedRawSignal.source.in_(VIDEO_SOURCES), StagedRawSignal.query.in_(wanted), StagedRawSignal.published_at >= now - timedelta(days=VIDEO_WINDOW_DAYS))
-    )).scalars().all():
-        m = s.metrics or {}
-        videos.setdefault((s.query or "").lower(), []).append({
-            "views": m.get("views"), "likes": m.get("likes"), "comments": m.get("comments"), "shares": m.get("shares"), "published_at": s.published_at,
-        })
+    collections = await _video_collections(db, now)
+    panel = {phrase: v["views_per_day"] for phrase, (v, _videos, _at) in collections.items() if v}
 
     rows, stockouts = await load_inputs(db, [p.id for p in products])
     today = today_utc()
@@ -152,7 +169,8 @@ async def build_insights(db, org: Organization) -> list[dict]:
         kw = keywords[p.id]
         reading = readings.get(kw) if kw else None
         tag_counters = _counters_for(tags.get(kw, []), counters) if kw else []
-        v = virality(tag_counters, videos.get(kw or "", []), reading.direction if reading else None, now) if kw else None
+        _velocity, videos, collected_at = collections.get(kw or "", (None, [], None))
+        social = social_reading(kw, tag_counters, videos, panel, collected_at) if kw else None
         forecast = forecast_product(rows, stockouts, p.id, today)
         if forecast["state"] == "ready":
             fc = {"state": "ready", "basis": "own", "weekly": round(forecast["baseline_weekly"], 1), "weeks_of_history": forecast["weeks_of_history"]}
@@ -166,7 +184,7 @@ async def build_insights(db, org: Organization) -> list[dict]:
             "product_id": p.id, "name": p.name, "sku": p.sku, "category": p.category, "keyword": kw, "image_url": p.image_url,
             "market": _market(reading),
             "volume": _volume(kw, volumes) if kw else None,
-            "virality": v,
+            "social": social,
             "price": await _price(db, p, org),
             "forecast": fc,
             "opportunity": {"matched_trends": len(trends), "best_action": trends[0][1] if trends else None, "top_trend": trends[0][2] if trends else None},

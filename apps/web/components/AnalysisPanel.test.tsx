@@ -30,16 +30,25 @@ const completed: PipelineRun = {
   steps: [
     step("products", "Reading your products", "done", "3 products"),
     step("history", "Pulling Google search history", "done", "3 Google curves read", 0.033),
-    step("social", "Measuring social buzz and virality", "failed", "Apify budget reached"),
+    step("social", "Measuring social attention", "failed", "Apify budget reached"),
     step("prices", "Checking competitor prices", "skipped", "Competitor price tracking is switched off."),
   ],
 };
+
+type Social = NonNullable<ProductInsight["social"]>;
+const social = (reach: Partial<Social["reach"]> = {}, momentum: Partial<Social["momentum"]> = {}): Social => ({
+  reach: { views_per_day: null, videos: 0, response_rate_pct: null, measured_on: null, rank: null, of: 19, tiktok_views: null, tiktok_posts: null, instagram_posts: null, ...reach },
+  momentum: { growth_pct: {}, primary: null, next_count_on: null, ...momentum },
+});
 
 const row = (over: Partial<ProductInsight> = {}): ProductInsight => ({
   product_id: "p1", name: "Yoga Mat", sku: "YM-1", category: "fitness", keyword: "yoga mat",
   market: { score: 72.4, direction: "rising", momentum_4w: 18, yoy: 40, read_as: "Rising", curve: [40, 44, 50, 61] },
   volume: { monthly: 33100, growth_pct: 12.5, read_as: null },
-  virality: { score: 90, label: "taking_off", label_text: "Taking off", basis: "both", agrees_with_google: "agree", latest: { tiktok_views: 1_806_805, instagram_posts: 30_020 }, next_count_on: null },
+  social: social(
+    { views_per_day: 25_000, videos: 5, rank: 4, of: 19, measured_on: "2026-10-07", tiktok_views: 1_806_805, instagram_posts: 30_020 },
+    { growth_pct: { tiktok: 3.24, instagram: 1.1 }, primary: "tiktok" },
+  ),
   price: { state: "ready", median: 59.99, currency: "USD", own_price: 65.39, position: "typical" },
   forecast: { state: "ready", basis: "own", weekly: 40.4, weeks_of_history: 30 },
   opportunity: { matched_trends: 2, best_action: "TEST", top_trend: "yoga mat revival" },
@@ -100,23 +109,24 @@ describe("AnalysisPanel", () => {
       products: [
         row(),
         row({ product_id: "p2", name: "Mystery Box", keyword: null, market: null, volume: null, price: null,
-          virality: { score: null, label: "building", label_text: "Building a baseline", basis: null, agrees_with_google: null, latest: {}, next_count_on: null },
+          social: social(),
           forecast: { state: "insufficient", basis: null, weekly: null, weeks_of_history: 0 },
           opportunity: { matched_trends: 0, best_action: null, top_trend: null } }),
-        row({ product_id: "p3", name: "Dog Bed", virality: { score: 10, label: "quiet", label_text: "Quiet", basis: "velocity", agrees_with_google: "disagree", latest: {}, next_count_on: null },
+        row({ product_id: "p3", name: "Dog Bed", social: social({ views_per_day: 600, videos: 3, rank: 19, of: 19, measured_on: "2026-10-07" }),
           forecast: { state: "insufficient", basis: "early", weekly: 12.2, weeks_of_history: 6 }, price: { state: "ready", median: 40, currency: "USD", own_price: 80, position: "high" } }),
       ],
     });
     render(<AnalysisPanel token="tok" role="viewer" productCount={3} />);
     const mat = (await screen.findByText("Yoga Mat")).closest("tr") as HTMLElement;
-    for (const text of ["72", "33,100", "+13%", "Taking off", "1.8M TikTok views · 30K Instagram posts", "In line", "median $59.99", "40 units / week", "from your sales", "2 matched", "yoga mat revival"]) {
+    for (const text of ["72", "33,100", "+13%", "#4", "of 19 tracked", "25K views a day on recent videos", "Oct 7", "1.8M TikTok views · 30K Instagram posts", "+3.2% posts a week \\(TikTok\\)", "In line", "median $59.99", "40 units / week", "from your sales", "2 matched", "yoga mat revival"]) {
       expect(within(mat).getByText(new RegExp(text.replace(/[$+.]/g, "\\$&")))).toBeTruthy();
     }
     expect(within(mat).getByLabelText("rising")).toBeTruthy();
     const empty = screen.getByText("Mystery Box").closest("tr") as HTMLElement;
-    for (const text of ["no search phrase", "Building a baseline", "Not followed", "Needs sales history", "None yet"]) expect(within(empty).getByText(text)).toBeTruthy();
+    for (const text of ["no search phrase", "No recent videos", "Not followed", "Needs sales history", "None yet"]) expect(within(empty).getByText(text)).toBeTruthy();
     const dog = screen.getByText("Dog Bed").closest("tr") as HTMLElement;
-    expect(within(dog).getByText("Differs from Google")).toBeTruthy();
+    expect(within(dog).getByText(/#19/)).toBeTruthy(); // the slowest of those tracked is ranked, not labelled
+    expect(screen.queryByText(/taking off|heating up|steady|quiet/i)).toBeNull(); // no verdict anywhere: the evidence does not support one
     expect(within(dog).getByText("Above market")).toBeTruthy();
     expect(within(dog).getByText(/~12 units \/ week/)).toBeTruthy();
     expect(within(dog).getByText(/early read, 6 weeks of sales/)).toBeTruthy();
@@ -161,11 +171,11 @@ describe("AnalysisPanel", () => {
         row({
           name: "Laptop Stand", keyword: "foldable aluminum laptop stand",
           volume: { monthly: 5400, growth_pct: null, read_as: "laptop stand" },
-          virality: { score: null, label: "building", label_text: "Building a baseline", basis: null, agrees_with_google: null, latest: { tiktok_posts: 6 }, next_count_on: iso },
+          social: social({ tiktok_posts: 6 }, { next_count_on: iso }),
         }),
         row({
           product_id: "p9", name: "Old Count",
-          virality: { score: null, label: "building", label_text: "Building a baseline", basis: null, agrees_with_google: null, latest: {}, next_count_on: "2020-01-01" },
+          social: social({}, { next_count_on: "2020-01-01" }),
         }),
       ],
     });

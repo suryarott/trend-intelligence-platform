@@ -14,7 +14,7 @@ from app.config import settings
 from app.db import get_db
 from app.insights import build_insights
 from app.models import OnboardingRun, Organization
-from app.pipeline import STALE_AFTER, create_run
+from app.pipeline import RunRefused, create_run, is_stale
 
 router = APIRouter(prefix="/pipeline", tags=["pipeline"])
 
@@ -34,7 +34,7 @@ class RunOut(BaseModel):
 
 def _out(run: OnboardingRun) -> RunOut:
     status_, error = run.status, run.error
-    if status_ == "running" and run.created_at < datetime.now(timezone.utc) - STALE_AFTER:
+    if is_stale(run):
         status_, error = "failed", "The analysis was interrupted."  # shown as such without waiting for the next run to clean it up
     return RunOut(
         id=run.id, trigger=run.trigger, status=status_, steps=run.steps or [], product_count=run.product_count,
@@ -60,9 +60,11 @@ async def run_again(
     """Runs the analysis now (for example after adding products one by one). It costs a little (the run's budget is shown)."""
     if not settings.onboarding_pipeline_enabled:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The analysis is switched off.")
-    run = await create_run(db, current_user.organization_id, "manual", None, current_user.user_id)
-    if run is None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "An analysis is already running.")
+    try:
+        run = await create_run(db, current_user.organization_id, "manual", None, current_user.user_id)
+    except RunRefused as refused:
+        code = {"running": status.HTTP_409_CONFLICT, "client_limit": status.HTTP_429_TOO_MANY_REQUESTS}.get(refused.reason, status.HTTP_503_SERVICE_UNAVAILABLE)
+        raise HTTPException(code, refused.message) from refused
     out = _out(run)
     await db.commit()
     from app.tasks.onboarding import run_onboarding_pipeline_task

@@ -51,9 +51,14 @@ The velocity tracks how big a topic is and says nothing about whether it is risi
 reached: the highest phrase measured is 72,000 a day ("t shirt", a huge, steady topic). **"Taking off" for a high velocity is not
 supported by the data**: it would call a big, steady product "taking off".
 
-Proposed change (needs your decision, it changes what clients read): show it as **reach**, a rank among the products we track ("more
+Change made (2026-10-07, approved): show it as **reach**, a rank among the products we track ("more
 attention than 70% of 19 tracked products", with the count), and show **momentum** only as the measured weekly change in a
 hashtag's posts between two counts, as a number, with no verbal label until it is validated (see 4).
+
+Done: the score and the labels are gone from the code, the API and the screen; the column shows the rank and the number, and the
+momentum as a number (`docs/ONBOARDING_PIPELINE.md`, "Social attention"). Two bugs the review found went with it: growth is now the
+latest stretch (it averaged the whole history: a tag that grew fivefold and then stopped read as +14.4% a week), and the reading is
+as of the day the videos were collected (it was recomputed at read time and vanished after 14 days).
 
 ## 4. How momentum will be validated
 

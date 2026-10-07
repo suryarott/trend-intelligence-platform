@@ -199,6 +199,10 @@ class Settings(BaseSettings):
     # The analysis that runs when a client uploads their products (app/tasks/onboarding.py).
     onboarding_pipeline_enabled: bool = True
     onboarding_budget_usd: float = 3.0  # the most one run may spend on paid data in all
+    # A client (or a script, or a bug) must not be able to start paid runs without limit: each client may start this many in 24 hours,
+    # and all clients together are refused once the last 24 hours' runs have spent (a running one counted at its full budget) this much.
+    onboarding_runs_per_day: int = 3
+    onboarding_daily_budget_usd: float = 10.0
     onboarding_social_budget_usd: float = 2.0  # of which the Apify (social) part, also bounded by the account's monthly budget
     onboarding_video_keywords: int = 15  # phrases that also get a sample of the last week's TikTok and YouTube videos (a virality score reads them)
     onboarding_videos_per_phrase: int = 8  # of each platform: about $0.064 a phrase, so about $1 for 15 phrases

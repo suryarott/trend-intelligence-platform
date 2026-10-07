@@ -233,3 +233,18 @@ async def test_a_catalog_upload_that_lands_products_starts_the_analysis_and_one_
         assert started == [(str(org_id), "catalog_upload", up["id"])]
     finally:
         await admin_conn.execute("DELETE FROM catalog_uploads WHERE organization_id = $1", org_id)
+
+
+async def test_an_analysis_that_cannot_start_does_not_fail_the_catalog_import(admin_conn, make_org, monkeypatch):
+    from app.tasks import onboarding
+
+    async def broker_down(org_id, trigger, upload_id=None, user_id=None):
+        raise RuntimeError("redis is down")
+
+    monkeypatch.setattr(onboarding, "start_onboarding_run", broker_down)
+    org_id = await make_org()
+    try:
+        up = await _upload(admin_conn, "catalog_uploads", org_id, "name,description\nTrail Runner,Light shoe\n", catalog_task._parse_catalog_csv)
+        assert up["status"] == "completed" and up["success_count"] == 1  # the products are in; only the analysis did not start
+    finally:
+        await admin_conn.execute("DELETE FROM catalog_uploads WHERE organization_id = $1", org_id)

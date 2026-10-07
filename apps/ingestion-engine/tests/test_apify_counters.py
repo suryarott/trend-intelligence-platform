@@ -88,6 +88,7 @@ def test_a_tag_is_the_keyword_without_spaces_or_symbols():
     assert mod.hashtag_for("Dog Bed") == "dogbed"
     assert mod.hashtag_for("usb-c cable (6ft)") == "usbccable6ft"
     assert mod.hashtag_for("ab") is None and mod.hashtag_for("!!!") is None and mod.hashtag_for("x" * 41) is None
+    assert mod.hashtag_for("Büro Stuhl") == "bürostuhl" and mod.hashtag_for("办公椅") == "办公椅"  # letters of any language stay (the API's rule)
 
 
 def test_counts_in_every_shape_the_actors_send():

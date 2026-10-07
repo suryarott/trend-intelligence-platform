@@ -129,7 +129,7 @@ CATEGORY_TAXONOMY = [
 def clean_search_query(raw) -> list[str]:
     """The model's search phrase as the one-item list stored on a product: lowercase, hyphens and punctuation as spaces,
     "usbc" written "usb c" (nobody searches the joined form: it had no search volume), spaces collapsed. [] when empty."""
-    text = re.sub(r"[^a-z0-9 ]+", " ", str(raw or "").lower().replace("-", " "))
+    text = re.sub(r"[\W_]+", " ", str(raw or "").lower())  # letters of any language and digits stay: "büro stuhl" is a phrase
     text = re.sub(r"\busbc\b", "usb c", text)
     text = " ".join(text.split())
     return [text] if text else []

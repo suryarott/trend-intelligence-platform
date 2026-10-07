@@ -73,20 +73,23 @@ of a trend, one at a time (about 4 seconds each). The hourly job had attached ab
 newest first, six at a time; each answer is kept on its signal, so later runs continue and the intent ratio is read over everything
 classified so far (`INTENT_CLASSIFICATIONS_PER_TREND`, an [ASSUMPTION]). The scheduled relevance job gets the same speed-up.
 
-## Virality (the "Social buzz" column)
+## Social attention (the column that replaced "virality")
 
-A number we can repeat, from two measurements (`app/virality.py`, pure functions, tested):
+Two measurements and no score (`app/virality.py`, pure functions, tested). The first version scored "virality" from invented
+points and labelled it "Taking off / Heating up / Steady / Quiet"; measured on production, the views a day of recent videos tracks
+how big a topic is (rank correlation +0.73 with monthly searches, p=0.001) and not whether it is rising (+0.08 with Google's
+4-week momentum, p=0.75), so those labels were removed (`docs/THRESHOLD_EVIDENCE.md`).
 
-- **Growth**: weekly % change of a hashtag's total posts between two snapshots at least 5 days apart (Instagram and TikTok).
-  0% maps to 0, 0.5% to 25, 2% to 50, 5% to 75, 10% or more to 100. TikTok counts 0.6, Instagram 0.4.
-- **Velocity**: views per day of videos posted in the last 14 days (TikTok, YouTube): the median of the best five, on a log
-  scale (500 a day is about 19, 500,000 a day is 100), plus 10 if likes, comments and shares are 10% or more of views. Needs
-  at least 3 videos.
+- **Reach**: the views a day of the topic's newest videos (TikTok and YouTube; the median of the five fastest from the last 14
+  days), measured as of the day they were collected, so it does not fade, and its **rank among the products we track** ("4th of
+  19"). A rank claims nothing beyond "more attention than those below it".
+- **Momentum**: the weekly change in a hashtag's total posts between the newest count and the most recent one at least 5 days
+  before it, per platform, as a number ("+3.2% posts a week (TikTok)"), taken from the platform with the biggest count (which
+  resolves best). With one count it says when the second is due. No verbal label until a reading has been checked against what
+  happened 28 days later: 30+ readings, a positive correlation, p below 0.05.
 
-The score is the average of what exists. 75+ "Taking off", 50+ "Heating up", 25+ "Steady", else "Quiet"; with no data it says
-"Building a baseline" instead of 0. A flag says when social disagrees with Google's reading (not an input to the score).
-**Every threshold is an [ASSUMPTION]** to tune once a few weeks of counters exist; the first upload has one snapshot, so it
-rests on velocity until the second weekly snapshot.
+The tag for a phrase is the one with the most posts of its own and its broadest ("foldable aluminum laptop stand" or
+#laptopstand). The numbers are as of the last collection and the table says when.
 
 ## Scraping cleanup (same day)
 
