@@ -38,14 +38,19 @@ def parse_rising_query(text: str) -> tuple[str, str, int] | None:
     return (match["query"], match["seed"], int(match["growth"])) if match else None
 
 
-def _words(text: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) >= 3}
+def stem(word: str) -> str:
+    """A plural 's' dropped ("shoe" and "shoes" are one word)."""
+    return word[:-1] if word.endswith("s") and len(word) > 3 else word
+
+
+def stemmed_words(text: str) -> set[str]:
+    """The words of 3+ letters, each stemmed."""
+    return {stem(w) for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) >= 3}
 
 
 def shares_a_word(query: str, seed: str) -> bool:
     """Any word of 3+ letters in common, ignoring a plural ("shoe" and "shoes")."""
-    stem = lambda words: {w[:-1] if w.endswith("s") and len(w) > 3 else w for w in words}  # noqa: E731
-    return bool(stem(_words(query)) & stem(_words(seed)))
+    return bool(stemmed_words(query) & stemmed_words(seed))
 
 
 async def is_unrelated(text: str, llm=None) -> bool:

@@ -1093,6 +1093,35 @@ export function listNews(token: string) {
   return request<NewsArticle[]>("/news", { token });
 }
 
+// --- discovery (searches rising next to the client's phrases; apps/api/app/routers/discovery.py) ---
+
+export interface RisingSearch {
+  query: string;
+  growth_pct: number; // Google's own measure on the newest day it was seen; 5000 means "5,000% or more"
+  first_seen: string; // date
+  days_seen: number;
+  new_words: string[]; // what the search adds to the phrase
+  in_catalogue: boolean; // the added words all appear in the names or descriptions of this client's products under the phrase
+  shares_words: boolean; // false: no word in common with the phrase, which is almost always a brand, store or model
+}
+
+export interface DiscoveryPhrase {
+  phrase: string;
+  kind: "product" | "idea"; // idea: a market idea for the client's industries, not in their catalogue
+  products: string[];
+  searches: RisingSearch[];
+}
+
+export interface Discovery {
+  since: string; // date: the window starts here (last 14 days)
+  tracked: number; // phrases looked at, including those with nothing rising yet
+  phrases: DiscoveryPhrase[];
+}
+
+export function getDiscovery(token: string) {
+  return request<Discovery>("/discovery", { token });
+}
+
 // --- market trend (Google Trends reading per product; apps/api/app/market_trend.py) ---
 
 export interface MarketTrend {
