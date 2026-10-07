@@ -71,3 +71,18 @@ def test_admin_toggle_is_read_through_the_ingestion_role():
 def test_toggle_can_be_ignored_by_config(monkeypatch):
     monkeypatch.setattr(settings, "respect_admin_source_toggle", False)
     assert asyncio.run(db.enabled_in_admin(["apify_tiktok"])) == {"apify_tiktok"}
+
+
+def test_keyword_volume_signals_known_finds_the_phrases_that_already_have_theirs():
+    tag = uuid.uuid4().hex[:6]
+    have, other_source, new = f"yoga mat {tag}", f"cork mat {tag}", f"dog bed {tag}"
+    _admin(
+        "INSERT INTO staged_raw_signals (source, external_id, raw_text) VALUES ('dataforseo_keywords', $1, 'x'), ('google_trends', $2, 'y')",
+        f"keyword-{have}", f"keyword-{other_source}",
+    )
+    try:
+        # only a dataforseo_keywords signal counts (another source's id does not), and an unknown phrase is absent
+        assert asyncio.run(db.keyword_volume_signals_known([have, other_source, new])) == {have}
+        assert asyncio.run(db.keyword_volume_signals_known([])) == set()
+    finally:
+        _admin("DELETE FROM staged_raw_signals WHERE external_id = ANY($1)", [f"keyword-{have}", f"keyword-{other_source}"])

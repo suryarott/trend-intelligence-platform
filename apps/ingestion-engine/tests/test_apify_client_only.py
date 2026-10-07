@@ -171,6 +171,7 @@ class FakeTrends:
 class FakeKeywords:
     last_cost_usd: float = 0.09
     seen: list = field(default_factory=list)
+    known: set = field(default_factory=set)
 
     async def fetch_signals(self, keywords=None):
         self.seen.append(keywords)
@@ -188,8 +189,14 @@ def signals(monkeypatch):
     async def enabled(name):
         return True
 
+    known: set[str] = set()
+
+    async def already_known(keywords):
+        return {k for k in keywords if k in known}
+
     monkeypatch.setattr(tasks, "insert_raw_signals", insert)
     monkeypatch.setattr(tasks, "is_enabled_in_admin", enabled)
+    monkeypatch.setattr(tasks, "keyword_volume_signals_known", already_known)
     monkeypatch.setattr(settings, "google_trends_connector_enabled", True)
     monkeypatch.setattr(settings, "dataforseo_connector_enabled", True)
     trends, keywords = FakeTrends(), FakeKeywords()
@@ -198,6 +205,7 @@ def signals(monkeypatch):
 
     monkeypatch.setattr(gt, "GoogleTrendsConnector", lambda: trends)
     monkeypatch.setattr(dfs, "DataForSeoKeywordsConnector", lambda: keywords)
+    keywords.known = known  # a test adds phrases that already have their volume signal
     return inserted, trends, keywords
 
 
@@ -207,6 +215,23 @@ def test_the_signals_task_collects_for_just_the_given_phrases_and_adds_up_the_co
     assert trends.seen == [(["dog bed", "cat toys"], 0.5)] and keywords.seen == [["dog bed", "cat toys"]]
     assert out["google_trends"]["inserted"] == 2 and out["dataforseo_keywords"]["inserted"] == 2 and len(inserted) == 4
     assert out["cost_usd"] == pytest.approx(0.112)
+
+
+def test_phrases_that_already_have_their_volume_signal_are_not_paid_for_again(signals):
+    inserted, trends, keywords = signals
+    keywords.known.add("dog bed")
+    out = asyncio.run(tasks._collect_for_keywords(["dog bed", "cat toys"], 0.5))
+    assert keywords.seen == [["cat toys"]]  # only the new phrase goes to DataForSEO
+    assert out["dataforseo_keywords"]["inserted"] == 1 and out["dataforseo_keywords"]["already_known"] == 1
+
+
+def test_when_every_phrase_is_known_the_paid_keyword_call_is_not_made_at_all(signals):
+    _, trends, keywords = signals
+    keywords.known.update({"dog bed", "cat toys"})
+    out = asyncio.run(tasks._collect_for_keywords(["dog bed", "cat toys"], 0.5))
+    assert keywords.seen == [] and out["dataforseo_keywords"] == {"inserted": 0, "already_known": 2, "cost_usd": 0.0}
+    assert "skipped" not in out["dataforseo_keywords"]  # the API reads "skipped" as "switched off"
+    assert out["cost_usd"] == pytest.approx(0.022)  # Google Trends only
 
 
 def test_the_signals_task_says_what_it_skipped_and_why(signals, monkeypatch):

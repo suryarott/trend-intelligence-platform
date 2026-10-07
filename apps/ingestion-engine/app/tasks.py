@@ -22,6 +22,7 @@ from app.db import (
     insert_social_counters,
     insert_trending_hashtags,
     is_enabled_in_admin,
+    keyword_volume_signals_known,
     keywords_sampled_recently,
     latest_counter_dates,
 )
@@ -173,10 +174,15 @@ async def _collect_for_keywords(keywords: list[str], max_cost_usd: float) -> dic
         from app.connectors.dataforseo_keywords import DataForSeoKeywordsConnector
 
         try:
-            connector = DataForSeoKeywordsConnector()
-            items, failed = await connector.fetch_signals(keywords=keywords)
-            out["dataforseo_keywords"] = {"inserted": await insert_raw_signals(items), "failed": failed, "cost_usd": connector.last_cost_usd}
-            out["cost_usd"] += float(connector.last_cost_usd or 0)
+            known = await keyword_volume_signals_known(keywords)  # one signal per phrase, ever: asking again is paid and inserts nothing
+            fresh = [k for k in keywords if k not in known]
+            if not fresh:
+                out["dataforseo_keywords"] = {"inserted": 0, "already_known": len(known), "cost_usd": 0.0}
+            else:
+                connector = DataForSeoKeywordsConnector()
+                items, failed = await connector.fetch_signals(keywords=fresh)
+                out["dataforseo_keywords"] = {"inserted": await insert_raw_signals(items), "failed": failed, "already_known": len(known), "cost_usd": connector.last_cost_usd}
+                out["cost_usd"] += float(connector.last_cost_usd or 0)
         except Exception as exc:  # noqa: BLE001
             out["dataforseo_keywords"] = {"failed": f"{type(exc).__name__}: {exc}"}
     out["cost_usd"] = round(out["cost_usd"], 4)

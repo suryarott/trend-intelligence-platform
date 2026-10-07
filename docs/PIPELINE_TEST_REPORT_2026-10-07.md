@@ -123,7 +123,7 @@ run time, not our code. The 10-minute check passed with a 2 min 18 s margin.
 
 - Three products still get a four-word phrase ("slow feeder dog bowl", "cat scratcher lounge", "pour over coffee dripper").
 - A step that times out still records $0 even though the engine keeps spending; the 20-minute wait makes this rare.
-- A repeat run pays about $0.09 for market signals it already collected that day.
+- (Fixed 2026-10-07, built not deployed: phrases that already have their keyword-volume signal are no longer sent to DataForSEO, so a repeat run no longer pays about $0.09 for 0 new signals. The signal's id has no date, so there is one per phrase for good; the engine now asks only about new phrases.)
 - Momentum is a number only; a verbal label needs 30 or more readings checked 28 days later (first second counts about 13 October).
 - The admin on/off switch for the analysis is not built; the daily limits (3 runs per client, $10 a day) cap the exposure meanwhile.
 - Social attention time varies from 4 to 7.5 minutes for a small pull (Apify); there is little margin under 10 minutes for a client of brand-new products.

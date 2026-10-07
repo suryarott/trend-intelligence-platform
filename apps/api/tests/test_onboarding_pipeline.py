@@ -181,6 +181,17 @@ async def test_each_paid_step_gets_its_share_of_the_budget_up_front_because_they
     assert social["status"] == "skipped" and "budget" in social["detail"].lower() and not engines_ok.asked("app.tasks.collect_social_for_keywords")
 
 
+async def test_the_signals_step_says_when_phrases_already_had_their_keyword_signal(world, quiet, engines_ok):
+    org = await world.org()
+    await world.product(org, "Yoga Mat", "Fitness", "yoga mat")
+    engines_ok.answers["app.tasks.collect_for_keywords"] = {"google_trends": {"inserted": 0}, "dataforseo_keywords": {"inserted": 0, "already_known": 15, "cost_usd": 0.0}, "cost_usd": 0.0}
+    run_id = await world.new_run(org)
+    await pipeline.run_pipeline(org, run_id)
+    signals = steps(await world.run_row(org, run_id))["signals"]
+    assert signals["status"] == "done"  # not "skipped": that word means the collectors are switched off
+    assert signals["detail"] == "0 Google signals, 0 keyword signals (15 phrases already had theirs, not paid for again)"
+
+
 async def test_a_failing_step_is_recorded_and_the_next_steps_still_run(world, quiet, engines_ok):
     org = await world.org()
     await world.product(org, "Yoga Mat", "Fitness", "yoga mat")

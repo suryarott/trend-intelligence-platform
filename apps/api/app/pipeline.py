@@ -273,6 +273,8 @@ async def step_signals(ctx: Context) -> StepResult:
     if "skipped" in trends and "skipped" in volumes:
         return StepResult("skipped", "The market-signal collectors are switched off.")
     detail = f"{trends.get('inserted', 0)} Google signals, {volumes.get('inserted', 0)} keyword signals"
+    if volumes.get("already_known"):
+        detail += f" ({volumes['already_known']} phrases already had theirs, not paid for again)"
     failed = [x for x in (trends.get("failed"), volumes.get("failed")) if x]
     return StepResult("failed" if failed and not trends.get("inserted") and not volumes.get("inserted") else "done", detail + (f"; problems: {failed[0]}" if failed else ""), float(out.get("cost_usd") or 0))
 

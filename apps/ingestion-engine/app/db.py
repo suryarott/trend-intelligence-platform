@@ -299,6 +299,21 @@ async def keywords_sampled_recently(keywords: list[str], days: int = 3) -> set[s
         return {r[0] for r in rows}
 
 
+async def keyword_volume_signals_known(keywords: list[str]) -> set[str]:
+    """Phrases that already have their keyword-volume signal. Its id is `keyword-<phrase>` with no date, so there is one per
+    phrase for good and a second paid call for it inserts nothing (run 5, 2026-10-07: $0.09 for 0 signals)."""
+    if not keywords:
+        return set()
+    async with session() as db:
+        rows = await db.execute(
+            select(staged_raw_signals.c.external_id).where(
+                staged_raw_signals.c.source == "dataforseo_keywords",
+                staged_raw_signals.c.external_id.in_([f"keyword-{k}" for k in keywords]),
+            )
+        )
+        return {r[0].removeprefix("keyword-") for r in rows}
+
+
 async def insert_trending_hashtags(rows: list[dict]) -> int:
     """rows: one per hashtag per industry slice, with captured_on and the trend fields."""
     return await _insert_snapshot_rows(
