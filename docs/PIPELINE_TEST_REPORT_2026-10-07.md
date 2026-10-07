@@ -103,23 +103,33 @@ history and signals running beside it).
 New small finding: market signals cost $0.09 even though they added nothing (0 inserted), because the keyword-volume call is paid again
 for phrases already collected that day. Cheap, but worth skipping.
 
+## Run 6: the passing run (2026-10-07, 18:16 UTC, client 24b55104, server code unchanged since run 5)
+
+Seven fixed checks, all passed (the same checks build the PDF `Nexsys_Pipeline_Test_Report.pdf`): the analysis started by itself, all 8
+steps done, every product has a search volume, a social rank and a forecast (15 of 15), cost inside the budget, run under 10 minutes.
+
+| | |
+|---|---|
+| Start to finish | **7 min 42 s** (analysis only; 8 min 14 s from the first upload) |
+| Recorded cost | **$0.199** ($0.101 market signals, $0.073 social, $0.011 Google history, $0.012 volume, $0.002 prices) |
+| Slowest step | social, 7 min 39 s for 4 hashtag counts and 14 videos (one phrase); the other seven steps finished within 30 s of starting |
+| Social attention | 15 of 15 ranked among 20 tracked phrases; momentum "next count 2026-10-13" (one count so far) |
+| Matching | 9 of 15 products matched to market trends, 2 active opportunities |
+
+Social is the long pole: a small pull took 4 minutes in run 5 and 7.5 minutes here, so its time is the Apify actors' own start-up and
+run time, not our code. The 10-minute check passed with a 2 min 18 s margin.
+
 ## Still open
 
 - Three products still get a four-word phrase ("slow feeder dog bowl", "cat scratcher lounge", "pour over coffee dripper").
 - A step that times out still records $0 even though the engine keeps spending; the 20-minute wait makes this rare.
 - A repeat run pays about $0.09 for market signals it already collected that day.
-- Virality thresholds, the 100-post hashtag minimum and the 40-signal cap are assumptions to tune with real data.
-- The slow steps run one after another (history 1 to 3.5 minutes, signals 1 to 3, social 5). They are independent and could run
-  together, which would cut a cold run from about 12 minutes to about 6.
+- Momentum is a number only; a verbal label needs 30 or more readings checked 28 days later (first second counts about 13 October).
+- The admin on/off switch for the analysis is not built; the daily limits (3 runs per client, $10 a day) cap the exposure meanwhile.
+- Social attention time varies from 4 to 7.5 minutes for a small pull (Apify); there is little margin under 10 minutes for a client of brand-new products.
 - Sentiment of products is planned (`docs/SENTIMENT_PLAN.md`), not built.
 
-## What to expect from the next run
+## Test clients in production
 
-With the Google data and counters already cached from these runs (the same 15 phrases): about 6 to 8 minutes end to end.
-With a client of brand-new products: about 12 to 14 minutes, because Google history and market signals are fetched one phrase at
-a time.
-
-## Test clients still in production (all named "ZZ Pipeline Test (delete me)")
-
-f96001a8-f663-4333-9bbb-a13c41f82223 (run 1, the failed one), 81fcff4f-8a21-420e-a0be-0947e5621738 (run 2),
-d1b1fe43-c2d6-49c2-b02e-e90ba52f14b9 (run 3), 76f4aa74-5f60-4d50-9d28-c0a95f4e951b (run 4). A fifth appears after the next run.
+Only the run 6 client remains (24b55104-aa76-4fd2-9640-53b805f2f8ca, named "ZZ Pipeline Test (delete me)"); the other six were deleted on
+2026-10-07 and a read of the organizations table confirmed it. Keep or delete this one when it is no longer needed as a reference.
