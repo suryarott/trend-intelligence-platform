@@ -794,10 +794,39 @@ export interface AdminJobStatus {
   finished_at: string | null;
   status: string | null;
   duration_seconds: number | null;
+  expected: string | null; // how often it should run ("every 6 hours"); null for jobs started on demand
+  overdue: boolean; // it has not started for longer than that allows
 }
 
 export function listAdminJobs(token: string) {
   return request<AdminJobStatus[]>("/admin/jobs", { token });
+}
+
+// --- batch job alerts for the platform admins (apps/api/app/routers/admin_alerts.py) ---
+
+export interface AdminAlert {
+  id: string;
+  kind: "job_failed" | "job_missed" | "paid_skipped" | "daily_summary";
+  job_name: string | null;
+  message: string;
+  count: number; // runs that showed this problem
+  first_seen_at: string;
+  last_seen_at: string;
+  emailed: boolean;
+  state: "open" | "acknowledged" | "resolved" | "info";
+  details: Record<string, unknown> | null;
+}
+
+export function listAdminAlerts(token: string) {
+  return request<{ open: AdminAlert[]; recent: AdminAlert[] }>("/admin/alerts", { token });
+}
+
+export function acknowledgeAdminAlert(token: string, id: string) {
+  return request<AdminAlert>(`/admin/alerts/${id}/acknowledge`, { method: "POST", token });
+}
+
+export function acknowledgeAllAdminAlerts(token: string) {
+  return request<{ acknowledged: number }>("/admin/alerts/acknowledge-all", { method: "POST", token });
 }
 
 export interface AdminLogEntry {

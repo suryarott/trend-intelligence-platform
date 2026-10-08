@@ -20,6 +20,7 @@ their own keyword lookups hit a warm cache.
 """
 
 import uuid
+from datetime import datetime, timezone
 
 from celery import Celery
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -28,6 +29,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import write_audit_log
+from app.batch_schedule import SCHEDULE
 from app.auth.dependencies import CurrentUser, require_role
 from app.db import get_db
 from app.models import AuditLog, JobRun
@@ -102,6 +104,8 @@ class JobStatusResponse(BaseModel):
     finished_at: str | None
     status: str | None
     duration_seconds: float | None
+    expected: str | None = None  # how often it should run, from app/batch_schedule.py ("every 6 hours"); None for jobs started on demand
+    overdue: bool = False  # it has not started for longer than that allows (the same rule as the "did not run" alert)
 
 
 class LogEntryResponse(BaseModel):
@@ -132,6 +136,7 @@ async def list_job_statuses(
             )
         )
     ).scalars().all()
+    now = datetime.now(timezone.utc)
     return [
         JobStatusResponse(
             job_name=r.job_name,
@@ -140,6 +145,8 @@ async def list_job_statuses(
             finished_at=r.finished_at.isoformat() if r.finished_at else None,
             status=r.status,
             duration_seconds=r.duration_seconds,
+            expected=SCHEDULE[r.job_name].every if r.job_name in SCHEDULE else None,
+            overdue=r.job_name in SCHEDULE and (now - r.started_at).total_seconds() / 3600 > SCHEDULE[r.job_name].alert_after_hours,
         )
         for r in rows
     ]

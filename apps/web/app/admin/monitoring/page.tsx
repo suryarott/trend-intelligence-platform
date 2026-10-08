@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { GlassCard } from "@/components/GlassCard";
 import { DataTable, Column } from "@/components/DataTable";
+import { BatchAlerts } from "@/components/BatchAlerts";
 import { StatusBadge, StatusVariant } from "@/components/StatusBadge";
 import { Server, RotateCw, AlertCircle, ShieldCheck } from "lucide-react";
 import { useRequireSession } from "@/lib/session";
@@ -115,6 +116,16 @@ export default function AdminMonitoringPage() {
       render: (j) => <span className="font-mono text-xs text-white/50">{formatRelativeTime(j.started_at)}</span>,
     },
     {
+      key: "expected",
+      header: "Runs",
+      render: (j) => (
+        <span className="font-mono text-xs text-white/50">
+          {j.expected ?? "on demand"}
+          {j.overdue && <span className="ml-2 rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-200">overdue</span>}
+        </span>
+      ),
+    },
+    {
       key: "status",
       header: "Status",
       sortable: true,
@@ -165,6 +176,8 @@ export default function AdminMonitoringPage() {
             admin audit trail.
           </p>
         </div>
+
+        {session && <BatchAlerts token={session.accessToken} />}
 
         {error && (
           <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-4 py-3 text-sm text-rose-300">

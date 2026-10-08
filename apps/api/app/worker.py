@@ -100,6 +100,17 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.sources.source_health_check_task",
         "schedule": 600.0,  # 10 min, per §32
     },
+    "check-batch-jobs": {
+        # Tells the platform admins when a batch job failed, did not run, or had a paid call skipped
+        # (app/tasks/batch_alerts.py). Every 10 minutes: cheap (one read of the last day's job_runs).
+        "task": "app.tasks.batch_alerts.check_batch_jobs_task",
+        "schedule": 600.0,
+    },
+    "send-batch-summary": {
+        # One email a day: what ran, what failed, what the paid calls cost. 12:00 UTC is 08:00 in New York.
+        "task": "app.tasks.batch_alerts.send_batch_summary_task",
+        "schedule": crontab(minute=0, hour=12),
+    },
     "poll-product-enrichments": {
         # DataForSEO Merchant tasks (app/tasks/product_enrichment.py) —
         # priority-2 tasks finish in ~1 minute; a no-op when nothing is pending.
@@ -166,6 +177,7 @@ def ping() -> str:
 # explicitly anyway so this registration list stays a complete, auditable
 # picture of every task module rather than relying on import side effects.
 from app.tasks import alerts  # noqa: E402,F401 — registers evaluate_alerts_task
+from app.tasks import batch_alerts  # noqa: E402,F401 — registers check_batch_jobs_task / send_batch_summary_task
 from app.tasks import catalog  # noqa: E402,F401 — registers parse_catalog_csv
 from app.tasks import client_graph  # noqa: E402,F401 — registers build_client_graph_task
 from app.tasks import client_keywords  # noqa: E402,F401 — registers publish_client_seed_keywords_task

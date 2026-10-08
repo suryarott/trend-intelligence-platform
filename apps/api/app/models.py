@@ -1812,3 +1812,24 @@ class AmazonListingSnapshot(Base):
     best_seller: Mapped[bool] = mapped_column(nullable=False, server_default="false")
     amazon_choice: Mapped[bool] = mapped_column(nullable=False, server_default="false")
     captured_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class AdminAlert(Base):
+    """Migration 0062 — what the platform admins are told about the batch jobs (app/batch_alerts.py, app/tasks/batch_alerts.py). One OPEN
+    row per alert_key while a problem goes on; closed by an acknowledgement or by the job next running well. Platform-wide, no RLS."""
+
+    __tablename__ = "admin_alerts"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    kind: Mapped[str] = mapped_column(String, nullable=False)  # job_failed | job_missed | paid_skipped | daily_summary
+    alert_key: Mapped[str] = mapped_column(String, nullable=False)
+    job_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    details: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    first_seen_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    last_seen_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    emailed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    acknowledged_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
