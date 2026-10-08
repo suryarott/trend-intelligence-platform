@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRuleJson, describeRule } from "@/lib/alerts";
+import { MIN_MOVE_PCT, MIN_UNDERCUT_PCT, buildRuleJson, describeRule } from "@/lib/alerts";
 
 describe("buildRuleJson", () => {
   it("saves the shape the API evaluator reads, with the category only when given", () => {
@@ -37,5 +37,32 @@ describe("describeRule", () => {
 
   it("does not guess at a rule it does not know", () => {
     expect(describeRule({ something: 1 })).toBe("Custom rule");
+  });
+});
+
+describe("price change rules", () => {
+  const opts = { minOpportunity: 70, category: "ignored" };
+
+  it("saves every kind by default with the smallest thresholds, and only the chosen kinds when it is a subset", () => {
+    expect(buildRuleJson("price_event", opts)).toEqual({ metric: "price_event", undercut_pct: 5, market_moved_pct: 10 });
+    expect(buildRuleJson("price_event", { ...opts, priceKinds: ["undercut", "market_lost"] })).toEqual({
+      metric: "price_event",
+      kinds: ["undercut", "market_lost"],
+      undercut_pct: 5,
+      market_moved_pct: 10,
+    });
+  });
+
+  it("lets a rule ask for a bigger gap or move than the built-in minimum, never a smaller one", () => {
+    expect(buildRuleJson("price_event", { ...opts, undercutPct: 12, movePct: 25 })).toMatchObject({ undercut_pct: 12, market_moved_pct: 25 });
+    expect(buildRuleJson("price_event", { ...opts, undercutPct: 1, movePct: 3 })).toMatchObject({ undercut_pct: MIN_UNDERCUT_PCT, market_moved_pct: MIN_MOVE_PCT });
+    expect(buildRuleJson("price_event", { ...opts, undercutPct: Number.NaN, movePct: Number.NaN })).toMatchObject({ undercut_pct: 5, market_moved_pct: 10 });
+  });
+
+  it("describes a price rule in plain words, with the thresholds it carries", () => {
+    expect(describeRule({ metric: "price_event", undercut_pct: 8, market_moved_pct: 15 })).toBe(
+      "For a product I follow: a competitor is at least 8% below my price; the typical price moves by at least 15%; the cheapest competitor disappears; the market can no longer be read",
+    );
+    expect(describeRule({ metric: "price_event", kinds: ["cheapest_gone"] })).toBe("For a product I follow: the cheapest competitor disappears");
   });
 });

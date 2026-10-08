@@ -34,6 +34,7 @@ SCHEDULE: dict[str, Cadence] = {
     "classify_news": Cadence("every hour", 3),
     "label_review_sentiment": Cadence("every hour", 3),
     "plan_price_checks": Cadence("every hour", 3),
+    "evaluate_price_events": Cadence("every hour", 3),
     "send_scheduled_reports": Cadence("every hour", 3),
     "map_products_to_trends": Cadence("every 2 hours", 6),
     "score_trend_relevance": Cadence("every 2 hours", 6),

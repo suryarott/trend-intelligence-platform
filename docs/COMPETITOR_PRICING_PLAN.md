@@ -1,6 +1,6 @@
 # Competitor price analysis: implementation plan
 
-Status: **phase 0 done 2026-10-04** ([result](COMPETITOR_PRICING_PHASE0.md): gate passed in the US, UK, India and Germany, three design changes below marked *revised*); **phase 1 built and tested locally 2026-10-04, not deployed** (section 16); phases 2 to 4 not built. Owner: *unassigned*.
+Status: **phase 0 done 2026-10-04** ([result](COMPETITOR_PRICING_PHASE0.md): gate passed in the US, UK, India and Germany, three design changes below marked *revised*); **phase 1 built 2026-10-04 and deployed** (section 16); **phase 2 built and tested locally 2026-10-09, not deployed** (section 17); phases 3 and 4 not built. Owner: *unassigned*.
 
 ## 1. The goal in one paragraph
 
@@ -270,3 +270,32 @@ for the client's bat and the market came back tight (typical range $45.71 to $70
 the generic "cricket bat" in phase 0 spanned $55 to $220. Specific phrases give better comparables
 but fewer offers.
 
+## 17. Phase 2 as built (2026-10-09, local, not deployed)
+
+What exists: migration `0065` (`price_events`), the detection rules (`app/price_events.py`, pure functions), the hourly job `evaluate_price_events` (`app/tasks/price_events.py`),
+`GET /pricing/overview`, `GET /pricing/overview.csv`, `GET /pricing/events` and `POST /pricing/events/{id}/acknowledge` (`app/routers/pricing_overview.py`), the **Pricing** screen
+(`apps/web/components/PricingOverview.tsx`, menu item "Pricing"), a new alert rule type on the Alert Rules screen ("the market for a product I follow changes"), and the Admin → Monitoring tile
+for what price data cost (`GET /admin/jobs/price-data`, `PriceDataTile.tsx`). Tests: 21 on the rules, the job, the overview, the CSV, the events and the tile; 13 on the screens and the rule helpers;
+25 deliberate breakages, all caught.
+
+How it differs from the plan, and why (checked against the saved real responses and the existing code, not assumed):
+
+| Plan said | Built | Why |
+|---|---|---|
+| Rule "the cheapest seller goes out of stock" | **"The cheapest competitor is no longer among the offers"** (`cheapest_gone`) | A Google Shopping search result carries no stock status: only title, price, currency, seller, rating and delivery text (checked on all 241 offers in the saved fixtures). "Gone from the offers" is what can be seen; it is reported as that and not as "out of stock". |
+| Rule "a tracked listing disappears" (match lost) | **"The market can no longer be read"** (`market_lost`) | Following is by search phrase until the confirmed-listing flow of phase 3 exists, so there is no listing to lose. It fires when a market that had enough comparable offers now has fewer than 3. |
+| Alerts in the existing alert history | Events in their own table, delivered by the client's own opted-in alert rules | The alert history is tied to an opportunity (a required column). Demand-sensing events already solve this: stored and shown in the app whatever happens, sent only through a rule `{"metric": "price_event"}` the client set up, so nobody gets email they did not ask for. |
+| One alert per product per rule per week | One event per product per kind per 7 days, and one per market reading | Same meaning, kept in the data (`uq_price_events_product_kind_reading` and a 7-day cooldown) |
+| Thresholds "X%" per rule | Built-in minimums of **5%** (undercut) and **10%** (typical price moved); a rule may ask for more, never less | An event below the minimum is never created, so a lower number in a rule could not fire |
+| `evaluate_price_alerts` "after each batch" | Hourly, free, reading only what the weekly price checks already paid for | Simpler than hooking the poller; a change is noticed within the hour of its reading |
+
+Rules in `app/price_events.py`: an **undercut** is the cheapest comparable offer now at least 5% below the client's price while in the previous reading it was not; **market moved** is the median moving by
+10% or more; both need medium or high confidence in both readings (a thin reading never claims a change), the same currency and a previous reading to compare with (a product's first reading raises nothing).
+Only a reading captured in the last 3 days can raise an event, so the first run does not announce weeks-old changes. Watchlist ideas are never followed.
+
+The Pricing screen computes everything the product card does for all followed products in a few queries: your price, where it sits against the middle half of the offers (below, within or above the typical
+range), the percentage of offers cheaper than yours, the typical price and its range, the 30-day move of the typical price, the cheapest offer and seller, the number of offers and sellers behind it and its
+confidence. It sorts by the gap from the typical price (or by name or by 30-day move) and filters by position. The CSV has the same columns, a byte-order mark so Excel reads accents, and every cell is
+neutralised against formulas (a seller called `=HYPERLINK(...)` is exported as text).
+
+Still open: the confirmed-listing upgrade, rematch handling, outlier tuning from real data and the Shopify own-price sync (phase 3), and the scoring link (phase 4).

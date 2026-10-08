@@ -1,0 +1,289 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { Download, Loader2, Radar } from "lucide-react";
+import { GlassCard } from "@/components/GlassCard";
+import { StatusBadge, StatusVariant } from "@/components/StatusBadge";
+import {
+  ApiError, PriceEvent, PriceEventKind, PricePositionName, PricingOverview as Overview, PricingRow,
+  acknowledgePriceEvent, downloadPricingCsv, getPricingOverview, listPriceEvents,
+} from "@/lib/api";
+import { formatCurrency, formatRelativeTime, plural } from "@/lib/utils";
+
+const EDITOR_ROLES = ["client_admin", "client_manager"];
+
+export const POSITION: Record<PricePositionName, { label: string; variant: StatusVariant }> = {
+  low: { label: "Below the typical range", variant: "sky" },
+  typical: { label: "Within the typical range", variant: "emerald" },
+  high: { label: "Above the typical range", variant: "amber" },
+};
+
+export const EVENT_LABEL: Record<PriceEventKind, string> = {
+  undercut: "Undercut",
+  market_moved: "Typical price moved",
+  cheapest_gone: "Cheapest competitor gone",
+  market_lost: "Market lost",
+};
+
+const CONFIDENCE: Record<string, string> = { high: "high confidence", medium: "medium confidence", low: "low confidence" };
+
+type Sort = "gap" | "name" | "change";
+
+function Move({ pct }: { pct: number | null }) {
+  if (pct === null) return <span className="text-white/30">not enough history yet</span>;
+  return <span className={pct > 0 ? "text-amber-300" : pct < 0 ? "text-sky-300" : "text-white/60"}>{`${pct > 0 ? "+" : ""}${pct.toFixed(1)}%`}</span>;
+}
+
+function Row({ r }: { r: PricingRow }) {
+  const money = (v: number | null) => (v === null ? "—" : formatCurrency(v, r.currency));
+  return (
+    <tr className="border-t border-white/[0.06] align-top">
+      <td className="px-3 py-3">
+        <Link href={`/products/${r.product_id}`} className="font-semibold text-white hover:text-teal-300">
+          {r.name}
+        </Link>
+        {r.new_events > 0 && <span className="ml-2 rounded-lg bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-200">{r.new_events} new</span>}
+        {r.sku && <div className="font-mono text-[11px] text-white/35">{r.sku}</div>}
+      </td>
+      <td className="px-3 py-3 font-mono">{r.own_price === null ? <span className="text-amber-200/80">Add a price</span> : money(r.own_price)}</td>
+      {r.state !== "ready" ? (
+        <td colSpan={5} className="px-3 py-3 text-xs text-white/50">
+          {r.message}
+        </td>
+      ) : (
+        <>
+          <td className="px-3 py-3">
+            {r.position ? (
+              <>
+                <StatusBadge label={POSITION[r.position].label} variant={POSITION[r.position].variant} size="sm" />
+                {r.cheaper_than_pct !== null && <div className="mt-1 text-[11px] text-white/40">cheaper than {r.cheaper_than_pct}% of the offers</div>}
+              </>
+            ) : (
+              <span className="text-xs text-white/40">{r.own_note === "currency_mismatch" ? "your price is in another currency" : "—"}</span>
+            )}
+          </td>
+          <td className="px-3 py-3 font-mono">
+            {money(r.median)}
+            <div className="text-[11px] text-white/40">
+              {money(r.p25)} to {money(r.p75)}
+            </div>
+          </td>
+          <td className="px-3 py-3 font-mono text-xs">
+            <Move pct={r.change_30d_pct} />
+          </td>
+          <td className="px-3 py-3 font-mono">
+            {money(r.cheapest_price)}
+            {r.cheapest_seller && <div className="max-w-[160px] truncate text-[11px] text-white/40">{r.cheapest_seller}</div>}
+          </td>
+          <td className="px-3 py-3 text-[11px] text-white/50">
+            {plural(r.offers_used ?? 0, "offer")} from {plural(r.sellers ?? 0, "seller")}
+            <div>{r.confidence ? CONFIDENCE[r.confidence] : ""}</div>
+          </td>
+        </>
+      )}
+      <td className="px-3 py-3 text-[11px] font-mono text-white/40">{formatRelativeTime(r.checked_at)}</td>
+    </tr>
+  );
+}
+
+/** Every product the client follows against the market's typical price range, what changed lately, and the same as a spreadsheet. */
+export function PricingOverview({ token, role }: { token: string; role: string }) {
+  const [data, setData] = useState<Overview | null>(null);
+  const [events, setEvents] = useState<PriceEvent[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [position, setPosition] = useState<PricePositionName | "">("");
+  const [sort, setSort] = useState<Sort>("gap");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const canEdit = EDITOR_ROLES.includes(role);
+
+  const load = useCallback(async () => {
+    try {
+      const [overview, changes] = await Promise.all([
+        getPricingOverview(token, { position: position || undefined, sort }),
+        listPriceEvents(token).catch(() => [] as PriceEvent[]), // the table is the point; the change list is a bonus
+      ]);
+      setData(overview);
+      setEvents(changes);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not load the prices. Try again.");
+    }
+  }, [token, position, sort]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function acknowledge(id: string) {
+    setBusy(id);
+    try {
+      await acknowledgePriceEvent(token, id);
+      await load();
+    } catch {
+      /* it stays on the list; they can try again */
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function download() {
+    setDownloading(true);
+    try {
+      await downloadPricingCsv(token);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not download the spreadsheet. Try again.");
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  if (error && !data) return <div className="text-sm text-rose-300">{error}</div>;
+  if (!data) {
+    return (
+      <div className="flex items-center gap-2 text-sm text-white/50">
+        <Loader2 className="h-4 w-4 animate-spin" /> Loading the prices…
+      </div>
+    );
+  }
+  if (!data.available) {
+    return (
+      <GlassCard variant="subtle" className="p-6 text-sm text-white/60">
+        {data.message}
+      </GlassCard>
+    );
+  }
+  if (data.tracked === 0) {
+    return (
+      <GlassCard variant="subtle" className="p-6 text-sm text-white/60 space-y-2">
+        <p>You are not following prices for any product yet.</p>
+        <p>
+          Open a product in your <Link href="/catalog" className="text-teal-300 underline">catalogue</Link> and choose “Follow prices”. We read the Google Shopping offers for it every week and show here where your price sits.
+          You can follow up to {data.tracked_limit} products{data.not_followed > 0 ? `; ${plural(data.not_followed, "product")} of yours can be followed` : ""}.
+        </p>
+      </GlassCard>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {error && <div className="text-sm text-rose-300">{error}</div>}
+
+      {events.length > 0 && (
+        <GlassCard className="p-5 space-y-3 border-amber-500/20">
+          <div className="flex items-center gap-2">
+            <Radar className="h-4 w-4 text-amber-300" />
+            <h2 className="text-sm font-semibold text-white">What changed</h2>
+            <span className="text-[11px] text-white/40">since the market was last read; nothing here has changed a price</span>
+          </div>
+          <ul className="space-y-2">
+            {events.map((e) => (
+              <li key={e.id} className="flex items-start gap-3 text-xs">
+                <div className="min-w-0 flex-1">
+                  <p className="text-white/85">
+                    <Link href={`/products/${e.product_id}`} className="font-semibold text-white hover:text-teal-300">
+                      {e.product_name}
+                    </Link>
+                    : {e.headline}
+                  </p>
+                  <p className="text-[11px] text-white/40">
+                    {EVENT_LABEL[e.kind]} · {formatRelativeTime(e.created_at)}
+                  </p>
+                </div>
+                {canEdit && (
+                  <button
+                    type="button"
+                    disabled={busy === e.id}
+                    onClick={() => acknowledge(e.id)}
+                    className="rounded-lg border border-white/[0.1] px-2.5 py-1 text-[11px] text-white/60 hover:text-white disabled:opacity-50"
+                  >
+                    Got it
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </GlassCard>
+      )}
+
+      <GlassCard className="p-0">
+        <div className="flex flex-wrap items-end justify-between gap-3 p-5 pb-3">
+          <p className="text-xs text-white/50">
+            Following {data.tracked} of your products (up to {data.tracked_limit})
+            {data.not_followed > 0 ? `; ${plural(data.not_followed, "product")} not followed` : ""}.
+          </p>
+          <div className="flex flex-wrap items-end gap-3 text-xs">
+            <label className="space-y-1">
+              <span className="block text-white/40">Show</span>
+              <select
+                aria-label="Show"
+                value={position}
+                onChange={(e) => setPosition(e.target.value as PricePositionName | "")}
+                className="rounded-lg bg-white/[0.04] border border-white/[0.1] px-2 py-1.5 text-white"
+              >
+                <option value="" className="bg-[#0d1117]">All products</option>
+                <option value="high" className="bg-[#0d1117]">{POSITION.high.label}</option>
+                <option value="typical" className="bg-[#0d1117]">{POSITION.typical.label}</option>
+                <option value="low" className="bg-[#0d1117]">{POSITION.low.label}</option>
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span className="block text-white/40">Sort by</span>
+              <select
+                aria-label="Sort by"
+                value={sort}
+                onChange={(e) => setSort(e.target.value as Sort)}
+                className="rounded-lg bg-white/[0.04] border border-white/[0.1] px-2 py-1.5 text-white"
+              >
+                <option value="gap" className="bg-[#0d1117]">Furthest from the typical price</option>
+                <option value="change" className="bg-[#0d1117]">Biggest 30-day move</option>
+                <option value="name" className="bg-[#0d1117]">Name</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={download}
+              disabled={downloading}
+              className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] px-3 py-1.5 text-white/80 hover:text-white disabled:opacity-50"
+            >
+              {downloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+              Download spreadsheet
+            </button>
+          </div>
+        </div>
+
+        {data.rows.length === 0 ? (
+          <p className="px-5 pb-5 text-sm text-white/50">No followed product is {position ? POSITION[position].label.toLowerCase() : "listed"}.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm text-white/80">
+              <thead>
+                <tr className="text-[11px] font-mono uppercase tracking-wider text-white/40">
+                  <th className="px-3 py-2 font-medium">Product</th>
+                  <th className="px-3 py-2 font-medium">Your price</th>
+                  <th className="px-3 py-2 font-medium">Where you sit</th>
+                  <th className="px-3 py-2 font-medium">Typical price</th>
+                  <th className="px-3 py-2 font-medium">Last 30 days</th>
+                  <th className="px-3 py-2 font-medium">Cheapest offer</th>
+                  <th className="px-3 py-2 font-medium">Based on</th>
+                  <th className="px-3 py-2 font-medium">Checked</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.rows.map((r) => (
+                  <Row key={r.product_id} r={r} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="px-5 py-4 text-[11px] text-white/40 border-t border-white/[0.06]">
+          Offers are what Google Shopping lists for each product’s search phrase, in {data.currency}, without shipping or tax. The typical range is the middle half of the
+          offers: a product can be far from the median and still be inside it, because a market mixes tiers. A figure rests on the offers counted beside it. This
+          screen only advises; it never changes a price.
+        </p>
+      </GlassCard>
+    </div>
+  );
+}

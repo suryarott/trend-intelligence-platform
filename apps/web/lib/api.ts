@@ -1637,3 +1637,99 @@ export function startPipelineRun(token: string) {
 export function getPipelineInsights(token: string) {
   return request<{ generated_at: string; products: ProductInsight[] }>("/pipeline/insights", { token });
 }
+
+// --- competitor pricing across the catalogue (apps/api/app/routers/pricing_overview.py) ---
+
+export type PricePositionName = "low" | "typical" | "high";
+
+export interface PricingRow {
+  product_id: string;
+  name: string;
+  sku: string | null;
+  keyword: string;
+  own_price: number | null;
+  currency: string;
+  state: "ready" | "waiting" | "failed" | "insufficient";
+  message: string | null;
+  checked_at: string | null;
+  low: number | null;
+  p25: number | null;
+  median: number | null;
+  p75: number | null;
+  high: number | null;
+  index: number | null; // your price / the typical price
+  position: PricePositionName | null; // against the middle half of the offers
+  cheaper_than_pct: number | null; // share of the offers that cost more than yours
+  own_note: "no_price" | "currency_mismatch" | null;
+  confidence: "high" | "medium" | "low" | null;
+  offers_used: number | null;
+  sellers: number | null;
+  cheapest_seller: string | null;
+  cheapest_price: number | null;
+  change_30d_pct: number | null; // the typical price over the last 30 days
+  new_events: number; // changes not yet acknowledged
+}
+
+export interface PricingOverview {
+  available: boolean; // the client's market has price comparison switched on
+  country: string;
+  currency: string;
+  message: string | null;
+  tracked: number;
+  tracked_limit: number;
+  not_followed: number;
+  rows: PricingRow[];
+}
+
+export type PriceEventKind = "undercut" | "market_moved" | "cheapest_gone" | "market_lost";
+
+export interface PriceEvent {
+  id: string;
+  product_id: string;
+  product_name: string;
+  kind: PriceEventKind;
+  headline: string;
+  details: Record<string, unknown>;
+  created_at: string;
+  acknowledged: boolean;
+}
+
+export function getPricingOverview(token: string, params: { position?: PricePositionName; sort?: "gap" | "name" | "change" } = {}) {
+  return request<PricingOverview>(`/pricing/overview${query(params)}`, { token });
+}
+
+/** The same table as a spreadsheet. A plain link cannot send the sign-in token, so the file is fetched and saved from the page. */
+export async function downloadPricingCsv(token: string): Promise<void> {
+  const res = await fetch(`${API_URL}/pricing/overview.csv`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new ApiError(res.status, res.statusText);
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `price-position-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function listPriceEvents(token: string) {
+  return request<PriceEvent[]>("/pricing/events", { token });
+}
+
+export function acknowledgePriceEvent(token: string, eventId: string) {
+  return request<void>(`/pricing/events/${eventId}/acknowledge`, { method: "POST", token });
+}
+
+// --- admin: what competitor price data cost (apps/api/app/routers/admin_monitoring.py) ---
+
+export interface PriceDataSpend {
+  enabled: boolean;
+  searches_today: number;
+  daily_cap: number;
+  searches_7d: number;
+  phrases_7d: number;
+  failed_7d: number;
+  cost_7d_usd: number;
+}
+
+export function getPriceDataSpend(token: string) {
+  return request<PriceDataSpend>("/admin/jobs/price-data", { token });
+}

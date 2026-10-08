@@ -147,6 +147,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.price_checks.plan_price_checks_task",
         "schedule": 3600.0,
     },
+    "evaluate-price-events": {
+        # Competitor pricing phase 2 (app/tasks/price_events.py): compares each followed product's newest market reading
+        # with the one before it and keeps what changed. Free: it only reads what the price checks above already paid for.
+        "task": "app.tasks.price_events.evaluate_price_events_task",
+        "schedule": crontab(minute=20),
+    },
     "poll-price-checks": {
         # Collects the searches posted above (~1 minute each); a no-op when nothing is pending.
         "task": "app.tasks.price_checks.poll_price_checks_task",
@@ -198,6 +204,7 @@ from app.tasks import demand_sensing  # noqa: E402,F401 — registers sense_dema
 from app.tasks import onboarding  # noqa: E402,F401 — registers run_onboarding_pipeline_task
 from app.tasks import trend_cleanup  # noqa: E402,F401 — registers retire_unrelated_rising_signals_task (run on demand)
 from app.tasks import price_checks  # noqa: E402,F401 — registers plan_price_checks_task / poll_price_checks_task
+from app.tasks import price_events  # noqa: E402,F401 — registers evaluate_price_events_task
 from app.tasks import product_enrichment  # noqa: E402,F401 — registers poll_product_enrichments_task
 from app.tasks import purchase_recommendation  # noqa: E402,F401 — registers compute_purchase_recommendations_task
 from app.tasks import relevance  # noqa: E402,F401 — registers score_trend_relevance_task

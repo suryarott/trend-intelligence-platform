@@ -1698,6 +1698,27 @@ class DemandEvent(Base):
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
+class PriceEvent(Base):
+    """Migration 0065 — a change in the market for a product the client follows (app/price_events.py, app/tasks/price_events.py):
+    a competitor newly undercuts the client's price, the typical price moved, the cheapest competitor is gone, or the market can no
+    longer be read. One per product, kind and market reading. Tenant-scoped (RLS)."""
+
+    __tablename__ = "price_events"
+    __table_args__ = (UniqueConstraint("product_id", "kind", "reading_id", name="uq_price_events_product_kind_reading"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)  # undercut | market_moved | cheapest_gone | market_lost
+    reading_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    headline: Mapped[str] = mapped_column(String, nullable=False)
+    details: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    acknowledged_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    notified_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    notify_status: Mapped[str | None] = mapped_column(String, nullable=True)  # sent | failed | skipped
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
 class OnboardingRun(Base):
     """Migration 0059 — one run of the analysis that starts when a client uploads their products
     (app/tasks/onboarding.py), with each step's status and cost. Tenant-scoped (RLS)."""

@@ -23,6 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
+from app.csv_safe import cell
 from app.db import get_db
 from app.market_watchlist import WATCH_STATUS
 from app.models import (
@@ -461,10 +462,7 @@ async def get_buy_list(
     return BuyListResponse(generated_on=today_utc(), items=items, counts={**counts, "total": len(items)})
 
 
-def _cell(value) -> str:
-    """A spreadsheet cell that cannot run as a formula: text starting with = + - @ is prefixed (CSV injection)."""
-    text = "" if value is None else str(value)
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+_cell = cell  # app/csv_safe.py: the same protection for every export
 
 
 @router.get("/buy-list/export.csv")

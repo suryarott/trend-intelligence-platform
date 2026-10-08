@@ -20,7 +20,7 @@ their own keyword lookups hit a warm cache.
 """
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from celery import Celery
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -29,10 +29,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import write_audit_log
+from app.config import settings
 from app.batch_schedule import SCHEDULE
 from app.auth.dependencies import CurrentUser, require_role
 from app.db import get_db
-from app.models import AuditLog, JobRun
+from app.models import AuditLog, JobRun, MerchantSearchPrice
 from app.tasks.alerts import evaluate_alerts_task
 from app.tasks.client_graph import rebuild_all_client_graphs_task
 from app.tasks.detection import (
@@ -150,6 +151,41 @@ async def list_job_statuses(
         )
         for r in rows
     ]
+
+
+class PriceDataResponse(BaseModel):
+    enabled: bool  # the competitor pricing kill switch
+    searches_today: int
+    daily_cap: int
+    searches_7d: int
+    phrases_7d: int  # different phrases and markets searched
+    failed_7d: int
+    cost_7d_usd: float
+
+
+@router.get("/price-data", response_model=PriceDataResponse)
+async def price_data_spend(
+    current_user: CurrentUser = Depends(require_role(*_ADMIN_ROLES)),
+    db: AsyncSession = Depends(get_db),
+) -> PriceDataResponse:
+    """What competitor price data cost: Google Shopping searches through DataForSEO ($0.002 each), shared by every client that
+    follows the same phrase. The tile on Admin -> Monitoring."""
+    now = datetime.now(timezone.utc)
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    week = MerchantSearchPrice.created_at >= now - timedelta(days=7)
+    searches_today = await db.scalar(select(func.count()).select_from(MerchantSearchPrice).where(MerchantSearchPrice.created_at >= today))
+    searches_7d, phrases_7d, failed_7d, cost_7d = (
+        await db.execute(
+            select(
+                func.count(), func.count(func.distinct(func.concat(MerchantSearchPrice.keyword, "|", MerchantSearchPrice.location_code))),
+                func.count().filter(MerchantSearchPrice.status == "failed"), func.coalesce(func.sum(MerchantSearchPrice.cost_usd), 0),
+            ).where(week)
+        )
+    ).one()
+    return PriceDataResponse(
+        enabled=settings.competitor_pricing_enabled, searches_today=searches_today or 0, daily_cap=settings.price_checks_per_day,
+        searches_7d=searches_7d, phrases_7d=phrases_7d, failed_7d=failed_7d, cost_7d_usd=round(float(cost_7d), 4),
+    )
 
 
 @router.get("/logs", response_model=list[LogEntryResponse])

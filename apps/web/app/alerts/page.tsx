@@ -18,7 +18,7 @@ import {
 } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
 import { formatRelativeTime } from "@/lib/utils";
-import { AlertTrigger, buildRuleJson, describeRule } from "@/lib/alerts";
+import { AlertTrigger, MIN_MOVE_PCT, MIN_UNDERCUT_PCT, PRICE_KINDS, PRICE_KIND_LABEL, PriceKind, buildRuleJson, describeRule } from "@/lib/alerts";
 
 const CHANNEL_OPTIONS = [
   { value: "webhook", label: "Webhook (HTTP POST)" },
@@ -42,6 +42,9 @@ export default function AlertsPage() {
   const [trigger, setTrigger] = useState<AlertTrigger>("opportunity");
   const [category, setCategory] = useState("");
   const [minOpportunity, setMinOpportunity] = useState(70);
+  const [priceKinds, setPriceKinds] = useState<PriceKind[]>([...PRICE_KINDS]);
+  const [undercutPct, setUndercutPct] = useState(MIN_UNDERCUT_PCT);
+  const [movePct, setMovePct] = useState(MIN_MOVE_PCT);
   const [channel, setChannel] = useState<"webhook" | "email">("webhook");
   const [webhookUrl, setWebhookUrl] = useState("");
 
@@ -75,6 +78,9 @@ export default function AlertsPage() {
     setTrigger("opportunity");
     setCategory("");
     setMinOpportunity(70);
+    setPriceKinds([...PRICE_KINDS]);
+    setUndercutPct(MIN_UNDERCUT_PCT);
+    setMovePct(MIN_MOVE_PCT);
     setChannel("webhook");
     setWebhookUrl("");
     setFormError(null);
@@ -86,7 +92,12 @@ export default function AlertsPage() {
     setSubmitting(true);
     setFormError(null);
     try {
-      const rule_json = buildRuleJson(trigger, { minOpportunity, category });
+      if (trigger === "price_event" && priceKinds.length === 0) {
+        setFormError("Pick at least one change to be told about.");
+        setSubmitting(false);
+        return;
+      }
+      const rule_json = buildRuleJson(trigger, { minOpportunity, category, priceKinds, undercutPct, movePct });
 
       const created = await createAlertRule(session.accessToken, {
         name,
@@ -347,6 +358,7 @@ export default function AlertsPage() {
                   >
                     <option value="opportunity" className="bg-[#0d1117]">A trend scores high enough for me</option>
                     <option value="demand_event" className="bg-[#0d1117]">A product of mine has a demand signal</option>
+                    <option value="price_event" className="bg-[#0d1117]">The market for a product I follow changes</option>
                   </select>
                   {trigger === "demand_event" && (
                     <p className="mt-1 text-[11px] text-white/40">
@@ -355,6 +367,49 @@ export default function AlertsPage() {
                     </p>
                   )}
                 </div>
+
+                {trigger === "price_event" && (
+                  <fieldset className="space-y-2 rounded-xl border border-white/[0.08] p-3">
+                    <legend className="px-1 text-white/60">Tell me when</legend>
+                    {PRICE_KINDS.map((kind) => (
+                      <label key={kind} className="flex items-center gap-2 text-white/80">
+                        <input
+                          type="checkbox"
+                          checked={priceKinds.includes(kind)}
+                          onChange={(e) => setPriceKinds((prev) => (e.target.checked ? [...prev, kind] : prev.filter((k) => k !== kind)))}
+                          className="accent-teal-400"
+                        />
+                        <span>{PRICE_KIND_LABEL[kind]}</span>
+                      </label>
+                    ))}
+                    <div className="grid grid-cols-2 gap-3 pt-1">
+                      <label className="space-y-1">
+                        <span className="block text-white/50">Undercut by at least (%)</span>
+                        <input
+                          type="number"
+                          min={MIN_UNDERCUT_PCT}
+                          value={undercutPct}
+                          onChange={(e) => setUndercutPct(Number(e.target.value))}
+                          className="w-full rounded-lg bg-white/[0.04] border border-white/[0.1] px-2.5 py-1.5 text-sm text-white"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="block text-white/50">Typical price moves by at least (%)</span>
+                        <input
+                          type="number"
+                          min={MIN_MOVE_PCT}
+                          value={movePct}
+                          onChange={(e) => setMovePct(Number(e.target.value))}
+                          className="w-full rounded-lg bg-white/[0.04] border border-white/[0.1] px-2.5 py-1.5 text-sm text-white"
+                        />
+                      </label>
+                    </div>
+                    <p className="text-[11px] text-white/40">
+                      A change is only noticed from {MIN_UNDERCUT_PCT}% (undercut) and {MIN_MOVE_PCT}% (typical price), so you can ask for more, not less. They also appear on the Pricing
+                      screen whether or not you set up an alert. Prices are read weekly; this only advises and never changes a price.
+                    </p>
+                  </fieldset>
+                )}
 
                 {trigger === "opportunity" && (
                   <>

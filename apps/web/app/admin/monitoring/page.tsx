@@ -5,6 +5,7 @@ import { AppShell } from "@/components/AppShell";
 import { GlassCard } from "@/components/GlassCard";
 import { DataTable, Column } from "@/components/DataTable";
 import { BatchAlerts } from "@/components/BatchAlerts";
+import { PriceDataTile } from "@/components/PriceDataTile";
 import { StatusBadge, StatusVariant } from "@/components/StatusBadge";
 import { Server, RotateCw, AlertCircle, ShieldCheck } from "lucide-react";
 import { useRequireSession } from "@/lib/session";
@@ -178,6 +179,7 @@ export default function AdminMonitoringPage() {
         </div>
 
         {session && <BatchAlerts token={session.accessToken} />}
+        {session && <PriceDataTile token={session.accessToken} />}
 
         {error && (
           <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-4 py-3 text-sm text-rose-300">

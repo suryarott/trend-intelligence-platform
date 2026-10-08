@@ -16,6 +16,7 @@ import {
   ShoppingCart,
   Sliders,
   Sparkles,
+  Tag,
   Target,
 } from "lucide-react";
 import type { ComponentType } from "react";
@@ -54,6 +55,7 @@ export const CLIENT_NAVIGATION: NavGroup[] = [
       { name: "E-commerce News", href: "/news", icon: Newspaper },
       { name: "Product Catalog", href: "/catalog", icon: Package },
       { name: "Sales Data", href: "/sales", icon: BarChart3 },
+      { name: "Pricing", href: "/pricing", icon: Tag },
     ],
   },
   {
