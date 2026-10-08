@@ -13,14 +13,6 @@ also need to know about independently.
   fetch logic; only the process boundary and the output destination
   changed (staged tables here, instead of a direct call into `apps/api`'s
   own ingestion pipeline in the same process).
-- **Web scraping** (`app/scraping/`) — new. Two-tier fetch (`httpx` first,
-  Playwright for targets that declare or get classified `needs_js`), then
-  either a structured product extraction (`app/scraping/products.py` —
-  JSON-LD for real e-commerce sites, or a named per-site parser) or, for
-  anything that isn't a product listing, `trafilatura`-based article-text
-  cleaning. Used to be a three-tier fetch with a Botasaurus-driven
-  anti-detect tier for bot-walled targets — removed 2026-09-09, see "The
-  Router Agent" below for what a bot-walled target does instead now.
 - **DataForSEO Keywords** (`app/connectors/dataforseo_keywords.py`) and
   **Apify social** (`app/connectors/apify_social.py`) — see their
   sections below.
@@ -29,70 +21,28 @@ also need to know about independently.
 git history): Reddit's official API (access was rejected), Etsy, eBay (no developer
 account), YouTube's Data API, Keyword Planner (DataForSEO sells the same
 data), Slack, and Apify's Facebook and Snapchat platforms. What stays is
-what gets us free or cheap e-commerce data: Google Trends, the web
-scraper, DataForSEO, and Apify's keyword-search platforms.
+what gets us free or cheap e-commerce data: Google Trends, DataForSEO, the news feeds, Amazon snapshots
+and Apify's keyword-search platforms.
 
-## Bot-walled targets: no anti-detect tier any more
+## The web scraper was removed (2026-10-08)
 
-Until 2026-09-09 a target sitting behind real bot-detection (Cloudflare,
-Datadome, PerimeterX — not just "needs JavaScript rendered") routed to
-[Botasaurus](https://github.com/omkarcloud/botasaurus)
-(`app/scraping/antibot.py`), which drove a real Chrome over the DevTools
-Protocol to clear it. Removed: carrying a real Chrome binary and
-Botasaurus's own dependency chain (seven sub-packages) for one fetch tier
-was more than this service wants to own, on top of the omkarcloud
-vendor-API removal the same day (see `docs/DATA_ACQUISITION_TIERS.md`).
-
-A bot-walled target now has nowhere to route — the Router Agent still
-detects it (same heuristic as before), but raises
-`router.UnsupportedTargetError` and the target is skipped, surfaced in
-the task result's `failed_targets` the same as any other per-target
-failure, rather than guessing with plain Playwright against a wall that
-already said no.
-
-## The Router Agent
-
-Leave `needs_js` unset on a `ScrapeTarget` (the default for a target you
-add without specifying it) and `app/scraping/router.py` decides for you,
-per target, the first time it's fetched in a given worker process: a
-cheap plain `httpx` probe first, then
-
-- a 403/429/503 status or a literal challenge-page marker (Cloudflare,
-  Datadome, PerimeterX, Distil/Imperva, Incapsula) → unsupported, skipped
-  (see above)
-- otherwise, too little real visible text once `<script>`/`<style>`
-  content and tags are stripped out (a JS-mounted shell, not a thin real
-  page — calibrated against a real "needs JS" demo page vs. real
-  `books.toscrape.com` listing pages while building this) → `needs_js`
-- otherwise, plain `httpx`
-
-Setting `needs_js` explicitly on a target opts it out of this entirely —
-the router only ever runs for a target the operator hasn't already made
-a call on (see `router.py`'s own docstring). The decision is cached in
-memory for that worker process's lifetime, not persisted across
-restarts — a real Target Registry (a DB table instead of
-`SCRAPE_TARGETS_JSON`) is the natural home for a durable version of this,
-and is called out as the next step in
-[docs/INGESTION_AGENTIC_ARCHITECTURE.md](../../docs/INGESTION_AGENTIC_ARCHITECTURE.md).
-Not yet implemented: a robots.txt check (that doc's FR2) — this router is
-the fetch-tier heuristic only.
+The generic scraper (`app/scraping/`: httpx first, Playwright for pages that need JavaScript, a "Router Agent" that chose between them, JSON-LD
+product extraction and `trafilatura` article text) was off since 2026-10-06, pointed only at two `books.toscrape.com` practice pages, and
+its product output (`staged_products`) was never read by anything but an admin table. The code, the `playwright` and `trafilatura` dependencies,
+the Playwright base image (3.5 GB; the engine image is now a plain Python 3.12 slim image, 0.6 GB), its Admin → Sources row and its task are gone;
+all of it is in git history (the commit before "Remove the web scraper"). The `staged_products` table is left in the database, unread.
 
 ## Why a separate service at all
 
-Playwright needs a real headless-browser runtime — hundreds of MB of
-Chromium plus OS-level shared libraries. Bundling that into `apps/api`'s
-image (or `worker`'s) would repeat a real problem this codebase already
-hit once: one new dependency ballooning a shared image and multi-hour
-rebuild times for everyone (see `apps/api/Dockerfile`'s own comments on
-the torch/CUDA incident). Isolating it here means only this one image
-carries that weight.
+The collectors hold the third-party credentials (Apify, DataForSEO) and write only into staging tables through a role that can do nothing else.
+Keeping them out of `apps/api` means a vendor hiccup or a slow pull never shares a process, a Redis database or a database role with the app that
+serves clients.
 
 ## The hand-off
 
-Writes to two tables in the same Postgres apps/api uses — `staged_raw_signals`
-and `staged_products` (migration `0017_ingestion_engine`, in `apps/api`)
-— through the `app_ingestion` role, which can `SELECT`/`INSERT` on exactly
-those two tables and nothing else in the schema. `apps/api`'s own
+Writes to `staged_raw_signals` in the same Postgres apps/api uses (migration `0017_ingestion_engine`, in `apps/api`), plus the snapshot tables of
+later migrations (hashtag counters, news, Amazon snapshots), through the `app_ingestion` role, which can `SELECT`/`INSERT` on those and
+nothing else in the schema. `apps/api`'s own
 `app/tasks/staged_ingestion.py` reads and clears (marks `processed_at`
 on) what's there every 30 minutes, on its existing ingestion cadence.
 
@@ -119,13 +69,6 @@ every request failing) shows up as a failed job in Admin → Monitoring.
 - **Google Trends**: `GOOGLE_TRENDS_CONNECTOR_ENABLED=true`. No account
   needed; accepting `pytrends`' ToS exposure at whatever volume you run
   it at is the actual decision.
-- **Web scraping**: on by default (`SCRAPE_CONNECTOR_ENABLED=true`),
-  pointed at two `books.toscrape.com` category pages — a real site built
-  specifically for scraping practice (no `robots.txt`, "We love being
-  scraped!" on every page), not a production target. Add real targets via
-  `SCRAPE_TARGETS_JSON` — each URL you add is your own robots.txt/ToS
-  decision. The two shipped targets pin `"needs_js": false` explicitly;
-  omit it on a target you add to let the Router Agent (see above) decide.
 - **DataForSEO Keywords**: pay-as-you-go account at
   [app.dataforseo.com](https://app.dataforseo.com), then
   `DATAFORSEO_CONNECTOR_ENABLED=true`, `DATAFORSEO_LOGIN`,
@@ -144,10 +87,8 @@ every request failing) shows up as a failed job in Admin → Monitoring.
 Read this before enabling `APIFY_CONNECTOR_ENABLED` — it's not the same
 kind of decision as any connector above it.
 
-Every other source in this file is either an official, sanctioned API
-(Tier 1) or this service's own direct scrape of a page with no
-robots.txt/anti-scraping stance (`web_scraping`, Tier 2 but *our own*
-scrape). This one pays a third party (Apify) to scrape each platform's
+Every other source in this file is an official, sanctioned API or a
+licensed data vendor (Tier 1). This one pays a third party (Apify) to scrape each platform's
 logged-out pages on our behalf and resells the result as an API call —
 the exact risk category this codebase removed `amazon.py`/`tiktok.py`
 over on 2026-09-09 (see `docs/DATA_ACQUISITION_TIERS.md`). It exists
@@ -226,12 +167,8 @@ rather than erroring. It currently guards DataForSEO's daily keyword
 budget (`DATAFORSEO_DAILY_KEYWORD_BUDGET`, default 500).
 
 The shipped beat schedule (`app/celery_app.py`): Google Trends every 6
-hours (Google refuses rapid repeat requests from a cloud address), the
-scraper every 2 hours, DataForSEO and Apify once a day each (monthly
+hours (Google refuses rapid repeat requests from a cloud address),
+DataForSEO every 6 hours and Apify once a day each (monthly
 search volumes don't shift hour to hour, and Apify is pay-per-result).
 
-**Known gap, not introduced here**: the web scraper's product listings
-land in `staged_products`, but nothing on `apps/api`'s side yet promotes
-those rows into the real product catalog or trend/product mapping — they're
-visible on `/admin/ingestion` (staged, recent) and nothing further.
 

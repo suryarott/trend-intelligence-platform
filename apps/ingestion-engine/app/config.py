@@ -3,36 +3,6 @@ import json
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class ScrapeTarget:
-    """One page this service is allowed to scrape. `parser` picks which
-    structured-product extractor to try (see app/scraping/products.py) —
-    'jsonld' works against any site that embeds schema.org Product markup
-    (common on real e-commerce sites, for their own SEO reasons); sites
-    that don't need a small parser of their own, named here explicitly
-    rather than guessed at with fragile CSS-selector heuristics."""
-
-    def __init__(
-        self,
-        url: str,
-        category: str,
-        parser: str = "jsonld",
-        needs_js: bool | None = None,
-    ) -> None:
-        self.url = url
-        self.category = category
-        self.parser = parser
-        # None (the default for a newly-added target) means "let the
-        # Router Agent decide" (app/scraping/router.py) rather than
-        # "definitely not" — run_target() only calls the router when this
-        # is left None, so setting it explicitly is an operator override
-        # the router never second-guesses (see router.py's own docstring
-        # / NFR5 in the architecture doc). A target the router finds
-        # behind real bot-detection (not just needing JS) is skipped as
-        # unsupported — see router.UnsupportedTargetError's own docstring
-        # for why there's no third needs_antibot tier here any more.
-        self.needs_js = needs_js
-
-
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -128,32 +98,6 @@ class Settings(BaseSettings):
     # (the account's own usage limit in the Apify console is a second, separate stop).
     apify_monthly_budget_usd: float = 18.0
 
-    # The generic web scraper (Playwright + httpx). Off by default in the
-    # sense that matters — SCRAPE_TARGETS_JSON ships pointed at two pages
-    # on books.toscrape.com (a real site built specifically for scraping
-    # practice: no robots.txt, "We love being scraped!" on every page —
-    # see app/scraping/targets.py) so the pipeline is genuinely testable
-    # out of the box, not because scraping an arbitrary commercial site by
-    # default would ever be an appropriate thing for this code to decide
-    # for you. Every other target is the operator's own robots.txt/ToS
-    # call, added here explicitly — same pattern as GOOGLE_TRENDS_
-    # CONNECTOR_ENABLED/REDDIT_CONNECTOR_ENABLED being the operator's own
-    # switch to flip, not this code's default.
-    # Off by default: the shipped targets are practice pages (books.toscrape.com), nothing a client sells, and an
-    # enabled source wakes every 2 hours for nothing. Turn it on only with targets of your own in SCRAPE_TARGETS_JSON.
-    scrape_connector_enabled: bool = False
-    # needs_js pinned explicitly to False on both shipped targets —
-    # known-static pages that don't need the Router Agent's probe request
-    # on every run. Omit it on a target you add yourself to let the
-    # Router Agent classify it instead (see ScrapeTarget).
-    scrape_targets_json: str = json.dumps(
-        [
-            {"url": "https://books.toscrape.com/catalogue/category/books/mystery_3/index.html", "category": "Mystery", "parser": "toscrape_books", "needs_js": False},
-            {"url": "https://books.toscrape.com/catalogue/category/books/travel_2/index.html", "category": "Travel", "parser": "toscrape_books", "needs_js": False},
-        ]
-    )
-    scrape_request_delay_seconds: float = 2.0
-
     # Amazon snapshots (app/connectors/amazon_products.py): what Amazon US shows for each client phrase, with Amazon's own rounded
     # "bought in the past month", through DataForSEO at $0.003 a phrase (docs/VIRAL_PRODUCTS_PROBE_2026-10-07.md). Runs daily and takes
     # only the phrases whose last snapshot is `amazon_refresh_days` old, so each is read about once a week: 40 phrases is about $0.12 a
@@ -194,9 +138,6 @@ class Settings(BaseSettings):
     respect_admin_source_toggle: bool = True
     # S3 bucket for the raw data archive (app/raw_archive.py). Empty = off.
     raw_archive_bucket: str = ""
-
-    def scrape_targets(self) -> list[ScrapeTarget]:
-        return [ScrapeTarget(**t) for t in json.loads(self.scrape_targets_json)]
 
     def news_feeds(self) -> list[dict]:
         return json.loads(self.news_feeds_json)

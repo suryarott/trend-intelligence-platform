@@ -221,12 +221,11 @@ class Settings(BaseSettings):
     # S3 bucket for the raw data archive (app/raw_archive.py). Empty = off.
     raw_archive_bucket: str = ""
 
-    # Google Trends / Reddit connectors, and the Playwright/httpx web
-    # scraper, moved out of this service entirely as of the ingestion-engine
+    # Google Trends / Reddit connectors moved out of this service entirely as of the ingestion-engine
     # split (§12) — see apps/ingestion-engine/. This service no longer holds
     # Reddit credentials or knows how to reach any external source at all;
-    # it only reads what that service stages (staged_raw_signals/
-    # staged_products, migration 0017) via app/tasks/staged_ingestion.py.
+    # it only reads what that service stages (staged_raw_signals,
+    # migration 0017) via app/tasks/staged_ingestion.py.
 
     # Trend detection thresholds (§12-13, BR-001/BR-002). Named settings
     # rather than a versioned scoring_rules table — that table (Sprint 5-6)

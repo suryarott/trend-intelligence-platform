@@ -107,23 +107,6 @@ _SIGNAL_COLUMNS = (
     "url", "published_at", "query", "metrics", "collector", "collector_run_id", "query_set_version",
 )
 
-staged_products = Table(
-    "staged_products",
-    metadata,
-    Column("id", UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()),
-    Column("source", String, nullable=False),
-    Column("external_id", String, nullable=True),
-    Column("name", String, nullable=False),
-    Column("description", Text, nullable=True),
-    Column("price", Numeric(10, 2), nullable=True),
-    Column("currency", String, nullable=True),
-    Column("category", String, nullable=True),
-    Column("product_url", String, nullable=True),
-    Column("image_url", String, nullable=True),
-    Column("scraped_at", TIMESTAMP(timezone=True), server_default=func.now()),
-    Column("processed_at", TIMESTAMP(timezone=True), nullable=True),
-)
-
 # INSERT-only (migration 0053) — headlines from publishers' RSS feeds (app/connectors/news_rss.py).
 news_articles = Table(
     "news_articles",
@@ -211,29 +194,6 @@ async def insert_raw_signals(rows: list[dict]) -> int:
                 index_where=staged_raw_signals.c.external_id.is_not(None),
             )
             .returning(staged_raw_signals.c.id)
-        )
-        inserted = len((await db.execute(stmt)).all())
-        await db.commit()
-    # Rows skipped as duplicates are NOT counted — this used to return
-    # len(rows), so a re-pull of the same posts reported them as new.
-    return inserted
-
-
-async def insert_products(rows: list[dict]) -> int:
-    """rows: [{source, external_id, name, description, price, currency,
-    category, product_url, image_url}]."""
-    if not rows:
-        return 0
-    await _archive_by_source("staged-products", rows)
-    async with session() as db:
-        stmt = (
-            pg_insert(staged_products)
-            .values([{**r, "id": uuid.uuid4()} for r in rows])
-            .on_conflict_do_nothing(
-                index_elements=["source", "external_id"],
-                index_where=staged_products.c.external_id.is_not(None),
-            )
-            .returning(staged_products.c.id)
         )
         inserted = len((await db.execute(stmt)).all())
         await db.commit()

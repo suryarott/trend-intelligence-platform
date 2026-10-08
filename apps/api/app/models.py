@@ -369,36 +369,6 @@ class StagedRawSignal(Base):
     query_set_version: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
-class StagedProduct(Base):
-    """Structured product-level output of the same `ingestion-engine`
-    service — a genuinely new shape (name/price/category/url), distinct
-    from staged_raw_signals' text-only shape. Nothing in the pipeline
-    consumes this yet beyond app/tasks/staged_ingestion.py landing it
-    here and stamping `processed_at`; wiring it into an opportunity's
-    evidence is real, separate follow-up work, not done by this table's
-    existence alone. Platform-wide, same reasoning as staged_raw_signals.
-    """
-
-    __tablename__ = "staged_products"
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
-    )
-    source: Mapped[str] = mapped_column(String, nullable=False)
-    external_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    name: Mapped[str] = mapped_column(String, nullable=False)
-    description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    price: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
-    currency: Mapped[str | None] = mapped_column(String, nullable=True)
-    # Raw scraped text, not validated against app/llm.py's CATEGORY_TAXONOMY
-    # — see migration 0017's own comment on why that mapping isn't done here.
-    category: Mapped[str | None] = mapped_column(String, nullable=True)
-    product_url: Mapped[str | None] = mapped_column(String, nullable=True)
-    image_url: Mapped[str | None] = mapped_column(String, nullable=True)
-    scraped_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
-    processed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
-
-
 class Trend(Base):
     """A detected, promoted concept (§12-14) — created once >=MIN_SOURCES
     distinct sources report >=MIN_SIGNALS signals clustering together

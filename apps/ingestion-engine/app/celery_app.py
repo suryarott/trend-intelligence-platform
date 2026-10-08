@@ -28,10 +28,6 @@ celery_app.conf.beat_schedule = {
     # keywords), so the extra runs are mostly retries, and they get a newly added
     # product searched within 3 hours. Signals are keyed per day, so repeats add no duplicates.
     "run-google-trends": {"task": "app.tasks.run_google_trends", "schedule": crontab(minute=20, hour="*/3")},
-    # Scraping is heavier (a real page fetch, sometimes a real browser)
-    # and the whole point of a target list is that it's operator-curated,
-    # not urgent breaking-news polling — a slower, gentler cadence.
-    # (added below only when SCRAPE_CONNECTOR_ENABLED: off by default, see app/config.py)
     # DataForSEO Keywords (app/connectors/dataforseo_keywords.py) — every 6 hours (was
     # once a day until 2026-10-04), 01:15/07:15/13:15/19:15 UTC. Costs ~$0.09 a run. Its
     # signals are keyed per keyword, not per day, so a repeat run adds nothing for a
@@ -53,6 +49,3 @@ celery_app.conf.beat_schedule = {
     # Off unless AMAZON_SNAPSHOTS_ENABLED; Admin -> Sources has a switch.
     "run-amazon-snapshots": {"task": "app.tasks.run_amazon_snapshots", "schedule": crontab(minute=0, hour=5)},
 }
-
-if settings.scrape_connector_enabled:
-    celery_app.conf.beat_schedule["run-scrape"] = {"task": "app.tasks.run_scrape", "schedule": crontab(minute=0, hour="*/2")}

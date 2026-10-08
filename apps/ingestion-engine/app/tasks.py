@@ -20,7 +20,6 @@ from app.db import (
     hashtag_sizes,
     insert_amazon_snapshots,
     insert_news_articles,
-    insert_products,
     insert_raw_signals,
     insert_social_counters,
     insert_trending_hashtags,
@@ -64,44 +63,6 @@ async def _run_google_trends() -> dict:
     return {
         "inserted": inserted, "failed_keywords": failed,
         "dataforseo_calls": connector.dataforseo_calls, "cost_usd": round(connector.cost_usd, 4),
-    }
-
-
-@celery_app.task(name="app.tasks.run_scrape")
-def run_scrape() -> dict:
-    return asyncio.run(track_run("collect_scrape", _run_scrape()))
-
-
-async def _run_scrape() -> dict:
-    if not settings.scrape_connector_enabled:
-        return {"skipped_disabled": True}
-    if not await is_enabled_in_admin("web_scraping"):
-        return _DISABLED_IN_ADMIN
-
-    from app.scraping.run import run_target
-
-    targets = settings.scrape_targets()
-    all_signals: list[dict] = []
-    all_products: list[dict] = []
-    failed: list[str] = []
-
-    for i, target in enumerate(targets):
-        if i > 0:
-            await asyncio.sleep(settings.scrape_request_delay_seconds)
-        try:
-            signals, products = await run_target(target)
-            all_signals.extend(signals)
-            all_products.extend(products)
-        except Exception as exc:  # noqa: BLE001 — one target's failure isolated
-            logger.warning("scrape target failed: %s (%s)", target.url, exc)
-            failed.append(target.url)
-
-    inserted_signals = await insert_raw_signals(all_signals)
-    inserted_products = await insert_products(all_products)
-    return {
-        "inserted_signals": inserted_signals,
-        "inserted_products": inserted_products,
-        "failed_targets": failed,
     }
 
 

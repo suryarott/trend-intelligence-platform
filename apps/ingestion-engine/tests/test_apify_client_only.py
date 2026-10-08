@@ -71,7 +71,10 @@ def test_the_old_behaviour_is_still_there_when_switched_back(apify, monkeypatch)
     asyncio.run(connector.fetch_all())
     searched = next(i for a, _, i in api.starts if a == "clockworks~tiktok-scraper")["searchQueries"]
     assert searched[:2] == ["dog bed", "cricket bat"]  # the clients' words first
-    assert any(k in searched for k in ("barefoot shoes", "platform sneakers", "hiking gear", "camping gear"))  # then the fixed lists
+    # then words from the fixed lists. Which ones depends on the date (the connector rotates through them day by day), so the test
+    # asks for "some, and only ones from the lists" instead of naming four that are in the window on only some days (it failed on 2026-10-08)
+    fixed = [k for k in searched if k not in ("dog bed", "cricket bat")]
+    assert fixed and set(fixed) <= set(query_sets.active_keywords())
 
 
 def test_with_no_client_products_the_daily_task_skips_quietly_and_spends_nothing(apify):

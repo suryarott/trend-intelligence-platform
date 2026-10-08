@@ -63,6 +63,6 @@ SCHEDULE: dict[str, Cadence] = {
 # write a row each time (about 1,400 a day each), which Admin Monitoring and the daily summary leave out unless they fail.
 UNSCHEDULED = {
     "build_client_graph", "market_trend_refresh_for_keywords", "onboarding_pipeline", "retire_unrelated_rising_signals",
-    "collect_for_client_keywords", "collect_scrape", "sync_shopify_orders", "poll_price_checks", "poll_product_enrichments",
+    "collect_for_client_keywords", "sync_shopify_orders", "poll_price_checks", "poll_product_enrichments",
 }
 POLLERS = {"poll_price_checks", "poll_product_enrichments"}

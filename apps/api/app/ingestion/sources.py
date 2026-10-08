@@ -8,14 +8,12 @@ replacing amazon/tiktok — see that migration's own docstring and
 apps/ingestion-engine's router.py for why: the omkarcloud-hosted vendor
 APIs and the Botasaurus anti-detect fetch tier were both dropped the same
 day). These strings are the contract between the two services: the
-engine writes them into staged_raw_signals.source (and, for web_scraping,
-staged_products.source too), and app/tasks/staged_ingestion.py /
+engine writes them into staged_raw_signals.source, and app/tasks/staged_ingestion.py /
 app/routers/admin_sources.py both need the exact same values, so they
 live here once rather than as string literals duplicated in both places.
 """
 
 SOURCE_GOOGLE_TRENDS = "google_trends"
-SOURCE_WEB_SCRAPING = "web_scraping"
 SOURCE_DATAFORSEO_KEYWORDS = "dataforseo_keywords"
 SOURCE_APIFY_REDDIT = "apify_reddit"
 SOURCE_APIFY_INSTAGRAM = "apify_instagram"
@@ -35,7 +33,6 @@ SOURCE_KEYWORD_PLANNER = "keyword_planner"
 
 ENGINE_SOURCES = (
     SOURCE_GOOGLE_TRENDS,
-    SOURCE_WEB_SCRAPING,
     SOURCE_DATAFORSEO_KEYWORDS,
     SOURCE_APIFY_REDDIT,
     SOURCE_APIFY_INSTAGRAM,

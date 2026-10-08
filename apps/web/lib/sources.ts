@@ -6,7 +6,6 @@ import { formatRelativeTime } from "@/lib/utils";
 const SOURCE_INFO: Record<string, { label: string; purpose: string }> = {
   google_trends: { label: "Google Trends", purpose: "Search interest and rising searches for the clients' products" },
   dataforseo_keywords: { label: "Search volume", purpose: "Monthly search counts for trend keywords (DataForSEO)" },
-  web_scraping: { label: "Web scraper", purpose: "Public product and article pages" },
   apify_reddit: { label: "Reddit", purpose: "Top posts, collected through Apify" },
   apify_instagram: { label: "Instagram", purpose: "Hashtag posts, collected through Apify" },
   apify_tiktok: { label: "TikTok", purpose: "Video samples, collected through Apify" },

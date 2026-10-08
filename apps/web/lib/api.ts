@@ -722,22 +722,9 @@ export interface StagedSignalRow {
   processed_at: string | null;
 }
 
-export interface StagedProductRow {
-  id: string;
-  source: string;
-  name: string;
-  price: number | null;
-  currency: string | null;
-  category: string | null;
-  product_url: string | null;
-  image_url: string | null;
-  scraped_at: string;
-}
-
 export interface IngestionOverview {
   sources: IngestionSourceSummary[];
   recent_staged_signals: StagedSignalRow[];
-  recent_staged_products: StagedProductRow[];
 }
 
 export function getIngestionOverview(token: string) {

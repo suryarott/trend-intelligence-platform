@@ -24,9 +24,10 @@ import httpx
 from lxml import etree
 from selectolax.parser import HTMLParser
 
-from app.scraping.fetch import USER_AGENT
 
 logger = logging.getLogger(__name__)
+
+USER_AGENT = "Mozilla/5.0 (compatible; TrendIntelligenceBot/0.1; +https://example.com/bot)"
 
 SNIPPET_CHARS = 200
 MAX_PER_FEED = 25
