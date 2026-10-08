@@ -5,14 +5,14 @@ import { DiscoveryList, growthText } from "@/components/DiscoveryList";
 
 const phrase = (over: Partial<DiscoveryPhrase> = {}): DiscoveryPhrase => ({
   phrase: "yoga mat", kind: "product", products: ["Cork Yoga Mat"],
-  searches: [{ query: "best eco friendly yoga mat", growth_pct: 4250, first_seen: "2026-10-05", days_seen: 2, new_words: ["eco", "friendly"], in_catalogue: false, shares_words: true }],
+  searches: [{ query: "best eco friendly yoga mat", growth_pct: 4250, days_seen: 2, new_words: ["eco", "friendly"], in_catalogue: false, shares_words: true }],
   fast_sellers: [], amazon_checked: null,
   ...over,
 });
 const seller = (over: Partial<FastSeller> = {}): FastSeller => ({
   asin: "B1", title: "Resistance Bands for Working Out", price: 6.39, reviews: 552, bought_past_month: 10000, bought_before: null, url: "https://www.amazon.com/dp/B1", ...over,
 });
-const data = (over: Partial<Discovery> = {}): Discovery => ({ since: "2026-09-24", tracked: 1, phrases: [phrase()], ...over });
+const data = (over: Partial<Discovery> = {}): Discovery => ({ tracked: 1, phrases: [phrase()], ...over });
 
 describe("DiscoveryList", () => {
   it("shows each phrase with the products behind it, the search, what it adds, Google's growth and the days seen", () => {

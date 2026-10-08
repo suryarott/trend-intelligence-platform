@@ -68,7 +68,6 @@ async def test_days_seen_newest_growth_and_the_signals_that_are_left_out(admin_c
         (entry,) = (await read(org)).phrases
         (search,) = entry.searches
         assert (search.query, search.growth_pct, search.days_seen) == (f"orthopedic dog bed {tag}", 300, 2)  # newest day's growth
-        assert search.first_seen < date.today()  # the 3-day-old sighting, not today
     finally:
         await admin_conn.execute("DELETE FROM raw_signals WHERE external_id LIKE $1", f"disc-{tag}-%")
 

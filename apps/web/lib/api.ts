@@ -1144,7 +1144,6 @@ export function listNews(token: string) {
 export interface RisingSearch {
   query: string;
   growth_pct: number; // Google's own measure on the newest day it was seen; 5000 means "5,000% or more"
-  first_seen: string; // date
   days_seen: number;
   new_words: string[]; // what the search adds to the phrase
   in_catalogue: boolean; // the added words all appear in the names or descriptions of this client's products under the phrase
@@ -1171,7 +1170,6 @@ export interface DiscoveryPhrase {
 }
 
 export interface Discovery {
-  since: string; // date: the window starts here (last 14 days)
   tracked: number; // phrases looked at, including those with nothing rising yet
   phrases: DiscoveryPhrase[];
 }

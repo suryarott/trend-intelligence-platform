@@ -53,9 +53,8 @@ async def set_switch(
     if name not in LABELS:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such switch")
     row = await db.get(PlatformSwitch, name)
-    if row is None:  # the migration seeds it; a missing row is created rather than refused
-        row = PlatformSwitch(name=name, enabled=payload.enabled)
-        db.add(row)
+    if row is None:  # the migration seeds every switch
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such switch")
     row.enabled, row.updated_by = payload.enabled, current_user.user_id
     row.updated_at = datetime.now(timezone.utc)
     await write_audit_log(

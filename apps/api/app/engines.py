@@ -32,9 +32,6 @@ class EngineTimeout(EngineError):
 
 
 def _broker_url(engine: str) -> str:
-    override = getattr(settings, f"{engine}_broker_url")
-    if override:
-        return override
     base = settings.redis_url
     return re.sub(r"/\d+$", f"/{DB_INDEX[engine]}", base) if re.search(r"/\d+$", base) else f"{base.rstrip('/')}/{DB_INDEX[engine]}"
 

@@ -50,7 +50,6 @@ RISING_TEXT = "%is a rising search query related to%"
 class RisingSearch(BaseModel):
     query: str
     growth_pct: int
-    first_seen: date
     days_seen: int
     new_words: list[str]
     in_catalogue: bool
@@ -77,7 +76,6 @@ class DiscoveryPhrase(BaseModel):
 
 
 class DiscoveryOut(BaseModel):
-    since: date
     tracked: int  # phrases looked at, including those with nothing rising yet
     phrases: list[DiscoveryPhrase]
 
@@ -134,7 +132,7 @@ async def discovery_for_client(db: AsyncSession) -> DiscoveryOut:
         ]
         found[phrase].append(
             RisingSearch(
-                query=query, growth_pct=days[max(days)], first_seen=min(days), days_seen=len(days), new_words=new_words,
+                query=query, growth_pct=days[max(days)], days_seen=len(days), new_words=new_words,
                 in_catalogue=bool(new_words) and all(stem(w) in own_words[phrase] for w in new_words),
                 shares_words=shares_a_word(query, phrase),
             )
@@ -150,7 +148,7 @@ async def discovery_for_client(db: AsyncSession) -> DiscoveryOut:
         if found.get(phrase) or amazon.get(phrase, (None, []))[1]
     ]
     out.sort(key=lambda d: (d.kind != "product", -max((s.growth_pct for s in d.searches), default=0), d.phrase))
-    return DiscoveryOut(since=since.date(), tracked=len(phrases), phrases=out)
+    return DiscoveryOut(tracked=len(phrases), phrases=out)
 
 
 async def _fast_sellers(db: AsyncSession, phrases: list[str]) -> dict[str, tuple[date, list[FastSeller]]]:

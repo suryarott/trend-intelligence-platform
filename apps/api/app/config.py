@@ -212,8 +212,6 @@ class Settings(BaseSettings):
     onboarding_max_keywords: int = 40
     onboarding_engine_timeout_seconds: int = 1200  # the social pull is the slow one: about 5 minutes for 15 phrases now, 15+ before
     # Where the two engines listen. Empty = this app's Redis URL with the engine's database index (ingestion /1, forecasting /2).
-    ingestion_broker_url: str = ""
-    forecasting_broker_url: str = ""
     competitor_pricing_enabled: bool = True
     # Markets switched on, comma separated (app/pricing_markets.py). The phase 0 data check passed
     # in US, UK, IN and DE; the US launches first, the others are switched on one at a time.
