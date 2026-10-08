@@ -86,12 +86,12 @@ def _market(reading: KeywordMarketTrend | None) -> dict | None:
     }
 
 
-async def _price(db, product: Product, org: Organization) -> dict | None:
+async def _price(db, product: Product, org: Organization, tracked_count: int) -> dict | None:
     from app.routers.pricing import _build  # the same comparison the product page shows
 
     if (await db.get(ProductPriceTracking, product.id)) is None:
         return None
-    built = (await _build(db, product, org)).model_dump()
+    built = (await _build(db, product, org, tracked_count)).model_dump()
     market, own = built.get("market") or {}, built.get("own") or {}
     return {
         "state": built["state"], "median": market.get("median"), "low": market.get("p25"), "high": market.get("p75"),
@@ -168,6 +168,11 @@ async def build_insights(db, org: Organization) -> list[dict]:
     )).all():
         mapped.setdefault(product_id, []).append((ACTION_RANK.get(action, 9), action, trend_name))
 
+    # One read of the client's tracked products, not one lookup and one count per product: loaded into the session, the per-product
+    # `db.get` in _price and _build is answered from it (the page used to run 70 statements for 15 products, 45 of them on this table).
+    tracking = (await db.execute(select(ProductPriceTracking))).scalars().all()
+    tracked_count = sum(1 for t in tracking if t.status == "active")
+
     out = []
     for p in products:
         kw = keywords[p.id]
@@ -189,7 +194,7 @@ async def build_insights(db, org: Organization) -> list[dict]:
             "market": _market(reading),
             "volume": _volume(kw, volumes) if kw else None,
             "social": social,
-            "price": await _price(db, p, org),
+            "price": await _price(db, p, org, tracked_count),
             "forecast": fc,
             "opportunity": {"matched_trends": len(trends), "best_action": trends[0][1] if trends else None, "top_trend": trends[0][2] if trends else None},
             "restock": None if best is None else {"recommended_qty": best.recommended_qty, "risk_level": best.risk_level, "trend_driven": best.trend_driven},

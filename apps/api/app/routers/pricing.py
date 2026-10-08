@@ -69,10 +69,11 @@ async def _tracked_count(db: AsyncSession) -> int:
     ) or 0
 
 
-async def _build(db: AsyncSession, product: Product, org: Organization) -> PricePositionResponse:
+async def _build(db: AsyncSession, product: Product, org: Organization, tracked_count: int | None = None) -> PricePositionResponse:
+    """`tracked_count`: the caller already has it (the product insights build this for every product: one count, not one per product)."""
     market = market_for(org.country)
     base = dict(country=org.country, currency=org.currency, tracked_limit=settings.price_tracked_products_per_org,
-                tracked_count=await _tracked_count(db))
+                tracked_count=await _tracked_count(db) if tracked_count is None else tracked_count)
     if market is None:
         return PricePositionResponse(
             state="unavailable", message=f"Price comparison isn't available for {org.country} yet.", **base

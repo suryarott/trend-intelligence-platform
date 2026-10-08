@@ -769,3 +769,74 @@ async def test_attention_against_size_reaches_the_insights_once_enough_phrases_a
     standout, ordinary = products["Standout"]["social"]["reach"]["vs_size"], products["Ordinary"]["social"]["reach"]["vs_size"]
     assert standout["phrases"] >= 11 and standout["times"] > 2.5  # well above what its size predicts
     assert 0.5 < ordinary["times"] < 1.5  # on the line, give or take the pull of the one standout
+
+
+async def test_a_paid_step_that_times_out_is_counted_at_its_whole_allowance_and_a_plain_failure_is_not(world, quiet, engines_ok):
+    from app.engines import EngineTimeout
+
+    org = await world.org()
+    await world.product(org, "Yoga Mat", "Fitness", "yoga mat")
+    engines_ok.answers["app.tasks.collect_social_for_keywords"] = EngineTimeout("the ingestion engine did not answer within 1200 seconds")
+    engines_ok.answers["app.tasks.run_market_trend_refresh_for"] = EngineError("the forecasting engine failed: HTTP 500")  # fails at once: nothing to count
+    run_id = await world.new_run(org)
+    await pipeline.run_pipeline(org, run_id)
+    row = await world.run_row(org, run_id)
+    got = steps(row)
+    social_cap = got["social"]["cost_usd"]
+    assert got["social"]["status"] == "failed" and social_cap > 0
+    assert "Counted at its full allowance" in got["social"]["detail"] and "did not answer within 1200 seconds" in got["social"]["detail"]
+    assert got["history"]["status"] == "failed" and got["history"]["cost_usd"] == 0  # a failure the engine reported is not a timeout
+    assert float(row.spent_usd) >= social_cap  # the run's own total and the daily guard see it
+
+
+async def test_a_timeout_in_a_step_with_no_allowance_adds_no_cost(world, quiet, engines_ok, monkeypatch):
+    from app.engines import EngineTimeout
+
+    org = await world.org()
+    await world.product(org, "Yoga Mat", "Fitness", "yoga mat")
+
+    async def slow_forecast(ctx):
+        raise EngineTimeout("the forecasting engine did not answer within 1200 seconds")
+
+    monkeypatch.setitem(pipeline.HANDLERS, "forecast", slow_forecast)  # a step that has no paid allowance
+    run_id = await world.new_run(org)
+    await pipeline.run_pipeline(org, run_id)
+    forecast = steps(await world.run_row(org, run_id))["forecast"]
+    assert forecast["status"] == "failed" and forecast["cost_usd"] == 0 and "Counted at" not in forecast["detail"]
+
+
+async def test_the_insights_do_not_run_a_query_per_product_for_price_tracking(world, admin_conn):
+    """The page ran 70 statements for 15 products on production, 45 of them on product_price_tracking (a lookup and a count per product)."""
+    from sqlalchemy import event
+
+    from app.insights import build_insights
+    from app.models import Organization
+
+    tag = uuid.uuid4().hex[:6]
+
+    async def statements(n_products):
+        org = await world.org()
+        for i in range(n_products):
+            phrase = f"track thing {i} {tag}-{n_products}"
+            world.remember(phrase)
+            pid = await world.product(org, f"Thing {i}", "Home", phrase)
+            await admin_conn.execute(
+                "INSERT INTO product_price_tracking (product_id, organization_id, keyword, location_code, language_code, currency) VALUES ($1, $2, $3, 2840, 'en', 'USD')", pid, org, phrase)
+        seen = []
+        async with fresh_worker_session() as db:
+            await set_tenant(db, org)
+            engine = db.get_bind()
+            engine = getattr(engine, "sync_engine", engine)
+            listener = lambda conn, cur, stmt, params, ctx, many: seen.append(stmt)  # noqa: E731
+            event.listen(engine, "before_cursor_execute", listener)
+            try:
+                rows = await build_insights(db, await db.get(Organization, org))
+            finally:
+                event.remove(engine, "before_cursor_execute", listener)
+        assert len(rows) == n_products and all(r["price"] is not None for r in rows)
+        return seen
+
+    few, many = await statements(3), await statements(9)
+    assert sum("product_price_tracking" in s for s in many) <= 3  # read once (plus the one count), however many products
+    # what still grows is the reading lookup per tracked product (two statements when there is no reading yet): six more products, at most 12 more
+    assert len(many) - len(few) <= 12

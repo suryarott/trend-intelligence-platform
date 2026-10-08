@@ -135,6 +135,9 @@ def clean_search_query(raw) -> list[str]:
     return [text] if text else []
 
 
+MAX_SEARCH_WORDS = 3  # the prompt asks for 2 or 3 words; a longer answer is asked about once more (OpenRouterLLMClient._search_phrase)
+
+
 class ClassificationResult(NamedTuple):
     labels: list[str]
     confidence: float
@@ -1155,6 +1158,28 @@ class OpenRouterLLMClient(LLMClient):
             raise RuntimeError(f"{self._name} response did not include a title")
         return title
 
+    async def _search_phrase(self, raw, text: str) -> list[str]:
+        """The cleaned search phrase. The prompt asks for the product type in 2 or 3 words and the model sometimes still adds a feature word
+        ("slow feeder dog bowl": 2 of 3 tries on production data of 2026-10-08, 1 product of 8). A longer phrase is sent back ONCE for the product
+        type alone; if that fails or is not 2 to 3 words, the long phrase stays (its volume is still read through its broader phrases)."""
+        phrase = clean_search_query(raw)
+        if not phrase or len(phrase[0].split()) <= MAX_SEARCH_WORDS:
+            return phrase
+        try:
+            result = await self._tool_call(
+                "shorter_search_phrase",
+                "The product type as a shopper would search it, in 2 or 3 words.",
+                {"type": "object", "properties": {"search_query": {"type": "string", "description": "2 or 3 lowercase words: the product type only."}}, "required": ["search_query"]},
+                f'The search phrase "{phrase[0]}" is too specific for this product. Give only the product TYPE as a shopper would search it, in 2 or 3 '
+                "lowercase words, dropping feature, material, size and brand words (for example 'slow feeder dog bowl' becomes 'dog bowl').\n\n"
+                f"Product: {text[:400]}",
+                64,
+            )
+        except Exception:  # noqa: BLE001
+            return phrase
+        shorter = clean_search_query(result.get("search_query"))
+        return shorter if shorter and 2 <= len(shorter[0].split()) <= MAX_SEARCH_WORDS else phrase
+
     async def extract_attributes(self, text: str) -> dict[str, list[str]]:
         result = await self._tool_call(
             "product_attributes",
@@ -1226,7 +1251,7 @@ class OpenRouterLLMClient(LLMClient):
             "occasion": list(result.get("occasion", [])),
             "target_activity": list(result.get("target_activity", [])),
             "style_tags": list(result.get("style_tags", [])),
-            "search_query": clean_search_query(result.get("search_query")),
+            "search_query": await self._search_phrase(result.get("search_query"), text),
         }
 
     async def infer_audience_description(self, text: str) -> str:

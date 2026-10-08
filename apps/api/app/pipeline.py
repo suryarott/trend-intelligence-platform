@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app import engines
+from app.engines import EngineTimeout
 from app.config import settings
 from app.db import fresh_worker_session, set_tenant
 from app.market_trend import search_keyword
@@ -471,6 +472,13 @@ async def run_pipeline(organization_id: uuid.UUID, run_id: uuid.UUID) -> dict:
         else:
             try:
                 result = await HANDLERS[key](ctx)
+            except EngineTimeout as exc:
+                # the engine keeps working after we stop waiting, and a paid step may keep spending: count the step at its whole allowance
+                # (an upper bound, so the run's cost and the platform's daily guard never under-count) instead of recording $0
+                logger.warning("onboarding step %s timed out: %s", key, exc)
+                allowance = ctx.caps.get(key, 0.0)
+                note = f" Counted at its full allowance (${allowance:.2f}): it may have kept spending." if allowance > 0 else ""
+                result = StepResult("failed", f"{exc}.{note}"[:300], allowance)
             except Exception as exc:  # noqa: BLE001 — one step never stops another
                 logger.exception("onboarding step %s failed", key)
                 result = StepResult("failed", f"{type(exc).__name__}: {exc}"[:300])

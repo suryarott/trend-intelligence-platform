@@ -27,6 +27,10 @@ class EngineError(RuntimeError):
     """The engine did not do what was asked: it failed, or it did not answer in time."""
 
 
+class EngineTimeout(EngineError):
+    """The engine did not answer in time. Unlike a failure it may still be running, and spending."""
+
+
 def _broker_url(engine: str) -> str:
     override = getattr(settings, f"{engine}_broker_url")
     if override:
@@ -53,6 +57,6 @@ async def call_engine(engine: str, task: str, kwargs: dict, timeout: float | Non
         # disable_sync_subtasks: we are inside one of this app's own tasks, waiting on a different app's task: no deadlock
         return await asyncio.to_thread(result.get, timeout=timeout, disable_sync_subtasks=False)
     except CeleryTimeout as exc:
-        raise EngineError(f"the {engine} engine did not answer within {int(timeout)} seconds") from exc
+        raise EngineTimeout(f"the {engine} engine did not answer within {int(timeout)} seconds") from exc
     except Exception as exc:  # noqa: BLE001 — the task's own error, as the engine raised it
         raise EngineError(f"the {engine} engine failed: {type(exc).__name__}: {exc}"[:400]) from exc
