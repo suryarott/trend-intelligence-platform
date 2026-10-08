@@ -97,9 +97,9 @@ Tell each brand this on the first call, in writing, and that the pilot is free a
 
 | Item | Status |
 |---|---|
-| Production healthy, on the newest release | Pending your say-so to push and deploy the unreleased work (phase 2 pricing, buyer sentiment, OpenRouter fix, retention and markets notes) |
+| Production healthy, on the newest release | **Done 2026-10-09**: server and web on `e8250ab` (phase 2 pricing, buyer sentiment, OpenRouter fix), migrations 0064 and 0065 applied, CI green |
 | Real sign-in (Clerk), `ENVIRONMENT=production`, dev logins closed | **Done**: `POST /auth/dev-login` returns 404 on production |
-| Interactive API docs closed in production | **Done in this release** (they were public: `/docs`, `/redoc`, `/openapi.json` listed all 102 routes) |
+| Interactive API docs closed in production | **Done and live**: `/docs`, `/redoc` and `/openapi.json` return 404 (they listed all 102 routes) |
 | Paid model and backup | **Done**: Gemini answers; OpenRouter answered HTTP 200 |
 | Email delivery (alert and digest emails) | **Done**: the first batch alert was emailed |
 | One active scoring rule | **Done**: v3 |
@@ -113,5 +113,4 @@ Tell each brand this on the first call, in writing, and that the pilot is free a
 1. Which 1 to 2 categories, and which 3 to 5 brands (names or a shortlist).
 2. A yes to raise the Apify limit to $49 (it is your account).
 3. Click the AWS alarm confirmation link (or tell me the address to change).
-4. A yes to push and deploy the unreleased work, so the pilot starts on the code that is tested.
-5. Whether the pilot is free (assumed) and whether you want a written one-page agreement; I can draft it.
+4. Whether the pilot is free (assumed) and whether you want a written one-page agreement; I can draft it.
