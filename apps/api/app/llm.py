@@ -627,28 +627,22 @@ class OpenRouterLLMClient(LLMClient):
     local model for this codebase's exact classification/extraction/
     explanation calls).
 
-    settings.openrouter_model defaults to qwen/qwen3.8-27b:free — a
-    genuinely $0 model (confirmed against OpenRouter's own /api/v1/models
-    pricing: prompt=0, completion=0), chosen deliberately as a *testing*
-    default per the user's explicit instruction (2026-09-22): free-tier
-    OpenRouter models carry a 20 req/min / 200 req/day cap and no uptime
-    guarantee, fine for this stack's current low-volume pipeline runs but
-    not something to build a real pilot on. Swap to a paid model (e.g.
-    openai/gpt-oss-120b, ~$0.15/$0.60 per million prompt/completion
-    tokens — the exact model this codebase already validated for
-    tool-calling reliability via the now-removed Groq provider) before
-    production; one config value, no code change.
+    The model is settings.openrouter_model, then settings.openrouter_fallback_models in
+    order (see app/config.py for how they were chosen and tested, 2026-10-08): OpenRouter
+    moves to the next one when a model is retired (the 404 that ended the free
+    nex-n2.5-pro), rate limited or down. Free-tier models carry rate limits and no uptime
+    guarantee, which is why a paid model is the last in the list.
 
-    _MIN_REASONING_TOKENS/the tool-call-retry-on-prose-answer handling
-    below were written for gpt-oss's specific failure modes (reasoning-
-    token starvation, ignoring a forced tool_choice on long prompts —
-    see GroqLLMClient's own git history) — harmless no-ops against a
-    different model family like Qwen that doesn't exhibit them, kept
-    rather than removed so switching openrouter_model back to gpt-oss
-    doesn't silently lose this handling.
+    _MIN_REASONING_TOKENS is the smallest output limit a request is sent with. Reasoning
+    models spend output tokens on thinking before the function call: at the old 600 they
+    were cut off on anything longer than a one-line prompt and made no call ("did not
+    include the expected tool call"); at 3000 two free models passed every method. A limit
+    is a ceiling, not a charge, so a model that does not think is not billed for it. The
+    tool-call-retry-on-prose-answer handling below covers models that ignore a forced
+    tool_choice on long prompts.
     """
 
-    _MIN_REASONING_TOKENS = 600
+    _MIN_REASONING_TOKENS = 3000
     _name = "OpenRouter"  # shown in error messages; the Gemini subclass overrides it
 
     def __init__(self, api_key: str | None = None):
@@ -660,6 +654,8 @@ class OpenRouterLLMClient(LLMClient):
             )
         self._api_key = key
         self._model = settings.openrouter_model
+        fallbacks = [m.strip() for m in settings.openrouter_fallback_models.split(",") if m.strip() and m.strip() != self._model]
+        self._models = [self._model, *fallbacks][:3]  # tried in order by OpenRouter; it accepts at most 3
 
     @_archived("openrouter")
     async def _tool_call(self, name: str, description: str, parameters: dict, prompt: str, max_tokens: int) -> dict:
@@ -682,7 +678,7 @@ class OpenRouterLLMClient(LLMClient):
                     "/chat/completions",
                     headers=headers,
                     json={
-                        "model": self._model,
+                        **({"models": self._models} if len(self._models) > 1 else {"model": self._model}),
                         "max_tokens": max(max_tokens, self._MIN_REASONING_TOKENS),
                         "tools": tools,
                         "tool_choice": {"type": "function", "function": {"name": name}},

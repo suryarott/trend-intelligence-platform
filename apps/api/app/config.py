@@ -87,7 +87,16 @@ class Settings(BaseSettings):
     # use nex-agi/nex-n2.5-pro"), which is why this is now the paid slug: ~$0.075/M input,
     # $0.25/M output tokens (about $0.0001 a call). It is the backup behind Gemini
     # (LLM_PROVIDER=gemini), so a free shared model that can vanish is the wrong choice here.
-    openrouter_model: str = "nex-agi/nex-n2.5-pro"
+    #
+    # 2026-10-08: it is the backup behind Gemini, and the paid slug answered on the server (HTTP 200) while the dev
+    # container still carried an old ":free" setting that returned the 404. Tested through the real client (classify, canonicalize,
+    # extract_attributes, label_comments), with the output limit raised to 3000 tokens because reasoning models spent the old 600 on
+    # thinking and never made the function call: nvidia/nemotron-3-super-120b-a12b:free and nvidia/nemotron-3.5-lightning:free
+    # passed all four (6 of 6 review labels); the others passed the short calls only. Free models are rate limited by their upstream
+    # providers (many 429s that day), so OpenRouter is given an ordered list: it moves to the next model when one is retired,
+    # rate limited or down. The paid slug is last, so it costs money only when both free models fail. Free endpoints may log prompts.
+    openrouter_model: str = "nvidia/nemotron-3-super-120b-a12b:free"
+    openrouter_fallback_models: str = "nvidia/nemotron-3.5-lightning:free,nex-agi/nex-n2.5-pro"  # CSV, tried in order after openrouter_model; 3 in all
     # Google Gemini (LLM_PROVIDER=gemini) — the paid hosted option. "gemini-3.8-flash" is
     # what the rolling alias gemini-flash-latest resolved to on 2026-10-04; pinned so a
     # new Google release can't silently change the answers the scores depend on.

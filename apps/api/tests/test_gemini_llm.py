@@ -175,3 +175,30 @@ def test_without_an_openrouter_key_gemini_runs_alone(both, monkeypatch):
     monkeypatch.setattr(llm, "_client", None)
     monkeypatch.setattr(settings, "openrouter_api_key", KEY)
     assert isinstance(llm.get_llm_client(), llm._FallbackLLMClient)
+
+
+# --- the OpenRouter request itself: an ordered model list and room to think ----------------------------------------------------
+
+async def test_openrouter_is_given_the_models_in_order_and_an_output_limit_big_enough_for_a_reasoning_model(api, monkeypatch):
+    monkeypatch.setattr(settings, "openrouter_model", "free/a:free")
+    monkeypatch.setattr(settings, "openrouter_fallback_models", "free/b:free, free/a:free, paid/c ,, extra/d")  # a repeat and a blank are dropped; 3 in all
+    api["replies"] = [openrouter_call("novelty_score", {"novelty": 0.4})]
+    assert await llm.OpenRouterLLMClient(api_key=KEY).score_novelty("x") == 0.4
+    body = api["requests"][0]["body"]
+    assert body["models"] == ["free/a:free", "free/b:free", "paid/c"] and "model" not in body
+    assert body["max_tokens"] >= 3000  # at 600, reasoning models were cut off before the function call
+
+
+async def test_with_no_fallbacks_a_single_model_is_sent_the_plain_way(api, monkeypatch):
+    monkeypatch.setattr(settings, "openrouter_model", "paid/c")
+    monkeypatch.setattr(settings, "openrouter_fallback_models", "")
+    api["replies"] = [openrouter_call("novelty_score", {"novelty": 0.4})]
+    await llm.OpenRouterLLMClient(api_key=KEY).score_novelty("x")
+    body = api["requests"][0]["body"]
+    assert body["model"] == "paid/c" and "models" not in body
+
+
+def test_the_defaults_are_a_free_model_first_with_the_paid_one_last():
+    assert settings.openrouter_model.endswith(":free")
+    models = [settings.openrouter_model, *settings.openrouter_fallback_models.split(",")]
+    assert len(models) == 3 and models[-1] == "nex-agi/nex-n2.5-pro" and not models[-1].endswith(":free")
