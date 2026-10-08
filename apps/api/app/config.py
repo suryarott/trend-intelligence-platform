@@ -23,16 +23,8 @@ class Settings(BaseSettings):
     # NOSUPERUSER, BYPASSRLS, SELECT-only — see app/db.py::get_admin_db().
     database_url_platform_admin: str = "postgresql+asyncpg://app_admin:app_admin_local_pw@localhost:5432/trend_intel"
     redis_url: str = "redis://localhost:6379/0"
-    anthropic_api_key: str = ""
-    # Rolling alias rather than a dated snapshot — fine for a cheap, fast
-    # classification/extraction task like extract_attributes(); pin to a
-    # dated model instead once scoring determinism matters (Sprint 5-6+).
-    anthropic_model: str = "claude-3-5-haiku-latest"
-    # Which LLMClient get_llm_client() (app/llm.py) constructs — "anthropic"
-    # (default), "ollama", "openrouter" or "gemini". Added so an operator without an
-    # Anthropic key (or who wants a free, self-hosted, no-external-network
-    # path, or a hosted-but-cheap middle ground) can run the same pipeline
-    # against a different provider instead, with zero call sites changed.
+    # Which LLMClient get_llm_client() (app/llm.py) constructs — "gemini" (default; production), "openrouter" or "ollama" (free, self-hosted, no
+    # external network). The Anthropic client was removed 2026-10-08: no key was ever set on production.
     #
     # Previously supported "groq" (hosted, free-tier Llama/gpt-oss models)
     # — removed 2026-09-22 after Groq's API started returning a
@@ -42,7 +34,7 @@ class Settings(BaseSettings):
     # party's uptime/network policy again, "ollama" runs entirely inside
     # the docker-compose network — no API key, no external call, nothing
     # that can be blocked upstream.
-    llm_provider: str = "anthropic"
+    llm_provider: str = "gemini"
     # The `ollama` service's address on the docker-compose network (see
     # infra/docker-compose.yml) — not localhost, since this is called from
     # the api/worker containers, not the host.

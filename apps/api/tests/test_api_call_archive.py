@@ -4,7 +4,6 @@ task. The archive is faked here (what would be written is captured); secrets mus
 appear in it."""
 
 import json
-from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -90,21 +89,6 @@ async def test_when_gemini_fails_both_the_failed_call_and_the_openrouter_answer_
         monkeypatch.setattr(llm, "_client", None)
     assert [c["source"] for c in saved] == ["llm_gemini", "llm_openrouter"]
     assert "error" in saved[0]["data"] and saved[1]["data"]["response"] == {"novelty": 0.9}
-
-
-async def test_an_anthropic_call_is_saved(saved, monkeypatch):
-    class FakeMessages:
-        async def create(self, **kwargs):
-            block = SimpleNamespace(type="tool_use", name="classification", input={"labels": ["outdoor"], "confidence": 0.8})
-            return SimpleNamespace(content=[block], model_dump=lambda mode="json": {"content": [{"type": "tool_use", "input": block.input}]})
-
-    monkeypatch.setattr(llm.anthropic, "AsyncAnthropic", lambda api_key: SimpleNamespace(messages=FakeMessages()))
-    result = await llm.AnthropicLLMClient(api_key=KEY).classify("camping tent", ["outdoor", "home"])
-    assert result.labels == ["outdoor"]
-    (call,) = saved
-    assert call["source"] == "llm_anthropic" and call["data"]["call"] == "classification"
-    assert call["data"]["response"]["content"][0]["input"]["labels"] == ["outdoor"]
-    assert KEY not in json.dumps(call)
 
 
 # --- Shopify ---------------------------------------------------------------------------------

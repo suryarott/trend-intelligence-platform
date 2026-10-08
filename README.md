@@ -118,9 +118,11 @@ interfaces (§25.4), since they have unrelated cost/latency/determinism
 profiles:
 
 - `LLMClient` (classify, extract_attributes, generate_explanation, and 3
-  more) — pluggable via `LLM_PROVIDER`. `AnthropicLLMClient` (default)
-  fails loudly without `ANTHROPIC_API_KEY`, same pattern as the Clerk
-  stub. `OllamaLLMClient` (`LLM_PROVIDER=ollama`) is the free, self-hosted
+  more) — pluggable via `LLM_PROVIDER`. `GeminiLLMClient` (default, and
+  what production runs; `OpenRouterLLMClient` answers if it hard-fails)
+  fails loudly without `GEMINI_API_KEY`, same pattern as the Clerk
+  stub. (The Anthropic client was removed 2026-10-08: no key was ever set
+  on production.) `OllamaLLMClient` (`LLM_PROVIDER=ollama`) is the free, self-hosted
   alternative: a small open-weight model (`granite4.1:3b` by default) run
   entirely inside the `ollama` docker-compose service, no API key or
   external network call — see `infra/docker-compose.yml`'s `ollama`
@@ -162,7 +164,7 @@ once there's somewhere to deploy to, so it doesn't block Sprint 1–2.
 CRUD are wired and RLS-protected (migration 0006). CSV catalog upload
 dispatches to a Celery task with row-level error handling ("Row 4: missing
 description") — a bad row is rejected and recorded, the rest of the file
-still processes. `extract_attributes()` now makes a real Anthropic call
+still processes. `extract_attributes()` now makes a real model call
 (category + tags; the fuller §17 attribute set is Sprint 3-4+). The
 Shopify connector is a feature-flagged stub
 (`shopify_connector_enabled=False`) — blocked on a Shopify Partner account

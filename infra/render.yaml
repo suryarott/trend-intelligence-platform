@@ -22,8 +22,6 @@ services:
           name: trend-intel-redis
           type: redis
           property: connectionString
-      - key: ANTHROPIC_API_KEY
-        sync: false
       - key: CLERK_SECRET_KEY
         sync: false
 
@@ -43,8 +41,6 @@ services:
           name: trend-intel-redis
           type: redis
           property: connectionString
-      - key: ANTHROPIC_API_KEY
-        sync: false
 
   - type: redis
     name: trend-intel-redis

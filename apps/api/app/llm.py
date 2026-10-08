@@ -3,7 +3,7 @@ interfaces, not one, because generation and embeddings have unrelated
 cost/latency/determinism profiles:
 
 - LLMClient (classify, extract_attributes, generate_explanation) — Anthropic.
-  These need real model reasoning; AnthropicLLMClient is the concrete
+  These need real model reasoning; the removed Anthropic client is the concrete
   implementation.
 - EmbeddingClient (embed) — a small local sentence-transformers model,
   not a paid API. Decided over Anthropic/Voyage for three reasons:
@@ -30,7 +30,7 @@ cost/latency/determinism profiles:
   (not one embed() with a bool flag) specifically so call sites can't
   forget which one they need.
 
-Sprint 1-2 wired the first AnthropicLLMClient method for real:
+Sprint 1-2 wired the first the removed Anthropic client method for real:
 extract_attributes(), scoped to category + tags only (see
 CATEGORY_TAXONOMY below) — the fuller §17 use_case/material/occasion set
 is still deferred. Sprint 3-4 wires the second and third: classify() (§14)
@@ -72,7 +72,6 @@ import logging
 import time
 from typing import NamedTuple
 
-import anthropic
 import httpx
 from sentence_transformers import SentenceTransformer
 
@@ -255,402 +254,10 @@ class EmbeddingClient(abc.ABC):
         """Embed a search query being matched against already-indexed vectors."""
 
 
-class AnthropicLLMClient(LLMClient):
-    """Primary generation provider (§25.4). Construction is real (fails
-    loudly without a key); every call is a stub pointing at the sprint
-    that wires it.
-    """
-
-    def __init__(self, api_key: str | None = None):
-        key = api_key or settings.anthropic_api_key
-        if not key:
-            raise RuntimeError(
-                "ANTHROPIC_API_KEY is not set — AnthropicLLMClient cannot be "
-                "constructed. Expected in local dev until a key is added to "
-                "apps/api/.env; nothing in Sprint 0 calls this client yet."
-            )
-        self._client = anthropic.AsyncAnthropic(api_key=key)
-        create = self._client.messages.create
-
-        async def create_and_archive(**kwargs):
-            started = time.monotonic()
-            record = {
-                "provider": "anthropic", "model": kwargs.get("model"), "call": (kwargs.get("tool_choice") or {}).get("name"),
-                "prompt": kwargs.get("messages"), "max_tokens": kwargs.get("max_tokens"),
-            }
-            try:
-                response = await create(**kwargs)
-            except Exception as exc:  # noqa: BLE001 — saved, then raised as before
-                await archive("api", "llm_anthropic", {**record, "error": str(exc)[:500], "latency_ms": round((time.monotonic() - started) * 1000)})
-                raise
-            await archive("api", "llm_anthropic", {**record, "response": response.model_dump(mode="json"), "latency_ms": round((time.monotonic() - started) * 1000)})
-            return response
-
-        self._client.messages.create = create_and_archive
-
-    async def classify(
-        self, text: str, taxonomy: list[str], *, multi_label: bool = True, max_labels: int | None = None
-    ) -> ClassificationResult:
-        """§14 — used for both trend_type and category, both multi-label
-        per spec. Same tool-use pattern as extract_attributes(): an `enum`
-        on each array item makes an out-of-taxonomy label a request-level
-        validation error from Anthropic's side, not a value this code has
-        to notice and reject after the fact.
-
-        `confidence` is self-reported (see module docstring on why this
-        isn't a true softmax score) — asked for in the same tool call so
-        the model commits to it alongside the labels, not as an
-        afterthought in a separate call.
-        """
-        max_items = max_labels if max_labels is not None else (1 if not multi_label else 3)
-        tool = {
-            "name": "classification",
-            "description": "Best-fit label(s) for this text, drawn only from the given taxonomy.",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "labels": {
-                        "type": "array",
-                        "items": {"type": "string", "enum": taxonomy},
-                        "minItems": 1,
-                        "maxItems": max_items,
-                        "description": "Most relevant label(s) first.",
-                    },
-                    "confidence": {
-                        "type": "number",
-                        "minimum": 0,
-                        "maximum": 1,
-                        "description": "Your confidence that these are the correct label(s), 0-1.",
-                    },
-                },
-                "required": ["labels", "confidence"],
-            },
-        }
-        response = await self._client.messages.create(
-            model=settings.anthropic_model,
-            max_tokens=128,
-            tools=[tool],
-            tool_choice={"type": "tool", "name": "classification"},
-            messages=[
-                {
-                    "role": "user",
-                    "content": (
-                        f"Classify this text against the given taxonomy — choose only from: "
-                        f"{', '.join(taxonomy)}.\n\n{text}"
-                    ),
-                }
-            ],
-        )
-        for block in response.content:
-            if block.type == "tool_use" and block.name == "classification":
-                labels = list(block.input.get("labels", []))[:max_items]
-                confidence = float(block.input.get("confidence", 0.0))
-                return ClassificationResult(labels=labels, confidence=confidence)
-        raise RuntimeError("Anthropic response did not include the expected tool_use block")
-
-    async def canonicalize(self, text: str) -> str:
-        """§13 step 1. Tool-use with a single required string field, same
-        "structured output, not free text" reasoning as everywhere else in
-        this file — a bare text completion here risks the model adding
-        commentary around the title instead of just the title.
-        """
-        tool = {
-            "name": "canonical_title",
-            "description": "A clean, canonical title for this trend concept.",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "title": {
-                        "type": "string",
-                        "description": (
-                            "Title Case, concise (under ~6 words), naming the underlying "
-                            "concept rather than repeating the input verbatim — e.g. "
-                            "'run clubs' / 'running clubs' -> 'Run Club Culture'."
-                        ),
-                    },
-                },
-                "required": ["title"],
-            },
-        }
-        response = await self._client.messages.create(
-            model=settings.anthropic_model,
-            max_tokens=64,
-            tools=[tool],
-            tool_choice={"type": "tool", "name": "canonical_title"},
-            messages=[
-                {
-                    "role": "user",
-                    "content": f"Give this trend a clean canonical title:\n\n{text}",
-                }
-            ],
-        )
-        for block in response.content:
-            if block.type == "tool_use" and block.name == "canonical_title":
-                title = block.input.get("title")
-                if title:
-                    return title
-        raise RuntimeError("Anthropic response did not include the expected tool_use block")
-
-    async def extract_attributes(self, text: str) -> dict[str, list[str]]:
-        """Sprint 1-2 wired category + tags; Sprint 5-6 adds §17 step 1's
-        full structured set — use_case[]/material[]/occasion[]/
-        target_activity[]/style_tags[] — needed for real now that
-        trend_product_mapping's attribute_overlap (§17 step 2) reads
-        result["use_case"] on both sides of the comparison. `tags` is kept
-        alongside these, not replaced by them: it's the freeform display
-        field the Sprint 1-2 catalog UI already renders, while the five
-        structured lists are what backend matching logic reads. Called
-        against trend text too (app/tasks/relevance.py) — material/
-        occasion/etc. just come back empty for a trend, which is fine;
-        only use_case is read on that side.
-
-        Tool-use to force structured output — a malformed free-text JSON
-        parse here would corrupt catalog data silently, which is worse
-        than the extraction just failing loudly.
-        """
-        tool = {
-            "name": "product_attributes",
-            "description": "Structured attributes for a catalog product listing or trend description.",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "category": {
-                        "type": "string",
-                        "enum": CATEGORY_TAXONOMY,
-                        "description": "Single best-fit category from the fixed taxonomy.",
-                    },
-                    "tags": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "maxItems": 5,
-                        "description": (
-                            "Up to 5 short, lowercase descriptive tags, freeform — "
-                            "not from a fixed list, for display only."
-                        ),
-                    },
-                    "use_case": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "maxItems": 5,
-                        "description": "What this is used for/during, e.g. 'post-workout recovery'.",
-                    },
-                    "material": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "maxItems": 5,
-                        "description": "Materials mentioned or clearly implied, e.g. 'EVA foam'. Empty if none.",
-                    },
-                    "occasion": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "maxItems": 5,
-                        "description": "Occasions/contexts this fits, e.g. 'loungewear'. Empty if none.",
-                    },
-                    "target_activity": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "maxItems": 5,
-                        "description": "Activities this is aimed at, e.g. 'running'. Empty if none.",
-                    },
-                    "search_query": {
-                        "type": "string",
-                        "description": (
-                            "What a shopper would type into Google to find this kind of product: the product type "
-                            "in 2 or 3 lowercase words, as people search it ('dog bed', 'laptop stand', 'usb c cable', "
-                            "'coffee dripper'). No brand, size, colour, material, model number or feature words "
-                            "('foldable', 'braided', 'ceramic', 'orthopedic', '2m'). Write 'usb c' and 'pour over' as "
-                            "separate words, never joined or hyphenated. Empty string if unclear."
-                        ),
-                    },
-                    "style_tags": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "maxItems": 5,
-                        "description": "Style/aesthetic descriptors, e.g. 'athletic', 'minimalist'. Empty if none.",
-                    },
-                },
-                "required": ["category", "tags", "use_case", "material", "occasion", "target_activity", "style_tags"],
-            },
-        }
-        response = await self._client.messages.create(
-            model=settings.anthropic_model,
-            max_tokens=512,
-            tools=[tool],
-            tool_choice={"type": "tool", "name": "product_attributes"},
-            messages=[
-                {
-                    "role": "user",
-                    "content": (
-                        "Extract structured attributes for this product or trend description. Only "
-                        "use information present in the text — never invent specifics that aren't "
-                        "stated; leave a field as an empty array if the text doesn't support it.\n\n"
-                        + text
-                    ),
-                }
-            ],
-        )
-        for block in response.content:
-            if block.type == "tool_use" and block.name == "product_attributes":
-                result = block.input
-                return {
-                    "category": [result["category"]],
-                    "tags": list(result.get("tags", [])),
-                    "use_case": list(result.get("use_case", [])),
-                    "material": list(result.get("material", [])),
-                    "occasion": list(result.get("occasion", [])),
-                    "target_activity": list(result.get("target_activity", [])),
-                    "style_tags": list(result.get("style_tags", [])),
-                    "search_query": clean_search_query(result.get("search_query")),
-                }
-        raise RuntimeError("Anthropic response did not include the expected tool_use block")
-
-    async def infer_audience_description(self, text: str) -> str:
-        """§19 — a short audience description for a trend, written in the
-        same shape as business_profiles.audience_description (e.g.
-        "Active-lifestyle consumers, 25-40, US") so the two are actually
-        comparable once embedded, not just both "some text about people."
-        """
-        tool = {
-            "name": "audience_description",
-            "description": "A short description of who is engaging with this trend.",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "description": {
-                        "type": "string",
-                        "description": (
-                            "One sentence, e.g. 'Active-lifestyle consumers, 25-40, US' — "
-                            "demographic/psychographic terms, not a restatement of the trend itself."
-                        ),
-                    },
-                },
-                "required": ["description"],
-            },
-        }
-        response = await self._client.messages.create(
-            model=settings.anthropic_model,
-            max_tokens=128,
-            tools=[tool],
-            tool_choice={"type": "tool", "name": "audience_description"},
-            messages=[
-                {
-                    "role": "user",
-                    "content": f"Who is the likely audience engaging with this trend?\n\n{text}",
-                }
-            ],
-        )
-        for block in response.content:
-            if block.type == "tool_use" and block.name == "audience_description":
-                description = block.input.get("description")
-                if description:
-                    return description
-        raise RuntimeError("Anthropic response did not include the expected tool_use block")
-
-    async def score_novelty(self, text: str) -> float:
-        """§18 — see the abstract method's docstring on why this is
-        self-reported rather than computed from any ground truth.
-        """
-        tool = {
-            "name": "novelty_score",
-            "description": "How novel this concept is as a market trend, not as a lifelong existing norm.",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "novelty": {
-                        "type": "number",
-                        "minimum": 0,
-                        "maximum": 1,
-                        "description": (
-                            "0 = this describes a long-established, mature market category or behavior "
-                            "(e.g. 'jeans', 'coffee'). 1 = a genuinely new concept that didn't exist as a "
-                            "distinct trend a year or two ago."
-                        ),
-                    },
-                },
-                "required": ["novelty"],
-            },
-        }
-        response = await self._client.messages.create(
-            model=settings.anthropic_model,
-            max_tokens=64,
-            tools=[tool],
-            tool_choice={"type": "tool", "name": "novelty_score"},
-            messages=[{"role": "user", "content": f"Rate how novel this trend concept is:\n\n{text}"}],
-        )
-        for block in response.content:
-            if block.type == "tool_use" and block.name == "novelty_score":
-                return float(block.input.get("novelty", 0.0))
-        raise RuntimeError("Anthropic response did not include the expected tool_use block")
-
-    async def generate_explanation(self, evidence: dict) -> ExplanationText:
-        """§22/§25.4 — evidence-constrained by construction, not just by
-        instruction: the prompt below serializes `evidence` as the ONLY
-        source of fact the model is given, and explicitly tells it not to
-        introduce anything beyond it. `evidence` is expected to carry
-        exactly what's needed to explain the match: trend name/category,
-        the action decided, the affected product(s), and a handful of
-        representative signal excerpts — never raw internals like
-        embeddings or every signal in the cluster.
-        """
-        tool = {
-            "name": "explanation",
-            "description": "Why this trend matched this client, constrained strictly to the given evidence.",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "why_matched": {
-                        "type": "string",
-                        "description": (
-                            "1-2 sentences on why this trend is relevant, citing only the given evidence "
-                            "(e.g. which signals/sources, which product it fits)."
-                        ),
-                    },
-                    "risks": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "minItems": 1,
-                        "maxItems": 3,
-                        "description": "Concrete caveats a reader should weigh before acting, grounded in the evidence.",
-                    },
-                    "suggested_next_step": {
-                        "type": "string",
-                        "description": "One concrete, actionable next step appropriate to the decided action.",
-                    },
-                },
-                "required": ["why_matched", "risks", "suggested_next_step"],
-            },
-        }
-        response = await self._client.messages.create(
-            model=settings.anthropic_model,
-            max_tokens=384,
-            tools=[tool],
-            tool_choice={"type": "tool", "name": "explanation"},
-            messages=[
-                {
-                    "role": "user",
-                    "content": (
-                        "Explain this trend recommendation using ONLY the facts in the evidence below — "
-                        "never state a fact, statistic, or claim that isn't directly supported by it.\n\n"
-                        f"Evidence:\n{evidence}"
-                    ),
-                }
-            ],
-        )
-        for block in response.content:
-            if block.type == "tool_use" and block.name == "explanation":
-                result = block.input
-                return ExplanationText(
-                    why_matched=result.get("why_matched", ""),
-                    risks=list(result.get("risks", [])),
-                    suggested_next_step=result.get("suggested_next_step", ""),
-                )
-        raise RuntimeError("Anthropic response did not include the expected tool_use block")
-
-
 class OllamaLLMClient(LLMClient):
     """Alternate LLMClient (see get_llm_client() below) — a self-hosted,
     free, open-weight model via Ollama's native tool-calling API, selected
-    with LLM_PROVIDER=ollama. Every method mirrors AnthropicLLMClient's
+    with LLM_PROVIDER=ollama. Every method mirrors the removed Anthropic client's
     exact tool schema and prompt text one-for-one, so switching provider
     changes who answers each question, not what's being asked.
 
@@ -992,7 +599,7 @@ class OllamaLLMClient(LLMClient):
 class OpenRouterLLMClient(LLMClient):
     """Alternate LLMClient (see get_llm_client() below) — OpenRouter's
     OpenAI-compatible tool-calling API, selected with LLM_PROVIDER=
-    openrouter. Every method mirrors AnthropicLLMClient's exact tool
+    openrouter. Every method mirrors the removed Anthropic client's exact tool
     schema and prompt text one-for-one, so switching provider changes who
     answers each question, not what's being asked.
 
@@ -1466,8 +1073,7 @@ _embedding_client: EmbeddingClient | None = None
 def get_llm_client() -> LLMClient:
     """FastAPI-dependency-friendly accessor. Swap the concrete
     implementation here — or override this in tests — without touching
-    any call site. settings.llm_provider picks which one; "anthropic"
-    (the default) preserves every existing deployment's behavior exactly.
+    any call site. settings.llm_provider picks which one: "gemini" (the default), "openrouter" or "ollama".
     """
     global _client
     if _client is None:
@@ -1485,7 +1091,7 @@ def get_llm_client() -> LLMClient:
             # traffic, confirmed live 2026-09-22).
             _client = _FallbackLLMClient(OpenRouterLLMClient(), OllamaLLMClient())
         else:
-            _client = AnthropicLLMClient()
+            raise ValueError(f"unknown LLM_PROVIDER {settings.llm_provider!r}: use gemini, openrouter or ollama")
     return _client
 
 
