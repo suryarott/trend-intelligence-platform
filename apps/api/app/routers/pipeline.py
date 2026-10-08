@@ -14,7 +14,7 @@ from app.config import settings
 from app.db import get_db
 from app.insights import build_insights
 from app.models import OnboardingRun, Organization
-from app.pipeline import RunRefused, create_run, is_stale
+from app.pipeline import RunRefused, analysis_paused, create_run, is_stale
 
 router = APIRouter(prefix="/pipeline", tags=["pipeline"])
 
@@ -50,6 +50,15 @@ async def latest_run(
     """The most recent analysis, or null when there has not been one."""
     run = await db.scalar(select(OnboardingRun).order_by(OnboardingRun.created_at.desc()).limit(1))
     return None if run is None else _out(run)
+
+
+@router.get("/state")
+async def state(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """{paused}: true while an admin (or the environment) has switched the analysis off, so the screen can say so before anyone presses a button."""
+    return {"paused": await analysis_paused(db)}
 
 
 @router.post("/run", response_model=RunOut, status_code=status.HTTP_202_ACCEPTED)

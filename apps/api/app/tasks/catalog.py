@@ -351,10 +351,17 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
         build_client_graph_task.delay(organization_id)
         # Then the analysis of the new products: Google history, volume, social buzz, prices, matching and forecasts,
         # in one go instead of over the next day's schedules (app/pipeline.py).
+        from app.pipeline import analysis_paused
         from app.tasks.onboarding import start_onboarding_run
 
         try:
-            await start_onboarding_run(uuid.UUID(organization_id), "catalog_upload", upload_id=upload.id)
+            if await analysis_paused(db):
+                # paused by the platform: nothing is started, and the client is told why instead of seeing nothing happen
+                await set_tenant(db, organization_id)
+                upload.errors = [*(upload.errors or []), {"row": 0, "severity": "warning", "message": "Your products were imported. The market analysis is paused by the platform for now, so it has not started. Use \"Analyse again\" on the catalog page once it is back."}]
+                await db.commit()
+            else:
+                await start_onboarding_run(uuid.UUID(organization_id), "catalog_upload", upload_id=upload.id)
         except Exception:  # noqa: BLE001 — the products are imported: a broker or database hiccup starting the analysis must not fail the upload
             import logging
 

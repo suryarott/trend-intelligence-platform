@@ -10,6 +10,7 @@ import {
   ProductInsight,
   getLatestPipelineRun,
   getPipelineInsights,
+  getPipelineState,
   startPipelineRun,
 } from "@/lib/api";
 
@@ -218,6 +219,7 @@ export function AnalysisPanel({ token, role, productCount }: { token: string; ro
   const [insights, setInsights] = useState<ProductInsight[] | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [paused, setPaused] = useState(false); // an admin has switched the analysis off: products are saved, nothing runs
   const [showSteps, setShowSteps] = useState(false);
   const wasRunning = useRef(false);
   const canEdit = EDITOR_ROLES.includes(role);
@@ -227,6 +229,14 @@ export function AnalysisPanel({ token, role, productCount }: { token: string; ro
       setInsights((await getPipelineInsights(token)).products);
     } catch {
       /* the table is optional: the catalog still works without it */
+    }
+  }, [token]);
+
+  const loadState = useCallback(async () => {
+    try {
+      setPaused((await getPipelineState(token)).paused);
+    } catch {
+      /* leave the banner as it was */
     }
   }, [token]);
 
@@ -246,7 +256,8 @@ export function AnalysisPanel({ token, role, productCount }: { token: string; ro
   useEffect(() => {
     loadRun();
     loadInsights();
-  }, [loadRun, loadInsights, productCount]);
+    loadState();
+  }, [loadRun, loadInsights, loadState, productCount]);
 
   const running = run?.status === "running";
   useEffect(() => {
@@ -277,6 +288,11 @@ export function AnalysisPanel({ token, role, productCount }: { token: string; ro
 
   return (
     <div className="space-y-4">
+      {paused && productCount > 0 && (
+        <div role="status" className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+          The market analysis is paused by the platform for now. Your products are saved, and the analysis will run when it is switched back on.
+        </div>
+      )}
       {run && (
         <GlassCard className="p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -304,7 +320,8 @@ export function AnalysisPanel({ token, role, productCount }: { token: string; ro
               {canEdit && !running && (
                 <button
                   onClick={runAgain}
-                  disabled={starting}
+                  disabled={starting || paused}
+                  title={paused ? "The analysis is paused by the platform" : undefined}
                   className="flex items-center gap-1.5 rounded-lg bg-teal-400 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50"
                 >
                   {starting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}

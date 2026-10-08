@@ -4,6 +4,8 @@ switched back on, and a switch that is missing or cannot be read counts as on.""
 
 import uuid
 
+import json
+
 import httpx
 import pytest
 
@@ -89,3 +91,40 @@ async def test_a_missing_or_unreadable_switch_counts_as_on(admin_conn, analysis_
 
         db.scalar = broken
         assert await switches.is_on(db, switches.ANALYSIS) is True  # unreadable: on, with a log
+
+
+async def test_a_paused_analysis_is_visible_to_clients_and_an_upload_says_why_instead_of_starting(admin_conn, make_org, asgi_app, analysis_switch, monkeypatch):
+    from app.tasks import catalog as catalog_task, onboarding
+    from tests.test_catalog_and_sales import _upload
+
+    started = []
+
+    async def fake_start(org_id, trigger, upload_id=None, user_id=None):
+        started.append(org_id)
+
+    monkeypatch.setattr(onboarding, "start_onboarding_run", fake_start)
+    monkeypatch.setattr(settings, "onboarding_pipeline_enabled", True)
+    org = await make_org()
+    _, token = await user_token(admin_conn, org, "client_admin")
+
+    async def paused():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+            reply = await client.get("/pipeline/state", headers={"Authorization": f"Bearer {token}"})
+        assert reply.status_code == 200
+        return reply.json()["paused"]
+
+    try:
+        assert await paused() is False
+        await admin_conn.execute("UPDATE platform_switches SET enabled = false WHERE name = $1", switches.ANALYSIS)
+        assert await paused() is True  # the Admin switch
+        up = await _upload(admin_conn, "catalog_uploads", org, "name,description\nTrail Runner,Light shoe\n", catalog_task._parse_catalog_csv)
+        assert up["status"] == "completed" and up["success_count"] == 1 and started == []  # imported, but nothing was started
+        notes = json.loads(up["errors"]) if isinstance(up["errors"], str) else up["errors"]
+        assert any(n["severity"] == "warning" and "paused by the platform" in n["message"] for n in notes)
+        await admin_conn.execute("UPDATE platform_switches SET enabled = true WHERE name = $1", switches.ANALYSIS)
+        monkeypatch.setattr(settings, "onboarding_pipeline_enabled", False)
+        assert await paused() is True  # the environment flag counts too
+        monkeypatch.setattr(settings, "onboarding_pipeline_enabled", True)
+        assert await paused() is False
+    finally:
+        await admin_conn.execute("DELETE FROM catalog_uploads WHERE organization_id = $1", org)

@@ -25,7 +25,7 @@ from sqlalchemy.pool import NullPool
 from app.batch_alerts import classify_run, missed_message, overdue_jobs, render_alerts_email, render_summary_email, summarize, summary_text
 from app.config import settings
 from app.db import fresh_worker_session
-from app.email import EmailDeliveryError, EmailNotConfiguredError, send_email
+from app.email import EmailDeliveryError, EmailNotConfiguredError, app_url, send_email
 from app.jobs import track_job
 from app.models import AdminAlert, JobRun
 from app.worker import celery_app
@@ -174,7 +174,8 @@ async def _check() -> dict:
         emailed = False
         if pending:
             subject = f"[Nexsys] Batch job alert: {pending[0].job_name}" if len(pending) == 1 else f"[Nexsys] {len(pending)} batch job alerts"
-            emailed = await _send(subject, render_alerts_email([{"kind": a.kind, "job_name": a.job_name, "message": a.message, "count": a.count} for a in pending]))
+            emailed = await _send(subject, render_alerts_email(
+                [{"kind": a.kind, "job_name": a.job_name, "message": a.message, "count": a.count} for a in pending], app_url("/admin/monitoring")))
             if emailed:
                 for a in pending:
                     a.emailed_at = now
@@ -197,7 +198,7 @@ async def _summary() -> dict:
         ) or 0
         summary = summarize([(r[0], r[1], r[2]) for r in runs])
         analyses = await _analysis_spend()
-        sent = await _send("[Nexsys] Batch jobs: the last 24 hours", render_summary_email(summary, analyses, open_count))
+        sent = await _send("[Nexsys] Batch jobs: the last 24 hours", render_summary_email(summary, analyses, open_count, app_url("/admin/monitoring")))
         db.add(AdminAlert(
             kind="daily_summary", alert_key=key, message=summary_text(summary, analyses), details={"summary": summary, "analyses": analyses, "open_alerts": open_count},
             first_seen_at=now, last_seen_at=now, acknowledged_at=now, emailed_at=now if sent else None,

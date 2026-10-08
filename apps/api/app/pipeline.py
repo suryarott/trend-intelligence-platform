@@ -94,6 +94,12 @@ class Context:
 # --- the run record -----------------------------------------------------------------------------------------------
 
 
+async def analysis_paused(db) -> bool:
+    """True while the analysis is switched off: by the environment flag or by the Admin switch (app/switches.py). New runs are refused, products
+    are still saved, and the client is told (the upload's warning, the banner on the analysis panel)."""
+    return not settings.onboarding_pipeline_enabled or not await is_on(db, ANALYSIS)
+
+
 class RunRefused(Exception):
     """No new analysis: `reason` is "paused", "running", "client_limit" or "platform_limit"; `message` is for the person asking."""
 

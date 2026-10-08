@@ -122,6 +122,9 @@ class Settings(BaseSettings):
     # origin that matters there; a real deployment sets this to its actual
     # frontend origin(s) via env, not by editing this default.
     cors_allowed_origins: str = "http://localhost:3000"
+    # The web app's own address, for links in emails (digest, admin alerts), e.g. https://app.trendintel.org. Empty: the first
+    # CORS origin, which on a real deployment is the web app (app/email.py::app_url).
+    web_app_url: str = ""
 
     # slowapi limit strings ("N/interval") — see app/rate_limit.py. Applied
     # per-client-IP (get_remote_address). The auth endpoints get a tighter

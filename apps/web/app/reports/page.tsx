@@ -1,5 +1,6 @@
 "use client";
 
+import { ReportView } from "@/components/ReportView";
 import React, { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { GlassCard } from "@/components/GlassCard";
@@ -326,9 +327,7 @@ export default function ReportsPage() {
                       </div>
                     </div>
 
-                    <pre className="whitespace-pre-wrap break-words text-xs leading-relaxed font-mono text-white/80 bg-black/30 p-6 rounded-2xl border border-white/[0.06]">
-                      {selectedDetail.content}
-                    </pre>
+                    <ReportView html={selectedDetail.content} title="Report" />
                   </div>
                 ) : (
                   <div className="py-20 text-center text-sm text-white/40">Select a report to view</div>

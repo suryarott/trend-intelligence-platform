@@ -32,6 +32,12 @@ class EmailDeliveryError(Exception):
     """Resend rejected or failed to deliver the request."""
 
 
+def app_url(path: str) -> str:
+    """An absolute link into the web app for an email: WEB_APP_URL, else the first CORS origin (the web app on a real deployment)."""
+    base = (settings.web_app_url or settings.cors_allowed_origins.split(",")[0]).strip().rstrip("/")
+    return f"{base}/{path.lstrip('/')}"
+
+
 async def send_email(to: list[str], subject: str, html: str) -> None:
     if not settings.resend_api_key or not settings.email_from_address:
         raise EmailNotConfiguredError("RESEND_API_KEY / EMAIL_FROM_ADDRESS not configured")

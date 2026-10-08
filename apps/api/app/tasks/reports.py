@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 
 from app.db import fresh_worker_session, set_tenant
-from app.email import EmailDeliveryError, EmailNotConfiguredError, org_notification_recipients, send_email
+from app.email import EmailDeliveryError, EmailNotConfiguredError, app_url, org_notification_recipients, send_email
 from app.jobs import track_job
 from app.models import GeneratedReport, Opportunity, ScheduledReport, Trend, TrendRelevanceScore
 from app.org_status import active_organization_ids
@@ -171,6 +171,10 @@ def _link(url: str, text: str) -> str:
     return f'<a href="{html.escape(url, quote=True)}">{label}</a>' if urlsplit(url).scheme.lower() in ("http", "https") else label
 
 
+def _open(path: str, text: str) -> str:
+    return f'<p><a href="{html.escape(app_url(path), quote=True)}">{html.escape(text)}</a></p>'
+
+
 def _render_html(period_start: datetime, period_end: datetime, rows: list, news: list = (), rising: list = ()) -> str:
     if not rows:
         body = "<p>No new opportunities in this period.</p>"
@@ -184,7 +188,7 @@ def _render_html(period_start: datetime, period_end: datetime, rows: list, news:
         )
         body = f"<ul>{items}</ul>"
 
-    sections = f"<h2>New opportunities</h2>{body}"
+    sections = f"<h2>New opportunities</h2>{body}{_open('/opportunities', 'Open your opportunities')}"
     if rising:
         items = "".join(
             f"<li><strong>{html.escape(s.query)}</strong> — up {_growth_text(s.growth_pct)} on Google, "
@@ -194,12 +198,13 @@ def _render_html(period_start: datetime, period_end: datetime, rows: list, news:
         sections += (
             f"<h2>Searches rising next to your products</h2><ul>{items}</ul>"
             "<p><small>Google’s own growth figures for the last 14 days, not sales forecasts.</small></p>"
+            f"{_open('/discover', 'See them all on Discover')}"
         )
     if news:
         items = "".join(
             f"<li>{_link(a.url, a.title)} <small>— {html.escape(a.source)}</small></li>" for a in news
         )
-        sections += f"<h2>In the news for your catalogue</h2><ul>{items}</ul>"
+        sections += f"<h2>In the news for your catalogue</h2><ul>{items}</ul>{_open('/news', 'More on the News page')}"
 
     return (
         f"<h1>Trend Intelligence Digest</h1>"

@@ -218,8 +218,10 @@ async def test_catalog_import_extracts_attributes_in_parallel_without_mixing_up_
 
 
 async def test_a_catalog_upload_that_lands_products_starts_the_analysis_and_one_with_no_products_does_not(admin_conn, make_org, monkeypatch):
+    from app.config import settings
     from app.tasks import onboarding
 
+    monkeypatch.setattr(settings, "onboarding_pipeline_enabled", True)  # a local .env may switch it off
     started = []
 
     async def fake_start(org_id, trigger, upload_id=None, user_id=None):
@@ -237,8 +239,10 @@ async def test_a_catalog_upload_that_lands_products_starts_the_analysis_and_one_
 
 
 async def test_an_analysis_that_cannot_start_does_not_fail_the_catalog_import(admin_conn, make_org, monkeypatch):
+    from app.config import settings
     from app.tasks import onboarding
 
+    monkeypatch.setattr(settings, "onboarding_pipeline_enabled", True)
     async def broker_down(org_id, trigger, upload_id=None, user_id=None):
         raise RuntimeError("redis is down")
 

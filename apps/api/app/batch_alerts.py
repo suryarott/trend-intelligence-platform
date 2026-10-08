@@ -96,7 +96,11 @@ def summary_text(summary: dict, analyses: dict | None = None) -> str:
     return text
 
 
-def render_alerts_email(alerts: list[dict]) -> str:
+def _open_link(url: str | None) -> str:
+    return f'<p><a href="{html.escape(url, quote=True)}">Open Admin &rarr; Monitoring</a></p>' if url else ""
+
+
+def render_alerts_email(alerts: list[dict], monitoring_url: str | None = None) -> str:
     """alerts: [{kind, job_name, message, count}] new since the last email."""
     rows = "".join(
         f"<li><strong>{html.escape(KIND_LABEL.get(a['kind'], a['kind']))}</strong>: {html.escape(a['job_name'] or '')} &mdash; "
@@ -105,11 +109,11 @@ def render_alerts_email(alerts: list[dict]) -> str:
     )
     return (
         f"<h1>{len(alerts)} new batch job alert{'s' if len(alerts) != 1 else ''}</h1><ul>{rows}</ul>"
-        "<p>Open Admin &rarr; Monitoring in the app to acknowledge them. An alert closes by itself when the job next runs well.</p>"
+        f"<p>Acknowledge them in Admin &rarr; Monitoring. An alert closes by itself when the job next runs well.</p>{_open_link(monitoring_url)}"
     )
 
 
-def render_summary_email(summary: dict, analyses: dict | None, open_alerts: int) -> str:
+def render_summary_email(summary: dict, analyses: dict | None, open_alerts: int, monitoring_url: str | None = None) -> str:
     rows = "".join(
         f"<tr><td>{html.escape(name)}</td><td>{r['ok']}</td><td>{r['failed']}</td><td>${r['cost_usd']:.4f}</td></tr>"
         for name, r in summary["jobs"].items()
@@ -121,4 +125,5 @@ def render_summary_email(summary: dict, analyses: dict | None, open_alerts: int)
         "<table border='1' cellpadding='4' cellspacing='0'><tr><th>Job</th><th>Ran ok</th><th>Failed</th><th>Paid</th></tr>"
         f"{rows}</table>"
         "<p><small>The cost is what each job reports for itself; some paid calls (for example price searches) are not in it.</small></p>"
+        f"{_open_link(monitoring_url)}"
     )

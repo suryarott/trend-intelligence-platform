@@ -5,15 +5,16 @@ import type { PipelineRun, ProductInsight } from "@/lib/api";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, getLatestPipelineRun: vi.fn(), getPipelineInsights: vi.fn(), startPipelineRun: vi.fn() };
+  return { ...actual, getLatestPipelineRun: vi.fn(), getPipelineInsights: vi.fn(), getPipelineState: vi.fn(), startPipelineRun: vi.fn() };
 });
 
-import { ApiError, getLatestPipelineRun, getPipelineInsights, startPipelineRun } from "@/lib/api";
+import { ApiError, getLatestPipelineRun, getPipelineInsights, getPipelineState, startPipelineRun } from "@/lib/api";
 import { AnalysisPanel } from "@/components/AnalysisPanel";
 
 const latest = vi.mocked(getLatestPipelineRun);
 const insights = vi.mocked(getPipelineInsights);
 const start = vi.mocked(startPipelineRun);
+const state = vi.mocked(getPipelineState);
 
 const step = (key: string, label: string, status: PipelineRun["steps"][number]["status"], detail = "", cost_usd = 0) => ({ key, label, status, detail, cost_usd });
 
@@ -59,11 +60,40 @@ beforeEach(() => {
   latest.mockReset();
   insights.mockReset();
   start.mockReset();
+  state.mockReset();
+  state.mockResolvedValue({ paused: false });
   insights.mockResolvedValue({ generated_at: "2026-10-06T12:00:00Z", products: [] });
 });
 afterEach(() => vi.useRealTimers());
 
 describe("AnalysisPanel", () => {
+  it("tells the client when the analysis is paused by the platform and does not offer to start it, even with no run yet", async () => {
+    latest.mockResolvedValue(null);
+    state.mockResolvedValue({ paused: true });
+    const { rerender } = render(<AnalysisPanel token="tok" role="client_admin" productCount={3} />);
+    expect(await screen.findByText(/analysis is paused by the platform for now/)).toBeTruthy();
+    expect(screen.getByText(/Your products are saved/)).toBeTruthy();
+    rerender(<AnalysisPanel token="tok" role="client_admin" productCount={0} />);
+    expect(screen.queryByText(/paused by the platform/)).toBeNull(); // no products, nothing to be paused about
+  });
+
+  it("disables Analyse again while paused and shows nothing when it is not", async () => {
+    latest.mockResolvedValue(completed);
+    state.mockResolvedValue({ paused: true });
+    render(<AnalysisPanel token="tok" role="client_admin" productCount={3} />);
+    const button = await screen.findByRole("button", { name: /analyse again/i });
+    await screen.findByText(/paused by the platform for now/);
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(button.getAttribute("title")).toBe("The analysis is paused by the platform");
+  });
+
+  it("shows no banner when the analysis is on", async () => {
+    latest.mockResolvedValue(completed);
+    render(<AnalysisPanel token="tok" role="client_admin" productCount={3} />);
+    await screen.findByRole("button", { name: /analyse again/i });
+    expect(screen.queryByText(/paused by the platform/)).toBeNull();
+  });
+
   it("shows each step of a running analysis with its detail and cost", async () => {
     latest.mockResolvedValue(running);
     render(<AnalysisPanel token="tok" role="client_admin" productCount={3} />);

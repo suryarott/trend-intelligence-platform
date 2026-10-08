@@ -1627,6 +1627,10 @@ export function getLatestPipelineRun(token: string) {
   return request<PipelineRun | null>("/pipeline/latest", { token });
 }
 
+export function getPipelineState(token: string) {
+  return request<{ paused: boolean }>("/pipeline/state", { token }); // paused: an admin (or the environment) has switched the analysis off
+}
+
 export function startPipelineRun(token: string) {
   return request<PipelineRun>("/pipeline/run", { method: "POST", token });
 }

@@ -39,12 +39,24 @@ def test_rising_searches_and_news_get_their_own_sections():
     assert out.index("Searches rising") < out.index("In the news")
 
 
+def test_each_section_links_into_the_app_and_the_address_comes_from_the_setting(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "web_app_url", "https://app.example.org/")
+    out = reports._render_html(START, END, [], news=[article("Dog beds boom")], rising=[("yoga mat", "product", search("eco yoga mat", 200))])
+    for path in ("opportunities", "discover", "news"):
+        assert f'<a href="https://app.example.org/{path}">' in out
+    monkeypatch.setattr(settings, "web_app_url", "")
+    monkeypatch.setattr(settings, "cors_allowed_origins", "https://app.trendintel.org,http://localhost:3000")
+    assert '<a href="https://app.trendintel.org/discover">' in reports._render_html(START, END, [], rising=[("a", "product", search("b", 1))])
+
+
 def test_publisher_text_is_escaped_and_only_web_links_become_links():
     out = reports._render_html(START, END, [],
                                news=[article("<script>alert(1)</script>", url="javascript:alert(1)", source="<b>x</b>")],
                                rising=[("a<b>", "product", search("<img src=x>", 100))])
     assert "<script>" not in out and "<img" not in out and "<b>" not in out
-    assert "javascript:" not in out and "<a href" not in out  # the unsafe link stays plain text
+    assert "javascript:" not in out and "<a href=\"javascript" not in out  # the unsafe link stays plain text
 
 
 class Savepoint:

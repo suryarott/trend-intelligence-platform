@@ -73,8 +73,10 @@ def test_the_summary_counts_runs_failures_and_the_cost_each_job_reports_and_leav
 def test_emails_escape_what_the_jobs_say():
     out = rules.render_alerts_email([{"kind": "job_failed", "job_name": "a<b>", "message": "<script>alert(1)</script>", "count": 3}])
     assert "<script>" not in out and "&lt;script&gt;" in out and "(3 runs)" in out and "1 new batch job alert<" in out
-    mail = rules.render_summary_email(rules.summarize([("a<b>", "ok", None)]), None, 1)
+    mail = rules.render_summary_email(rules.summarize([("a<b>", "ok", None)]), None, 1, "https://app.example.org/admin/monitoring?a=1&b=<2>")
     assert "a&lt;b&gt;" in mail and "1 open alert in" in mail
+    assert 'href="https://app.example.org/admin/monitoring?a=1&amp;b=&lt;2&gt;"' in mail  # the link is escaped too
+    assert "href" not in rules.render_alerts_email([{"kind": "job_failed", "job_name": "x", "message": "m", "count": 1}])  # no address: no link
 
 
 def _recorded_job_names():
