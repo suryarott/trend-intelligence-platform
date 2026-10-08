@@ -30,6 +30,13 @@ const CONFIDENCE: Record<string, string> = { high: "high confidence", medium: "m
 
 type Sort = "gap" | "name" | "change";
 
+/** "cheaper than 63% of the offers", and in words at the two ends, where 0% and 100% read badly. */
+export function cheaperThan(pct: number): string {
+  if (pct >= 100) return "cheaper than every offer";
+  if (pct <= 0) return "dearer than every offer";
+  return `cheaper than ${pct}% of the offers`;
+}
+
 function Move({ pct }: { pct: number | null }) {
   if (pct === null) return <span className="text-white/30">not enough history yet</span>;
   return <span className={pct > 0 ? "text-amber-300" : pct < 0 ? "text-sky-300" : "text-white/60"}>{`${pct > 0 ? "+" : ""}${pct.toFixed(1)}%`}</span>;
@@ -57,7 +64,7 @@ function Row({ r }: { r: PricingRow }) {
             {r.position ? (
               <>
                 <StatusBadge label={POSITION[r.position].label} variant={POSITION[r.position].variant} size="sm" />
-                {r.cheaper_than_pct !== null && <div className="mt-1 text-[11px] text-white/40">cheaper than {r.cheaper_than_pct}% of the offers</div>}
+                {r.cheaper_than_pct !== null && <div className="mt-1 text-[11px] text-white/40">{cheaperThan(r.cheaper_than_pct)}</div>}
               </>
             ) : (
               <span className="text-xs text-white/40">{r.own_note === "currency_mismatch" ? "your price is in another currency" : "—"}</span>

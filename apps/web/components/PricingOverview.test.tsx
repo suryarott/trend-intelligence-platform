@@ -8,7 +8,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 import { ApiError, acknowledgePriceEvent, downloadPricingCsv, getPricingOverview, listPriceEvents } from "@/lib/api";
-import { PricingOverview } from "@/components/PricingOverview";
+import { PricingOverview, cheaperThan } from "@/components/PricingOverview";
 
 const overview = vi.mocked(getPricingOverview);
 const events = vi.mocked(listPriceEvents);
@@ -51,6 +51,17 @@ describe("PricingOverview", () => {
     expect(screen.getByText("high confidence")).toBeTruthy();
     expect(screen.getByText(/never changes a price/)).toBeTruthy();
     expect(screen.queryByText("What changed")).toBeNull();
+  });
+
+  it("writes the two ends of the scale in words instead of 0% and 100%", async () => {
+    expect(cheaperThan(0)).toBe("dearer than every offer");
+    expect(cheaperThan(100)).toBe("cheaper than every offer");
+    expect(cheaperThan(1)).toBe("cheaper than 1% of the offers");
+    overview.mockResolvedValue(data({ tracked: 2, rows: [row({ product_id: "a", name: "Dearest", cheaper_than_pct: 0 }), row({ product_id: "b", name: "Cheapest", cheaper_than_pct: 100 })] }));
+    events.mockResolvedValue([]);
+    render(<PricingOverview token="t" role="client_admin" />);
+    expect(await screen.findByText("dearer than every offer")).toBeTruthy();
+    expect(screen.getByText("cheaper than every offer")).toBeTruthy();
   });
 
   it("says why a row has no comparison instead of showing empty cells", async () => {
