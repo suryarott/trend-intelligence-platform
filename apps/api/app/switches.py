@@ -12,9 +12,11 @@ logger = logging.getLogger(__name__)
 
 ANALYSIS = "onboarding_analysis"
 AMAZON = "amazon_snapshots"
+AMAZON_REVIEWS = "amazon_reviews"
 LABELS = {
     ANALYSIS: "Upload analysis: the paid market data collected when a client uploads products",
     AMAZON: "Amazon snapshots: the weekly paid read of Amazon's results for each client phrase (about $0.003 a phrase)",
+    AMAZON_REVIEWS: "Amazon reviews: a paid read of 40 recent reviews of a phrase's best seller, once a month per phrase (about $0.20 a phrase)",
 }
 
 

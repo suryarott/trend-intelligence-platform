@@ -1147,6 +1147,18 @@ export interface FastSeller {
   url: string; // the listing on Amazon US
 }
 
+export interface Buyers {
+  reading: string; // Mostly positive | Mixed | Mostly negative | Not enough reviews yet
+  reviews_read: number; // reviews about the product that were counted
+  positive_pct: number | null; // null under 30 reviews
+  negative_pct: number | null;
+  recent_stars: number | null; // average stars of those recent reviews: often far from the listing's overall rating
+  praise: string[];
+  complaints: string[];
+  measured_on: string;
+  url: string; // the Amazon listing whose reviews were read
+}
+
 export interface DiscoveryPhrase {
   phrase: string;
   kind: "product" | "idea"; // idea: a market idea for the client's industries, not in their catalogue
@@ -1154,6 +1166,8 @@ export interface DiscoveryPhrase {
   searches: RisingSearch[]; // may be empty when the phrase is listed for its fast sellers
   fast_sellers: FastSeller[]; // Amazon listings selling at least as much as the typical one for this search, fewest reviews for it first
   amazon_checked: string | null; // date of the Amazon snapshot the fast sellers come from
+  amazon_rating: number | null; // review-weighted stars of the listings in that snapshot: how buyers rate this kind of product
+  buyers: Buyers | null; // what the reviews of the phrase's best seller say, once an admin has switched the Amazon reviews read on
 }
 
 export interface Discovery {

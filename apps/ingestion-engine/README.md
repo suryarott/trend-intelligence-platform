@@ -21,8 +21,16 @@ also need to know about independently.
 git history): Reddit's official API (access was rejected), Etsy, eBay (no developer
 account), YouTube's Data API, Keyword Planner (DataForSEO sells the same
 data), Slack, and Apify's Facebook and Snapchat platforms. What stays is
-what gets us free or cheap e-commerce data: Google Trends, DataForSEO, the news feeds, Amazon snapshots
+what gets us free or cheap e-commerce data: Google Trends, DataForSEO, the news feeds, Amazon snapshots and reviews
 and Apify's keyword-search platforms.
+
+## Amazon reviews (2026-10-08)
+
+`collect_amazon_reviews` (daily 05:30 UTC, `app/connectors/amazon_reviews.py`) reads 40 recent reviews of the best-selling listing of each client phrase
+(Apify `junglee/amazon-reviews-scraper`, $0.005 a review, a phrase about once a month) into `amazon_review_samples`. The API worker counts them into "what
+buyers say" on the Discover page and deletes the text (`docs/SENTIMENT_PLAN.md`). Settings: `AMAZON_REVIEWS_ENABLED` (default true), `AMAZON_REVIEWS_PER_PHRASE`,
+`AMAZON_REVIEWS_REFRESH_DAYS`, `AMAZON_REVIEWS_MAX_PHRASES_PER_RUN`, `AMAZON_REVIEWS_DAILY_BUDGET`, `AMAZON_REVIEWS_MIN_LISTING_REVIEWS`,
+`AMAZON_REVIEWS_TIMEOUT_SECONDS`. **It buys nothing until an admin turns on the `amazon_reviews` switch in Admin -> Sources** (migration 0064 seeds it OFF).
 
 ## The web scraper was removed (2026-10-08)
 
@@ -41,7 +49,7 @@ serves clients.
 ## The hand-off
 
 Writes to `staged_raw_signals` in the same Postgres apps/api uses (migration `0017_ingestion_engine`, in `apps/api`), plus the snapshot tables of
-later migrations (hashtag counters, news, Amazon snapshots), through the `app_ingestion` role, which can `SELECT`/`INSERT` on those and
+later migrations (hashtag counters, news, Amazon snapshots, the Amazon reviews queue), through the `app_ingestion` role, which can `SELECT`/`INSERT` on those and
 nothing else in the schema. `apps/api`'s own
 `app/tasks/staged_ingestion.py` reads and clears (marks `processed_at`
 on) what's there every 30 minutes, on its existing ingestion cadence.

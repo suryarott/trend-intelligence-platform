@@ -39,6 +39,11 @@ RUNS = {  # name: (actor, input, hard $ cap for the run)
                            "dateFilter": "week", "sortingOrder": "views"}, 0.25),
     "ig_posts": ("apify/instagram-hashtag-scraper", {"hashtags": HT, "resultsType": "posts", "resultsLimit": 15}, 0.15),
     "tiktok_trends_webdata": ("webdata_labs/tiktok-hashtag-trends-scraper", {"countries": ["US"], "periods": ["7"], "scanAllIndustries": True, "maxResults": 150}, 0.40),
+    # Sentiment probe (docs/SENTIMENT_PLAN.md, 2026-10-08): one item each, a small number of comments or reviews. Items are real videos and
+    # listings the collectors found; swap in current ones when repeating.
+    "tiktok_comments": ("clockworks/tiktok-comments-scraper", {"postURLs": ["https://www.tiktok.com/@refashionedhippie/video/7693903568029355294"], "commentsPerPost": 30}, 0.50),
+    "youtube_comments": ("streamers/youtube-comments-scraper", {"startUrls": [{"url": "https://www.youtube.com/watch?v=eoYd4FwOmyQ"}], "maxComments": 30}, 0.50),
+    "amazon_reviews": ("junglee/amazon-reviews-scraper", {"productUrls": [{"url": "https://www.amazon.com/dp/B0759JPRKY"}], "maxReviews": 20}, 0.50),
 }
 
 

@@ -18,6 +18,10 @@ Per phrase, `fast_sellers`: Amazon US listings that sell at least as much as the
 reviews for it (app/fast_sellers.py), from the engine's newest snapshot of the phrase (app/connectors/amazon_products.py in the ingestion
 engine), with Amazon's rounded sales figure from a snapshot at least 5 days earlier when there is one. Public marketplace data, the same
 for every client, read only for the client's own phrases.
+
+Per phrase, `buyers`: what the reviews of the phrase's best-selling Amazon listing say (app/sentiment.py, counted by app/tasks/sentiment.py from
+the reviews the engine queues once an admin switches `amazon_reviews` on), and `amazon_rating`, the review-weighted star average of the
+listings in the newest snapshot, which needs no extra purchase. Both describe "this kind of product", never the client's own product.
 """
 
 import re
@@ -34,8 +38,9 @@ from app.db import get_db
 from app.market_trend import search_keyword
 from app.fast_sellers import pick_fast_sellers
 from app.market_watchlist import WATCH_STATUS
-from app.models import AmazonListingSnapshot, Product, RawSignal
+from app.models import AmazonListingSnapshot, PhraseSentiment, Product, RawSignal
 from app.query_relevance import parse_rising_query, shares_a_word, stem, stemmed_words
+from app.sentiment import reading
 
 router = APIRouter(prefix="/discovery", tags=["discovery"])
 
@@ -43,6 +48,7 @@ WINDOW_DAYS = 14
 PER_PHRASE = 8
 SNAPSHOT_DAYS = 21  # snapshots read back: enough for the newest and one at least 5 days older
 MIN_GAP_DAYS = 5  # the earlier snapshot must be this much older for "was N a week ago" to mean something
+SENTIMENT_DAYS = 90  # a buyer reading older than this is not shown
 FILLER_WORDS = {"best", "the", "and", "for", "with", "how", "what", "near", "top"}  # not worth showing as "what is new"
 RISING_TEXT = "%is a rising search query related to%"
 
@@ -66,6 +72,18 @@ class FastSeller(BaseModel):
     url: str
 
 
+class Buyers(BaseModel):
+    reading: str  # Mostly positive | Mixed | Mostly negative | Not enough reviews yet
+    reviews_read: int  # reviews about the product that were counted
+    positive_pct: int | None  # None under 30 reviews
+    negative_pct: int | None
+    recent_stars: float | None  # the average stars of those recent reviews: often far from the listing's overall rating
+    praise: list[str]
+    complaints: list[str]
+    measured_on: date
+    url: str  # the listing whose reviews were read
+
+
 class DiscoveryPhrase(BaseModel):
     phrase: str
     kind: str  # product (the client sells it) | idea (a market idea for their industries)
@@ -73,6 +91,8 @@ class DiscoveryPhrase(BaseModel):
     searches: list[RisingSearch]
     fast_sellers: list[FastSeller]
     amazon_checked: date | None  # the day of the Amazon snapshot the fast sellers come from
+    amazon_rating: float | None = None  # review-weighted stars of the listings in that snapshot
+    buyers: Buyers | None = None
 
 
 class DiscoveryOut(BaseModel):
@@ -137,27 +157,67 @@ async def discovery_for_client(db: AsyncSession) -> DiscoveryOut:
                 shares_words=shares_a_word(query, phrase),
             )
         )
-    amazon = await _fast_sellers(db, list(phrases))
+    snapshots = await _snapshots(db, list(phrases))
+    amazon = _fast_sellers(snapshots)
+    ratings = _listing_ratings(snapshots)
+    buyers = await _buyers(db, list(phrases))
     out = [
         DiscoveryPhrase(
             phrase=phrase, kind=phrases[phrase]["kind"], products=sorted(set(phrases[phrase]["products"])),
             searches=sorted(found.get(phrase, []), key=lambda s: (-s.growth_pct, s.query))[:PER_PHRASE],
             fast_sellers=amazon[phrase][1] if phrase in amazon else [], amazon_checked=amazon[phrase][0] if phrase in amazon else None,
+            amazon_rating=ratings.get(phrase), buyers=buyers.get(phrase),
         )
         for phrase in phrases
-        if found.get(phrase) or amazon.get(phrase, (None, []))[1]
+        if found.get(phrase) or amazon.get(phrase, (None, []))[1] or phrase in buyers
     ]
     out.sort(key=lambda d: (d.kind != "product", -max((s.growth_pct for s in d.searches), default=0), d.phrase))
     return DiscoveryOut(tracked=len(phrases), phrases=out)
 
 
-async def _fast_sellers(db: AsyncSession, phrases: list[str]) -> dict[str, tuple[date, list[FastSeller]]]:
-    """{phrase: (day of its newest snapshot, its fast sellers)} for the phrases whose newest snapshot has any."""
+async def _snapshots(db: AsyncSession, phrases: list[str]) -> dict[str, dict[date, list]]:
+    """{phrase: {day: its Amazon listings}} for the last SNAPSHOT_DAYS days."""
     snap = AmazonListingSnapshot
     rows = (await db.execute(select(snap).where(snap.phrase.in_(phrases), snap.captured_on >= date.today() - timedelta(days=SNAPSHOT_DAYS)))).scalars().all()
     by_phrase: dict[str, dict[date, list]] = defaultdict(lambda: defaultdict(list))
     for r in rows:
         by_phrase[r.phrase][r.captured_on].append(r)
+    return by_phrase
+
+
+def _listing_ratings(by_phrase: dict[str, dict[date, list]]) -> dict[str, float]:
+    """{phrase: stars averaged over the listings of its newest snapshot, weighted by each listing's review count}."""
+    out: dict[str, float] = {}
+    for phrase, days in by_phrase.items():
+        rated = [(float(r.rating), r.reviews) for r in days[max(days)] if r.rating is not None and r.reviews]
+        if rated:
+            out[phrase] = round(sum(stars * n for stars, n in rated) / sum(n for _, n in rated), 1)
+    return out
+
+
+async def _buyers(db: AsyncSession, phrases: list[str]) -> dict[str, Buyers]:
+    """{phrase: what its newest buyer reading says} for the phrases that have one from the last SENTIMENT_DAYS days."""
+    rows = (
+        await db.execute(
+            select(PhraseSentiment).where(PhraseSentiment.phrase.in_(phrases), PhraseSentiment.measured_on >= date.today() - timedelta(days=SENTIMENT_DAYS))
+        )
+    ).scalars().all()
+    newest: dict[str, PhraseSentiment] = {}
+    for r in sorted(rows, key=lambda r: r.measured_on):
+        newest[r.phrase] = r
+    out: dict[str, Buyers] = {}
+    for phrase, r in newest.items():
+        words, positive_pct, negative_pct = reading(r.positive, r.negative, r.neutral)
+        out[phrase] = Buyers(
+            reading=words, reviews_read=r.positive + r.negative + r.neutral, positive_pct=positive_pct, negative_pct=negative_pct,
+            recent_stars=None if r.avg_stars is None else float(r.avg_stars),
+            praise=list(r.praise or []), complaints=list(r.complaints or []), measured_on=r.measured_on, url=f"https://www.amazon.com/dp/{r.asin}",
+        )
+    return out
+
+
+def _fast_sellers(by_phrase: dict[str, dict[date, list]]) -> dict[str, tuple[date, list[FastSeller]]]:
+    """{phrase: (day of its newest snapshot, its fast sellers)} for the phrases whose newest snapshot has any."""
     out: dict[str, tuple[date, list[FastSeller]]] = {}
     for phrase, days in by_phrase.items():
         newest = max(days)

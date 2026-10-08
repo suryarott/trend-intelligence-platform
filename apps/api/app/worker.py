@@ -96,6 +96,12 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute=0),  # hourly
         "task": "app.tasks.reports.send_scheduled_reports_task",
     },
+    "label-review-sentiment": {
+        # Reads the Amazon reviews the ingestion engine queued and keeps only the counts (app/tasks/sentiment.py).
+        # Hourly; with nothing queued it makes no LLM call.
+        "task": "app.tasks.sentiment.label_review_sentiment_task",
+        "schedule": crontab(minute=20),
+    },
     "source-health-check": {
         "task": "app.tasks.sources.source_health_check_task",
         "schedule": 600.0,  # 10 min, per §32
@@ -197,5 +203,6 @@ from app.tasks import purchase_recommendation  # noqa: E402,F401 — registers c
 from app.tasks import relevance  # noqa: E402,F401 — registers score_trend_relevance_task
 from app.tasks import reports  # noqa: E402,F401 — registers send_scheduled_reports_task
 from app.tasks import sales  # noqa: E402,F401 — registers parse_sales_csv (Sprint 11, forecasting engine)
+from app.tasks import sentiment  # noqa: E402,F401 — registers label_review_sentiment_task
 from app.tasks import shopify_sync  # noqa: E402,F401 — registers sync_shopify_orders_task (Sprint 13)
 from app.tasks import sources  # noqa: E402,F401 — registers source_health_check_task

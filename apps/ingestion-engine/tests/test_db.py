@@ -112,3 +112,54 @@ def test_the_engine_reads_the_admin_switch_and_a_missing_row_counts_as_on():
         assert asyncio.run(db.switch_is_on("no_such_switch")) is True
     finally:
         _admin("UPDATE platform_switches SET enabled = true WHERE name = 'amazon_snapshots'")
+
+
+def test_review_samples_are_queued_once_per_asin_and_review_id():
+    asin = f"T{uuid.uuid4().hex[:9]}".upper()
+    row = lambda rid: {"phrase": "dog bed", "asin": asin, "review_id": rid, "rating": 5, "title": None, "body": "Great", "reviewed_on": None}  # noqa: E731
+    try:
+        assert asyncio.run(db.insert_review_samples([row("R1"), row("R2")])) == 2
+        assert asyncio.run(db.insert_review_samples([row("R2"), row("R3")])) == 1  # R2 is already queued
+        assert asyncio.run(db.insert_review_samples([])) == 0
+    finally:
+        _admin("DELETE FROM amazon_review_samples WHERE asin = $1", asin)
+
+
+def test_the_listing_to_read_is_the_best_seller_of_the_newest_snapshot_and_a_phrase_read_lately_or_still_waiting_is_left_out():
+    from datetime import date, timedelta
+
+    tag = uuid.uuid4().hex[:6]
+    today = date.today()
+    names = {k: f"{k} {tag}" for k in ("best", "stale", "read", "waiting", "reread", "tie", "nosales", "few")}
+
+    def listing(key, day, asin, bought, reviews):
+        _admin("INSERT INTO amazon_listing_snapshots (captured_on, phrase, asin, rank, reviews, bought_past_month) VALUES ($1, $2, $3, 1, $4, $5)",
+               today - timedelta(days=day), names[key], f"{asin}{tag}"[:10].upper().ljust(10, "0"), reviews, bought)
+
+    try:
+        listing("best", 0, "A", 1000, 500)
+        listing("best", 0, "B", 3000, 150)  # sells most among the listings with 100+ reviews
+        listing("best", 0, "C", 5000, 99)  # sells more, but too few reviews to read
+        listing("best", 3, "D", 9000, 900)  # an older snapshot: ignored
+        listing("stale", 9, "E", 1000, 500)  # snapshot older than 8 days
+        for key in ("read", "waiting", "reread"):
+            listing(key, 0, "F", 1000, 500)
+        listing("tie", 0, "G", 2000, 300)
+        listing("tie", 0, "H", 2000, 800)  # same sales: the one with more reviews
+        listing("nosales", 0, "I", None, 300)
+        listing("nosales", 0, "J", None, 700)  # no sales figure at all: the one with more reviews
+        listing("few", 0, "K", 5000, 40)  # nothing with 100 reviews
+        sentiment = "INSERT INTO phrase_sentiment (phrase, asin, measured_on, reviews_read, positive, negative, neutral, off_topic) VALUES ($1, 'X', $2, 40, 30, 5, 5, 0)"
+        _admin(sentiment, names["read"], today - timedelta(days=10))  # read 10 days ago: not again for 30
+        _admin(sentiment, names["reread"], today - timedelta(days=31))  # read 31 days ago: due again
+        asyncio.run(db.insert_review_samples([{"phrase": names["waiting"], "asin": "WAITING01", "review_id": "r", "rating": 4, "title": None, "body": "ok", "reviewed_on": None}]))
+        order = [names[k] for k in ("tie", "best", "stale", "read", "waiting", "reread", "nosales", "few")] + ["never searched"]
+        got = asyncio.run(db.amazon_review_candidates(order, today, 30, 100))
+        assert [p for p, _ in got] == [names["tie"], names["best"], names["reread"], names["nosales"]]  # in the order asked
+        asin_of = dict(got)
+        assert asin_of[names["best"]].startswith("B") and asin_of[names["tie"]].startswith("H") and asin_of[names["nosales"]].startswith("J")
+        assert asyncio.run(db.amazon_review_candidates([], today, 30, 100)) == []
+    finally:
+        _admin("DELETE FROM amazon_listing_snapshots WHERE phrase LIKE $1", f"% {tag}")
+        _admin("DELETE FROM phrase_sentiment WHERE phrase LIKE $1", f"% {tag}")
+        _admin("DELETE FROM amazon_review_samples WHERE phrase LIKE $1", f"% {tag}")

@@ -2,7 +2,7 @@
 
 import React from "react";
 import { GlassCard } from "@/components/GlassCard";
-import type { Discovery, FastSeller, RisingSearch } from "@/lib/api";
+import type { Buyers, Discovery, FastSeller, RisingSearch } from "@/lib/api";
 import { cn, plural } from "@/lib/utils";
 
 const BREAKOUT = 5000; // Google reports anything above this as "Breakout"
@@ -53,6 +53,34 @@ function Seller({ s }: { s: FastSeller }) {
   );
 }
 
+function BuyersBlock({ b, divided }: { b: Buyers; divided: boolean }) {
+  const counted = b.positive_pct !== null && b.negative_pct !== null;
+  return (
+    <div className={cn(divided && "mt-4 border-t border-white/[0.08] pt-3")}>
+      <h3 className="text-xs font-mono uppercase tracking-wider text-white/50">What buyers say about this kind of product, read {b.measured_on}</h3>
+      <p className="mt-1 text-sm text-white">
+        {b.reading}
+        {counted && (
+          <span className="ml-2 font-mono text-xs text-white/50">
+            {b.positive_pct}% positive, {b.negative_pct}% negative, from {plural(b.reviews_read, "recent review")}
+            {b.recent_stars !== null && `, averaging ${b.recent_stars.toFixed(1)} stars`}
+          </span>
+        )}
+        {!counted && <span className="ml-2 font-mono text-xs text-white/50">{b.reviews_read} counted so far</span>}
+      </p>
+      {b.praise.length > 0 && <p className="mt-1 text-xs text-white/60">Liked: {b.praise.join(", ")}</p>}
+      {b.complaints.length > 0 && <p className="mt-0.5 text-xs text-white/60">Complaints: {b.complaints.join(", ")}</p>}
+      <p className="mt-1 text-[11px] text-white/40">
+        From recent Amazon reviews of{" "}
+        <a href={b.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-teal-300">
+          this phrase’s best-selling listing
+        </a>
+        , labelled by an AI and counted. It describes this kind of product, not yours.
+      </p>
+    </div>
+  );
+}
+
 export function DiscoveryList({ data }: { data: Discovery }) {
   if (data.tracked === 0) {
     return (
@@ -80,6 +108,11 @@ export function DiscoveryList({ data }: { data: Discovery }) {
               {d.kind === "product" ? d.products.join(", ") : "market idea, not in your catalogue"}
             </span>
           </div>
+          {d.amazon_rating !== null && (
+            <p className="mt-1 text-xs text-white/50" title="Stars averaged over the Amazon listings read, weighted by each listing’s number of reviews">
+              Amazon buyers rate this kind of product {d.amazon_rating.toFixed(1)} of 5
+            </p>
+          )}
           {d.searches.length > 0 && (
             <ul className="mt-2 divide-y divide-white/[0.06]">
               {d.searches.map((s) => (
@@ -103,6 +136,7 @@ export function DiscoveryList({ data }: { data: Discovery }) {
               </p>
             </div>
           )}
+          {d.buyers && <BuyersBlock b={d.buyers} divided={d.searches.length > 0 || d.fast_sellers.length > 0} />}
         </GlassCard>
       ))}
       {waiting > 0 && (

@@ -109,6 +109,18 @@ class Settings(BaseSettings):
     amazon_daily_search_budget: int = 100  # searches a day across all runs (a second stop, in Redis)
     amazon_poll_seconds: int = 240  # how long to wait for the queued searches
 
+    # Amazon reviews (app/connectors/amazon_reviews.py): the most recent reviews of the best-selling listing of a client phrase, read by the
+    # API worker into "what buyers say" on the Discover page (docs/SENTIMENT_PLAN.md). Apify junglee/amazon-reviews-scraper charges $0.005 a
+    # review (measured 2026-10-08), so a phrase costs about $0.20 and is read once a month. The Admin switch `amazon_reviews` is seeded OFF
+    # by migration 0064: nothing is bought until an admin turns it on in Admin -> Sources, and turning it off stops it at once.
+    amazon_reviews_enabled: bool = True
+    amazon_reviews_per_phrase: int = 40
+    amazon_reviews_refresh_days: int = 30
+    amazon_reviews_max_phrases_per_run: int = 5  # at most about $1 a run
+    amazon_reviews_daily_budget: int = 200  # reviews a day across all runs (a second stop, in Redis)
+    amazon_reviews_min_listing_reviews: int = 100  # a listing with fewer reviews is not read: too few to say anything
+    amazon_reviews_timeout_seconds: int = 150  # the Actor keeps crawling after it has its reviews; its 20 came in 40 seconds, then it stalled for 8 minutes
+
     # E-commerce news for the clients' News page (app/connectors/news_rss.py). Public RSS
     # feeds, free; on by default. Every default was fetched live by this service on 2026-10-04.
     # Feeds that answered 403/429 (Practical Ecommerce, Retail TouchPoints, Chain Store Age,

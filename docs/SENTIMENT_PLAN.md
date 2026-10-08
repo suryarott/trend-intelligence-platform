@@ -1,47 +1,50 @@
-# Sentiment analysis of products: plan (not built)
+# Sentiment analysis of products: plan and status
 
-Written 2026-10-06. Goal: for each product (or its phrase), what people say about it and whether it is positive, negative or
-mixed, with the reasons ("runs small", "great grip"), shown beside virality on the catalog page.
+Written 2026-10-06, revised 2026-10-08 after the probe (`docs/SENTIMENT_PROBE_2026-10-08.md`).
+Goal: for each phrase the client sells, what buyers say about this kind of product and whether it is positive, negative or mixed,
+with the reasons ("runs small", "great grip"), shown on the Discover page.
+
+**Status:** Amazon reviews are built (off until an admin switches `amazon_reviews` on). TikTok and YouTube comments were probed and dropped.
 
 ## Where the words come from
 
-| Source | Apify actor (to probe before building) | What it gives | Notes |
+| Source | Actor | Probe result | Decision |
 |---|---|---|---|
-| TikTok comments | `clockworks/tiktok-comments-scraper` | comments on the videos we already sample for virality | cheap to extend: we already hold the video URLs |
-| YouTube comments | `streamers/youtube-comments-scraper` | comments on sampled videos | same |
-| Amazon reviews | `junglee/amazon-reviews-scraper` | star rating and review text for the same kind of product | strongest signal on quality; needs the product's Amazon page (we can find it from the Google Shopping match) |
+| Amazon reviews | `junglee/amazon-reviews-scraper` | $0.005 a review; 20 reviews agreed with the stars 17 times; reasons matched the text | **Built.** 40 recent reviews of the phrase's best-selling listing, once a month per phrase (about $0.20) |
+| TikTok comments | `clockworks/tiktok-comments-scraper` | $0.001 a comment; 18 of 30 labelled "negative" for "t shirt" were jokes about one $780 designer shirt | **Dropped.** Comments on a viral video are about the video |
+| YouTube comments | `streamers/youtube-comments-scraper` | $0.0015 a comment; the sampled video was about British accents: 30 of 30 comments off topic | **Dropped.** The video sample can be entirely off topic |
 
-Prices per result are **[ASSUMPTION]** until probed the way `docs/APIFY_PROBE_2026-10.md` probed the counters: run each actor
-once on a handful of items, compare the bill with the account delta, then write the real figures here. Budget the first
-probe at about $0.50 in total.
+## How it works
 
-## How it would work
-
-1. After the virality videos are sampled, take the top 3 videos per phrase by views and fetch up to 50 comments each.
-2. Batch the comments (about 100 per call) to Gemini with a fixed instruction: label each comment positive, negative,
-   neutral or not about the product, and list at most two reasons. One call per batch; the free tier covers a few hundred
-   calls a day (`app/llm.py` already wraps Gemini).
-3. Store per comment label and per phrase a summary in a new table (`product_sentiment`, one row per phrase per week:
-   counts by label, top reasons, sample size, source mix). Raw comment text is kept only if the client-text storage decision
-   allows it (see `docs/DATA_STORAGE_MAP.md`); the labels and counts are what the screen needs.
-4. Score: share positive minus share negative, shown as a label ("Mostly positive", "Mixed", "Mostly negative") with the
-   sample size beside it. Under 30 comments it says "Not enough comments yet", never a number.
+1. The ingestion engine's daily task `collect_amazon_reviews` (05:30 UTC) takes the client phrases whose newest Amazon snapshot is under 8 days old, picks the
+   listing that sells most (Amazon's own rounded sales, then review count) among those with at least 100 reviews, skips phrases read in the last 30 days or still
+   waiting, and fetches 40 recent reviews for at most 5 phrases a run. Stops: the env flag, the Admin switch (seeded OFF), a daily Redis budget of 200 reviews,
+   the Apify monthly budget, a $0.50 cap per run and a 150-second run timeout (the Actor keeps crawling after it has its reviews).
+2. The reviews are queued in `amazon_review_samples`. The API worker's hourly `label_review_sentiment` sends each phrase's reviews to the LLM in one call
+   (`LLMClient.label_comments`): positive, negative, neutral or off topic for each review, plus up to 3 praise and 3 complaint phrases.
+3. It stores the counts, the average stars, how often the label matched the stars (a quality check) and the reasons in `phrase_sentiment`, one row per phrase per day,
+   and **deletes the review text**. Reviews older than 3 days still in the queue (labelling kept failing) are dropped unread.
+4. `GET /discovery` returns, for the client's own phrases only, `buyers` (the newest reading of the last 90 days) and `amazon_rating` (the review-weighted star
+   average of the newest snapshot's listings, which needs no purchase). The Discover page shows them.
+5. Reading: share positive and share negative among the on-topic reviews. At least 70% positive is "Mostly positive", at least 50% negative is "Mostly negative",
+   otherwise "Mixed". Under 30 on-topic reviews it says "Not enough reviews yet" and shows no percentage. The cut-offs are a choice, not a measurement.
 
 ## Honesty rules
 
-- Comments on a viral video are about the video, not the product. The model labels "not about the product" and those are
-  dropped before counting.
-- Sentiment of a hashtag is not sentiment of the client's product. The column says "about this kind of product", not "about
-  yours", unless the reviews come from that product's own page.
+- The reading is about "this kind of product" (the best seller of the client's search phrase), never about the client's own product. The page says so.
+- A review that is not about the product (a courier complaint, another item) is labelled off topic and not counted.
 - No sentiment feeds the trend or opportunity score until the outcome ledger (`docs/OUTCOME_LEDGER.md`) shows it helps.
+- Review text is third-party text. It is held in the queue table only until it is counted (at most 3 days) and is **not** archived to S3 with the other raw API
+  calls: the project's rules 2 and 5 (`docs/DATA_ACQUISITION_TIERS.md`) allow a short snippet, not the full text. Only the counts and the reasons are kept.
 
 ## Cost shape
 
-For 12 products: 6 phrases x 3 videos x 50 comments = 900 comments a run, a few cents of Apify plus a handful of Gemini
-calls. Amazon reviews add per-review charges: cap at 100 reviews per product. Kept inside the same run budget
-(`ONBOARDING_BUDGET_USD`) and the Apify monthly guard.
+At $0.005 a review, 40 reviews are $0.20 a phrase, read once a month: a client with 12 phrases costs about $2.40 a month, and the engine reads at most 5 phrases
+(about $1) a run. Two other costs: one LLM call per phrase, and nothing for the star average.
 
-## Order of work
+## Not built
 
-1. Probe the three actors (about $0.50). 2. Table and Gemini labelling with a fake in tests. 3. A step in the pipeline after
-"Social buzz". 4. A column on the insights table. 5. Look at 20 labelled comments by hand before trusting any number.
+- A sentiment column per product on the insights table (the reading is per phrase, not per product).
+- A pipeline step that reads reviews when a client uploads products. The daily task catches a new phrase within a day or two, once its Amazon snapshot exists.
+- The reviews of the client's own listing (needs their ASIN).
+- A look at 20 labelled reviews by hand for each new category before trusting a number. The probe did this once for dog beds; do it when the switch is first turned on.

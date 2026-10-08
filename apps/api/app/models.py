@@ -91,7 +91,7 @@ import uuid
 from datetime import date, datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import ARRAY, TIMESTAMP, BigInteger, Boolean, Date, Float, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import ARRAY, TIMESTAMP, BigInteger, Boolean, Date, Float, ForeignKey, Integer, Numeric, SmallInteger, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -1782,6 +1782,45 @@ class AmazonListingSnapshot(Base):
     best_seller: Mapped[bool] = mapped_column(nullable=False, server_default="false")
     amazon_choice: Mapped[bool] = mapped_column(nullable=False, server_default="false")
     captured_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class AmazonReviewSample(Base):
+    """Migration 0064 — a recent Amazon review waiting to be labelled, written by apps/ingestion-engine (app/connectors/amazon_reviews.py) and
+    DELETED by app/tasks/sentiment.py once its label is counted: a queue, not an archive. Public data, no organization_id, no RLS."""
+
+    __tablename__ = "amazon_review_samples"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    phrase: Mapped[str] = mapped_column(String, nullable=False)
+    asin: Mapped[str] = mapped_column(String, nullable=False)
+    review_id: Mapped[str] = mapped_column(String, nullable=False)
+    rating: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    reviewed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    collected_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class PhraseSentiment(Base):
+    """Migration 0064 — what the reviews of a phrase's best-selling Amazon listing say, counted by app/tasks/sentiment.py (rules in app/sentiment.py).
+    The same for every client, read only for the client's own phrases (routers/discovery.py)."""
+
+    __tablename__ = "phrase_sentiment"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    phrase: Mapped[str] = mapped_column(String, nullable=False)
+    asin: Mapped[str] = mapped_column(String, nullable=False)
+    measured_on: Mapped[date] = mapped_column(Date, nullable=False)
+    reviews_read: Mapped[int] = mapped_column(Integer, nullable=False)
+    positive: Mapped[int] = mapped_column(Integer, nullable=False)
+    negative: Mapped[int] = mapped_column(Integer, nullable=False)
+    neutral: Mapped[int] = mapped_column(Integer, nullable=False)
+    off_topic: Mapped[int] = mapped_column(Integer, nullable=False)
+    avg_stars: Mapped[float | None] = mapped_column(Numeric(3, 2), nullable=True)
+    star_agreement: Mapped[float | None] = mapped_column(Numeric(3, 2), nullable=True)
+    praise: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    complaints: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
 class AdminAlert(Base):

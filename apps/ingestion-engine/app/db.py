@@ -79,6 +79,28 @@ amazon_listing_snapshots = Table(
     Column("amazon_choice", Boolean, nullable=False, server_default="false"),
     Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
 )
+# SELECT, INSERT (migration 0064) — recent Amazon reviews waiting for the API worker to count them, from app/connectors/amazon_reviews.py.
+# The worker deletes each review once it is counted.
+amazon_review_samples = Table(
+    "amazon_review_samples",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()),
+    Column("phrase", String, nullable=False),
+    Column("asin", String, nullable=False),
+    Column("review_id", String, nullable=False),
+    Column("rating", Integer, nullable=False),
+    Column("title", Text, nullable=True),
+    Column("body", Text, nullable=False),
+    Column("reviewed_on", Date, nullable=True),
+    Column("collected_at", TIMESTAMP(timezone=True), server_default=func.now()),
+)
+# SELECT only (migration 0064) — written by the API worker; read here to know which phrases were read recently.
+phrase_sentiment = Table(
+    "phrase_sentiment",
+    metadata,
+    Column("phrase", String, nullable=False),
+    Column("measured_on", Date, nullable=False),
+)
 # SELECT only (migration 0060/0061) — the admin on/off switches the API writes.
 platform_switches = Table(
     "platform_switches",
@@ -301,6 +323,35 @@ async def amazon_snapshot_dates(phrases: list[str]) -> dict[str, date]:
             .group_by(amazon_listing_snapshots.c.phrase)
         )
         return {phrase: day for phrase, day in rows}
+
+
+async def insert_review_samples(rows: list[dict]) -> int:
+    """rows from connectors/amazon_reviews.parse_reviews. A review already queued (same ASIN and review id) is not queued twice."""
+    return await _insert_snapshot_rows(amazon_review_samples, rows, ["asin", "review_id"])
+
+
+async def amazon_review_candidates(phrases: list[str], today: date, refresh_days: int, min_reviews: int) -> list[tuple[str, str]]:
+    """[(phrase, ASIN)] in the order of `phrases`: the listing that sells most in the phrase's newest Amazon snapshot (Amazon's own rounded
+    sales figure, then review count), when that snapshot is under 8 days old and the listing has at least `min_reviews` reviews. Phrases
+    whose buyers were read in the last `refresh_days` days, or whose reviews are still waiting to be counted, are left out."""
+    if not phrases:
+        return []
+    snap, samples, read = amazon_listing_snapshots, amazon_review_samples, phrase_sentiment
+    async with session() as db:
+        listings = (await db.execute(
+            select(snap.c.phrase, snap.c.captured_on, snap.c.asin, snap.c.reviews, snap.c.bought_past_month)
+            .where(snap.c.phrase.in_(phrases), snap.c.captured_on >= today - timedelta(days=8))
+        )).all()
+        done = {r[0] for r in await db.execute(select(read.c.phrase).where(read.c.phrase.in_(phrases), read.c.measured_on >= today - timedelta(days=refresh_days)))}
+        waiting = {r[0] for r in await db.execute(select(samples.c.phrase).where(samples.c.phrase.in_(phrases)).distinct())}
+    newest: dict[str, date] = {}
+    for phrase, day, *_ in listings:
+        newest[phrase] = max(day, newest.get(phrase, day))
+    best: dict[str, tuple[int, int, str]] = {}
+    for phrase, day, asin, reviews, bought in listings:
+        if day == newest[phrase] and (reviews or 0) >= min_reviews:
+            best[phrase] = max(best.get(phrase, (-1, -1, "")), (bought or 0, reviews or 0, asin))
+    return [(p, best[p][2]) for p in phrases if p in best and p not in done and p not in waiting]
 
 
 async def switch_is_on(name: str) -> bool:

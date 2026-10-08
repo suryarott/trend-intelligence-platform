@@ -445,7 +445,7 @@ class RunOutcome:
     problem: str | None  # None only for a clean SUCCEEDED run
 
 
-async def _run_actor(client: httpx.AsyncClient, actor_id: str, run_input: dict, max_items: int) -> RunOutcome:
+async def _run_actor(client: httpx.AsyncClient, actor_id: str, run_input: dict, max_items: int, timeout_seconds: int = ACTOR_RUN_TIMEOUT_SECONDS) -> RunOutcome:
     """Start the run, poll until it's terminal, then read its dataset.
 
     Not Apify's one-call `run-sync-get-dataset-items`: live-tested
@@ -468,7 +468,7 @@ async def _run_actor(client: httpx.AsyncClient, actor_id: str, run_input: dict, 
         await client.post(
             f"{API_BASE}/acts/{actor_path}/runs",
             params={
-                "timeout": ACTOR_RUN_TIMEOUT_SECONDS,
+                "timeout": timeout_seconds,
                 "waitForFinish": 0,
                 "maxItems": max_items,
                 "maxTotalChargeUsd": settings.apify_max_charge_usd_per_run,
@@ -477,7 +477,7 @@ async def _run_actor(client: httpx.AsyncClient, actor_id: str, run_input: dict, 
         )
     )
     run = started["data"]
-    deadline = time.monotonic() + POLL_DEADLINE_SECONDS
+    deadline = time.monotonic() + timeout_seconds + (POLL_DEADLINE_SECONDS - ACTOR_RUN_TIMEOUT_SECONDS)
     while run.get("status") not in _TERMINAL:
         if time.monotonic() > deadline:
             # Backstop only — the Actor's own timeout should have ended it.

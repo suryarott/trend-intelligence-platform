@@ -1,16 +1,20 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { Discovery, DiscoveryPhrase, FastSeller } from "@/lib/api";
+import type { Buyers, Discovery, DiscoveryPhrase, FastSeller } from "@/lib/api";
 import { DiscoveryList, growthText } from "@/components/DiscoveryList";
 
 const phrase = (over: Partial<DiscoveryPhrase> = {}): DiscoveryPhrase => ({
   phrase: "yoga mat", kind: "product", products: ["Cork Yoga Mat"],
   searches: [{ query: "best eco friendly yoga mat", growth_pct: 4250, days_seen: 2, new_words: ["eco", "friendly"], in_catalogue: false, shares_words: true }],
-  fast_sellers: [], amazon_checked: null,
+  fast_sellers: [], amazon_checked: null, amazon_rating: null, buyers: null,
   ...over,
 });
 const seller = (over: Partial<FastSeller> = {}): FastSeller => ({
   asin: "B1", title: "Resistance Bands for Working Out", price: 6.39, reviews: 552, bought_past_month: 10000, bought_before: null, url: "https://www.amazon.com/dp/B1", ...over,
+});
+const buyers = (over: Partial<Buyers> = {}): Buyers => ({
+  reading: "Mostly positive", reviews_read: 38, positive_pct: 89, negative_pct: 5, recent_stars: 4.6, praise: ["Soft and comfortable", "Easy to clean"],
+  complaints: ["Takes time to fluff"], measured_on: "2026-10-09", url: "https://www.amazon.com/dp/B0759JPRKY", ...over,
 });
 const data = (over: Partial<Discovery> = {}): Discovery => ({ tracked: 1, phrases: [phrase()], ...over });
 
@@ -49,6 +53,33 @@ describe("DiscoveryList", () => {
     expect(screen.getByText("1 review")).toBeTruthy();
     expect(screen.getByText(/Amazon’s own rounded count/)).toBeTruthy();
     expect(screen.queryByText(/^adds/)).toBeNull(); // no rising searches here
+  });
+
+  it("shows what buyers say with the shares, the reasons, the listing read and the warning that it is about the kind of product", () => {
+    render(<DiscoveryList data={data({ phrases: [phrase({ searches: [], buyers: buyers() })] })} />);
+    expect(screen.getByText(/What buyers say about this kind of product, read 2026-10-09/)).toBeTruthy();
+    expect(screen.getByText("Mostly positive")).toBeTruthy();
+    expect(screen.getByText(/89% positive, 5% negative, from 38 recent reviews, averaging 4.6 stars/)).toBeTruthy();
+    expect(screen.getByText("Liked: Soft and comfortable, Easy to clean")).toBeTruthy();
+    expect(screen.getByText("Complaints: Takes time to fluff")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /best-selling listing/ }).getAttribute("href")).toBe("https://www.amazon.com/dp/B0759JPRKY");
+    expect(screen.getByText(/describes this kind of product, not yours/)).toBeTruthy();
+  });
+
+  it("gives no percentages and no verdict beyond \"Not enough reviews yet\" when too few reviews were counted", () => {
+    render(<DiscoveryList data={data({ phrases: [phrase({ buyers: buyers({ reading: "Not enough reviews yet", reviews_read: 12, positive_pct: null, negative_pct: null, praise: [], complaints: [] }) })] })} />);
+    expect(screen.getByText("Not enough reviews yet")).toBeTruthy();
+    expect(screen.getByText("12 counted so far")).toBeTruthy();
+    expect(screen.queryByText(/% positive/)).toBeNull();
+    expect(screen.queryByText(/^Liked:/)).toBeNull();
+  });
+
+  it("shows the Amazon star rating of the listings only when there is one", () => {
+    const { rerender } = render(<DiscoveryList data={data({ phrases: [phrase({ amazon_rating: 4.4 })] })} />);
+    expect(screen.getByText("Amazon buyers rate this kind of product 4.4 of 5")).toBeTruthy();
+    rerender(<DiscoveryList data={data()} />);
+    expect(screen.queryByText(/Amazon buyers rate/)).toBeNull();
+    expect(screen.queryByText(/What buyers say/)).toBeNull();
   });
 
   it("shows neither block for a phrase that has no fast sellers", () => {

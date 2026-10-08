@@ -32,6 +32,7 @@ SCHEDULE: dict[str, Cadence] = {
     "check_batch_jobs": Cadence("every 10 minutes", 1),
     "publish_client_seed_keywords": Cadence("every hour", 3),
     "classify_news": Cadence("every hour", 3),
+    "label_review_sentiment": Cadence("every hour", 3),
     "plan_price_checks": Cadence("every hour", 3),
     "send_scheduled_reports": Cadence("every hour", 3),
     "map_products_to_trends": Cadence("every 2 hours", 6),
@@ -57,6 +58,7 @@ SCHEDULE: dict[str, Cadence] = {
     "collect_apify_social": Cadence("daily", 36, silent_when_off=True),
     "collect_social_counters": Cadence("daily", 36, silent_when_off=True),
     "collect_amazon_snapshots": Cadence("daily", 36, silent_when_off=True),
+    "collect_amazon_reviews": Cadence("daily", 36, silent_when_off=True),
 }
 
 # Recorded in job_runs but not on a schedule worth watching: started by a person or an upload, or pollers that run every minute and

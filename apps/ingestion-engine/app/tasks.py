@@ -14,6 +14,7 @@ from app.client_keywords import refresh_client_keywords
 from app.query_sets import client_keywords
 from app.config import settings
 from app.db import (
+    amazon_review_candidates,
     amazon_snapshot_dates,
     client_seed_keywords,
     hashtags_counted_today,
@@ -21,6 +22,7 @@ from app.db import (
     insert_amazon_snapshots,
     insert_news_articles,
     insert_raw_signals,
+    insert_review_samples,
     insert_social_counters,
     insert_trending_hashtags,
     is_enabled_in_admin,
@@ -343,6 +345,48 @@ async def _run_amazon_snapshots() -> dict:
         "failed": result.failed[:10], "cost_usd": round(result.cost_usd, 4),
     }
     logger.info("amazon_snapshots: %s", summary)
+    return summary
+
+
+@celery_app.task(name="app.tasks.run_amazon_reviews")
+def run_amazon_reviews() -> dict:
+    return asyncio.run(track_run("collect_amazon_reviews", _run_amazon_reviews()))
+
+
+async def _run_amazon_reviews() -> dict:
+    """Recent reviews of the best-selling Amazon listing of each client phrase (app/connectors/amazon_reviews.py), queued for the API worker to
+    count into "what buyers say". Each phrase is read once per `amazon_reviews_refresh_days`. Not a trend source, so no Admin -> Sources row:
+    the Admin switch `amazon_reviews` (seeded OFF, migration 0064), the daily review budget and the Apify monthly budget are its stops. A
+    switched-off run returns without a reason on purpose: a feature nobody has turned on yet is not a problem to alert admins about."""
+    if not settings.amazon_reviews_enabled:
+        return {"skipped_disabled": True}
+    if not settings.apify_api_token:
+        return {"skipped_disabled": True, "reason": "amazon_reviews_enabled but apify_api_token is not set"}
+    if not await switch_is_on("amazon_reviews"):
+        return {"skipped_disabled": True}
+    from app.connectors.amazon_reviews import fetch_reviews
+    from app.connectors.apify_social import ApifyBudgetReached
+
+    phrases = await client_seed_keywords()  # the clients' own products first
+    if not phrases:
+        return {"phrases": 0}
+    today = datetime.now(timezone.utc).date()
+    due = (await amazon_review_candidates(phrases, today, settings.amazon_reviews_refresh_days, settings.amazon_reviews_min_listing_reviews))[
+        : settings.amazon_reviews_max_phrases_per_run
+    ]
+    if not due:
+        return {"phrases": len(phrases), "due": 0}
+    if not await try_reserve("apify_amazon_reviews", settings.amazon_reviews_daily_budget, period="day", cost=len(due) * settings.amazon_reviews_per_phrase):
+        return {"skipped_disabled": True, "reason": "the daily Amazon reviews budget is used up"}
+    try:
+        result = await fetch_reviews(due, today)
+    except ApifyBudgetReached as exc:  # shown as a skipped paid call in the batch alerts on purpose
+        return {"skipped_disabled": True, "reason": str(exc)}
+    summary = {
+        "phrases": len(phrases), "due": len(due), "queued": await insert_review_samples(result.rows),
+        "failed": result.failed[:10], "cost_usd": round(result.cost_usd, 4),
+    }
+    logger.info("amazon_reviews: %s", summary)
     return summary
 
 
