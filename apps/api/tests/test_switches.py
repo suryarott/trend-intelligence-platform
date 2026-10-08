@@ -94,9 +94,10 @@ async def test_a_missing_or_unreadable_switch_counts_as_on(admin_conn, analysis_
 
 
 async def test_a_paused_analysis_is_visible_to_clients_and_an_upload_says_why_instead_of_starting(admin_conn, make_org, asgi_app, analysis_switch, monkeypatch):
-    from app.tasks import catalog as catalog_task, onboarding
+    from app.tasks import catalog as catalog_task, client_graph, onboarding
     from tests.test_catalog_and_sales import _upload
 
+    monkeypatch.setattr(client_graph.build_client_graph_task, "delay", lambda *a, **k: None)  # CI has no Redis
     started = []
 
     async def fake_start(org_id, trigger, upload_id=None, user_id=None):
