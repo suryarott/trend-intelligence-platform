@@ -7,6 +7,9 @@ when something doesn't. It assumes the reader has read `README.md`'s
 `## Status` section (what's built, sprint by sprint) — this document is
 about *running* the built system, not describing it again.
 
+> **Updated 2026-10-09.** The plan, the budget, the schedule and the success measures for the pilot are in [PILOT_PLAN.md](PILOT_PLAN.md); production could not measure the targets in
+> section 5 below (3 validated trends and no opportunity above IGNORE). Sections 1, 2 and 5 are corrected for what the product is now; sections 3 and 6 still hold.
+
 ## 1. Before onboarding the first brand
 
 - [ ] A real deployment target exists (this runbook assumes `docker compose`
@@ -14,56 +17,27 @@ about *running* the built system, not describing it again.
   [Known Gaps](#4-known-gaps--what-a-real-pilot-still-needs) below;
   `ENVIRONMENT` must **not** be `local` in that environment, since every
   dev-login/dev-admin-signup endpoint 404s outside it on purpose).
-- [ ] A paid AI model is configured: `LLM_PROVIDER=gemini` with `GEMINI_API_KEY`
-  (Gemini 3.8 Flash), or `ANTHROPIC_API_KEY` (`LLM_PROVIDER=anthropic`, the default). Every LLM-backed step (canonicalization, classification,
-  attribute extraction, audience inference, explanation generation)
-  silently degrades to a neutral fallback without one — the platform
-  still runs, but recommendations lose most of their value. Confirm real
-  keys with:
-  `docker compose exec api python -c "from app.config import settings; assert settings.anthropic_api_key"`
-  A cost-conscious pilot can run `LLM_PROVIDER=ollama` instead (the
-  `ollama` docker-compose service, no external API/cost) — see
-  `app/config.py`'s `llm_provider` docstring; expect noticeably lower
-  classification/explanation quality from its small (3B) default model,
-  which is why Anthropic stays the recommended default for a real pilot.
-  Trend/product `category` specifically also has a fully local,
-  non-LLM fallback either way (`app/category_classifier.py`) — the one
-  step of the five above that keeps working even with neither key set.
-- [ ] At least one platform_admin identity exists for your team, created
-  via the real (non-dev) identity path once Clerk is wired — see
-  `apps/api/app/auth/identity.py`'s `verify_clerk_token`. The
-  `/auth/dev-admin-signup` bootstrap used throughout this codebase's own
-  smoke tests is `environment == "local"`-gated and unavailable outside it.
+- [ ] A paid AI model is configured: `LLM_PROVIDER=gemini` with `GEMINI_API_KEY` (Gemini 3.8 Flash), and `OPENROUTER_API_KEY` so OpenRouter answers if Gemini fails (an ordered list of
+  two free Nemotron models and a paid one, `app/config.py`). Every LLM-backed step (canonicalization, classification, attribute extraction, audience inference, explanation generation,
+  buyer-review labelling) silently degrades to a neutral fallback without one. Check on the server: `docker exec <api container> python -c "from app.config import settings; assert settings.gemini_api_key"`.
+  Trend and product `category` also has a local, non-LLM fallback (`app/category_classifier.py`).
+- [ ] At least one platform_admin identity exists for your team. Sign-in runs through Clerk on production (`CLERK_ISSUER`, `CLERK_SECRET_KEY`); `ENVIRONMENT` must be `production`, and the
+  dev-login and dev-admin-signup endpoints then return 404 (checked on 2026-10-09). The interactive API docs are closed in production.
 - [ ] `scoring_rules` has exactly one `active = true` row (BR-018) —
   confirm via `GET /admin/scoring-rules`. The weights it carries are all
   `[ASSUMPTION]`-marked in the source spec (§18-21) — pilot outcome data is
   what actually validates them (§41, "What Must Be Validated Before
   Spending Heavily", item 2). Don't hand-tune them per-brand before the
   first pilot cohort's data exists to justify it.
-- [ ] Confirm the ingestion sources you intend to run are what you think
-  they are: `GET /admin/sources`. Google Trends, Reddit, and web scraping
-  all run in the separate `ingestion-engine` service now (2026-09
-  ingestion-engine split — see README and `apps/ingestion-engine/README.md`),
-  not this app — their env flags (`GOOGLE_TRENDS_CONNECTOR_ENABLED`,
-  `REDDIT_CONNECTOR_ENABLED` + credentials, `SCRAPE_CONNECTOR_ENABLED` +
-  `SCRAPE_TARGETS_JSON`) live in `apps/ingestion-engine/.env`, and each
-  source stays `STUB` here until the operator makes that actual ToS/
-  credential/target-list decision. Web scraping ships pointed at two
-  `books.toscrape.com` pages by default (a real scraping-practice site,
-  not a production target) purely so the pipeline is testable out of the
-  box — add real targets deliberately before relying on it for a pilot. A
-  pilot brand's trend coverage is only as good as this source list; set
-  expectations with the design partner accordingly. New:
-  `GET /admin/ingestion` shows what's actually been staged/picked up per
-  source, not just the on/off flag.
+- [ ] Confirm the data sources are what you think they are: Admin → Sources lists each collector (Google Trends, DataForSEO keywords, the Apify social platforms) and the platform switches
+  (the upload analysis, Amazon snapshots, Amazon reviews). The web scraper, Reddit's official API and the Anthropic backend were removed. A brand's trend coverage is only as good as this
+  list; set expectations with the design partner accordingly. `GET /admin/ingestion` shows what has actually been staged per source.
 - [ ] Confirm the scheduler is actually running: `docker compose ps` should
   show a `beat` service alongside `worker`. Without it, nothing —
   including the seed list — ingests or scores on its own; every job needs
   a manual `[Retry]` from Admin Monitoring instead.
-- [ ] Confirm `ingestion-engine` and `ingestion-engine-beat` are also up
-  (`docker compose ps`) — without them, `google_trends`/`reddit`/
-  `web_scraping` never produce anything to stage, regardless of what
-  their env flags say.
+- [ ] Confirm `ingestion-engine` and `ingestion-engine-beat` are also up (`docker ps` on the server) — without them no collector produces anything, whatever the switches say. Admin →
+  Monitoring shows each collector's last run and flags one that has not run for too long, and the batch job alerts email the platform admins about failures and missed runs.
 
 ## 2. Onboarding one design-partner brand
 
@@ -92,12 +66,9 @@ about *running* the built system, not describing it again.
    in [Known Gaps](#4-known-gaps--what-a-real-pilot-still-needs).
 5. **Alerts** (`/alerts`) — set up at least one rule (e.g. "Opportunity >
    75") so the client doesn't have to remember to check the dashboard.
-6. **Reports** (`/reports`) — schedule a weekly digest. Note it's an HTML
-   digest, not a PDF (`GeneratedReport.format == "html"` — no PDF renderer
-   is wired; see `app/tasks/reports.py`'s docstring), and the email-send
-   step honestly fails (no SMTP integration exists) — the report is real
-   and viewable in-app either way, but don't tell a design partner to
-   expect an email yet.
+6. **Reports** (`/reports`) — schedule a weekly digest. It is an HTML digest shown in the app and sent by email (Resend) to the organization's users; it has no PDF form.
+7. **Prices** (`/pricing`) — open each of the top products and choose "Follow prices" (up to 60 products); the Pricing screen then shows where each price sits against the market,
+   re-read weekly, and an alert rule of type "the market for a product I follow changes" tells them when a competitor undercuts them.
 
 ## 3. What to check when something looks wrong
 
@@ -184,6 +155,10 @@ touched because there's been nowhere to deploy to yet:
   enough to notice, not necessarily before pilot kickoff.
 
 ## 5. Pilot success metrics (§41)
+
+> **Updated 2026-10-09.** Precision@10 and adoption below need opportunities. Production held 3 validated trends and no opportunity above IGNORE, so they cannot be measured yet; the pilot is
+> judged on the measures in [PILOT_PLAN.md](PILOT_PLAN.md) section 5 (first analysis, things each brand did, data coverage, correctness reports, willingness to pay), which Admin → Pilot Metrics now
+> shows under "What each client did". Keep tracking the two targets below: they will mean something if the trend corpus grows.
 
 Track these explicitly per design-partner brand, not just in aggregate —
 §41's own point: only real pilot data can validate whether the scoring

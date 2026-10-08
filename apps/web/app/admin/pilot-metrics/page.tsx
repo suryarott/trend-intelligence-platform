@@ -6,6 +6,7 @@ import { GlassCard } from "@/components/GlassCard";
 import { StatusBadge } from "@/components/StatusBadge";
 import { DataTable, Column } from "@/components/DataTable";
 import { AdminOutcomes } from "@/components/AdminOutcomes";
+import { PilotActivity } from "@/components/PilotActivity";
 import { AlertTriangle, Target } from "lucide-react";
 import { AdminPilotMetrics, AdminPilotMetricsRow, ApiError, getPilotMetrics } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
@@ -175,6 +176,8 @@ export default function AdminPilotMetricsPage() {
               pageSize={10}
               emptyMessage="No client organizations yet."
             />
+
+            {session && <PilotActivity token={session.accessToken} days={days} />}
 
             {session && <AdminOutcomes token={session.accessToken} />}
 

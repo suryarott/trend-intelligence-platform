@@ -15,6 +15,9 @@ dismissed items would hide exactly the misses precision should count.
 
 Cross-tenant, so it reads through get_admin_db() (app_admin, BYPASSRLS,
 SELECT-only; migration 0038 grants the two tables it needs).
+
+Both targets need opportunities, and on 2026-10-09 production held 3 validated trends and no opportunity above IGNORE, so neither can be
+measured yet. `/admin/pilot-metrics/activity` counts what a client does instead, from tables that already record it (no click tracking).
 """
 
 from __future__ import annotations
@@ -24,12 +27,15 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CurrentUser, require_role
 from app.db import get_admin_db
-from app.models import Opportunity, OpportunityFeedback, Organization, TrendRelevanceScore
+from app.models import (
+    DemandEvent, OnboardingRun, Opportunity, OpportunityFeedback, Organization, PriceEvent, Product, ProductPriceTracking,
+    PurchaseOverride, ResearchReport, TrendRelevanceScore,
+)
 
 router = APIRouter(prefix="/admin/pilot-metrics", tags=["admin"])
 _ADMIN_ROLES = ("super_admin", "platform_admin")
@@ -125,3 +131,87 @@ async def get_pilot_metrics(
     admin_db: AsyncSession = Depends(get_admin_db),
 ) -> PilotMetricsResponse:
     return await compute_pilot_metrics(admin_db, days)
+
+
+# --- what each client does: counted from the records their actions leave ---------------------------------------------------------------
+
+
+class PilotActivityRow(BaseModel):
+    organization_id: uuid.UUID
+    organization_name: str
+    joined_at: datetime
+    products: int
+    first_value_minutes: float | None  # from the client existing to their first finished analysis; None until one has finished
+    analysis_runs: int  # in the window
+    followed_prices: int  # products whose prices they follow now
+    price_changes: int  # market changes found for them in the window ...
+    demand_signals: int  # ... and demand signals
+    actions: int  # deliberate things in the window: a product followed, a change or signal acknowledged, a buy-list line overridden, a research report, an opportunity rated
+    last_activity_at: datetime | None  # the latest of those, or of an analysis run
+
+
+class PilotActivityResponse(BaseModel):
+    window_days: int
+    organizations: list[PilotActivityRow]
+
+
+async def _counts(admin_db: AsyncSession, column, *where) -> dict[uuid.UUID, int]:
+    rows = await admin_db.execute(select(column, func.count()).where(*where).group_by(column))
+    return {org: n for org, n in rows.all()}
+
+
+async def _latest(admin_db: AsyncSession, org_column, stamp, *where) -> dict[uuid.UUID, datetime]:
+    rows = await admin_db.execute(select(org_column, func.max(stamp)).where(*where, stamp.is_not(None)).group_by(org_column))
+    return {org: at for org, at in rows.all()}
+
+
+async def compute_pilot_activity(admin_db: AsyncSession, window_days: int) -> PilotActivityResponse:
+    since = datetime.now(timezone.utc) - timedelta(days=window_days)
+    orgs = (await admin_db.execute(select(Organization).where(Organization.status != "platform").order_by(Organization.created_at))).scalars().all()
+    products = await _counts(admin_db, Product.organization_id, Product.status != "watchlist")
+    runs = await _counts(admin_db, OnboardingRun.organization_id, OnboardingRun.created_at >= since)
+    followed = await _counts(admin_db, ProductPriceTracking.organization_id, ProductPriceTracking.status == "active")
+    price_found = await _counts(admin_db, PriceEvent.organization_id, PriceEvent.created_at >= since)
+    demand_found = await _counts(admin_db, DemandEvent.organization_id, DemandEvent.created_at >= since)
+    first_done = dict((await admin_db.execute(
+        select(OnboardingRun.organization_id, func.min(OnboardingRun.finished_at)).where(OnboardingRun.status == "completed").group_by(OnboardingRun.organization_id)
+    )).all())
+
+    # Each source of "the client did something": (how many in the window, when the latest was).
+    sources = [
+        (await _counts(admin_db, ProductPriceTracking.organization_id, ProductPriceTracking.created_at >= since),
+         await _latest(admin_db, ProductPriceTracking.organization_id, ProductPriceTracking.created_at)),
+        (await _counts(admin_db, PriceEvent.organization_id, PriceEvent.acknowledged_at >= since),
+         await _latest(admin_db, PriceEvent.organization_id, PriceEvent.acknowledged_at)),
+        (await _counts(admin_db, DemandEvent.organization_id, DemandEvent.acknowledged_at >= since),
+         await _latest(admin_db, DemandEvent.organization_id, DemandEvent.acknowledged_at)),
+        (await _counts(admin_db, PurchaseOverride.organization_id, PurchaseOverride.created_at >= since),
+         await _latest(admin_db, PurchaseOverride.organization_id, PurchaseOverride.created_at)),
+        (await _counts(admin_db, ResearchReport.organization_id, ResearchReport.created_at >= since),
+         await _latest(admin_db, ResearchReport.organization_id, ResearchReport.created_at)),
+        (await _counts(admin_db, OpportunityFeedback.organization_id, OpportunityFeedback.created_at >= since),
+         await _latest(admin_db, OpportunityFeedback.organization_id, OpportunityFeedback.created_at)),
+    ]
+    last_run = await _latest(admin_db, OnboardingRun.organization_id, OnboardingRun.created_at)
+
+    rows = []
+    for org in orgs:
+        stamps = [latest[org.id] for _, latest in sources if org.id in latest] + ([last_run[org.id]] if org.id in last_run else [])
+        done = first_done.get(org.id)
+        rows.append(PilotActivityRow(
+            organization_id=org.id, organization_name=org.name, joined_at=org.created_at, products=products.get(org.id, 0),
+            first_value_minutes=round((done - org.created_at).total_seconds() / 60, 1) if done else None,
+            analysis_runs=runs.get(org.id, 0), followed_prices=followed.get(org.id, 0),
+            price_changes=price_found.get(org.id, 0), demand_signals=demand_found.get(org.id, 0),
+            actions=sum(counts.get(org.id, 0) for counts, _ in sources), last_activity_at=max(stamps) if stamps else None,
+        ))
+    return PilotActivityResponse(window_days=window_days, organizations=rows)
+
+
+@router.get("/activity", response_model=PilotActivityResponse)
+async def get_pilot_activity(
+    days: int = Query(14, ge=1, le=365, description="Window: what each client did in the last N days (pilot = 14)"),
+    current_user: CurrentUser = Depends(require_role(*_ADMIN_ROLES)),
+    admin_db: AsyncSession = Depends(get_admin_db),
+) -> PilotActivityResponse:
+    return await compute_pilot_activity(admin_db, days)

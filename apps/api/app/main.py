@@ -40,7 +40,9 @@ from app.routers import (
     trends,
 )
 
-app = FastAPI(title="Trend Intelligence API", version="0.1.0")
+# In production the interactive docs and the OpenAPI schema are not served: they list every route to anyone who asks. Local and test runs keep them.
+_DOCS = {} if settings.environment != "production" else {"docs_url": None, "redoc_url": None, "openapi_url": None}
+app = FastAPI(title="Trend Intelligence API", version="0.1.0", **_DOCS)
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
@@ -59,9 +61,9 @@ app.include_router(organizations.router)
 app.include_router(business_profiles.router)
 app.include_router(products.router)
 app.include_router(pricing.router)
+app.include_router(pricing_overview.router)
 app.include_router(forecasting.router)
 app.include_router(demand_events.router)
-app.include_router(pricing_overview.router)
 app.include_router(pipeline.router)
 app.include_router(trends.router)
 app.include_router(opportunities.router)

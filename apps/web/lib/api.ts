@@ -951,6 +951,30 @@ export function getPilotMetrics(token: string, days = 14) {
   return request<AdminPilotMetrics>(`/admin/pilot-metrics?days=${days}`, { token });
 }
 
+/** What each client did in the window, counted from the records their actions leave (apps/api/app/routers/admin_pilot_metrics.py). */
+export interface AdminPilotActivityRow {
+  organization_id: string;
+  organization_name: string;
+  joined_at: string;
+  products: number;
+  first_value_minutes: number | null;
+  analysis_runs: number;
+  followed_prices: number;
+  price_changes: number;
+  demand_signals: number;
+  actions: number;
+  last_activity_at: string | null;
+}
+
+export interface AdminPilotActivity {
+  window_days: number;
+  organizations: AdminPilotActivityRow[];
+}
+
+export function getPilotActivity(token: string, days = 14) {
+  return request<AdminPilotActivity>(`/admin/pilot-metrics/activity?days=${days}`, { token });
+}
+
 // --- manual opportunity search ------------------------------------------------------
 
 export interface ExploreResult {
