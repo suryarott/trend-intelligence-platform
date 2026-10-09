@@ -147,10 +147,11 @@ def _result_to_signal(item: dict) -> dict | None:
     search_volume = int(item.get("search_volume") or 0)
 
     trend_note = ""
-    volumes = item.get("monthly_searches") or []
+    # DataForSEO lists the months NEWEST first (checked against the stored responses, 2026-10-08),
+    # not oldest-to-newest as this comment used to say; sorting means the order cannot matter.
+    volumes = sorted(item.get("monthly_searches") or [], key=lambda v: (v.get("year") or 0, v.get("month") or 0))
     if len(volumes) > RECENT_MONTHS:
-        # DataForSEO returns oldest-to-newest, same as Google Ads API —
-        # same naive recent-vs-rest comparison as keyword_planner.py's
+        # Same naive recent-vs-rest comparison as keyword_planner.py's
         # _idea_to_signal, not a forecast (module docstring there).
         recent = sum(v.get("search_volume") or 0 for v in volumes[-RECENT_MONTHS:]) / RECENT_MONTHS
         older_slice = volumes[:-RECENT_MONTHS]

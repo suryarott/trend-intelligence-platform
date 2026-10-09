@@ -131,7 +131,13 @@ def _growth_pct(monthly_searches: list[dict]) -> float | None:
     dataforseo_keywords.py's _result_to_signal — not a forecast, just a
     directional signal DemandSignal (§3.2) treats as one input among
     several. None (not 0) when there isn't enough history to compare,
-    so the caller can tell "flat" from "unknown" — see keyword_cache.py."""
+    so the caller can tell "flat" from "unknown" — see keyword_cache.py.
+
+    DataForSEO lists the months NEWEST first (checked against the stored responses, 2026-10-08);
+    this used to take the last three list entries as "recent", which are the oldest, so every
+    growth came out with the wrong sign (camping gear in October: +84% instead of -80%). The
+    months are sorted here so the order of the list can never matter."""
+    monthly_searches = sorted(monthly_searches, key=lambda m: (m.get("year") or 0, m.get("month") or 0))
     if len(monthly_searches) <= RECENT_MONTHS:
         return None
     recent = sum(m.get("search_volume") or 0 for m in monthly_searches[-RECENT_MONTHS:]) / RECENT_MONTHS
