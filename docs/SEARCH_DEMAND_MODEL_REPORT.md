@@ -5,10 +5,10 @@ Written 2026-10-09. Plan: `docs/DATAFORSEO_TRAINING_DATA_PLAN.md` (steps 2 to 5 
 ## The short answer
 
 1. **A model can predict next quarter's search growth, and almost all of what it predicts is seasonality.** On months it never saw (July 2025 to May 2026), on a keyword list chosen without looking at growth, 94% of the model's 50 best picks each month really grew by 20% or more. Picking at random gives 21%.
-2. **Today's calculation is worse than useless, because it had the wrong sign.** DataForSEO lists months newest first; our code read them as oldest first, so a falling keyword showed as rising. Production stored "camping gear" at **+84%** in October; the correct figure is **-80%**. Fixed in code and tested (commit `b87a90e`, not pushed, not deployed). It fed the demand signal, the category rollup and the product insights panel.
+2. **Today's calculation is worse than useless, because it had the wrong sign.** DataForSEO lists months newest first; our code read them as oldest first, so a falling keyword showed as rising. Production stored "camping gear" at **+84%** in October; the correct figure is **-80%**. Fixed, tested and **deployed 2026-10-09** (commit `b87a90e`). It fed the demand signal, the category rollup and the product insights panel.
 3. **A two-line seasonal rule gets most of the way there.** "Take the smaller of the last two years' rise in this same window" picks 89% right. The model adds 4 points on that measure (wins only 6 of 11 months), which is short of the plan's +10 bar *against this rule*. Across all keywords, not just the top 50, the model is clearly more accurate: error 13% lower than the rule, correlation 0.75 against 0.57.
 4. **Not shown: telling a real breakout from a seasonal ramp.** The plan hoped a model could. The test for it (growth beyond the seasonal expectation) looked like 84% precision, but the picks turned out to be keywords the seasonal rule expected to crash that crashed less. It is not breakout detection.
-5. **Nothing is live.** Whether to wire it in is your call (section 7).
+5. **The model is not live; the sign fix is.** Whether to wire the model in is your call (section 7).
 
 ## 1. What was built and what it cost
 
@@ -78,7 +78,7 @@ The model's ten deciles are in order: the 10% it ranked lowest grew 3% of the ti
 
 Both DataForSEO connectors compared "the last three list entries" with "the rest", assuming oldest-first. The real responses are newest-first (checked against stored S3 objects: first entry 2026-09 or 2026-08, last 2025-09 or 2025-10). The ingestion engine's code comment even said the opposite. Evidence from production: stored `search_volume_growth_pct` for camping gear +84.36 (correct: -79.5), snack box +49.59 (-33.5), outdoor jacket -31.54 (+46.7), cat toys -24.83 (+19.7). The wording of keyword signals ("up 20% vs. the prior period") was inverted too.
 
-Fixed by sorting months before comparing, in both connectors, with 7 tests that fail if the bug returns. **Not yet deployed.** When it is: the stored growth for every product keyword changes sign wherever the old number was wrong, so DemandSignal and the category rollup move at the next weekly refresh (Monday), or after `product_keyword_refresh` is run by hand. Corrected growth describes the past correctly; it is a poor predictor of the next quarter (0.22 above), which is a reason not to lean on it.
+Fixed by sorting months before comparing, in both connectors, with 7 tests that fail if the bug returns. **Deployed 2026-10-09** (server `00d691d`, only the two engines were recreated). The cache keeps a value for 7 days and Monday's refresh sits right on the edge of that window, so I refreshed all 67 cached keywords by hand the same day (about $0.02): 56 changed sign (camping gear +84.4 to -79.5, snack box +49.6 to -33.5, outdoor jacket -31.5 to +46.7, cat toys -24.8 to +19.7). The product insights panel shows the corrected numbers now; DemandSignal and the category rollup pick them up at the Monday 2026-10-12 run. Corrected growth describes the past correctly; it is a poor predictor of the next quarter (0.22 above), which is a reason not to lean on it.
 
 ## 6. A clean test, already set up
 
@@ -88,11 +88,11 @@ The model is frozen (`models/search-growth/2026-10-09/model_A_full.txt`) and its
 
 | Option | What it gives | Cost and risk |
 |---|---|---|
-| **A. Deploy the sign fix only** | Stops showing falling keywords as rising. Changes demand signal numbers once | Small. Already built and tested |
+| **A. Deploy the sign fix only** | Stops showing falling keywords as rising. Changes demand signal numbers once | **Done 2026-10-09** |
 | **B. A + show the seasonal rule** as "seasonal ramp ahead" (smaller of two years) | A plain, explainable flag with 89% top-50 precision | Needs 26+ months of history per keyword: a monthly history pull for each client's product keywords (about $0.00012 a keyword); a small table and job |
 | **C. B + the LightGBM model** as the score | 13% lower error across all keywords, 0.75 vs 0.57 correlation | Adds lightgbm and scikit-learn to the service, a model file, a forecast_rules version through Admin simulate, publish and rollback; waits on the December test ideally |
 
-**My recommendation: A now; wait for the December test, then B or C.** The model is better overall but its edge on the rule is small where it matters (the flagged keywords), and the only evidence is a backtest. Neither B nor C should go in before the pilot's first scored forecasts, so the numbers clients see do not change under them.
+**My recommendation: A (done); wait for the December test, then B or C.** The model is better overall but its edge on the rule is small where it matters (the flagged keywords), and the only evidence is a backtest. Neither B nor C should go in before the pilot's first scored forecasts, so the numbers clients see do not change under them.
 
 ## 8. Reproduce
 

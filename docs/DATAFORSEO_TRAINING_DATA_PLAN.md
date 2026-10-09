@@ -1,6 +1,6 @@
 # DataForSEO training data — plan
 
-**Status (2026-10-09):** steps 2 to 5 are done for all ten categories, nothing is live. Results, cost ($17.45 of the
+**Status (2026-10-09):** steps 2 to 5 are done for all ten categories; no model is live (the corrected growth calculation is, since 2026-10-09). Results, cost ($17.45 of the
 $25 cap) and the recommendation are in `docs/SEARCH_DEMAND_MODEL_REPORT.md`; the short version is that the model works but
 nearly all of it is seasonality, a two-line seasonal rule gets most of the way, and a clean forward test is set up for
 December. Written 2026-09-28 after DataForSEO quoted prices for four bulk datasets. Numbers below come from DataForSEO's
