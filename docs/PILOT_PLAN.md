@@ -62,7 +62,7 @@ an opportunity rated) and when they last did one. **Looking at a page leaves no 
 | Use in week 1 and week 2 | at least 2 "things they did" a week, in both weeks, for at least 3 of 5 brands | Pilot Metrics: things they did |
 | Data coverage | at least 90% of a brand's products have a search volume, a social rank and a forecast; at least 70% have a price comparison | the Analysis panel and the Pricing screen |
 | Correctness | no wrong number found by a brand that we cannot explain | interview question; every report goes in section 7 |
-| Buy list vs reality | the first scored weeks of forecasts against actual sales, reported as found | Admin → Outcomes (needs a few weeks, so only the first weeks are scored in 14 days) |
+| Buy list vs reality | the first scored weeks of forecasts against actual sales, reported as found | Admin → Outcomes. A forecast week is scored only when it is over, two more days have passed **and the brand's sales data reaches the end of that week** (checked in `app/outcome_ledger.py` and on production 2026-10-09: both clients' sales end on 4 October, so nothing newer can be scored). A brand that uploads once is never scored, so the Day 7 and Day 14 calls ask for a fresh sales export. Forecasts are saved each Monday; with a Day 0 early in the week the first forecast week is over by about Day 12 and scored two days later, so by Day 14 expect at most one week; the real scoring comes after the pilot |
 | Willingness to pay | at least 3 of 5 say they would pay, and name a price | interview, tracked outside the app |
 
 **Decision at day 14:** continue if at least 3 of 5 brands used it in both weeks and would pay. If fewer used it, the interviews say whether the cause is the product or the onboarding.
@@ -76,8 +76,8 @@ With 3 to 5 brands none of this is statistics: it is a structured conversation b
 | Day 0 | 45-minute call. They sign up; upload the sales export, then the catalogue (the analysis starts by itself); we walk through Discover, Buy List, Pricing and Reports; they follow prices for their top 5 products and set one alert rule. First results in about 10 minutes. |
 | Day 1 | We check Pilot Metrics and the Analysis panel: did it finish, are any products missing a search volume or a forecast. |
 | Day 3 | 15-minute call: what did you look at, what was wrong, what is missing. |
-| Day 7 | 30-minute interview with the questions in section 7. |
-| Day 14 | 30-minute interview, then the willingness-to-pay question and a price. |
+| Day 7 | 30-minute interview with the questions in section 7, and a fresh sales export (everything since Day 0) so the first forecast weeks can be scored. |
+| Day 14 | 30-minute interview, then the willingness-to-pay question and a price; one more fresh sales export. |
 
 ## 7. Questions, and where wrong numbers go
 
