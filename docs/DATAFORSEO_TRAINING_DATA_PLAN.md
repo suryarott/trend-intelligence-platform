@@ -1,8 +1,12 @@
 # DataForSEO training data — plan
 
-**Status:** plan, nothing built. Written 2026-09-28 after DataForSEO quoted
-prices for four bulk datasets. Numbers below come from DataForSEO's pricing
-pages and from two live probes run the same day (total spend $0.0396).
+**Status (2026-10-09):** steps 2 to 5 are done for all ten categories, nothing is live. Results, cost ($17.45 of the
+$25 cap) and the recommendation are in `docs/SEARCH_DEMAND_MODEL_REPORT.md`; the short version is that the model works but
+nearly all of it is seasonality, a two-line seasonal rule gets most of the way, and a clean forward test is set up for
+December. Written 2026-09-28 after DataForSEO quoted prices for four bulk datasets. Numbers below come from DataForSEO's
+pricing pages and from two live probes run the same day (total spend $0.0396). Deviations from the plan when built:
+`keyword_suggestions` only (the ideas endpoint drifts off the seed), category = the seed's category, an extra audit list
+chosen without looking at growth, and a corrected growth calculation (the old one had the wrong sign).
 
 ## The short answer
 
