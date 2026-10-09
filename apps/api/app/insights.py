@@ -3,6 +3,7 @@
 
   market       the Google Trends reading: score (0-100, 50 = flat), direction, 4-week and yearly change, the last 26 weeks
   volume       how many searches a month, and the 3-month trend
+  seasonal     "in each of the last two years this stretch of the year rose / fell by at least X%" (a pattern, not a forecast of sales)
   social       the topic's attention on TikTok, Instagram and YouTube: reach (views a day of recent videos and its rank among the
                products we track) and momentum (weekly change in a hashtag's posts), measured, with no score (app/virality.py)
   price        where the client's price sits in the Google Shopping market (when followed)
@@ -17,14 +18,14 @@ no data are None, never invented.
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import and_, func, select
 
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.models import (
-    KeywordMarketTrend, KeywordSearchVolume, Opportunity, Organization, Product, ProductPriceTracking, PurchaseRecommendation,
+    KeywordMarketTrend, KeywordSearchVolume, KeywordSeasonalOutlook, Opportunity, Organization, Product, ProductPriceTracking, PurchaseRecommendation,
     SocialHashtagCounter, StagedRawSignal, Trend, TrendProductMapping,
 )
 from app.outcome_ledger import best_recommendation
@@ -100,6 +101,35 @@ async def _price(db, product: Product, org: Organization, tracked_count: int) ->
     }
 
 
+MONTH_NAMES = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _stretch(as_of: date) -> tuple[str, str]:
+    """("Sep–Nov", "Jun–Aug") for data through August: the three months the read is about, and the three it is measured against."""
+    m = as_of.month - 1
+    span = lambda first: f"{MONTH_NAMES[first % 12]}–{MONTH_NAMES[(first + 2) % 12]}"  # noqa: E731
+    return span(m + 1), span(m - 2)
+
+
+def _seasonal(keyword: str, outlooks: dict) -> dict | None:
+    """The seasonal read of the phrase, else of the closest broader phrase that has one (and which). A phrase the engine could not read
+    (too few searches or too little history) is passed over; None when nothing could be read. `both_years_pct` is the SMALLER of the two
+    years' changes for a ramp and the smaller fall for a dip, i.e. the number that held in each year."""
+    for phrase in (keyword, *broader_phrases(keyword)):
+        row = outlooks.get(phrase)
+        if row is None or row.signal == "insufficient" or row.as_of is None:
+            continue
+        years = [float(row.last_year_pct), float(row.two_years_ago_pct)]
+        stretch, versus = _stretch(row.as_of)
+        return {
+            "signal": row.signal, "as_of": row.as_of.isoformat()[:7], "stretch": stretch, "versus": versus,
+            "last_year_pct": years[0], "two_years_ago_pct": years[1],
+            "both_years_pct": min(years) if row.signal == "ramp" else max(years) if row.signal == "dip" else None,
+            "read_as": None if phrase == keyword else phrase,
+        }
+    return None
+
+
 async def _video_collections(db, now: datetime) -> dict[str, tuple[dict | None, list[dict], datetime]]:
     """{phrase: (its velocity, its videos, when collected)} for every phrase with videos in the last 90 days, from each phrase's NEWEST
     collection only (its videos collected within BATCH_HOURS of the latest), read as of the day they were collected: views a day does
@@ -140,6 +170,7 @@ async def build_insights(db, org: Organization) -> list[dict]:
         )).scalars().all()
     }
     volumes = {v.keyword: v for v in (await db.execute(select(KeywordSearchVolume).where(KeywordSearchVolume.keyword.in_(volume_phrases)))).scalars().all()}
+    outlooks = {o.keyword: o for o in (await db.execute(select(KeywordSeasonalOutlook).where(KeywordSeasonalOutlook.keyword.in_(volume_phrases)))).scalars().all()}
     counters: dict[str, list[dict]] = {}
     tag_set = sorted({t for candidates in tags.values() for t in candidates})
     if tag_set:
@@ -193,6 +224,7 @@ async def build_insights(db, org: Organization) -> list[dict]:
             "product_id": p.id, "name": p.name, "sku": p.sku, "category": p.category, "keyword": kw, "image_url": p.image_url,
             "market": _market(reading),
             "volume": _volume(kw, volumes) if kw else None,
+            "seasonal": _seasonal(kw, outlooks) if kw else None,
             "social": social,
             "price": await _price(db, p, org, tracked_count),
             "forecast": fc,

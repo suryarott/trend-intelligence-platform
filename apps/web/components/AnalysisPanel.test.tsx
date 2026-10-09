@@ -46,6 +46,7 @@ const row = (over: Partial<ProductInsight> = {}): ProductInsight => ({
   product_id: "p1", name: "Yoga Mat", sku: "YM-1", category: "fitness", keyword: "yoga mat",
   market: { score: 72.4, direction: "rising", momentum_4w: 18, yoy: 40, read_as: "Rising", curve: [40, 44, 50, 61] },
   volume: { monthly: 33100, growth_pct: 12.5, read_as: null },
+  seasonal: null,
   social: social(
     { views_per_day: 25_000, videos: 5, rank: 4, of: 19, measured_on: "2026-10-07", vs_size: { times: 5.8, phrases: 14 }, tiktok_views: 1_806_805, instagram_posts: 30_020 },
     { growth_pct: { tiktok: 3.24, instagram: 1.1 }, primary: "tiktok" },
@@ -162,6 +163,38 @@ describe("AnalysisPanel", () => {
     expect(within(dog).getByText("Above market")).toBeTruthy();
     expect(within(dog).getByText(/~12 units \/ week/)).toBeTruthy();
     expect(within(dog).getByText(/early read, 6 weeks of sales/)).toBeTruthy();
+  });
+
+  it("shows the seasonal pattern under the searches: the stretch named, the change that held in both years, and what the claim rests on", async () => {
+    latest.mockResolvedValue(completed);
+    const seasonal = (over: Partial<NonNullable<ProductInsight["seasonal"]>>): ProductInsight["seasonal"] => ({
+      signal: "ramp", as_of: "2026-08", stretch: "Sep–Nov", versus: "Jun–Aug", last_year_pct: 120.5, two_years_ago_pct: 54.7, both_years_pct: 54.7, read_as: null, ...over,
+    });
+    insights.mockResolvedValue({
+      generated_at: "x",
+      products: [
+        row({ seasonal: seasonal({}) }),
+        row({ product_id: "p2", name: "Sun Hat", seasonal: seasonal({ signal: "dip", last_year_pct: -61.2, two_years_ago_pct: -40.3, both_years_pct: -40.3 }) }),
+        row({ product_id: "p3", name: "Plain Mug", seasonal: seasonal({ signal: "none", last_year_pct: 3, two_years_ago_pct: -8, both_years_pct: null }) }),
+        row({ product_id: "p4", name: "Laptop Stand", seasonal: seasonal({ read_as: "laptop stand" }) }),
+        row({ product_id: "p5", name: "New Thing", seasonal: null }),
+      ],
+    });
+    render(<AnalysisPanel token="tok" role="viewer" productCount={5} />);
+    const mat = (await screen.findByText("Yoga Mat")).closest("tr") as HTMLElement;
+    expect(within(mat).getByText("Seasonal ramp ahead")).toBeTruthy();
+    expect(within(mat).getByText(/Sep–Nov vs Jun–Aug: up 54%\+ in each of the last two years/)).toBeTruthy(); // the smaller of the two years, rounded down
+    expect(within(mat).getByTitle(/about 4 times in 5.*through Aug 2026, not a forecast of your sales/)).toBeTruthy();
+    const hat = screen.getByText("Sun Hat").closest("tr") as HTMLElement;
+    expect(within(hat).getByText("Seasonal dip ahead")).toBeTruthy();
+    expect(within(hat).getByText(/down 40%\+ in each of the last two years/)).toBeTruthy(); // the smaller fall
+    expect(within(hat).getByTitle(/more than 9 times in 10/)).toBeTruthy();
+    const mug = screen.getByText("Plain Mug").closest("tr") as HTMLElement;
+    expect(within(mug).getByText("No strong seasonal pattern")).toBeTruthy();
+    expect(within(mug).queryByText(/ramp|dip ahead/)).toBeNull();
+    expect(within(screen.getByText("Laptop Stand").closest("tr") as HTMLElement).getByText(/for “laptop stand”/)).toBeTruthy(); // says which phrase it was read for
+    const fresh = screen.getByText("New Thing").closest("tr") as HTMLElement;
+    expect(within(fresh).queryByText(/seasonal/i)).toBeNull(); // nothing read yet: nothing shown, never a guess
   });
 
   it("lets editors run the analysis again, and viewers only look", async () => {

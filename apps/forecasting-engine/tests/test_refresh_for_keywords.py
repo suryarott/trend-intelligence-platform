@@ -18,6 +18,16 @@ def weekly(values):
     return [(START + timedelta(weeks=i), v) for i, v in enumerate(values)]
 
 
+@pytest.fixture(autouse=True)
+def no_seasonal_outlook(monkeypatch):
+    """refresh_search_volume_for also reads the seasonal outlook (a second paid call, tested in test_seasonal_outlook.py). These tests are about
+    the volumes and their exact cost, and must never reach DataForSEO, so that step is stubbed out here."""
+    async def nothing(keywords, force=False):
+        return {"errors": [], "cost_usd": 0.0}
+
+    monkeypatch.setattr("app.seasonal_outlook.refresh_outlook_for", nothing)
+
+
 @pytest.fixture
 async def cleanup(admin_conn):
     yield

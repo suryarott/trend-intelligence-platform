@@ -94,6 +94,44 @@ function priceCell(p: ProductInsight["price"]): React.ReactNode {
   );
 }
 
+// What the seasonal line rests on, measured on months it had not seen (docs/SEARCH_DEMAND_MODEL_REPORT.md): about 2,700 phrases chosen
+// without looking at growth, July 2025 to May 2026. A pattern in searches, never a forecast of this client's sales.
+const SEASONAL_TIP = {
+  ramp: "In our tests, when searches for a phrase rose 50% or more over the same three months in each of the last two years, they rose 20% or more again about 4 times in 5.",
+  dip: "In our tests, when searches for a phrase fell by a third or more over the same three months in each of the last two years, they fell 20% or more again more than 9 times in 10.",
+  none: "Searches did not rise or fall by a clear amount over this stretch in both of the last two years.",
+};
+
+function monthYear(isoMonth: string): string {
+  return new Date(`${isoMonth}-01T00:00:00`).toLocaleDateString("en-US", { month: "short", year: "numeric" });
+}
+
+/** "Seasonal ramp ahead: Sep–Nov vs Jun–Aug, up 54%+ in each of the last two years", or the dip, or "No strong seasonal pattern". */
+function seasonalNote(s: NonNullable<ProductInsight["seasonal"]>): React.ReactNode {
+  const tip = `${SEASONAL_TIP[s.signal]} A pattern in searches through ${monthYear(s.as_of)}, not a forecast of your sales.`;
+  if (s.signal === "none") {
+    return (
+      <div className="mt-1 font-sans text-[11px] text-white/30" title={tip}>
+        No strong seasonal pattern
+      </div>
+    );
+  }
+  const ramp = s.signal === "ramp";
+  const size = Math.floor(Math.abs(s.both_years_pct ?? 0));
+  return (
+    <div className="mt-1 font-sans" title={tip}>
+      <div className={`flex items-center gap-1 text-[11px] font-semibold ${ramp ? "text-emerald-300" : "text-amber-300"}`}>
+        {ramp ? <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" /> : <ArrowDownRight className="h-3.5 w-3.5" aria-hidden="true" />}
+        {ramp ? "Seasonal ramp ahead" : "Seasonal dip ahead"}
+      </div>
+      <div className="text-[11px] text-white/45">
+        {s.stretch} vs {s.versus}: {ramp ? "up" : "down"} {size}%+ in each of the last two years
+        {s.read_as && <> · for “{s.read_as}”</>}
+      </div>
+    </div>
+  );
+}
+
 function forecastCell(f: ProductInsight["forecast"]): React.ReactNode {
   if (f.weekly == null) return <span className="text-white/40">Needs sales history</span>;
   return (
@@ -157,6 +195,7 @@ function InsightsTable({ rows }: { rows: ProductInsight[] }) {
                 ) : (
                   <span className="text-white/30">—</span>
                 )}
+                {r.seasonal && seasonalNote(r.seasonal)}
               </td>
               <td className="px-4 py-3">
                 {r.social ? (

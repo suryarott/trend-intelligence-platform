@@ -89,7 +89,7 @@ The model is frozen (`models/search-growth/2026-10-09/model_A_full.txt`) and its
 | Option | What it gives | Cost and risk |
 |---|---|---|
 | **A. Deploy the sign fix only** | Stops showing falling keywords as rising. Changes demand signal numbers once | **Done 2026-10-09** |
-| **B. A + show the seasonal rule** as "seasonal ramp ahead" (smaller of two years) | A plain, explainable flag with 89% top-50 precision | Needs 26+ months of history per keyword: a monthly history pull for each client's product keywords (about $0.00012 a keyword); a small table and job |
+| **B. A + show the seasonal rule** as "seasonal ramp ahead" (smaller of two years) | A plain, explainable flag with 89% top-50 precision | **Built 2026-10-09 (section 9), not yet deployed.** A monthly history pull for each tracked keyword (about 3 cents for 100), a small table and job |
 | **C. B + the LightGBM model** as the score | 13% lower error across all keywords, 0.75 vs 0.57 correlation | Adds lightgbm and scikit-learn to the service, a model file, a forecast_rules version through Admin simulate, publish and rollback; waits on the December test ideally |
 
 **My recommendation: A (done); wait for the December test, then B or C.** The model is better overall but its edge on the rule is small where it matters (the flagged keywords), and the only evidence is a backtest. Neither B nor C should go in before the pilot's first scored forecasts, so the numbers clients see do not change under them.
@@ -108,3 +108,29 @@ python scripts/freeze_forward_test.py                    # free
 ```
 
 The definitions (features, the answer, the baselines, the precision measure) are in `app/search_growth.py`; the keyword filters and the spend cap in `app/keyword_universe.py`; the history parser in `app/search_history.py`.
+
+## 9. The seasonal flag (option B), built 2026-10-09
+
+**What a client sees.** In the product table (Catalog, under "Searches / month"), one of:
+
+- **Seasonal ramp ahead**: "Sep–Nov vs Jun–Aug: up 54%+ in each of the last two years" (green);
+- **Seasonal dip ahead**: "Sep–Nov vs Jun–Aug: down 40%+ in each of the last two years" (amber);
+- "No strong seasonal pattern" (grey), or nothing when there is nothing to read (under 100 searches a month, under 27 months of history, not looked up yet).
+
+The number is the *weaker* of the two years for a ramp and the *smaller fall* for a dip, so it is the figure that held in both years. The tooltip carries the measured hit rate and "a pattern in searches through Aug 2026, not a forecast of your sales". When a long phrase has no searches, the read of its closest broader phrase is shown and says which ("for “laptop stand”"), exactly like the search volume beside it.
+
+**Thresholds, from the unseen months** (July 2025 to May 2026, phrases with at least 27 full months of figures; both keyword lists agree):
+
+| Flag | Rule | Flagged | Really did it next quarter (20%+ the same way) | Median actual change | Worst single month |
+|---|---|---|---|---|---|
+| Ramp | both years rose by at least 50% | about 7% of keywords | **82% (main list), 84% (audit list)** | +83% / +81% | 60% / 63% |
+| Ramp | both years rose by at least 100% | about 3% | 89% / 92% | +149% | 66% / 67% |
+| Dip | both years fell by a third or more (the mirror of +50%) | about 7% | **93% / 95%** | -54% / -55% | 80% / 86% |
+
+(For comparison, 23 to 26% of all keywords grow 20%+ in a quarter, and 33 to 35% fall 20%+.) Dips are more reliable than ramps; both flags are right far more often than not, and neither is right every time. The number shown runs a little high for ramps (a shown +54% was a median +43% afterwards); the tooltip words claim only what the table above measured.
+
+**How it works.** `app/search_growth.py::seasonal_outlook` applies the same definitions as the backtest to one keyword's monthly history. `app/connectors/dataforseo_history.py` fetches 94 months for up to 700 keywords a call ($0.012 + $0.00012 a keyword, a daily Redis budget, each raw response archived to S3). `app/seasonal_outlook.py` keeps only derived numbers in the global table `keyword_seasonal_outlook` (migration 0066: engine writes, API reads, no client data, no monthly series). Two triggers: the monthly job `seasonal_outlook_refresh` (16th, 03:30 UTC, every keyword the platform tracks, about 3 cents per 100) and the volume step of a client's upload (`refresh_search_volume_for`), so a new brand sees it in the same analysis run; a read from the last 25 days is not paid for again. The API adds a `seasonal` field to `/pipeline/insights`.
+
+**What it does not do.** It does not feed the demand signal, the opportunity score or the buy list (that is option C). It is not a forecast of a client's sales and says so. It does not detect breakouts. A keyword's read is as of the newest month Google reports (Aug 2026 today), so mid-October it describes the stretch that has just started.
+
+**Tests.** 14 engine tests for the connector, the refresh, the monthly job, the upload hook and the schedule, 9 for the rule itself, 4 API tests and 1 screen test. Every mutation I tried is caught, checked against a baseline proven to pass (an earlier run of mine was vacuous because a test was already failing; it was found and redone). A live call to the real endpoint read "christmas lights" as a ramp (Sep–Nov up 1,010%+ in each of the last two years) and "sandals" as a dip (down 39%+), as of Aug 2026.

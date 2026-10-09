@@ -117,6 +117,7 @@ async def world(admin_conn, make_org):
         if keyword:
             cleanup.append(f"DELETE FROM keyword_market_trends WHERE keyword = '{keyword}'")
             cleanup.append(f"DELETE FROM keyword_search_volume WHERE keyword = '{keyword}'")
+            cleanup.append(f"DELETE FROM keyword_seasonal_outlook WHERE keyword = '{keyword}'")
             cleanup.append(f"DELETE FROM staged_raw_signals WHERE query = '{keyword}'")
         if tag:
             cleanup.append(f"DELETE FROM social_hashtag_counters WHERE hashtag = '{tag}'")
@@ -840,3 +841,73 @@ async def test_the_insights_do_not_run_a_query_per_product_for_price_tracking(wo
     assert sum("product_price_tracking" in s for s in many) <= 3  # read once (plus the one count), however many products
     # what still grows is the reading lookup per tracked product (two statements when there is no reading yet): six more products, at most 12 more
     assert len(many) - len(few) <= 12
+
+
+# --- the seasonal outlook ---------------------------------------------------------------------------------------------------------
+
+
+async def _outlook(admin_conn, keyword, signal, last_year=None, two_years=None, as_of=date(2026, 8, 1), note=None):
+    await admin_conn.execute(
+        "INSERT INTO keyword_seasonal_outlook (keyword, signal, as_of, searches_3m, last_year_pct, two_years_ago_pct, months_of_history, note) VALUES ($1, $2, $3, 900, $4, $5, 94, $6)",
+        keyword, signal, as_of, last_year, two_years, note)  # the engine dates a read it could not make as well: only `signal` says so
+
+
+async def test_the_seasonal_read_reaches_the_insights_with_the_stretch_named_and_the_change_that_held_in_both_years(world, asgi_app, admin_conn):
+    org = await world.org()
+    s = uuid.uuid4().hex[:6]
+    ramp, dip, flat, small, unread = (f"{w} {s}" for w in ("ramp", "dip", "flat", "small", "unread"))
+    for kw in (ramp, dip, flat, small, unread):
+        world.remember(kw)
+        await world.product(org, kw.title(), "Home", kw)
+    await _outlook(admin_conn, ramp, "ramp", 120.5, 95.0)
+    await _outlook(admin_conn, dip, "dip", -60.0, -40.0)
+    await _outlook(admin_conn, flat, "none", 5.0, -10.0)
+    await _outlook(admin_conn, small, "insufficient", note="under 100 searches a month")
+    token = await world.user(org, "viewer")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        body = (await client.get("/pipeline/insights", headers={"Authorization": f"Bearer {token}"})).json()
+    rows = {r["keyword"]: r["seasonal"] for r in body["products"]}
+    assert rows[ramp] == {"signal": "ramp", "as_of": "2026-08", "stretch": "Sep–Nov", "versus": "Jun–Aug", "last_year_pct": 120.5, "two_years_ago_pct": 95.0, "both_years_pct": 95.0, "read_as": None}
+    assert rows[dip]["signal"] == "dip" and rows[dip]["both_years_pct"] == -40.0  # the smaller fall: it fell at least this much in each year
+    assert rows[flat]["signal"] == "none" and rows[flat]["both_years_pct"] is None
+    assert rows[small] is None and rows[unread] is None  # could not be read, or never looked up: nothing shown, never invented
+
+
+async def test_a_phrase_that_could_not_be_read_shows_the_seasonal_read_of_its_closest_broader_phrase_and_says_which(world, asgi_app, admin_conn):
+    org = await world.org()
+    s = uuid.uuid4().hex[:6]
+    long_phrase, middle, short = f"foldable aluminum laptop stand {s}", f"aluminum laptop stand {s}", f"laptop stand {s}"
+    for phrase in (long_phrase, middle, short):
+        world.remember(phrase)
+    await world.product(org, "Laptop Stand", "Tech", long_phrase)
+    await _outlook(admin_conn, long_phrase, "insufficient", note="under 100 searches a month")
+    await _outlook(admin_conn, short, "ramp", 80.0, 70.0)
+    token = await world.user(org, "viewer")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        body = (await client.get("/pipeline/insights", headers={"Authorization": f"Bearer {token}"})).json()
+    seasonal = body["products"][0]["seasonal"]
+    assert seasonal["signal"] == "ramp" and seasonal["read_as"] == short and seasonal["both_years_pct"] == 70.0
+
+
+async def test_a_phrase_with_its_own_no_pattern_read_is_not_overridden_by_a_broader_phrase_that_has_one(world, asgi_app, admin_conn):
+    org = await world.org()
+    s = uuid.uuid4().hex[:6]
+    long_phrase, short = f"foldable aluminum laptop stand {s}", f"laptop stand {s}"
+    for phrase in (long_phrase, short):
+        world.remember(phrase)
+    await world.product(org, "Laptop Stand", "Tech", long_phrase)
+    await _outlook(admin_conn, long_phrase, "none", 3.0, 8.0)
+    await _outlook(admin_conn, short, "ramp", 80.0, 70.0)
+    token = await world.user(org, "viewer")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        seasonal = (await client.get("/pipeline/insights", headers={"Authorization": f"Bearer {token}"})).json()["products"][0]["seasonal"]
+    assert seasonal["signal"] == "none" and seasonal["read_as"] is None
+
+
+def test_the_stretch_names_wrap_around_the_new_year():
+    from app.insights import _stretch
+
+    assert _stretch(date(2026, 8, 1)) == ("Sep–Nov", "Jun–Aug")
+    assert _stretch(date(2026, 11, 1)) == ("Dec–Feb", "Sep–Nov")
+    assert _stretch(date(2026, 1, 1)) == ("Feb–Apr", "Nov–Jan")
+    assert _stretch(date(2026, 12, 1)) == ("Jan–Mar", "Oct–Dec")

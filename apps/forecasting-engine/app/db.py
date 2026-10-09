@@ -36,6 +36,7 @@ from sqlalchemy import (
     Integer,
     MetaData,
     Numeric,
+    SmallInteger,
     String,
     Table,
     Text,
@@ -282,6 +283,25 @@ keyword_market_trends = Table(
     Column("cost_usd", Numeric, nullable=False, server_default="0"),
     Column("error", Text, nullable=True),
     Column("fetched_at", TIMESTAMP(timezone=True), server_default=func.now(), nullable=False),
+)
+
+# --- keyword_seasonal_outlook (app_forecasting has SELECT+INSERT+UPDATE) --------
+# Migration 0066 — the seasonal read per search keyword (app/seasonal_outlook.py): derived numbers only, never the monthly
+# series. Global (no RLS) like keyword_search_volume; apps/api only reads it.
+
+keyword_seasonal_outlook = Table(
+    "keyword_seasonal_outlook",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()),
+    Column("keyword", String, nullable=False, unique=True),
+    Column("signal", String, nullable=False),  # ramp | dip | none | insufficient
+    Column("as_of", Date, nullable=True),  # first day of the newest month the read is based on
+    Column("searches_3m", Integer, nullable=True),
+    Column("last_year_pct", Numeric, nullable=True),
+    Column("two_years_ago_pct", Numeric, nullable=True),
+    Column("months_of_history", SmallInteger, nullable=True),
+    Column("note", String, nullable=True),
+    Column("computed_at", TIMESTAMP(timezone=True), server_default=func.now(), nullable=False),
 )
 
 

@@ -63,6 +63,24 @@ async def get_search_volume(keywords: list[str]) -> dict[str, dict]:
 
 
 async def refresh_search_volume_for(keywords: list[str]) -> dict:
+    """What apps/api calls when a client uploads products: the search volumes below, then the seasonal outlook of the same phrases (and
+    their broader phrases) so the product table can show it in the same analysis run. The outlook is a bonus: if it fails, the volumes still
+    stand and the failure is reported under "outlook", never raised."""
+    out = await _refresh_search_volume_for(keywords)
+    try:
+        from app.seasonal_outlook import refresh_outlook_for, tidy
+
+        unique = tidy(keywords)
+        phrases = sorted({*unique, *(b for k in unique for b in broader_phrases(k))})
+        outlook = await refresh_outlook_for(phrases)
+    except Exception as exc:  # noqa: BLE001 — see above
+        outlook = {"errors": [str(exc)], "cost_usd": 0.0}
+    out["outlook"] = outlook
+    out["cost_usd"] = round(float(out.get("cost_usd") or 0) + float(outlook.get("cost_usd") or 0), 4)
+    return out
+
+
+async def _refresh_search_volume_for(keywords: list[str]) -> dict:
     """Search volume (and its 3-month trend) for just these keywords, now, for a client's new products: the same
     cache and connector as get_search_volume, plus what it cost. A keyword with a fresh cached value is not paid for.
 

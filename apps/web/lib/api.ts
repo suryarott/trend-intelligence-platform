@@ -1619,6 +1619,18 @@ export interface ProductInsight {
   keyword: string | null;
   market: { score: number; direction: "rising" | "steady" | "falling" | null; momentum_4w: number | null; yoy: number | null; read_as: string | null; curve: number[] } | null;
   volume: { monthly: number | null; growth_pct: number | null; read_as: string | null } | null; // read_as: the broader phrase the number is for
+  // The seasonal pattern: how the next three months compared with the last three in each of the last two years. A pattern, not a forecast of sales.
+  // both_years_pct is the smaller of the two changes for a ramp (it rose at least this much in each year) and the smaller fall for a dip.
+  seasonal: {
+    signal: "ramp" | "dip" | "none";
+    as_of: string; // "2026-08": the newest month of searches the read is based on
+    stretch: string; // "Sep–Nov": the three months it is about
+    versus: string; // "Jun–Aug": the three months before, which they are measured against
+    last_year_pct: number;
+    two_years_ago_pct: number;
+    both_years_pct: number | null;
+    read_as: string | null;
+  } | null;
   // Social attention: measured, no score and no label. Reach is views a day of the topic's newest videos and its rank among the products
   // we track; momentum is the weekly change in a hashtag's posts. Whether either predicts demand is still being measured.
   social: {

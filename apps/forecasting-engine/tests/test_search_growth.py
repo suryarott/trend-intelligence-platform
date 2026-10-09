@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from app.connectors.dataforseo_clickstream import _growth_pct
-from app.search_growth import FLOOR, GREW, MIN_ORIGIN, build, dense, precision_at_k
+from app.search_growth import FLOOR, GREW, MIN_ORIGIN, build, dense, month_label, precision_at_k, seasonal_outlook
 
 FIRST = 24000  # month number of column 0 in these tests
 
@@ -199,3 +199,81 @@ def test_tied_scores_are_broken_without_favouring_the_first_rows_and_the_same_wa
     first = precision_at_k(frame, "score", k=50)["precision"]
     assert first == precision_at_k(frame, "score", k=50)["precision"]
     assert 0.2 < first < 0.8  # "first row wins" would give 1.0
+
+
+# --- seasonal_outlook: the flag clients see ---------------------------------------------------------------------------------------
+AUG = FIRST + 55  # an August (month numbers are year * 12 + month - 1, and FIRST is a January)
+
+
+def yearly(base: float, peak: float, length: int = 56) -> list[tuple[int, float]]:
+    """A keyword that sits at `base` and is at `peak` every September to November."""
+    return [(FIRST + i, peak if i % 12 in (8, 9, 10) else base) for i in range(length)]
+
+
+def test_a_stretch_that_rose_in_both_of_the_last_two_years_is_a_ramp_with_the_changes_reported():
+    out = seasonal_outlook(yearly(100, 400))
+    assert out["signal"] == "ramp" and out["as_of"] == AUG and out["searches_3m"] == 100
+    assert out["last_year_pct"] == 300.0 and out["two_years_ago_pct"] == 300.0 and out["note"] is None and out["months_of_history"] == 56
+
+
+def test_a_stretch_that_fell_in_both_years_is_a_dip():
+    out = seasonal_outlook(yearly(400, 100))  # sits at 400 and drops to 100 every September to November
+    assert out["signal"] == "dip" and out["last_year_pct"] == -75.0 and out["two_years_ago_pct"] == -75.0
+
+
+def test_it_needs_both_years_and_a_flat_keyword_has_no_pattern():
+    one_year = yearly(100, 100)
+    for i in range(44, 47):  # September to November of last year only (indices 44-46); the year before stays flat
+        one_year[i] = (FIRST + i, 400.0)
+    out = seasonal_outlook(one_year)
+    assert out["signal"] == "none" and out["last_year_pct"] == 300.0 and out["two_years_ago_pct"] == 0.0  # one year of the two is not a pattern
+    one_dip = [(m, 100.0 if i in (44, 45, 46) else 400.0) for i, (m, _) in enumerate(yearly(400, 400))]  # fell only last year
+    assert seasonal_outlook(one_dip)["signal"] == "none"
+    assert seasonal_outlook([(FIRST + i, 500.0) for i in range(56)])["signal"] == "none"
+
+
+def test_exactly_27_months_is_enough_and_a_read_needs_no_more_than_that():
+    out = seasonal_outlook(yearly(100, 400, length=27))
+    assert out["signal"] != "insufficient" and out["months_of_history"] == 27 and out["last_year_pct"] is not None
+
+
+def test_the_flag_thresholds_are_a_rise_of_half_and_a_fall_of_a_third():
+    assert seasonal_outlook(yearly(1000, 1500))["signal"] == "ramp"  # exactly +50% in both years
+    assert seasonal_outlook(yearly(1000, 1490))["signal"] == "none"
+    assert seasonal_outlook(yearly(1500, 1000))["signal"] == "dip"  # exactly a third lower (1000 / 1500)
+    assert seasonal_outlook(yearly(1500, 1010))["signal"] == "none"
+
+
+def test_it_says_why_it_cannot_read_a_keyword_instead_of_guessing():
+    short = seasonal_outlook(yearly(100, 400, length=26)[1:])  # 25 months
+    assert short["signal"] == "insufficient" and "27 months" in short["note"]
+    gap = [m for m in yearly(100, 400) if m[0] != FIRST + 40]  # inside the 27 months it reads (indices 29-55)
+    assert seasonal_outlook([m for m in yearly(100, 400) if m[0] != FIRST + 20])["signal"] == "ramp"  # a hole before them does not matter
+    assert seasonal_outlook(gap)["signal"] == "insufficient" and "gaps" in seasonal_outlook(gap)["note"]
+    small = seasonal_outlook(yearly(20, 80))
+    assert small["signal"] == "insufficient" and "100 searches" in small["note"] and small["searches_3m"] == 20
+    assert seasonal_outlook([])["signal"] == "insufficient"
+    stale = seasonal_outlook(yearly(100, 400), as_of=AUG + 2)  # the batch has newer months than this keyword reports
+    assert stale["signal"] == "insufficient" and "recent" in stale["note"]
+
+
+def test_order_does_not_matter_and_a_figure_under_the_floor_counts_as_the_floor():
+    months = yearly(100, 400)
+    assert seasonal_outlook(months[::-1]) == seasonal_outlook(months)  # DataForSEO lists newest first
+    low = [(m, 3.0 if i in (30, 31) else v) for i, (m, v) in enumerate(months)]
+    out = seasonal_outlook(low)  # months 29-31 are 100, 3, 3: the 3s count as 10 each, so the base is (100 + 10 + 10) / 3 = 40 and September to November (400) is x10
+    assert out["signal"] == "ramp" and out["two_years_ago_pct"] == 900.0
+
+
+def test_the_outlook_reads_the_same_numbers_the_backtest_measured():
+    rng = np.random.default_rng(5)
+    series = rng.uniform(150, 6000, size=60).round()
+    out = seasonal_outlook([(FIRST + i, v) for i, v in enumerate(series)])
+    row = at(build(*make([series.tolist()])), 59)  # the newest month is the last origin
+    assert math.isclose(out["last_year_pct"], (math.exp(row["ly1"]) - 1) * 100, abs_tol=0.06)
+    assert math.isclose(out["two_years_ago_pct"], (math.exp(row["ly2"]) - 1) * 100, abs_tol=0.06)
+    assert out["signal"] == ("ramp" if row["b_ly_min"] >= math.log(1.5) else "dip" if max(row["ly1"], row["ly2"]) <= -math.log(1.5) else "none")
+
+
+def test_month_names():
+    assert [month_label(FIRST + i) for i in (0, 5, 11, 12)] == ["Jan", "Jun", "Dec", "Jan"]

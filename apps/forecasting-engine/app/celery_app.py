@@ -53,6 +53,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.run_product_keyword_refresh",
         "schedule": crontab(minute=30, hour=1, day_of_week=1),
     },
+    # The seasonal outlook (docs/SEARCH_DEMAND_MODEL_REPORT.md): monthly history for every tracked keyword, mid-month, once Google's
+    # previous month has usually landed. About 3 cents for 100 keywords.
+    "run-seasonal-outlook-refresh": {
+        "task": "app.tasks.run_seasonal_outlook_refresh",
+        "schedule": crontab(minute=30, hour=3, day_of_month=16),
+    },
     # §3.3/§4 — weekly, matching the plan doc's own "weekly, all products"
     # DataForSEO refresh tier. Monday, not because any day is special, but
     # so a fixed, predictable day is easy to reason about when debugging a

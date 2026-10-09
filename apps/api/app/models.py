@@ -1755,6 +1755,24 @@ class KeywordSearchVolume(Base):
     fetched_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
+class KeywordSeasonalOutlook(Base):
+    """Migration 0066 — the seasonal read per search keyword (ramp | dip | none | insufficient), written by the forecasting engine, read here.
+    Global (no RLS). Derived numbers only; see app/insights.py::_seasonal for how it reaches the screen."""
+
+    __tablename__ = "keyword_seasonal_outlook"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    keyword: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    signal: Mapped[str] = mapped_column(String, nullable=False)
+    as_of: Mapped[date | None] = mapped_column(Date, nullable=True)
+    searches_3m: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_year_pct: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    two_years_ago_pct: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    months_of_history: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    note: Mapped[str | None] = mapped_column(String, nullable=True)
+    computed_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+
+
 class SocialHashtagCounter(Base):
     """Migration 0058 — total posts (and TikTok views) for a hashtag on one day, from the ingestion engine's Apify counters
     (app/connectors/apify_counters.py). The change between two snapshots is a real growth figure. Global (no RLS)."""

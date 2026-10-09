@@ -131,3 +131,47 @@ def precision_at_k(frame: pd.DataFrame, score: str, k: int = 50, answer: str = "
         "base_rate": float(np.mean(list(base.values()))) if base else float("nan"),
         "mean_y_of_picks": float(np.mean(picked_y)) if picked_y else float("nan"),
     }
+
+
+# --- the seasonal flag shown to clients (docs/SEARCH_DEMAND_MODEL_REPORT.md, "The seasonal flag") ---------------------------------
+# Thresholds from the backtest on unseen months (Jul 2025 - May 2026, 2,700 phrases chosen without looking at growth):
+#   both of the last two years rose 50%+ in this stretch  -> the next three months rose 20%+ in about 83% of cases (worst month 60%)
+#   both fell by a third or more (the mirror of +50%)      -> the next three months fell 20%+ in about 94% of cases (worst month 80%)
+RAMP_AT = float(np.log(1.5))
+DIP_AT = -float(np.log(1.5))
+MIN_SEARCHES = 100
+MIN_MONTHS = 27  # months t-26..t: the windows two years back must be fully observed, not filled with the floor
+
+
+def month_label(month_number: int) -> str:
+    return ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")[month_number % 12]
+
+
+def seasonal_outlook(months: list[tuple[int, float]], as_of: int | None = None) -> dict:
+    """One keyword's seasonal read from its monthly searches [(month number, searches), ...] in any order.
+
+    Looks at the stretch of the year that comes next: how the three months after `as_of` compared with the three months ending at
+    `as_of` last year and the year before (the same definitions as build(): ly1, ly2). `as_of` defaults to the keyword's newest month;
+    pass the newest month of the whole batch so a keyword that stopped reporting is not read as current.
+
+    signal: "ramp" (both years rose 50%+), "dip" (both fell by a third or more), "none" (no strong pattern) or "insufficient"
+    (then `note` says why: too little history or too few searches). Percent changes are of the three-month average."""
+    have = {int(m): float(v) for m, v in months}
+    t = as_of if as_of is not None else (max(have) if have else None)
+    blank = {"signal": "insufficient", "as_of": t, "searches_3m": None, "last_year_pct": None, "two_years_ago_pct": None, "months_of_history": len(have), "note": None}
+    if not have or t is None or t not in have:
+        return {**blank, "note": "no recent figures"}
+    if any(m not in have for m in range(t - MIN_MONTHS + 1, t + 1)):
+        return {**blank, "note": f"needs {MIN_MONTHS} months of history without gaps"}
+
+    def m3(m: int) -> float:
+        return sum(max(have[m - k], FLOOR) for k in range(3)) / 3
+
+    level = m3(t)
+    if level < MIN_SEARCHES:
+        return {**blank, "searches_3m": round(level), "note": f"under {MIN_SEARCHES} searches a month"}
+    ly1 = float(np.log(m3(t - 9) / m3(t - 12)))
+    ly2 = float(np.log(m3(t - 21) / m3(t - 24)))
+    signal = "ramp" if min(ly1, ly2) >= RAMP_AT else "dip" if max(ly1, ly2) <= DIP_AT else "none"
+    pct = lambda x: round((float(np.exp(x)) - 1) * 100, 1)  # noqa: E731
+    return {**blank, "signal": signal, "searches_3m": round(level), "last_year_pct": pct(ly1), "two_years_ago_pct": pct(ly2), "note": None}
