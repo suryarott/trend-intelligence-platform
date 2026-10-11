@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.llm import get_embedding_client, get_llm_client
 from app.models import RawSignal, TrendSource
 from app.query_relevance import is_unrelated, parse_rising_query
+from app.signal_text import topic_text
 
 _MIN_TEXT_LENGTH = 12
 _JUDGE_CONCURRENCY = 4  # model calls in flight at once, as in the catalog import
@@ -141,7 +142,7 @@ async def ingest_raw_signals(db: AsyncSession, items: list[tuple]) -> dict:
         elif language != "en":
             filtered_language += 1
         else:
-            embedding = await embedding_client.embed_document(raw_text)
+            embedding = await embedding_client.embed_document(topic_text(raw_text))
 
         stmt = (
             pg_insert(RawSignal)

@@ -86,6 +86,31 @@ async def test_same_platform_via_two_connectors_does_not_confirm_itself(admin_co
         await _cleanup(admin_conn, tag)
 
 
+async def test_signals_are_embedded_as_their_topic_words_and_stored_as_written(admin_conn, monkeypatch):
+    """The embedding sees what a signal is about, not the platform label or the sentence around a search keyword (those
+    frames made unrelated search signals look alike and folded most signals into one trend). raw_text is untouched."""
+    seen = []
+
+    class _Recorder:
+        async def embed_document(self, text):
+            seen.append(text)
+            return [1.0] + [0.0] * 383
+
+    monkeypatch.setattr(common, "get_embedding_client", lambda: _Recorder())
+    tag = f"topic{uuid.uuid4().hex[:8]}"
+    post = "TikTok: Adjustable dumbbell set review, the best home gym buy this year"
+    interest = 'Search interest in "cork yoga mat" is at 40/100 relative to its own trailing 7 days (Google Trends, US).'
+    try:
+        async with fresh_worker_session() as db:
+            await common.ingest_raw_signals(db, [("apify_tiktok", f"{tag}-1", post, 5), ("google_trends", f"{tag}-2", interest, 5)])
+        assert sorted(seen) == ["Adjustable dumbbell set review, the best home gym buy this year", "cork yoga mat"]
+        stored = {r["external_id"]: r["raw_text"] for r in await admin_conn.fetch(
+            "SELECT external_id, raw_text FROM raw_signals WHERE external_id LIKE $1", f"{tag}-%")}
+        assert stored == {f"{tag}-1": post, f"{tag}-2": interest}
+    finally:
+        await admin_conn.execute("DELETE FROM raw_signals WHERE external_id LIKE $1", f"{tag}-%")
+
+
 async def test_staged_evidence_reaches_raw_signals(admin_conn, fake_embedder):
     ext = f"ev-{uuid.uuid4().hex[:8]}"
     published = datetime(2026, 9, 25, 12, tzinfo=timezone.utc)

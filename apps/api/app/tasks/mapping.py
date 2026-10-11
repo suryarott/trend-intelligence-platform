@@ -116,7 +116,7 @@ async def _map_products_for_org(organization_id: str) -> dict:
                     if product.status == WATCH_STATUS
                     else settings.trend_product_mapping_threshold
                 )
-                if match_score >= threshold:
+                if match_score >= threshold and semantic_sim >= settings.trend_product_min_semantic:
                     seen_pairs.add((trend.id, product.id))
                     if existing is not None:
                         existing.match_score = match_score
@@ -138,8 +138,8 @@ async def _map_products_for_org(organization_id: str) -> dict:
                         )
                         created += 1
                 elif existing is not None:
-                    # No longer clears BR-005's bar (attributes/embeddings
-                    # changed since the last run) — genuinely absent, not
+                    # No longer clears BR-005's bar or the meaning floor
+                    # (attributes/embeddings changed since the last run) — genuinely absent, not
                     # stored-and-hidden (see app/models.py's module docstring).
                     await db.delete(existing)
                     removed += 1

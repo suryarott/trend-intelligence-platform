@@ -242,15 +242,20 @@ class Settings(BaseSettings):
     # these are structural detection/merge thresholds, a different concern.
     trend_min_sources: int = 2  # BR-001: promote a cluster only once >= this many distinct sources report it
     trend_min_signals: int = 5  # BR-001: ...and only once >= this many total signals are in the cluster
-    # 0.65, not a rounder-looking 0.80 — empirically calibrated against
-    # bge-small-en-v1.5 (app/llm.py), not guessed. Genuinely different
-    # sentences about the same real-world topic (not paraphrases of each
-    # other) landed at 0.65-0.82 pairwise cosine similarity in
-    # scripts/ingestion_detection_smoke_test.py's seed data, while unrelated
-    # topics topped out at 0.58 — a guessed 0.80 clustering threshold
-    # promoted zero trends from clearly-related signals the first time this
-    # ran for real. 0.65 sits just above that noise ceiling with margin.
-    trend_cluster_similarity_threshold: float = 0.65
+    # 0.80 for signals embedded as app/signal_text.py's topic_text() (2026-10-11). The earlier 0.65 was calibrated on
+    # the clean seed sentences of scripts/ingestion_detection_smoke_test.py, where unrelated topics topped out at
+    # 0.58; real social and search text sits higher (two random social posts average 0.55-0.68, and 46% of random
+    # signal pairs passed 0.65 although only 2% shared a topic), and at 0.65 production folded 73% of its 1,768 signals into one group. Re-measured on those
+    # signals with the search term that found each as the topic, clustering as detect_trends does it:
+    #   bar   groups with >=5 signals and >=2 kinds of source   signals they hold   share on the group's main topic
+    #   0.70  31   90%   0.61
+    #   0.75  40   76%   0.76
+    #   0.78  34   61%   0.85
+    #   0.80  29   47%   0.89   <- chosen: purity stops improving beyond it, only coverage falls
+    #   0.82  23   31%   0.89
+    # Signals that do not reach a group wait unclustered and are tried again on every run. Tuned on one probe corpus
+    # (65 product keywords, two thirds Google Trends), so re-check it once real client signals arrive.
+    trend_cluster_similarity_threshold: float = 0.80
     trend_auto_merge_similarity_threshold: float = 0.90  # BR-002: >= this + matching category auto-merges
     trend_merge_review_similarity_threshold: float = 0.75  # below this, don't even queue for review
     # §14's exact number: below this self-reported confidence (see
@@ -271,6 +276,13 @@ class Settings(BaseSettings):
     # sandals to lifting straps. Measured 2026-10-04 on the dev trends: the
     # same-meaning match scored 0.62, loosely related ones 0.47-0.53.
     market_idea_mapping_threshold: float = 0.58
+    # A product also needs this much MEANING in common with the trend, whatever its category and attribute credit.
+    # Unrelated pairs already score about 0.59 on meaning alone (embedding noise floor; 99% of all trend/product pairs
+    # pass 0.45 and the category credit of 0.2 did the rest), which let a generic fitness trend match yoga mats,
+    # resistance bands and jump ropes at 0.54-0.58. Measured 2026-10-11 on the 46 production products and the 29 clean
+    # groups: the matching group scored 0.82-0.97 (camping tent 0.85, pickleball paddles 0.89, slide sandals 0.92),
+    # related-but-different ones 0.65-0.78, and only 8% of pairs reached 0.70.
+    trend_product_min_semantic: float = 0.75
     # §18's source_confirmation input: distinct sources / max_expected,
     # capped at 1. The spec names this input but never gives a value for
     # max_expected_sources — chosen here as a documented assumption, not
