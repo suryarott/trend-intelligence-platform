@@ -51,4 +51,7 @@ celery_app.conf.beat_schedule = {
     # Amazon reviews (app/connectors/amazon_reviews.py): daily at 05:30 UTC, after the snapshots, only phrases not read in the last 30 days.
     # The Admin switch `amazon_reviews` is seeded OFF (migration 0064), so this does nothing until an admin turns it on.
     "run-amazon-reviews": {"task": "app.tasks.run_amazon_reviews", "schedule": crontab(minute=30, hour=5)},
+    # Amazon Best Sellers charts (app/connectors/amazon_bestsellers.py): daily at 06:00 UTC, only charts whose last snapshot is 6 days old.
+    # Off unless AMAZON_BESTSELLERS_ENABLED; the Admin switch `amazon_bestsellers` is seeded on (migration 0068).
+    "run-amazon-bestsellers": {"task": "app.tasks.run_amazon_bestsellers", "schedule": crontab(minute=0, hour=6)},
 }

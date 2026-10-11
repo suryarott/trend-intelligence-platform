@@ -22,6 +22,7 @@ from app.routers import (
     admin_trends,
     alerts,
     auth,
+    bestsellers,
     business_profiles,
     demand_events,
     discovery,
@@ -71,6 +72,7 @@ app.include_router(alerts.router)
 app.include_router(reports.router)
 app.include_router(research.router)
 app.include_router(news.router)
+app.include_router(bestsellers.router)
 app.include_router(discovery.router)
 app.include_router(sales.router)
 app.include_router(admin_dashboard.router)

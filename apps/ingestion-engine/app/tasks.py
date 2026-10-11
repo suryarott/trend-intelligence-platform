@@ -16,10 +16,12 @@ from app.config import settings
 from app.db import (
     amazon_review_candidates,
     amazon_snapshot_dates,
+    bestseller_snapshot_dates,
     client_seed_keywords,
     hashtags_counted_today,
     hashtag_sizes,
     insert_amazon_snapshots,
+    insert_bestseller_snapshots,
     insert_news_articles,
     insert_raw_signals,
     insert_review_samples,
@@ -387,6 +389,45 @@ async def _run_amazon_reviews() -> dict:
         "failed": result.failed[:10], "cost_usd": round(result.cost_usd, 4),
     }
     logger.info("amazon_reviews: %s", summary)
+    return summary
+
+
+@celery_app.task(name="app.tasks.run_amazon_bestsellers")
+def run_amazon_bestsellers() -> dict:
+    return asyncio.run(track_run("collect_amazon_bestsellers", _run_amazon_bestsellers()))
+
+
+async def _run_amazon_bestsellers() -> dict:
+    """The Amazon US Best Sellers charts (app/connectors/amazon_bestsellers.py), one snapshot per chart about every `amazon_bestsellers_refresh_days`
+    days, for "best sellers in your market". Not a trend source (nothing goes to raw_signals), so no Admin -> Sources row: the env flag, the Admin
+    switch `amazon_bestsellers` (platform_switches), the daily product budget and the Apify monthly budget are its stops."""
+    if not settings.amazon_bestsellers_enabled:
+        return {"skipped_disabled": True}
+    if not settings.apify_api_token:
+        return {"skipped_disabled": True, "reason": "amazon_bestsellers_enabled but apify_api_token is not set"}
+    if not await switch_is_on("amazon_bestsellers"):
+        return {"skipped_disabled": True}
+    from app.connectors.amazon_bestsellers import CHARTS, fetch_bestsellers
+    from app.connectors.apify_social import ApifyBudgetReached
+
+    today = datetime.now(timezone.utc).date()
+    last = await bestseller_snapshot_dates([c.key for c in CHARTS])
+    due = [c for c in CHARTS if c.key not in last or (today - last[c.key]).days >= settings.amazon_bestsellers_refresh_days][
+        : settings.amazon_bestsellers_max_lists_per_run
+    ]
+    if not due:
+        return {"charts": len(CHARTS), "due": 0}
+    if not await try_reserve("apify_amazon_bestsellers", settings.amazon_bestsellers_daily_budget, period="day", cost=len(due) * settings.amazon_bestsellers_per_list):
+        return {"skipped_disabled": True, "reason": "the daily Amazon Best Sellers budget is used up"}
+    try:
+        result = await fetch_bestsellers(due, today)
+    except ApifyBudgetReached as exc:  # shown as a skipped paid call in the batch alerts on purpose
+        return {"skipped_disabled": True, "reason": str(exc)}
+    summary = {
+        "charts": len(CHARTS), "due": len(due), "inserted": await insert_bestseller_snapshots(result.rows),
+        "failed": result.failed[:10], "cost_usd": round(result.cost_usd, 4),
+    }
+    logger.info("amazon_bestsellers: %s", summary)
     return summary
 
 

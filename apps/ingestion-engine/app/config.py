@@ -121,6 +121,16 @@ class Settings(BaseSettings):
     amazon_reviews_min_listing_reviews: int = 100  # a listing with fewer reviews is not read: too few to say anything
     amazon_reviews_timeout_seconds: int = 150  # the Actor keeps crawling after it has its reviews; its 20 came in 40 seconds, then it stalled for 8 minutes
 
+    # Amazon US Best Sellers charts (app/connectors/amazon_bestsellers.py): what sells across the market, for "best sellers in your market".
+    # Apify s-r/amazon-bestsellers charges $3 per 1,000 products and $0.002 a run (measured 2026-10-11), so all 22 charts at 30 products,
+    # read about weekly, cost about $2 a week. Off until AMAZON_BESTSELLERS_ENABLED=true on the server; Admin switch `amazon_bestsellers`.
+    amazon_bestsellers_enabled: bool = False
+    amazon_bestsellers_refresh_days: int = 6
+    amazon_bestsellers_per_list: int = 30  # the Actor takes at most 60
+    amazon_bestsellers_max_lists_per_run: int = 30  # at most about $3 a run
+    amazon_bestsellers_daily_budget: int = 1000  # products a day across all runs (a second stop, in Redis)
+    amazon_bestsellers_timeout_seconds: int = 120
+
     # E-commerce news for the clients' News page (app/connectors/news_rss.py). Public RSS
     # feeds, free; on by default. Every default was fetched live by this service on 2026-10-04.
     # Feeds that answered 403/429 (Practical Ecommerce, Retail TouchPoints, Chain Store Age,

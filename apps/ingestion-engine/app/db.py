@@ -79,6 +79,24 @@ amazon_listing_snapshots = Table(
     Column("amazon_choice", Boolean, nullable=False, server_default="false"),
     Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
 )
+# INSERT-only (migration 0068) — Amazon US Best Sellers charts, one row per product per chart per collection, from app/connectors/amazon_bestsellers.py.
+amazon_bestseller_snapshots = Table(
+    "amazon_bestseller_snapshots",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()),
+    Column("captured_on", Date, nullable=False),
+    Column("marketplace", String, nullable=False, server_default="com"),
+    Column("list_key", String, nullable=False),
+    Column("list_label", String, nullable=False),
+    Column("industry", String, nullable=False),
+    Column("rank", Integer, nullable=False),
+    Column("asin", String, nullable=False),
+    Column("title", Text, nullable=False),
+    Column("price", Numeric(10, 2), nullable=True),
+    Column("rating", Numeric(3, 1), nullable=True),
+    Column("reviews", Integer, nullable=True),
+    Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
+)
 # SELECT, INSERT (migration 0064) — recent Amazon reviews waiting for the API worker to count them, from app/connectors/amazon_reviews.py.
 # The worker deletes each review once it is counted.
 amazon_review_samples = Table(
@@ -323,6 +341,24 @@ async def amazon_snapshot_dates(phrases: list[str]) -> dict[str, date]:
             .group_by(amazon_listing_snapshots.c.phrase)
         )
         return {phrase: day for phrase, day in rows}
+
+
+async def insert_bestseller_snapshots(rows: list[dict]) -> int:
+    """rows from connectors/amazon_bestsellers.parse_chart. Idempotent per (day, marketplace, chart, ASIN)."""
+    return await _insert_snapshot_rows(amazon_bestseller_snapshots, rows, ["captured_on", "marketplace", "list_key", "asin"])
+
+
+async def bestseller_snapshot_dates(list_keys: list[str]) -> dict[str, date]:
+    """{chart key: date of its newest snapshot} for the charts that have one."""
+    if not list_keys:
+        return {}
+    async with session() as db:
+        rows = await db.execute(
+            select(amazon_bestseller_snapshots.c.list_key, func.max(amazon_bestseller_snapshots.c.captured_on))
+            .where(amazon_bestseller_snapshots.c.list_key.in_(list_keys))
+            .group_by(amazon_bestseller_snapshots.c.list_key)
+        )
+        return {key: day for key, day in rows}
 
 
 async def insert_review_samples(rows: list[dict]) -> int:
