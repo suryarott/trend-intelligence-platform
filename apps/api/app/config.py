@@ -283,6 +283,11 @@ class Settings(BaseSettings):
     # groups: the matching group scored 0.82-0.97 (camping tent 0.85, pickleball paddles 0.89, slide sandals 0.92),
     # related-but-different ones 0.65-0.78, and only 8% of pairs reached 0.70.
     trend_product_min_semantic: float = 0.75
+    # The scraping service (apps/scraping-service): an internal HTTP service that fetches pages for keywords and bulk files through rotating proxies.
+    # Only the admin routes under /admin/scraping call it (app/scraping_client.py); without a token they answer 503.
+    scraping_engine_url: str = "http://scraping-engine:8100"
+    scraping_engine_token: str = ""
+    scraping_engine_timeout_seconds: float = 30.0
     # §18's source_confirmation input: distinct sources / max_expected,
     # capped at 1. The spec names this input but never gives a value for
     # max_expected_sources — chosen here as a documented assumption, not

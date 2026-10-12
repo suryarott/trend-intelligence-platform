@@ -229,6 +229,23 @@ services:
     restart: unless-stopped
     command: celery -A app.celery_app beat --loglevel=info
 
+  scraping-engine:
+    # The scraping service (apps/scraping-service, 2026-10-12): fetches pages for keywords and bulk files through rotating proxies and answers
+    # on its own API (README there). Off unless asked for, so it never changes an existing deploy:
+    #   docker compose --profile scraping up -d --build scraping-engine
+    # apps/api reaches it at http://scraping-engine:8100 with SCRAPING_ENGINE_TOKEN (apps/api/.env), which must equal SCRAPING_API_TOKEN in
+    # apps/scraping-service/.env (a gitignored file that also holds SCRAPING_PROXIES; see .env.example there).
+    profiles: ["scraping"]
+    build:
+      context: ../apps/scraping-service
+    env_file:
+      - path: ../apps/scraping-service/.env
+        required: false
+    volumes:
+      - scraping_data:/data
+    logging: *default-logging
+    restart: unless-stopped
+
   # HTTPS (opt-in: `docker-compose --profile tls up -d`). Caddy obtains and
   # renews a Let's Encrypt certificate for API_DOMAIN by itself. Needs:
   # API_DOMAIN in infra/.env, a DNS A record for it pointing at the app
@@ -255,3 +272,4 @@ volumes:
   caddy_data:
   caddy_config:
   redis_data:
+  scraping_data:

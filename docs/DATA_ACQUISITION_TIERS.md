@@ -4,6 +4,26 @@ Source: a Gemini conversation the user brought in (PDF: "Ecommerce Data Ingestio
 
 **2026-09-09**: Amazon/TikTok (omkarcloud-hosted vendor APIs) and the Botasaurus anti-detect fetch tier were both removed the same day — see "What changed 2026-09-09" below. The mapping table and every other section already reflects this; anything below referring to Amazon/TikTok/Botasaurus in the present tense is describing history, not current state.
 
+**2026-10-12 — rule change, the owner's decision: direct scraping comes back, through a proxy pool.** Paid data is too expensive for the pilot, so the platform
+may fetch public, logged-out pages itself (Tier 2, direct) with IP rotation and proxies, through `apps/scraping-service` (Scrapling's plain fetcher, a new
+container with its own API; `apps/scraping-service/README.md`). What this changes and what it does not:
+
+| | Before | Now |
+|---|---|---|
+| Direct scraping | Removed 2026-10-08 (the old scraper, off since 10-06); the anti-detect tier removed 2026-09-09 | Allowed again, only through the scraping service |
+| Source address | The server's own | A rotating pool of proxies (any HTTP, HTTPS or SOCKS proxy: for example a small Squid on an EC2 instance with its own Elastic IP, or a provider's gateway); `SCRAPING_REQUIRE_PROXY=true` forbids fetching from the server's own address |
+| Blocks | Not handled | A 403, 429, 503 or a bot-check page makes that proxy rest for that site, and the request is retried from another after a pause (`Retry-After` honoured) |
+| Rule 3, rate limits | Sequential, 2 s, not per site | Enforced per site in code: one request at a time per site, at least 2 s apart (a job can slow it, never speed it) |
+| Rules 1 and 4, no logins, no CAPTCHA bypass, logged out | In force | **Still in force, by design:** the service has no login or cookie support, never solves a CAPTCHA and never starts a browser; a block is met by resting the proxy and backing off, not by getting past it |
+| Rules 2 and 5, short facts only | In force | In force: a value kept from a page is a whitespace-collapsed snippet of at most 300 characters |
+| Which addresses | n/a | Only public http(s) addresses on ports 80 and 443, optionally only listed domains; nothing inside our network (the cloud metadata address, the database), including through redirects |
+
+Risks the owner is taking, stated plainly: most large retailers' terms of use (Amazon's included) forbid automated access, so a site may block the pool or
+act against it, and the legal exposure of scraping them is the operator's, not the code's. Datacenter addresses, AWS included, are the ones large sites block
+most (our own server was already refused by Google Trends with HTTP 429, see the Google Trends row below), so a pool of AWS proxies may not get through to
+Amazon or Google at all; watch the blocked counts on `/v1/proxies` before relying on it, and a residential proxy provider is the usual fix. A target
+that stays blocked is dropped, not forced.
+
 ## The 3 tiers
 
 | Tier | Definition | Target mix (per source PDF) |
