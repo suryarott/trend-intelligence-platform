@@ -52,6 +52,10 @@ export function useClerkBridge(audience: Audience) {
     (async () => {
       setBridging(true);
       setError(null);
+      // A sign-in is happening, so any earlier app session is stale. Left in
+      // place, a refused or failed sign-in kept showing the previous login
+      // (an old client workspace under an admin's Clerk account).
+      clearSession();
       const email = user?.primaryEmailAddress?.emailAddress ?? "this account";
       try {
         const token = await getToken();

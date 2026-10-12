@@ -45,6 +45,7 @@ const WRONG_ACCOUNT_TEXT: Record<WrongAccount["reason"], string> = {
 export function SignInPage({ audience }: { audience: Audience }) {
   const { isLoaded, isSignedIn, bridging, error, wrongAccount, switchAccount } = useClerkBridge(audience);
   const isAdmin = audience === "admin";
+  const selfPath = isAdmin ? "/admin/login" : "/login";
   const otherPage = isAdmin ? { href: "/login", label: "Go to client sign-in" } : { href: "/admin/login", label: "Go to admin sign-in" };
 
   return (
@@ -108,8 +109,14 @@ export function SignInPage({ audience }: { audience: Audience }) {
             // bridge effect is then the only thing driving the sign-in.
             <p className="text-center text-sm text-white/60 py-8">Signing you in…</p>
           ) : (
+            // Stay on this page after Clerk signs the person in. Clerk's
+            // default is "/", which bounced an admin through the client
+            // dashboard to /login, where the client bridge found no
+            // workspace and sent them to /signup (reported 2026-10-12).
             <SignIn
               routing="hash"
+              forceRedirectUrl={selfPath}
+              signUpForceRedirectUrl={selfPath}
               signUpUrl={isAdmin ? undefined : "/signup"}
               appearance={isAdmin ? { elements: { ...clerkAppearance.elements, footerAction: { display: "none" } } } : clerkAppearance}
             />

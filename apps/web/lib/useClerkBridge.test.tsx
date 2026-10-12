@@ -94,6 +94,34 @@ describe("admin sign-in page", () => {
   });
 });
 
+describe("an earlier app session", () => {
+  const stale = { accessToken: "old-client", organizationId: "old-org", role: "client_admin" };
+
+  it("is dropped when the admin page finds no admin account (it used to keep showing the old client workspace)", async () => {
+    setSession(stale);
+    loginMock.mockRejectedValue(new ApiError(404, "No account"));
+    const { result } = renderHook(() => useClerkBridge("admin"));
+    await waitFor(() => expect(result.current.wrongAccount?.reason).toBe("no_admin"));
+    expect(getSession()).toBeNull();
+  });
+
+  it("is dropped when the account is the wrong kind", async () => {
+    setSession(stale);
+    loginMock.mockResolvedValue(session("client_manager"));
+    const { result } = renderHook(() => useClerkBridge("admin"));
+    await waitFor(() => expect(result.current.wrongAccount?.reason).toBe("is_client"));
+    expect(getSession()).toBeNull();
+  });
+
+  it("is replaced by the new login", async () => {
+    setSession(stale);
+    loginMock.mockResolvedValue(session("platform_admin"));
+    renderHook(() => useClerkBridge("admin"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/admin"));
+    expect(getSession()).toMatchObject({ accessToken: "app-token", role: "platform_admin" });
+  });
+});
+
 describe("switching account", () => {
   it("ends the Clerk session and clears the app session so the sign-in form comes back", async () => {
     clerkEmail = "admin@example.com";
