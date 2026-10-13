@@ -282,3 +282,127 @@ describe("ScrapingConsole", () => {
     expect(list).toHaveBeenCalledTimes(3); // nothing active: no more polling
   });
 });
+
+describe("presets: nobody writes selectors", () => {
+  const pick = (name: RegExp) => fireEvent.click(screen.getByRole("radio", { name }));
+  const start = () => fireEvent.click(screen.getByRole("button", { name: "Start job" }));
+  const AMAZON_ROWS = 'div[data-component-type="s-search-result"]';
+
+  async function open() {
+    render(<ScrapingConsole token="t" />);
+    await screen.findByText("Dog beds");
+  }
+
+  it("offers the ready-made pages and 'Something else', with 'Something else' chosen to begin with", async () => {
+    await open();
+    const group = within(screen.getByRole("radiogroup", { name: "What are you reading?" }));
+    expect(group.getAllByRole("radio").map((r) => r.textContent)).toEqual([
+      "Amazon search resultsA list of products", "Amazon product pageOne product", "Something elseI write the selectors myself"]);
+    expect(group.getByRole("radio", { name: /Something else/ }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByLabelText("Field 1 CSS selector")).toBeTruthy(); // the old form is still there
+  });
+
+  it("a preset swaps the selector boxes for what it keeps, and fills in the pause", async () => {
+    await open();
+    pick(/Amazon search results/);
+    expect(screen.queryByLabelText("Field 1 CSS selector")).toBeNull();
+    expect(screen.queryByLabelText("Address for each keyword")).toBeNull();
+    const kept = within(screen.getByLabelText("What this keeps"));
+    for (const field of ["asin", "title", "price", "rating", "reviews", "image"]) expect(kept.getByText(field)).toBeTruthy();
+    expect((screen.getByLabelText("Pause between pages (s)") as HTMLInputElement).value).toBe("5");
+  });
+
+  it("sends a file of addresses with the preset's selectors and its name, and no selector was typed", async () => {
+    upload.mockResolvedValue(job({ id: "a".repeat(32) }));
+    await open();
+    fireEvent.click(screen.getByRole("tab", { name: "Bulk file" }));
+    pick(/Amazon search results/);
+    fireEvent.change(screen.getByLabelText(/^File/), { target: { files: [new File(["url\nhttps://www.amazon.com/s?k=oats\n"], "urls.csv", { type: "text/csv" })] } });
+    start();
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+    const [, , spec] = upload.mock.calls[0];
+    expect(spec).toEqual({
+      name: "Amazon search results",
+      target: {
+        url_template: "https://www.amazon.com/s?k={keyword}", row_selector: AMAZON_ROWS,
+        selectors: {
+          asin: "::attr(data-asin)", title: "h2 span::text", price: ".a-price .a-offscreen::text", rating: ".a-icon-alt::text",
+          reviews: "a[href*='customerReviews'] span::text", image: "img.s-image::attr(src)",
+        },
+      },
+      options: { use_proxy: true, delay_seconds: 5 },
+    });
+  });
+
+  it("searches keywords on amazon.com with the preset's address, and a name typed by the person wins", async () => {
+    create.mockResolvedValue(job({ id: "b".repeat(32) }));
+    await open();
+    pick(/Amazon search results/);
+    fill("Name (optional)", "Oats this week");
+    fill("Keywords or addresses, one per line", "oatmeal\nprotein bar");
+    start();
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    const sent = create.mock.calls[0][1];
+    expect(sent.name).toBe("Oats this week");
+    expect(sent.keywords).toEqual(["oatmeal", "protein bar"]);
+    expect(sent.target.url_template).toBe("https://www.amazon.com/s?k={keyword}");
+    expect(sent.target.row_selector).toBe(AMAZON_ROWS);
+  });
+
+  it("the product-page preset reads addresses, not keywords, and says so", async () => {
+    await open();
+    pick(/Amazon product page/);
+    fill("Keywords or addresses, one per line", "oatmeal");
+    start();
+    expect((await screen.findByRole("alert")).textContent).toContain("pages you already have the address of");
+    expect(create).not.toHaveBeenCalled();
+    fill("Keywords or addresses, one per line", "https://www.amazon.com/dp/B094TG5HDJ");
+    create.mockResolvedValue(job({ id: "c".repeat(32) }));
+    start();
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0][1]).toMatchObject({
+      name: "Amazon product page", keywords: [], urls: ["https://www.amazon.com/dp/B094TG5HDJ"],
+      target: { selectors: { title: "#productTitle::text", price: "#corePrice_feature_div .a-offscreen::text", rating: "#acrPopover .a-icon-alt::text", rating_count: "#acrCustomerReviewText::text" } },
+    });
+  });
+
+  it("'Edit the selectors' turns the preset into editable fields, and what is changed is what is sent", async () => {
+    create.mockResolvedValue(job({ id: "d".repeat(32) }));
+    await open();
+    pick(/Amazon search results/);
+    fireEvent.click(screen.getByRole("button", { name: "Edit the selectors" }));
+    expect((screen.getByLabelText(/Row selector/) as HTMLInputElement).value).toBe(AMAZON_ROWS);
+    expect((screen.getByLabelText("Address for each keyword") as HTMLInputElement).value).toBe("https://www.amazon.com/s?k={keyword}");
+    expect((screen.getByLabelText("Field 2 name") as HTMLInputElement).value).toBe("title");
+    expect((screen.getByLabelText("Field 2 CSS selector") as HTMLInputElement).value).toBe("h2 span::text");
+    expect(screen.getByRole("radio", { name: /Something else/ }).getAttribute("aria-checked")).toBe("true");
+    fill("Field 2 CSS selector", "h2 a span::text");
+    fill("Keywords or addresses, one per line", "oatmeal");
+    start();
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    const { target, name } = create.mock.calls[0][1];
+    expect(target.selectors.title).toBe("h2 a span::text");
+    expect(Object.keys(target.selectors)).toEqual(["asin", "title", "price", "rating", "reviews", "image"]);
+    expect(name).toBeUndefined(); // a custom job keeps its own (empty) name
+  });
+
+  it("a message about the last choice goes away when another is chosen", async () => {
+    await open();
+    pick(/Amazon product page/);
+    fill("Keywords or addresses, one per line", "oatmeal");
+    start();
+    expect((await screen.findByRole("alert")).textContent).toContain("pages you already have the address of");
+    pick(/Amazon search results/);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("going back to 'Something else' brings the boxes back and a custom job is checked as before", async () => {
+    await open();
+    pick(/Amazon search results/);
+    pick(/Something else/);
+    expect(screen.getByLabelText("Field 1 CSS selector")).toBeTruthy();
+    fill("Keywords or addresses, one per line", "dog bed");
+    start();
+    expect((await screen.findByRole("alert")).textContent).toContain("Add at least one field");
+  });
+});

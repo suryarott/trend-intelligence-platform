@@ -9,6 +9,7 @@ import {
   ScrapeJob, ScrapeJobStatus, ScrapeResults, ScrapeStatus, ScrapeTarget,
   cancelScrapeJob, createScrapeJob, deleteScrapeJob, downloadScrapeCsv, getScrapeResults, getScrapeStatus, listScrapeJobs, uploadScrapeJob,
 } from "@/lib/scraping";
+import { SCRAPE_PRESETS } from "@/lib/scrapingPresets";
 import { formatRelativeTime } from "@/lib/utils";
 
 const POLL_MS = 3000;
@@ -44,6 +45,8 @@ export function ScrapingConsole({ token }: { token: string }) {
   const [urlTemplate, setUrlTemplate] = useState("");
   const [rowSelector, setRowSelector] = useState("");
   const [fields, setFields] = useState<FieldRow[]>([{ name: "", css: "", all: false }]);
+  const [presetId, setPresetId] = useState<string | null>(null);
+  const preset = SCRAPE_PRESETS.find((p) => p.id === presetId) ?? null;
   const [useProxy, setUseProxy] = useState(true);
   const [delay, setDelay] = useState("");
   const [attempts, setAttempts] = useState("");
@@ -90,7 +93,24 @@ export function ScrapingConsole({ token }: { token: string }) {
     }
   };
 
+  const choosePreset = (id: string | null) => {
+    setPresetId(id);
+    const chosen = SCRAPE_PRESETS.find((p) => p.id === id);
+    if (chosen) setDelay(String(chosen.delaySeconds));
+    setFormError(null);
+  };
+
+  /** "Edit the selectors": the preset's settings become the editable fields of a custom job. */
+  const customize = () => {
+    if (!preset) return;
+    setUrlTemplate(preset.target.url_template ?? "");
+    setRowSelector(preset.target.row_selector ?? "");
+    setFields(Object.entries(preset.target.selectors).map(([n, f]) => (typeof f === "string" ? { name: n, css: f, all: false } : { name: n, css: f.css, all: !!f.all })));
+    setPresetId(null);
+  };
+
   const buildTarget = (): { target: ScrapeTarget } | { problem: string } => {
+    if (preset) return { target: preset.target };
     const selectors: ScrapeTarget["selectors"] = {};
     for (const f of fields) {
       const fieldName = f.name.trim();
@@ -118,8 +138,11 @@ export function ScrapingConsole({ token }: { token: string }) {
     if (mode === "keywords" && lines.length === 0) return setFormError("Type or paste at least one keyword or address, one per line.");
     if (mode === "file" && !file) return setFormError("Choose a .txt, .csv, .json or .jsonl file.");
     if (keywords.length > 0 && !built.target.url_template?.includes("{keyword}")) {
-      return setFormError("Keywords need an address template with {keyword} in it, for example https://shop.example/search?q={keyword}.");
+      return setFormError(preset
+        ? "This reads pages you already have the address of: paste addresses (https://…) or choose a file with a url column."
+        : "Keywords need an address template with {keyword} in it, for example https://shop.example/search?q={keyword}.");
     }
+    const jobName = name.trim() || preset?.label;
     const options = {
       use_proxy: useProxy,
       ...(delay.trim() ? { delay_seconds: Number(delay) } : {}),
@@ -128,8 +151,8 @@ export function ScrapingConsole({ token }: { token: string }) {
     setSubmitting(true);
     try {
       const job = mode === "file" && file
-        ? await uploadScrapeJob(token, file, { ...(name.trim() ? { name: name.trim() } : {}), target: built.target, options })
-        : await createScrapeJob(token, { ...(name.trim() ? { name: name.trim() } : {}), keywords, urls, target: built.target, options });
+        ? await uploadScrapeJob(token, file, { ...(jobName ? { name: jobName } : {}), target: built.target, options })
+        : await createScrapeJob(token, { ...(jobName ? { name: jobName } : {}), keywords, urls, target: built.target, options });
       setText("");
       setFile(null);
       await refresh();
@@ -203,16 +226,34 @@ export function ScrapingConsole({ token }: { token: string }) {
             </div>
           </div>
 
+          <div>
+            <span className={labelClass} id="preset-label">What are you reading?</span>
+            <div role="radiogroup" aria-labelledby="preset-label" className="grid gap-2 sm:grid-cols-3">
+              {[...SCRAPE_PRESETS, null].map((p) => {
+                const checked = (p?.id ?? null) === presetId;
+                return (
+                  <button key={p?.id ?? "custom"} type="button" role="radio" aria-checked={checked} onClick={() => choosePreset(p?.id ?? null)}
+                    className={`text-left rounded-xl border px-3 py-2 cursor-pointer transition-colors ${checked ? "border-teal-500/50 bg-teal-500/10" : "border-white/[0.1] hover:bg-white/[0.04]"}`}>
+                    <span className="block text-sm font-semibold text-white">{p ? p.label : "Something else"}</span>
+                    <span className="block text-[11px] text-white/50">{p ? p.hint : "I write the selectors myself"}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="grid gap-4 md:grid-cols-2">
             <div>
               <label className={labelClass} htmlFor="job-name">Name (optional)</label>
-              <input id="job-name" className={input} value={name} onChange={(e) => setName(e.target.value)} maxLength={120} placeholder="Dog beds on shop.example" />
+              <input id="job-name" className={input} value={name} onChange={(e) => setName(e.target.value)} maxLength={120} placeholder={preset?.label ?? "Dog beds on shop.example"} />
             </div>
-            <div>
-              <label className={labelClass} htmlFor="job-template">Address for each keyword</label>
-              <input id="job-template" className={input} value={urlTemplate} onChange={(e) => setUrlTemplate(e.target.value)}
-                placeholder="https://shop.example/search?q={keyword}" />
-            </div>
+            {!preset && (
+              <div>
+                <label className={labelClass} htmlFor="job-template">Address for each keyword</label>
+                <input id="job-template" className={input} value={urlTemplate} onChange={(e) => setUrlTemplate(e.target.value)}
+                  placeholder="https://shop.example/search?q={keyword}" />
+              </div>
+            )}
           </div>
 
           {mode === "keywords" ? (
@@ -230,6 +271,18 @@ export function ScrapingConsole({ token }: { token: string }) {
             </div>
           )}
 
+          {preset ? (
+            <div className="rounded-xl border border-white/[0.1] bg-white/[0.02] p-4 space-y-3" aria-label="What this keeps">
+              <p className="text-sm text-white/80">{preset.description}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`${labelClass} mb-0`}>Keeps</span>
+                {Object.keys(preset.target.selectors).map((n) => (
+                  <span key={n} className="rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-0.5 text-xs text-white/80">{n}</span>
+                ))}
+              </div>
+              <button type="button" onClick={customize} className={ghost}>Edit the selectors</button>
+            </div>
+          ) : (
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className={labelClass}>What to keep from each page</span>
@@ -254,6 +307,7 @@ export function ScrapingConsole({ token }: { token: string }) {
               </div>
             ))}
           </div>
+          )}
 
           <div className="flex flex-wrap items-end gap-4">
             <label className="flex items-center gap-2 text-xs text-white/70 cursor-pointer">
