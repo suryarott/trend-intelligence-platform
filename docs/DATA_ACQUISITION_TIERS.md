@@ -24,6 +24,15 @@ most (our own server was already refused by Google Trends with HTTP 429, see the
 Amazon or Google at all; watch the blocked counts on `/v1/proxies` before relying on it, and a residential proxy provider is the usual fix. A target
 that stays blocked is dropped, not forced.
 
+**2026-10-13 — Walmart and Target through Apify (the owner's choice, paid per product).** Both draw their product lists with JavaScript and block datacenter
+addresses even for a browser, so the service reads them through Apify actors instead of fetching them itself (`apps/scraping-service/app/apify.py`): Walmart with
+`automation-lab/walmart-scraper` (search words, search addresses and product pages; category pages `/shop/...` are refused with a reason, because the one other
+actor that claims them returned nothing on a probe), Target with `automly/target-com-scraper` (search, category and product pages). Chosen after a probe of each on
+the owner's own addresses (about 5 cents). The actors are fixed in code, an address must be on the source's own site, and the spending is walled: a charge cap on every
+run, a spending limit per job (`SCRAPING_APIFY_MAX_USD_PER_JOB`, $5), a stop when Apify's monthly usage is within a reserve of the account's limit, and the cost of every
+item and job shown on the Scraping screen (about half a cent a Walmart product and a fifth of a cent a Target product, plus a run fee). Same Apify account and token as the
+social collectors, so it shares their monthly limit. The other rules above are unchanged: public pages only, no logins, short facts.
+
 ## The 3 tiers
 
 | Tier | Definition | Target mix (per source PDF) |

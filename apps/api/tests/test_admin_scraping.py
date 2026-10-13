@@ -106,6 +106,21 @@ async def test_an_uploaded_file_and_its_spec_are_forwarded_and_audited_with_the_
     assert details["source"] == "file" and details["file"] == "beds.csv"
 
 
+async def test_a_paid_job_is_audited_with_its_source_and_a_job_fetched_here_with_none(web, admin_conn, admin, engine):
+    _, uid, headers = admin
+    engine.answers[("POST", "/v1/jobs")] = (202, JOB_ANSWER)
+    engine.answers[("POST", "/v1/jobs/upload")] = (202, JOB_ANSWER)
+    paid = {"keywords": ["candy"], "target": {"source": "walmart"}}
+    assert (await web.post("/admin/scraping/jobs", json=paid, headers=headers)).status_code == 202
+    assert json.loads(engine.last().content)["target"] == {"source": "walmart"}  # forwarded untouched: the service owns what a source means
+    assert (await web.post("/admin/scraping/jobs", json={"keywords": ["a"], "target": TARGET}, headers=headers)).status_code == 202
+    assert (await web.post("/admin/scraping/jobs/upload", headers=headers, files={"file": ("t.csv", b"url\nhttps://www.target.com/p/x\n", "text/csv")},
+                           data={"spec": json.dumps({"target": {"source": "target"}})})).status_code == 202
+    assert (await web.post("/admin/scraping/jobs/upload", headers=headers, files={"file": ("n.csv", b"keyword\na\n", "text/csv")}, data={"spec": "[1, 2]"})).status_code == 202
+    rows = await admin_conn.fetch("SELECT details_json FROM audit_logs WHERE actor_user_id = $1 AND action = 'scraping.job.create' ORDER BY created_at", uid)
+    assert [json.loads(r["details_json"])["provider"] for r in rows] == ["walmart", None, "target", None]
+
+
 async def test_a_file_over_the_limit_is_refused_here_without_calling_the_service(web, admin, engine):
     _, _, headers = admin
     r = await web.post("/admin/scraping/jobs/upload", headers=headers, files={"file": ("big.txt", b"x" * 5_000_001, "text/plain")}, data={"spec": "{}"})

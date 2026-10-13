@@ -65,9 +65,30 @@ Without a `row_selector` the page is one row; with one, every matching element i
 - **Credentials** are never logged, returned or put in an error message.
 - **A pool on AWS:** a few small EC2 instances in different subnets or regions, each running Squid with its own Elastic IP (re-associate an address to change it), listed in `SCRAPING_PROXIES`. Datacenter addresses, AWS included, are the ones large sites block most (our own server is already refused by Google Trends), so watch `blocked` on `/v1/proxies`; a residential proxy provider is the usual fix when it is not enough.
 
+## Paid sources: Walmart and Target through Apify
+
+Walmart and Target draw their products with JavaScript, which a plain fetch cannot read, so a job can name a `source` instead of selectors:
+
+```json
+{"keywords": ["candy"], "urls": ["https://www.walmart.com/search?q=dog+bed"], "target": {"source": "walmart", "max_rows": 40}}
+```
+
+| `source` | Apify actor | Takes | Columns |
+|---|---|---|---|
+| `walmart` | `automation-lab/walmart-scraper` | keywords, search addresses (`/search?q=`), product pages (`/ip/`); **not** category pages (`/shop/`) | id, name, brand, price, was_price, savings, on_sale, rating, reviews, seller, flag, in_stock, sponsored, image, product_url |
+| `target` | `automly/target-com-scraper` | keywords, search (`/s`), category (`/c/`) and product (`/p/`) pages | id, title, brand, price, regular_price, on_sale, availability, rating, reviews, badges, seller, image, product_url |
+
+One keyword or address is one Apify run. No selectors, row selector or address template with a `source` (422); no proxy and no pause of ours either: Apify does the fetching.
+
+- **Set up:** `SCRAPING_APIFY_TOKEN` (the same Apify account as the ingestion engine's `APIFY_API_TOKEN`). Without it a paid job is refused when it is made.
+- **Cost:** about $0.0046 a Walmart product and $0.00155 a Target product, plus about $0.001 and $0.01 a run, counted from the products Apify returned (a pay-per-event run reports 0 in `usageTotalUsd`) at the highest listed tier, so the real bill is at most this. Each item and each job (`cost_usd`) shows it.
+- **Walls:** each run has Apify's `maxTotalChargeUsd` (1.5 x the most it could cost); a job stops starting runs once it has spent `SCRAPING_APIFY_MAX_USD_PER_JOB` ($5); no run starts when Apify's monthly usage plus the run plus `SCRAPING_APIFY_BUDGET_RESERVE_USD` ($1) would pass the account's limit; at most `SCRAPING_APIFY_MAX_ITEMS_PER_JOB` (200) keywords and addresses a paid job, `SCRAPING_APIFY_ITEMS_PER_PAGE` (50, at most 100) products each; a run is stopped after `SCRAPING_APIFY_TIMEOUT_SECONDS` (150). Several items run at once, so the spending limit can be passed by the runs already in flight.
+- An address must be on the source's own site (`walmart.com`, `target.com`, not a lookalike); one that is not, or a category page Walmart does not support, is a failed item with the reason and costs nothing.
+- The token is never put in a result, a message or a log line.
+
 ## What it will not do
 
-No logins or cookies, no CAPTCHA solving, no browser. A block is met by resting the proxy and backing off. Pacing is per site: one request at a time, at least `SCRAPING_DOMAIN_DELAY_SECONDS` (2 s) apart; a job can slow it, never speed it.
+No logins or cookies, no CAPTCHA solving, no browser of its own (Walmart and Target go through Apify, above). A block is met by resting the proxy and backing off. Pacing is per site: one request at a time, at least `SCRAPING_DOMAIN_DELAY_SECONDS` (2 s) apart; a job can slow it, never speed it.
 
 ## Safety
 

@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,39}$")
 
@@ -18,23 +18,28 @@ class FieldSpec(BaseModel):
 
 
 class Target(BaseModel):
-    """What to fetch for each keyword and what to keep from the page."""
+    """What to fetch for each keyword and what to keep from the page. Either selectors (the page is fetched here), or a paid `source`
+    (Walmart or Target read through Apify, app/apify.py), which keeps a fixed set of columns and needs no selectors."""
 
     model_config = ConfigDict(extra="forbid")
     url_template: str | None = Field(default=None, max_length=2000)  # "https://site.example/search?q={keyword}"
     row_selector: str | None = Field(default=None, max_length=300)
-    selectors: dict[str, FieldSpec | str]
+    selectors: dict[str, FieldSpec | str] = Field(default_factory=dict)
     max_rows: int | None = Field(default=None, ge=1, le=1000)
+    source: Literal["walmart", "target"] | None = None
 
-    @field_validator("selectors")
-    @classmethod
-    def _selectors(cls, value):
-        if not value or len(value) > 20:
+    @model_validator(mode="after")
+    def _kind(self):
+        if self.source:
+            if self.selectors or self.row_selector or self.url_template:
+                raise ValueError(f"the {self.source} source keeps a fixed set of columns: no selectors, row selector or address template")
+            return self
+        if not self.selectors or len(self.selectors) > 20:
             raise ValueError("give between 1 and 20 selectors")
-        for name in value:
+        for name in self.selectors:
             if not _NAME.match(name):
                 raise ValueError(f"selector name {name!r}: start with a letter, then letters, digits or _ (40 at most)")
-        return value
+        return self
 
     def fields(self) -> dict[str, tuple[str, bool]]:
         return {name: ((f, False) if isinstance(f, str) else (f.css, f.all)) for name, f in self.selectors.items()}
@@ -60,7 +65,7 @@ class JobCreate(BaseModel):
     def _shape(self):
         if not self.keywords and not self.urls:
             raise ValueError("give at least one keyword or address")
-        if self.keywords and not (self.target.url_template and "{keyword}" in self.target.url_template):
+        if self.keywords and not self.target.source and not (self.target.url_template and "{keyword}" in self.target.url_template):
             raise ValueError('keywords need target.url_template with {keyword} in it, for example "https://site.example/search?q={keyword}"')
         return self
 
@@ -95,6 +100,7 @@ class JobOut(BaseModel):
     target: Target
     options: Options
     skipped: int = 0  # values of an uploaded file that were empty, too long or repeated
+    cost_usd: float = 0.0  # what the paid source spent on this job (Apify); 0 for jobs fetched here
 
 
 class ResultRow(BaseModel):
@@ -105,6 +111,7 @@ class ResultRow(BaseModel):
     error: str | None
     proxy: str | None
     rows: list[dict]
+    cost_usd: float = 0.0
 
 
 class ResultsOut(BaseModel):

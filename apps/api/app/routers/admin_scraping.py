@@ -5,6 +5,7 @@ reads the CSS selectors given and keeps short values. This router only forwards:
 addresses. Platform admins only; every job started, cancelled or deleted is written to the audit log.
 """
 
+import json
 import uuid
 from typing import Any
 from urllib.parse import urlsplit
@@ -37,6 +38,11 @@ def _hosts(target: dict, urls: list[str]) -> list[str]:
     return sorted({h for h in (urlsplit(u).hostname for u in [template, *urls[:1000]] if u) if h})[:20]
 
 
+def _provider(target: Any) -> str | None:
+    """The paid source a job reads through (Walmart or Target, via Apify: money is spent), for the audit log; None for a job the service fetches itself."""
+    return target.get("source") if isinstance(target, dict) else None
+
+
 async def _audit(db: AsyncSession, user: CurrentUser, action: str, job: dict, **details) -> None:
     await write_audit_log(db, user.user_id, action=action, entity_type="scraping_job", entity_id=uuid.UUID(job["id"]),
                           details={"name": job.get("name"), "items": job.get("total"), **details})
@@ -58,7 +64,7 @@ async def create_job(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     job = (await call("POST", "/v1/jobs", json=payload.model_dump(exclude_none=True))).json()
-    await _audit(db, current_user, "scraping.job.create", job, hosts=_hosts(payload.target, payload.urls), source="keywords")
+    await _audit(db, current_user, "scraping.job.create", job, hosts=_hosts(payload.target, payload.urls), source="keywords", provider=_provider(payload.target))
     return job
 
 
@@ -74,7 +80,11 @@ async def upload_job(
         raise HTTPException(413, f"The file is larger than {MAX_UPLOAD_BYTES // 1_000_000} MB.")
     job = (await call("POST", "/v1/jobs/upload", files={"file": (file.filename or "upload.txt", content, file.content_type or "text/plain")},
                       data={"spec": spec})).json()
-    await _audit(db, current_user, "scraping.job.create", job, source="file", file=(file.filename or "")[:120])
+    try:
+        provider = _provider(json.loads(spec).get("target"))
+    except (ValueError, AttributeError):  # the service has already judged the spec; here it only decides what the audit says
+        provider = None
+    await _audit(db, current_user, "scraping.job.create", job, source="file", file=(file.filename or "")[:120], provider=provider)
     return job
 
 

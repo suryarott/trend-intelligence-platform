@@ -17,8 +17,11 @@ export interface ScrapeField {
 export interface ScrapeTarget {
   url_template?: string | null;
   row_selector?: string | null;
-  selectors: Record<string, ScrapeField | string>;
+  /** Not given when a paid `source` is read: it keeps a fixed set of columns. */
+  selectors?: Record<string, ScrapeField | string>;
   max_rows?: number | null;
+  /** Walmart or Target, read through Apify (paid, per product) instead of fetched here. */
+  source?: "walmart" | "target";
 }
 
 export interface ScrapeOptions {
@@ -51,6 +54,8 @@ export interface ScrapeJob {
   target: ScrapeTarget;
   options: ScrapeOptions;
   skipped: number;
+  /** What the paid source is estimated to have spent on this job (USD); 0 or absent for jobs fetched here. */
+  cost_usd?: number;
 }
 
 export interface ScrapeResultItem {
@@ -61,6 +66,7 @@ export interface ScrapeResultItem {
   error: string | null;
   proxy: string | null;
   rows: Record<string, unknown>[];
+  cost_usd?: number;
 }
 
 export interface ScrapeResults {

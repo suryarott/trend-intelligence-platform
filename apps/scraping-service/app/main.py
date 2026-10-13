@@ -67,7 +67,12 @@ def _check_target(target: Target, options: Options, keywords: list[str], urls: l
     problems: list[str] = []
     if len(keywords) + len(urls) > settings.max_items_per_job:
         problems.append(f"a job takes at most {settings.max_items_per_job} keywords and addresses")
-    if settings.require_proxy and not options.use_proxy:
+    if target.source:  # read through Apify: no proxy, no selectors, but it costs money
+        if not settings.apify_token:
+            problems.append(f"{target.source} is read through Apify, which is not set up on this service (SCRAPING_APIFY_TOKEN is empty)")
+        if len(keywords) + len(urls) > settings.apify_max_items_per_job:
+            problems.append(f"a paid job takes at most {settings.apify_max_items_per_job} keywords and addresses")
+    elif settings.require_proxy and not options.use_proxy:
         problems.append("this service does not allow requests without a proxy")
     for css in [c for c, _ in target.fields().values()] + ([target.row_selector] if target.row_selector else []):
         try:
@@ -148,7 +153,7 @@ def create_app(*, store: Store | None = None, fetcher: Fetcher | None = None, ru
             parsed = parse_upload(file.filename or "", content, settings.max_items_per_job)
         except BadFile as exc:
             raise HTTPException(422, str(exc)) from None
-        if parsed.keywords and not (parsed_spec.target.url_template and "{keyword}" in parsed_spec.target.url_template):
+        if parsed.keywords and not parsed_spec.target.source and not (parsed_spec.target.url_template and "{keyword}" in parsed_spec.target.url_template):
             raise HTTPException(422, "the file has keywords, so spec.target.url_template must contain {keyword}")
         _check_target(parsed_spec.target, parsed_spec.options, parsed.keywords, parsed.urls)
         return await _queue(parsed_spec.name or file.filename, parsed_spec.target, parsed_spec.options, parsed.keywords, parsed.urls, parsed.skipped)

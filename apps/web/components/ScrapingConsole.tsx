@@ -27,6 +27,8 @@ interface FieldRow {
   all: boolean;
 }
 
+/** A small amount of money: cents show their third decimal, so a $0.004 run is not "$0.00". */
+const money = (n: number) => `$${n < 0.1 ? n.toFixed(3) : n.toFixed(2)}`;
 const cell = (v: unknown) => (Array.isArray(v) ? v.join(", ") : v == null ? "" : String(v));
 
 /** Admin: send keywords or a bulk file to the scraping service, watch each job, read and download what it found. */
@@ -96,13 +98,13 @@ export function ScrapingConsole({ token }: { token: string }) {
   const choosePreset = (id: string | null) => {
     setPresetId(id);
     const chosen = SCRAPE_PRESETS.find((p) => p.id === id);
-    if (chosen) setDelay(String(chosen.delaySeconds));
+    if (chosen) setDelay(chosen.delaySeconds == null ? "" : String(chosen.delaySeconds));
     setFormError(null);
   };
 
   /** "Edit the selectors": the preset's settings become the editable fields of a custom job. */
   const customize = () => {
-    if (!preset) return;
+    if (!preset?.target.selectors) return;
     setUrlTemplate(preset.target.url_template ?? "");
     setRowSelector(preset.target.row_selector ?? "");
     setFields(Object.entries(preset.target.selectors).map(([n, f]) => (typeof f === "string" ? { name: n, css: f, all: false } : { name: n, css: f.css, all: !!f.all })));
@@ -111,7 +113,7 @@ export function ScrapingConsole({ token }: { token: string }) {
 
   const buildTarget = (): { target: ScrapeTarget } | { problem: string } => {
     if (preset) return { target: preset.target };
-    const selectors: ScrapeTarget["selectors"] = {};
+    const selectors: NonNullable<ScrapeTarget["selectors"]> = {};
     for (const f of fields) {
       const fieldName = f.name.trim();
       if (!fieldName && !f.css.trim()) continue;
@@ -137,13 +139,13 @@ export function ScrapingConsole({ token }: { token: string }) {
     const urls = mode === "keywords" ? lines.filter(isUrl) : [];
     if (mode === "keywords" && lines.length === 0) return setFormError("Type or paste at least one keyword or address, one per line.");
     if (mode === "file" && !file) return setFormError("Choose a .txt, .csv, .json or .jsonl file.");
-    if (keywords.length > 0 && !built.target.url_template?.includes("{keyword}")) {
+    if (keywords.length > 0 && !built.target.source && !built.target.url_template?.includes("{keyword}")) {
       return setFormError(preset
         ? "This reads pages you already have the address of: paste addresses (https://…) or choose a file with a url column."
         : "Keywords need an address template with {keyword} in it, for example https://shop.example/search?q={keyword}.");
     }
     const jobName = name.trim() || preset?.label;
-    const options = {
+    const options = built.target.source ? {} : { // a paid source has no proxy and no pauses of ours to set
       use_proxy: useProxy,
       ...(delay.trim() ? { delay_seconds: Number(delay) } : {}),
       ...(attempts.trim() ? { max_attempts: Number(attempts) } : {}),
@@ -276,11 +278,12 @@ export function ScrapingConsole({ token }: { token: string }) {
               <p className="text-sm text-white/80">{preset.description}</p>
               <div className="flex flex-wrap items-center gap-2">
                 <span className={`${labelClass} mb-0`}>Keeps</span>
-                {Object.keys(preset.target.selectors).map((n) => (
+                {(preset.columns ?? Object.keys(preset.target.selectors ?? {})).map((n) => (
                   <span key={n} className="rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-0.5 text-xs text-white/80">{n}</span>
                 ))}
               </div>
-              <button type="button" onClick={customize} className={ghost}>Edit the selectors</button>
+              {preset.paid && <p className="text-xs text-amber-200/90">{preset.paid}</p>}
+              {preset.target.selectors && <button type="button" onClick={customize} className={ghost}>Edit the selectors</button>}
             </div>
           ) : (
           <div className="space-y-2">
@@ -310,17 +313,21 @@ export function ScrapingConsole({ token }: { token: string }) {
           )}
 
           <div className="flex flex-wrap items-end gap-4">
-            <label className="flex items-center gap-2 text-xs text-white/70 cursor-pointer">
-              <input type="checkbox" checked={useProxy} onChange={(e) => setUseProxy(e.target.checked)} />Use the proxy pool
-            </label>
-            <div className="w-36">
-              <label className={labelClass} htmlFor="job-delay">Pause between pages (s)</label>
-              <input id="job-delay" className={input} inputMode="decimal" value={delay} onChange={(e) => setDelay(e.target.value)} placeholder="2 (the least)" />
-            </div>
-            <div className="w-28">
-              <label className={labelClass} htmlFor="job-attempts">Attempts</label>
-              <input id="job-attempts" className={input} inputMode="numeric" value={attempts} onChange={(e) => setAttempts(e.target.value)} placeholder="3" />
-            </div>
+            {!preset?.target.source && (
+              <>
+                <label className="flex items-center gap-2 text-xs text-white/70 cursor-pointer">
+                  <input type="checkbox" checked={useProxy} onChange={(e) => setUseProxy(e.target.checked)} />Use the proxy pool
+                </label>
+                <div className="w-36">
+                  <label className={labelClass} htmlFor="job-delay">Pause between pages (s)</label>
+                  <input id="job-delay" className={input} inputMode="decimal" value={delay} onChange={(e) => setDelay(e.target.value)} placeholder="2 (the least)" />
+                </div>
+                <div className="w-28">
+                  <label className={labelClass} htmlFor="job-attempts">Attempts</label>
+                  <input id="job-attempts" className={input} inputMode="numeric" value={attempts} onChange={(e) => setAttempts(e.target.value)} placeholder="3" />
+                </div>
+              </>
+            )}
             <button type="submit" disabled={submitting} className="ml-auto px-4 py-2 rounded-xl bg-teal-500/20 border border-teal-500/40 text-sm font-semibold text-teal-100 hover:bg-teal-500/30 cursor-pointer disabled:opacity-50">
               {submitting ? "Starting…" : "Start job"}
             </button>
@@ -351,6 +358,7 @@ export function ScrapingConsole({ token }: { token: string }) {
                       Started {formatRelativeTime(job.created_at)} · {job.counts.done} done, {job.counts.failed} failed of {job.total}
                       {job.counts.cancelled > 0 ? `, ${job.counts.cancelled} cancelled` : ""}
                       {job.skipped > 0 ? ` · ${job.skipped} file values skipped (empty, too long or repeated)` : ""}
+                      {job.cost_usd ? ` · cost about ${money(job.cost_usd)}` : ""}
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-2">

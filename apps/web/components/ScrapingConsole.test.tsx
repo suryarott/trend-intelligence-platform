@@ -297,7 +297,8 @@ describe("presets: nobody writes selectors", () => {
     await open();
     const group = within(screen.getByRole("radiogroup", { name: "What are you reading?" }));
     expect(group.getAllByRole("radio").map((r) => r.textContent)).toEqual([
-      "Amazon search resultsA list of products", "Amazon product pageOne product", "Something elseI write the selectors myself"]);
+      "Amazon search resultsA list of products", "Amazon product pageOne product", "Walmart productsPaid · search words or search pages",
+      "Target productsPaid · search, category or product pages", "Something elseI write the selectors myself"]);
     expect(group.getByRole("radio", { name: /Something else/ }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByLabelText("Field 1 CSS selector")).toBeTruthy(); // the old form is still there
   });
@@ -381,9 +382,57 @@ describe("presets: nobody writes selectors", () => {
     start();
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     const { target, name } = create.mock.calls[0][1];
-    expect(target.selectors.title).toBe("h2 a span::text");
-    expect(Object.keys(target.selectors)).toEqual(["asin", "title", "price", "rating", "reviews", "image"]);
+    expect(target.selectors?.title).toBe("h2 a span::text");
+    expect(Object.keys(target.selectors ?? {})).toEqual(["asin", "title", "price", "rating", "reviews", "image"]);
     expect(name).toBeUndefined(); // a custom job keeps its own (empty) name
+  });
+
+  it("a paid source says what it costs, keeps a fixed set of columns and offers no selectors, proxy or pauses to set", async () => {
+    await open();
+    pick(/Walmart products/);
+    const kept = within(screen.getByLabelText("What this keeps"));
+    for (const column of ["name", "price", "was_price", "on_sale", "seller"]) expect(kept.getByText(column)).toBeTruthy();
+    expect(kept.getByText(/Paid, through Apify: about 20 cents for a page of 40 products/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Edit the selectors" })).toBeNull();
+    for (const gone of ["Use the proxy pool", "Pause between pages (s)", "Attempts", "Address for each keyword"]) expect(screen.queryByLabelText(gone)).toBeNull();
+    pick(/Target products/);
+    expect(within(screen.getByLabelText("What this keeps")).getByText(/about 9 cents for 50 products/)).toBeTruthy();
+    pick(/Amazon search results/); // and the controls come back for a page that is fetched here
+    expect(screen.getByLabelText("Pause between pages (s)")).toBeTruthy();
+    expect((screen.getByLabelText("Pause between pages (s)") as HTMLInputElement).value).toBe("5");
+  });
+
+  it("Walmart keywords go as a paid job with the source and nothing to fetch with: no selectors, no address, no options", async () => {
+    create.mockResolvedValue(job({ id: "e".repeat(32) }));
+    await open();
+    pick(/Walmart products/);
+    fill("Keywords or addresses, one per line", "candy\nhttps://www.walmart.com/search?q=dog+bed");
+    start();
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0][1]).toEqual({ name: "Walmart products", keywords: ["candy"], urls: ["https://www.walmart.com/search?q=dog+bed"], target: { source: "walmart" }, options: {} });
+  });
+
+  it("a file goes to a paid source the same way, and an earlier pause or attempts count is not carried over", async () => {
+    upload.mockResolvedValue(job({ id: "f".repeat(32) }));
+    await open();
+    fireEvent.click(screen.getByRole("tab", { name: "Bulk file" }));
+    pick(/Amazon search results/);
+    fill("Attempts", "4"); // typed for a fetched job...
+    pick(/Target products/); // ...then the person chooses a paid one
+    fireEvent.change(screen.getByLabelText(/^File/), { target: { files: [new File(["url\nhttps://www.target.com/p/x/-/A-1\n"], "t.csv", { type: "text/csv" })] } });
+    start();
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+    expect(upload.mock.calls[0][2]).toEqual({ name: "Target products", target: { source: "target" }, options: {} });
+  });
+
+  it("shows what a paid job cost, in cents when it is small, and nothing for a job fetched here", async () => {
+    list.mockResolvedValue([job({ id: "1".repeat(32), name: "Walmart run", cost_usd: 0.0204 }), job({ id: "2".repeat(32), name: "Big run", cost_usd: 1.2349 }),
+      job({ id: "3".repeat(32), name: "Free run", cost_usd: 0 })]);
+    render(<ScrapingConsole token="t" />);
+    await screen.findByText("Walmart run");
+    expect(screen.getByText(/cost about \$0\.020/)).toBeTruthy();
+    expect(screen.getByText(/cost about \$1\.23/)).toBeTruthy();
+    expect(screen.getAllByText(/cost about/)).toHaveLength(2);
   });
 
   it("a message about the last choice goes away when another is chosen", async () => {

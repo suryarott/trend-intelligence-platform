@@ -47,6 +47,8 @@ class Store:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA foreign_keys=ON")
             self._db.executescript(SCHEMA)
+            if "cost_usd" not in {r["name"] for r in self._db.execute("PRAGMA table_info(items)")}:  # a database made before paid sources
+                self._db.execute("ALTER TABLE items ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0")
             # items that were being fetched when the service stopped are fetched again
             self._db.execute("UPDATE items SET status='queued' WHERE status='running'")
 
@@ -85,13 +87,17 @@ class Store:
         return Claimed(row["id"], row["job_id"], row["keyword"], row["url"], spec)
 
     def finish_item(self, item_id: int, job_id: str, *, ok: bool, http_status: int | None, proxy: str | None, error: str | None,
-                    rows: list[dict] | None, attempts: int) -> None:
+                    rows: list[dict] | None, attempts: int, cost_usd: float = 0.0) -> None:
         with self._lock:
             self._db.execute(
-                "UPDATE items SET status=?, attempts=?, http_status=?, proxy=?, error=?, rows=?, finished_at=? WHERE id=?",
-                ("done" if ok else "failed", attempts, http_status, proxy, error, json.dumps(rows) if rows is not None else None, time.time(), item_id),
+                "UPDATE items SET status=?, attempts=?, http_status=?, proxy=?, error=?, rows=?, finished_at=?, cost_usd=? WHERE id=?",
+                ("done" if ok else "failed", attempts, http_status, proxy, error, json.dumps(rows) if rows is not None else None, time.time(), cost_usd, item_id),
             )
             self._close_if_finished(job_id)
+
+    def job_cost(self, job_id: str) -> float:
+        """What the paid source has spent on this job so far."""
+        return float(self._q("SELECT COALESCE(SUM(cost_usd), 0) FROM items WHERE job_id=?", (job_id,))[0][0])
 
     def _close_if_finished(self, job_id: str) -> None:
         job = self._db.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
@@ -122,9 +128,10 @@ class Store:
         for status, n in self._db.execute("SELECT status, COUNT(*) FROM items WHERE job_id=? GROUP BY status", (row["id"],)).fetchall():
             counts[status] = n
         spec = json.loads(row["spec"])
+        cost = self._db.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM items WHERE job_id=?", (row["id"],)).fetchone()[0]
         return {"id": row["id"], "name": row["name"], "status": row["status"], "total": row["total"], "counts": counts,
                 "created_at": row["created_at"], "started_at": row["started_at"], "finished_at": row["finished_at"], "error": row["error"],
-                "target": spec["target"], "options": spec["options"], "skipped": spec.get("skipped", 0)}
+                "target": spec["target"], "options": spec["options"], "skipped": spec.get("skipped", 0), "cost_usd": round(cost, 6)}
 
     def get_job(self, job_id: str) -> dict | None:
         with self._lock:
@@ -138,10 +145,10 @@ class Store:
 
     def results(self, job_id: str, limit: int, offset: int) -> list[dict]:
         rows = self._q(
-            "SELECT keyword, url, status, http_status, error, proxy, rows FROM items WHERE job_id=? ORDER BY ordinal LIMIT ? OFFSET ?",
+            "SELECT keyword, url, status, http_status, error, proxy, rows, cost_usd FROM items WHERE job_id=? ORDER BY ordinal LIMIT ? OFFSET ?",
             (job_id, limit, offset))
         return [{"keyword": r["keyword"], "url": r["url"], "status": r["status"], "http_status": r["http_status"], "error": r["error"],
-                 "proxy": r["proxy"], "rows": json.loads(r["rows"]) if r["rows"] else []} for r in rows]
+                 "proxy": r["proxy"], "rows": json.loads(r["rows"]) if r["rows"] else [], "cost_usd": r["cost_usd"]} for r in rows]
 
     def queue_depth(self) -> dict:
         queued, running = self._q("SELECT COALESCE(SUM(status='queued'),0), COALESCE(SUM(status='running'),0) FROM items")[0]

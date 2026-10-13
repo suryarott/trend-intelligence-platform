@@ -48,6 +48,8 @@ the item fails instead of leaving from the server's own address.
 - Settings live in two gitignored files on the server: `apps/scraping-service/.env` (`SCRAPING_API_TOKEN`, `SCRAPING_PROXIES`) and
   `SCRAPING_ENGINE_TOKEN` in `apps/api/.env`, which must be the same value as the first.
 - New proxy list: `terraform output -raw scraping_proxies` puts it in `SCRAPING_PROXIES`; then recreate `scraping-engine`.
+- Walmart and Target are read through Apify, not the proxies: `SCRAPING_APIFY_TOKEN` in the same file (copy the value of `APIFY_API_TOKEN` from
+  `apps/ingestion-engine/.env`; one account, one monthly limit). Without it a paid job is refused when it is made. Cost and limits: `apps/scraping-service/README.md`.
 - A proxy needs 1 GB of swap before `dnf` runs (a 0.5 GB instance is killed otherwise): it is in the module's `user_data`. `user_data`
   changes do not touch a running proxy; replace one with `terraform apply -replace=module.scraping_proxy_east.aws_instance.proxy`
   (its Elastic IP stays the same).

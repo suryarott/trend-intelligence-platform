@@ -36,6 +36,16 @@ class Settings(BaseSettings):
     max_rows_per_page: int = 200
     max_value_chars: int = 300  # a value kept from a page is a short snippet, never the page's text
 
+    # Paid sources (app/apify.py): Walmart and Target through Apify actors, billed per product, for the sites that need a browser.
+    apify_token: str = ""  # without it a paid source is refused when the job is made
+    apify_base_url: str = "https://api.apify.com/v2"
+    apify_timeout_seconds: int = 150  # one run, then it is aborted
+    apify_items_per_page: int = 50  # products read for each keyword or address unless the job says fewer (Walmart gives about 40 a page)
+    apify_max_items_per_page: int = 100
+    apify_max_items_per_job: int = 200  # keywords and addresses in one paid job
+    apify_max_usd_per_job: float = 5.0  # a job stops starting runs once it has spent this much
+    apify_budget_reserve_usd: float = 1.0  # runs stop when Apify's monthly usage is this close to the account's limit
+
     # Which hosts may be fetched: any public one when empty, otherwise these domains (and their subdomains).
     allowed_domains: str = ""
     allow_private_hosts: bool = False  # tests only: lets the service fetch localhost
