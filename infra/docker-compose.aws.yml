@@ -231,8 +231,8 @@ services:
 
   scraping-engine:
     # The scraping service (apps/scraping-service, 2026-10-12): fetches pages for keywords and bulk files through rotating proxies and answers
-    # on its own API (README there). Off unless asked for, so it never changes an existing deploy:
-    #   docker compose --profile scraping up -d --build scraping-engine
+    # on its own API (README there). Off unless the 'scraping' profile is on; deploy.sh turns it on for the app server:
+    #   docker-compose --profile scraping up -d --build scraping-engine
     # apps/api reaches it at http://scraping-engine:8100 with SCRAPING_ENGINE_TOKEN (apps/api/.env), which must equal SCRAPING_API_TOKEN in
     # apps/scraping-service/.env (a gitignored file that also holds SCRAPING_PROXIES; see .env.example there).
     profiles: ["scraping"]
@@ -241,6 +241,10 @@ services:
     env_file:
       - path: ../apps/scraping-service/.env
         required: false
+    environment:
+      # Here a fetch never leaves from the server's own address: with no proxy available the item fails instead (the proxies are
+      # infra/terraform/proxies.tf; their list is SCRAPING_PROXIES in the .env above). Beats the .env on purpose.
+      SCRAPING_REQUIRE_PROXY: "true"
     volumes:
       - scraping_data:/data
     logging: *default-logging

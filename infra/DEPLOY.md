@@ -37,3 +37,18 @@ prints it) and run the script again. A migration that already ran is not undone 
 
 Every container keeps at most 30 MB of logs (3 files of 10 MB). Logs are lost when a container is
 recreated, so read them before redeploying if you are chasing something.
+
+## Scraping service and its proxies
+
+`deploy.sh` also starts the scraping service (`scraping-engine`, compose profile `scraping`). It fetches pages only through the
+two proxy servers in `infra/terraform/proxies.tf` (Squid on a `t4g.nano` each, in us-east-2 and us-west-2, reachable only from the
+app server and only with a password; about $8 a month each). `SCRAPING_REQUIRE_PROXY` is `true` in the compose file, so with no proxy
+the item fails instead of leaving from the server's own address.
+
+- Settings live in two gitignored files on the server: `apps/scraping-service/.env` (`SCRAPING_API_TOKEN`, `SCRAPING_PROXIES`) and
+  `SCRAPING_ENGINE_TOKEN` in `apps/api/.env`, which must be the same value as the first.
+- New proxy list: `terraform output -raw scraping_proxies` puts it in `SCRAPING_PROXIES`; then recreate `scraping-engine`.
+- A proxy needs 1 GB of swap before `dnf` runs (a 0.5 GB instance is killed otherwise): it is in the module's `user_data`. `user_data`
+  changes do not touch a running proxy; replace one with `terraform apply -replace=module.scraping_proxy_east.aws_instance.proxy`
+  (its Elastic IP stays the same).
+- Remove them: `terraform destroy -target=module.scraping_proxy_east -target=module.scraping_proxy_west`.
