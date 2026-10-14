@@ -51,6 +51,7 @@ def test_instagram_audience_and_bio_come_from_the_profiles_read_for_the_most_fre
              {"ownerUsername": "anamakesithome", "url": "https://www.instagram.com/p/2/", "likesCount": 50, "paidPartnership": True},
              {"ownerUsername": "once", "url": "https://www.instagram.com/p/3/"}]
     assert cd.frequent_instagram_owners(posts, 1) == ["anamakesithome"]
+    assert cd.frequent_instagram_owners(posts + [{"ownerUsername": "liked", "likesCount": 900}], 3) == ["anamakesithome", "liked", "once"]  # then likes
     pool = {}
     cd.from_instagram(posts, [{"username": "AnaMakesItHome", "biography": "Home decor | LTK", "externalUrl": "https://www.amazon.com/shop/ana",
                                "followersCount": 250_000, "fullName": "Ana"}], pool)
@@ -58,13 +59,6 @@ def test_instagram_audience_and_bio_come_from_the_profiles_read_for_the_most_fre
     assert (ana.followers, ana.posts_seen, ana.found_by) == (250_000, 2, {"amazonfinds"})
     assert ana.selling == {"shopping words in bio", "storefront or affiliate link", "paid partnership post"}
     assert pool[("Instagram", "once")].followers is None  # not read: no audience, so it cannot be ranked
-
-
-def test_stores_own_pinterest_accounts_are_not_creators():
-    pool = {}
-    cd.from_pinterest([{"creator": {"username": "amazon", "follower_count": 2_000_000}},
-                       {"creator": {"username": "cozyfinds", "full_name": "Cozy Amazon finds", "follower_count": 30_000, "url": "https://www.pinterest.com/cozyfinds/"}}], pool)
-    assert list(pool) == [("Pinterest", "cozyfinds")] and pool[("Pinterest", "cozyfinds")].selling == {"shopping words in bio"}
 
 
 def test_rank_keeps_sellers_with_enough_followers_largest_first_and_caps_the_list():
@@ -84,3 +78,12 @@ def test_the_csv_numbers_each_platform_from_one_and_quotes_formula_like_bios():
     rows = list(csv.DictReader(io.StringIO(cd.to_csv(ranked))))
     assert [(r["platform"], r["rank"], r["handle"]) for r in rows] == [("TikTok", "1", "a1"), ("TikTok", "2", "a2"), ("YouTube", "1", "Y")]
     assert rows[0]["bio"] == "'=cmd amazon finds"
+
+
+def test_as_rows_is_what_tracked_creators_stores():
+    pool = {}
+    cd.from_tiktok([tiktok("SellerA", 300_000, "code SAVE", shop=True)], pool)
+    assert cd.as_rows(cd.rank(pool, "TikTok")) == [{"platform": "TikTok", "handle": "SellerA", "name": "Sellera", "followers": 300_000,
+                                                    "profile_url": "https://www.tiktok.com/@SellerA",
+                                                    "selling_signals": ["TikTok Shop product in a post", "shopping words in bio"]}]
+    assert cd.PLATFORMS == ("TikTok", "Instagram", "YouTube")  # Pinterest dropped (owner, 2026-10-14)

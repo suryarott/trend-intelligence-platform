@@ -18,6 +18,8 @@ from app.db import (
     amazon_snapshot_dates,
     bestseller_snapshot_dates,
     chosen_industries,
+    due_creators,
+    mark_creators_tracked,
     client_seed_keywords,
     hashtags_counted_today,
     hashtag_sizes,
@@ -519,4 +521,35 @@ async def _run_apify_creator_roster() -> dict:
         total_cost += result.cost_usd
     summary["total_cost_usd"] = round(total_cost, 4)
     summary["monthly_usage_usd"] = connector.monthly_usage_usd
+    return summary
+
+
+@celery_app.task(name="app.tasks.run_creator_tracking")
+def run_creator_tracking() -> dict:
+    return asyncio.run(track_run("collect_creator_tracking", _run_creator_tracking()))
+
+
+async def _run_creator_tracking() -> dict:
+    """The newest posts of the approved e-commerce creators that are due (app/connectors/creator_tracking.py). The env flag, the Apify monthly
+    budget and each run's dollar ceiling are its stops."""
+    if not settings.creator_tracking_enabled:
+        return {"skipped_disabled": True}
+    if not settings.apify_api_token:
+        return {"skipped_disabled": True, "reason": "creator_tracking_enabled but apify_api_token is not set"}
+    from app.connectors.apify_social import ApifyBudgetReached
+    from app.connectors.creator_tracking import ACTORS, track
+
+    today = datetime.now(timezone.utc).date()
+    due = {p: await due_creators(p, settings.creator_tracking_refresh_days, settings.creator_tracking_max_per_platform, today) for p in ACTORS}
+    if not any(due.values()):
+        return {"due": 0}
+    try:
+        result = await track(due, today)
+    except ApifyBudgetReached as exc:
+        return {"skipped_disabled": True, "reason": str(exc)}
+    inserted = await insert_raw_signals(result.signals)
+    await mark_creators_tracked(result.tracked_ids, today, result.followers)
+    summary = {"due": {p: len(c) for p, c in due.items()}, "tracked": len(result.tracked_ids), "posts": len(result.signals), "inserted": inserted,
+               "failed": result.failed[:10], "cost_usd": round(result.cost_usd, 4)}
+    logger.info("creator_tracking: %s", summary)
     return summary

@@ -38,7 +38,8 @@ async def record_upside_picks() -> dict:
                 org = await db.get(Organization, org_id)
                 for position, item in enumerate((await build_upside(db, org, today)).items, start=1):
                     parts = {"sales_speed": item.sales_speed, "virality": item.virality, "returns": item.returns,
-                             "monthly_upside": item.monthly_upside, "social_growth_pct": item.social_growth_pct, "chart_rank": item.chart_rank}
+                             "monthly_upside": item.monthly_upside, "social_growth_pct": item.social_growth_pct, "chart_rank": item.chart_rank,
+                             "creator_mentions": item.creator_mentions}
                     result = await db.execute(pg_insert(UpsidePick).values(
                         organization_id=org_id, week=week, asin=item.asin, title=item.title, position=position, score=item.score, parts=parts,
                         price=item.price, bought_past_month=item.bought_past_month,

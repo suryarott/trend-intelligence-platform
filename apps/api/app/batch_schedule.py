@@ -59,6 +59,7 @@ SCHEDULE: dict[str, Cadence] = {
     "collect_dataforseo_keywords": Cadence("every 6 hours", 14, silent_when_off=True),
     "collect_news": Cadence("every 6 hours", 14, silent_when_off=True),
     "collect_apify_social": Cadence("daily", 36, silent_when_off=True),
+    "collect_creator_tracking": Cadence("daily", 36, silent_when_off=True),
     "collect_social_counters": Cadence("daily", 36, silent_when_off=True),
     "collect_amazon_snapshots": Cadence("daily", 36, silent_when_off=True),
     "collect_amazon_reviews": Cadence("daily", 36, silent_when_off=True),

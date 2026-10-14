@@ -1849,6 +1849,37 @@ export async function downloadPricingCsv(token: string): Promise<void> {
   URL.revokeObjectURL(url);
 }
 
+// --- Admin -> Creators: e-commerce creators tracked weekly (apps/api app/routers/admin_creators.py) ---
+
+export type CreatorPlatform = "TikTok" | "Instagram" | "YouTube";
+export type CreatorStatus = "pending" | "approved" | "rejected";
+
+export interface TrackedCreator {
+  id: string;
+  platform: CreatorPlatform;
+  handle: string;
+  name: string;
+  followers: number | null;
+  profile_url: string;
+  selling_signals: string[];
+  status: CreatorStatus;
+  source: "discovery" | "admin";
+  added_at: string;
+  last_tracked_on: string | null;
+}
+
+export function listTrackedCreators(token: string, filters: { status?: CreatorStatus; platform?: CreatorPlatform } = {}) {
+  return request<{ counts: Record<CreatorStatus, number>; creators: TrackedCreator[] }>(`/admin/creators${query(filters)}`, { token });
+}
+
+export function addTrackedCreator(token: string, body: { platform: CreatorPlatform; profile: string; name?: string }) {
+  return request<TrackedCreator>("/admin/creators", { method: "POST", token, json: body });
+}
+
+export function setTrackedCreatorStatus(token: string, id: string, status: CreatorStatus) {
+  return request<TrackedCreator>(`/admin/creators/${id}`, { method: "PATCH", token, json: { status } });
+}
+
 // --- products with upside in the client's industries (apps/api app/upside.py) ---
 
 export interface UpsideItem {
@@ -1867,6 +1898,8 @@ export interface UpsideItem {
   reviews_per_day: number | null;
   social_growth_pct: Record<string, number>;
   views_per_day: number | null;
+  creator_mentions: number | null; // tracked creators who posted about its phrase in the last 14 days; null = no phrase or no tracking yet
+  mentioned_by: string[]; // their handles (up to 5)
   supplier_cost: number | null;
   cost_is_default: boolean; // 30% of the price: the client has not typed one
   referral_fee: number | null;

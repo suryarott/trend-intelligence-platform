@@ -55,5 +55,8 @@ celery_app.conf.beat_schedule = {
     "run-amazon-reviews": {"task": "app.tasks.run_amazon_reviews", "schedule": crontab(minute=30, hour=5)},
     # Amazon Best Sellers charts (app/connectors/amazon_bestsellers.py): daily at 06:00 UTC, only charts whose last snapshot is 6 days old.
     # Off unless AMAZON_BESTSELLERS_ENABLED; the Admin switch `amazon_bestsellers` is seeded on (migration 0068).
+    # Creator tracking (app/connectors/creator_tracking.py): daily at 15:00 UTC, only the approved creators read 6+ days ago, so each about
+    # weekly. Off unless CREATOR_TRACKING_ENABLED. Not 04:00: Instagram counts failed at that hour (see run-social-counters).
+    "run-creator-tracking": {"task": "app.tasks.run_creator_tracking", "schedule": crontab(minute=0, hour=15)},
     "run-amazon-bestsellers": {"task": "app.tasks.run_amazon_bestsellers", "schedule": crontab(minute=0, hour=6)},
 }

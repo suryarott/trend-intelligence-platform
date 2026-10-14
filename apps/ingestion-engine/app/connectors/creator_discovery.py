@@ -1,18 +1,20 @@
 """Finding the e-commerce creators worth tracking: the people who post the shopping hashtags and searches (#tiktokmademebuyit,
-#amazonfinds, "amazon finds" ...) on TikTok, Instagram, YouTube and Pinterest, ranked so that creators who SELL come first.
+#amazonfinds, "amazon finds" ...) on TikTok, Instagram and YouTube, ranked so that creators who SELL come first.
 
 No list of "the top 100 product creators" exists to copy (web research 2026-10-14 found agency listicles naming a handful, e.g. Teresa
 Caruso, Simply Sal Finds, Best Home Gadgets, with conflicting numbers), so the list is built from the posts themselves:
 
   1. read the newest posts of each shopping hashtag or search, per platform (Apify; prices measured 2026-10-14 on the Starter plan:
-     TikTok $0.003 a post, Instagram $0.0023 a post and $0.0023 a profile, YouTube $0.003 a video, Pinterest $0.0035 a pin);
+     TikTok $0.003 a post, Instagram $0.0023 a post and $0.0023 a profile, YouTube $0.003 a video). Pinterest was tried and dropped (owner,
+     2026-10-14): pin searches return tiny accounts, none with 10k followers;
   2. one candidate per account, with its audience and the selling signals found in its bio, links and posts;
   3. keep accounts with at least one selling signal and MIN_FOLLOWERS, largest audience first, up to TOP_PER_PLATFORM per platform.
 
 Selling signals are evidence, each named on the candidate: an Amazon storefront or affiliate link (amazon.com/shop, amzn.to, amzlink.to,
 urlgeni.us/amzn, ShopMy, LTK), a link-in-bio page, shopping words in the bio ("Amazon finds", "storefront", "code"), a post carrying a
 TikTok Shop product, or a paid partnership. Instagram hashtag posts carry no audience size, so the most frequent posters' profiles are read
-in a second, capped step. The list is shown to the owner to approve before anything is tracked weekly.
+in a second, capped step, together with SEED_INSTAGRAM (names from the web research). Candidates are saved as `pending` in
+tracked_creators (migration 0071); an admin approves them in Admin -> Creators before anything is tracked weekly.
 """
 
 from __future__ import annotations
@@ -23,14 +25,14 @@ import re
 from dataclasses import dataclass, field
 
 MIN_FOLLOWERS = 10_000
+PLATFORMS = ("TikTok", "Instagram", "YouTube")
 TOP_PER_PLATFORM = 100
 
 TIKTOK_HASHTAGS = ["tiktokmademebuyit", "tiktokshopfinds", "amazonfinds", "founditonamazon", "amazonmusthaves", "amazonhomefinds", "giftideas", "productreview"]
 INSTAGRAM_HASHTAGS = ["amazonfinds", "founditonamazon", "amazonmusthaves", "amazonhome", "amazoninfluencer", "ltkhome", "tiktokmademebuyit", "productreview"]
+SEED_INSTAGRAM = ["teresalaucar", "simplysalfinds", "best_home_gadgets"]  # named by several 2026 agency lists
 YOUTUBE_SEARCHES = ["amazon finds must haves", "tiktok made me buy it", "amazon home finds", "amazon gadgets review", "temu vs amazon haul",
                     "best amazon products", "amazon kitchen finds", "amazon favorites haul"]
-PINTEREST_SEARCHES = ["amazon home finds", "amazon must haves", "tiktok made me buy it", "amazon kitchen finds", "amazon gift ideas",
-                      "amazon fashion finds", "amazon beauty finds", "amazon organization finds"]
 
 _STORE_LINK = re.compile(r"amazon\.com/shop/|amzn\.to/|amzlink\.to/|urlgeni\.us/(?:amzn|amazon)|shopmy\.us|liketoknow\.it|ltk\.app|shopltk\.com", re.I)
 _BIO_PAGE = re.compile(r"linktr\.ee|stan\.store|beacons\.ai|bio\.site|lnk\.bio|campsite\.bio", re.I)
@@ -133,26 +135,15 @@ def from_youtube(items: list[dict], pool: dict) -> None:
         _merge(pool, c, _int(item.get("viewCount")), item.get("url"), item.get("input"))
 
 
-def from_pinterest(items: list[dict], pool: dict) -> None:
-    for item in items:
-        creator = item.get("creator") or {}
-        handle = creator.get("username")
-        if not handle or handle.lower() in {"amazon", "pinterest"}:  # stores' own accounts are not creators
-            continue
-        pin = item.get("pin") if isinstance(item.get("pin"), dict) else {}
-        signals = selling_signals(creator.get("full_name") or "", [str(pin.get("link") or ""), str(pin.get("domain") or "")])
-        c = Candidate("Pinterest", handle, creator.get("full_name") or handle, _int(creator.get("follower_count")), creator.get("url") or f"https://www.pinterest.com/{handle}/",
-                      "", signals)
-        _merge(pool, c, None, item.get("url"), item.get("seed_value"))
-
-
 def frequent_instagram_owners(posts: list[dict], limit: int) -> list[str]:
-    """The accounts posting most often under the shopping hashtags: whose profiles are worth paying to read."""
+    """The accounts posting most often under the shopping hashtags, then the most liked: whose profiles are worth paying to read."""
     counts: dict[str, int] = {}
+    likes: dict[str, int] = {}
     for post in posts:
         if handle := post.get("ownerUsername"):
             counts[handle] = counts.get(handle, 0) + 1
-    return sorted(counts, key=lambda h: (-counts[h], h))[:limit]
+            likes[handle] = max(likes.get(handle, 0), _int(post.get("likesCount")) or 0)
+    return sorted(counts, key=lambda h: (-counts[h], -likes[h], h))[:limit]
 
 
 def rank(pool: dict[tuple[str, str], Candidate], platform: str, top: int = TOP_PER_PLATFORM) -> list[Candidate]:
@@ -179,15 +170,14 @@ def to_csv(ranked: list[Candidate]) -> str:
 
 # --- the paid run: one Apify run per platform (plus Instagram profiles), each with its own item and dollar ceiling ---------------------
 
-TIKTOK_PER_HASHTAG, INSTAGRAM_PER_HASHTAG, YOUTUBE_PER_SEARCH, PINTEREST_PER_SEARCH = 100, 60, 40, 50
-INSTAGRAM_PROFILES = 250
-# (Actor, dollar ceiling). Expected spend at the 2026-10-14 prices: TikTok $2.40, Instagram $1.70, YouTube $0.96, Pinterest $1.40 (~$6.50).
+TIKTOK_PER_HASHTAG, INSTAGRAM_PER_HASHTAG, YOUTUBE_PER_SEARCH = 100, 60, 40
+INSTAGRAM_PROFILES = 300
+# (Actor, dollar ceiling). Expected spend at the 2026-10-14 prices: TikTok $2.40, Instagram $1.80, YouTube $0.96 (~$5.20).
 ACTORS = {
     "tiktok": ("clockworks/tiktok-scraper", 3.0),
     "instagram": ("apify/instagram-hashtag-scraper", 1.5),
     "instagram_profiles": ("apify/instagram-profile-scraper", 0.8),
     "youtube": ("streamers/youtube-scraper", 1.5),
-    "pinterest": ("fatihtahta/pinterest-scraper-search", 2.0),  # the Actor refuses a ceiling under $1
 }
 
 
@@ -221,20 +211,27 @@ async def discover() -> tuple[list[Candidate], float, list[str]]:
         from_tiktok(await run("tiktok", {"hashtags": TIKTOK_HASHTAGS, "resultsPerPage": TIKTOK_PER_HASHTAG, "shouldDownloadVideos": False,
                                          "shouldDownloadCovers": False}, len(TIKTOK_HASHTAGS) * TIKTOK_PER_HASHTAG), pool)
         posts = await run("instagram", {"hashtags": INSTAGRAM_HASHTAGS, "resultsLimit": INSTAGRAM_PER_HASHTAG}, len(INSTAGRAM_HASHTAGS) * INSTAGRAM_PER_HASHTAG)
-        owners = frequent_instagram_owners(posts, INSTAGRAM_PROFILES)
+        owners = list(dict.fromkeys(SEED_INSTAGRAM + frequent_instagram_owners(posts, INSTAGRAM_PROFILES)))
         profiles = await run("instagram_profiles", {"usernames": owners}, len(owners)) if owners else []
-        from_instagram(posts, profiles, pool)
+        from_instagram(posts + [{"ownerUsername": h} for h in SEED_INSTAGRAM], profiles, pool)  # a seed counts even without a hashtag post
         from_youtube(await run("youtube", {"searchQueries": YOUTUBE_SEARCHES, "maxResults": YOUTUBE_PER_SEARCH}, len(YOUTUBE_SEARCHES) * YOUTUBE_PER_SEARCH), pool)
-        from_pinterest(await run("pinterest", {"queries": PINTEREST_SEARCHES, "limit": len(PINTEREST_SEARCHES) * PINTEREST_PER_SEARCH},
-                                 len(PINTEREST_SEARCHES) * PINTEREST_PER_SEARCH), pool)
-    ranked = [c for platform in ("TikTok", "Instagram", "YouTube", "Pinterest") for c in rank(pool, platform)]
+    ranked = [c for platform in PLATFORMS for c in rank(pool, platform)]
     return ranked, round(cost, 4), failed
 
 
-if __name__ == "__main__":  # python -m app.connectors.creator_discovery > creators.csv  (paid: about $6.50; prints the cost to stderr)
+def as_rows(ranked: list[Candidate]) -> list[dict]:
+    """The candidates as tracked_creators rows (db.save_creator_candidates)."""
+    return [{"platform": c.platform, "handle": c.handle, "name": c.name, "followers": c.followers, "profile_url": c.profile_url,
+             "selling_signals": sorted(c.selling)} for c in ranked]
+
+
+if __name__ == "__main__":  # python -m app.connectors.creator_discovery > creators.csv  (paid: about $5.20; prints the cost to stderr)
     import asyncio
     import sys
 
+    from app.db import save_creator_candidates
+
     ranked, spent, problems = asyncio.run(discover())
     sys.stdout.write(to_csv(ranked))
+    print(f"new pending creators {asyncio.run(save_creator_candidates(as_rows(ranked)))}", file=sys.stderr)
     sys.stderr.write(f"candidates {len(ranked)}, reported cost ${spent}, failed {problems}\n")

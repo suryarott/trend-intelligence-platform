@@ -12,7 +12,7 @@ import { returnsLine, salesLine, UpsideList, viralityLine } from "@/components/U
 const item = (over: Partial<UpsideItem> = {}): UpsideItem => ({
   asin: "B000000001", title: "Slow Feeder Dog Bowl", url: "https://www.amazon.com/dp/B000000001", price: 20, chart: "Dog supplies", chart_rank: 5,
   chart_change: 3, new_on_chart: false, phrase: "slow feeder bowl", bought_past_month: 4000, bought_before: 1000, reviews: 170, reviews_per_day: 10,
-  social_growth_pct: { tiktok: 12.5 }, views_per_day: 806293, supplier_cost: 6, cost_is_default: true, referral_fee: 3, fulfilment_fee: 5.5,
+  social_growth_pct: { tiktok: 12.5 }, views_per_day: 806293, creator_mentions: null, mentioned_by: [], supplier_cost: 6, cost_is_default: true, referral_fee: 3, fulfilment_fee: 5.5,
   unit_margin: 5.5, monthly_upside: 22000, sales_speed: 92, virality: 80, returns: 96, score: 89, parts_used: 3, ...over,
 });
 
@@ -25,6 +25,9 @@ describe("the evidence lines", () => {
     expect(salesLine(item({ bought_past_month: null, chart_rank: null, reviews_per_day: null }))).toBe("No sales figures yet");
     expect(viralityLine(item())).toBe("TikTok posts +12.5% a week · 806,293 video views a day");
     expect(viralityLine(item({ social_growth_pct: {}, views_per_day: null }))).toBe("No social reading yet (counted as average)");
+    expect(viralityLine(item({ social_growth_pct: {}, views_per_day: null, creator_mentions: 2, mentioned_by: ["ana", "ben"] }))).toBe("posted by 2 tracked creators (@ana, @ben)");
+    expect(viralityLine(item({ social_growth_pct: {}, views_per_day: null, creator_mentions: 1, mentioned_by: ["ana"] }))).toBe("posted by 1 tracked creator (@ana)");
+    expect(viralityLine(item({ social_growth_pct: {}, views_per_day: null, creator_mentions: 0 }))).toBe("No social reading yet (counted as average)");
     expect(returnsLine(item())).toBe("$20.00 − $3.00 referral − $5.50 fulfilment − $6.00 supplier = $5.50 a unit × 4,000 = about $22,000.00 a month");
     expect(returnsLine(item({ monthly_upside: null }))).toMatch(/monthly sales unknown/);
     expect(returnsLine(item({ price: null, unit_margin: null }))).toBe("No price yet");

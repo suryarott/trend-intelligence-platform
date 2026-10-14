@@ -1492,6 +1492,26 @@ class UpsidePick(Base):
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
 
 
+class TrackedCreator(Base):
+    """Migration 0071 — an e-commerce creator whose newest posts are read weekly (pending / approved / rejected). Platform-wide, no RLS."""
+
+    __tablename__ = "tracked_creators"
+    __table_args__ = (UniqueConstraint("platform", "handle", name="uq_tracked_creators_platform_handle"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    platform: Mapped[str] = mapped_column(String, nullable=False)  # TikTok | Instagram | YouTube
+    handle: Mapped[str] = mapped_column(String, nullable=False)  # lower case, no "@"
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    followers: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    profile_url: Mapped[str] = mapped_column(Text, nullable=False)
+    selling_signals: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False, server_default="{}")
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="pending")
+    source: Mapped[str] = mapped_column(String, nullable=False)  # discovery | admin
+    added_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    last_tracked_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+
 class CollectorIndustry(Base):
     """Migration 0069 — the industries some active client chose, published hourly by app/tasks/client_keywords.py so the Best Sellers
     collector reads only their charts. Platform-wide, no organisation id."""

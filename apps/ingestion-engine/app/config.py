@@ -124,6 +124,13 @@ class Settings(BaseSettings):
     # Amazon US Best Sellers charts (app/connectors/amazon_bestsellers.py): what sells across the market, for "best sellers in your market".
     # Apify s-r/amazon-bestsellers charges $3 per 1,000 products and $0.002 a run (measured 2026-10-11), so all 22 charts at 30 products,
     # read about weekly, cost about $2 a week. Off until AMAZON_BESTSELLERS_ENABLED=true on the server; Admin switch `amazon_bestsellers`.
+    # Weekly posts of the approved e-commerce creators (app/connectors/creator_tracking.py, tracked_creators). About $2 a week for 100
+    # creators a platform x 3 posts on TikTok, Instagram and YouTube (owner's choice, 2026-10-14). Off until CREATOR_TRACKING_ENABLED=true.
+    creator_tracking_enabled: bool = False
+    creator_tracking_refresh_days: int = 6
+    creator_tracking_posts: int = 3
+    creator_tracking_max_per_platform: int = 150  # creators read per platform per run
+
     amazon_bestsellers_enabled: bool = False
     amazon_bestsellers_refresh_days: int = 6
     amazon_bestsellers_per_list: int = 30  # the Actor takes at most 60

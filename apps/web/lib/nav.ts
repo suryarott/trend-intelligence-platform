@@ -19,6 +19,7 @@ import {
   Sparkles,
   Tag,
   Target,
+  Users,
 } from "lucide-react";
 import type { ComponentType } from "react";
 
@@ -79,6 +80,7 @@ export const ADMIN_NAVIGATION: NavGroup[] = [
       { name: "Trend Review Queue", href: "/admin/trends", icon: GitMerge },
       { name: "Sources", href: "/admin/sources", icon: ExternalLink },
       { name: "Scraping", href: "/admin/scraping", icon: Globe },
+      { name: "Creators", href: "/admin/creators", icon: Users },
       { name: "Scoring & Forecast Rules", href: "/admin/scoring-rules", icon: Sliders },
       { name: "Data Sufficiency", href: "/admin/data-sufficiency", icon: LineChart },
       { name: "Pilot Metrics", href: "/admin/pilot-metrics", icon: Target },

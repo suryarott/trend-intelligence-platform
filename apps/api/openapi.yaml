@@ -2693,6 +2693,113 @@ paths:
                 $ref: '#/components/schemas/AdminOverviewResponse'
       security:
       - HTTPBearer: []
+  /admin/creators:
+    get:
+      tags:
+      - admin
+      summary: List Creators
+      operationId: list_creators_admin_creators_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - pending
+            - approved
+            - rejected
+            type: string
+          - type: 'null'
+          title: Status
+      - name: platform
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - TikTok
+            - Instagram
+            - YouTube
+            type: string
+          - type: 'null'
+          title: Platform
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatorsOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - admin
+      summary: Add Creator
+      operationId: add_creator_admin_creators_post
+      security:
+      - HTTPBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatorAdd'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatorOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /admin/creators/{creator_id}:
+    patch:
+      tags:
+      - admin
+      summary: Set Status
+      operationId: set_status_admin_creators__creator_id__patch
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: creator_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Creator Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatorUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatorOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /admin/alerts:
     get:
       tags:
@@ -4686,6 +4793,31 @@ components:
       required:
       - supplier_cost
       title: CostIn
+    CreatorAdd:
+      properties:
+        platform:
+          type: string
+          enum:
+          - TikTok
+          - Instagram
+          - YouTube
+          title: Platform
+        profile:
+          type: string
+          maxLength: 300
+          minLength: 1
+          title: Profile
+        name:
+          anyOf:
+          - type: string
+            maxLength: 200
+          - type: 'null'
+          title: Name
+      type: object
+      required:
+      - platform
+      - profile
+      title: CreatorAdd
     CreatorDiscoveryOut:
       properties:
         tracked_phrases:
@@ -4757,6 +4889,62 @@ components:
       - creator_name
       - profile_url
       title: CreatorFollowResponse
+    CreatorOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        platform:
+          type: string
+          title: Platform
+        handle:
+          type: string
+          title: Handle
+        name:
+          type: string
+          title: Name
+        followers:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Followers
+        profile_url:
+          type: string
+          title: Profile Url
+        selling_signals:
+          items:
+            type: string
+          type: array
+          title: Selling Signals
+        status:
+          type: string
+          title: Status
+        source:
+          type: string
+          title: Source
+        added_at:
+          type: string
+          format: date-time
+          title: Added At
+        last_tracked_on:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last Tracked On
+      type: object
+      required:
+      - id
+      - platform
+      - handle
+      - name
+      - followers
+      - profile_url
+      - selling_signals
+      - status
+      - source
+      - added_at
+      - last_tracked_on
+      title: CreatorOut
     CreatorPost:
       properties:
         platform:
@@ -4919,6 +5107,36 @@ components:
       - mentions
       - evidence
       title: CreatorProductLead
+    CreatorUpdate:
+      properties:
+        status:
+          type: string
+          enum:
+          - pending
+          - approved
+          - rejected
+          title: Status
+      type: object
+      required:
+      - status
+      title: CreatorUpdate
+    CreatorsOut:
+      properties:
+        counts:
+          additionalProperties:
+            type: integer
+          type: object
+          title: Counts
+        creators:
+          items:
+            $ref: '#/components/schemas/CreatorOut'
+          type: array
+          title: Creators
+      type: object
+      required:
+      - counts
+      - creators
+      title: CreatorsOut
     DataSufficiencyRow:
       properties:
         organization_id:
@@ -8357,6 +8575,16 @@ components:
           - type: number
           - type: 'null'
           title: Views Per Day
+        creator_mentions:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Creator Mentions
+        mentioned_by:
+          items:
+            type: string
+          type: array
+          title: Mentioned By
         supplier_cost:
           anyOf:
           - type: number
@@ -8423,6 +8651,8 @@ components:
       - reviews_per_day
       - social_growth_pct
       - views_per_day
+      - creator_mentions
+      - mentioned_by
       - supplier_cost
       - cost_is_default
       - referral_fee

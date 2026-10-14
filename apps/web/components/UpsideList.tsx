@@ -23,6 +23,7 @@ export function salesLine(item: UpsideItem): string {
 export function viralityLine(item: UpsideItem): string {
   const bits = Object.entries(item.social_growth_pct).sort((a, b) => b[1] - a[1]).map(([p, pct]) => `${PLATFORM[p] ?? p} posts ${pct > 0 ? "+" : ""}${pct.toFixed(1)}% a week`);
   if (item.views_per_day != null) bits.push(`${n(item.views_per_day)} video views a day`);
+  if (item.creator_mentions) bits.push(`posted by ${item.creator_mentions} tracked creator${item.creator_mentions === 1 ? "" : "s"} (${item.mentioned_by.map((h) => `@${h}`).join(", ")})`);
   return bits.join(" · ") || "No social reading yet (counted as average)";
 }
 

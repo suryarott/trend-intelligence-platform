@@ -3,8 +3,9 @@ three equal parts, each a percentile within this client's candidates, each shown
 
   sales speed  Amazon's rounded "bought in the past month", its change since a snapshot 5+ days older, reviews gained a day, and the
                product's Best Sellers chart rank and how many places it climbed (amazon_listing_snapshots, amazon_bestseller_snapshots)
-  virality     weekly growth in posts under the product phrase's hashtags (TikTok, Instagram) and views a day of its newest videos
-               (insights.social_readings)
+  virality     weekly growth in posts under the product phrase's hashtags (TikTok, Instagram), views a day of its newest videos
+               (insights.social_readings), and how many tracked e-commerce creators posted about the phrase in the last 14 days
+               (tracked_creators, apps/ingestion-engine app/connectors/creator_tracking.py)
   returns      estimated monthly upside: (price - Amazon referral fee - fulfilment fee - supplier cost) x bought in the past month
 
 Candidates: the Best Sellers charts of the industries the client chose, and the Amazon listings found for their industries' market ideas.
@@ -20,6 +21,7 @@ is labelled "not yet checked" until 30+ weekly picks (upside_picks) have been co
 
 from __future__ import annotations
 
+import re
 import statistics
 from bisect import bisect_left, bisect_right
 from datetime import date, datetime, timedelta, timezone
@@ -31,7 +33,7 @@ from app.bestsellers import charts_for
 from app.insights import social_readings
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
-from app.models import AmazonListingSnapshot, Organization, Product, UpsideCost
+from app.models import AmazonListingSnapshot, Organization, Product, RawSignal, UpsideCost
 
 REFERRAL_FEE = 0.15
 DEFAULT_COST_SHARE = 0.30
@@ -40,6 +42,8 @@ FULFILMENT_ABOVE = 7.50
 SNAPSHOT_DAYS = 21  # listings read back
 MIN_GAP_DAYS = 5  # the earlier snapshot must be this much older to measure a change
 LIST_SIZE = 30
+CREATOR_DAYS = 14  # tracked creators' posts counted
+CREATOR_TRACKING = "creator-tracking%"  # their query_set_version
 MISSING_PART = 50  # a part with no data counts as average
 
 
@@ -60,6 +64,12 @@ def percentiles(values: dict[str, float | None]) -> dict[str, float]:
         below, equal = bisect_left(ordered, value), bisect_right(ordered, value) - bisect_left(ordered, value)
         out[key] = 100 * (below + equal / 2) / len(ordered)
     return out
+
+
+def mentions(phrase: str, posts: list[tuple[str, str]]) -> list[str]:
+    """The creators (handles) with a post containing every word of the phrase. `posts`: [(handle, text)]."""
+    words = set(re.findall(r"[a-z0-9]+", phrase.lower()))
+    return sorted({handle for handle, text in posts if words and words <= set(re.findall(r"[a-z0-9]+", text.lower()))})
 
 
 def _mean(values: list[float | None]) -> float | None:
@@ -83,6 +93,8 @@ class UpsideItem(BaseModel):
     reviews_per_day: float | None
     social_growth_pct: dict[str, float]
     views_per_day: float | None
+    creator_mentions: int | None  # tracked creators who posted about its phrase in the last 14 days; None = no phrase or no tracking yet
+    mentioned_by: list[str]  # their handles (up to 5)
     supplier_cost: float | None
     cost_is_default: bool  # 30% of the price, the client has not typed one
     referral_fee: float | None
@@ -153,6 +165,10 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
                 c["reviews_per_day"] = round((newest.reviews - before.reviews) / (newest_day - before.captured_on).days, 1)
 
     socials = await social_readings(db, sorted({c["phrase"] for c in cands.values() if c["phrase"]}), datetime.now(timezone.utc))
+    creator_posts = [(handle, text or "") for handle, text in (await db.execute(
+        select(RawSignal.query, RawSignal.raw_text).where(
+            RawSignal.query_set_version.like(CREATOR_TRACKING), RawSignal.ingested_at >= datetime.now(timezone.utc) - timedelta(days=CREATOR_DAYS))
+    )).all()]
     costs = {r.asin: float(r.supplier_cost) for r in (await db.execute(select(UpsideCost))).scalars().all()}
 
     signals: dict[str, dict[str, float | None]] = {}
@@ -160,6 +176,8 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
         reading = socials.get(c["phrase"]) if c["phrase"] else None
         c["social_growth_pct"] = reading["momentum"]["growth_pct"] if reading else {}
         c["views_per_day"] = reading["reach"]["views_per_day"] if reading else None
+        by = mentions(c["phrase"], creator_posts) if c["phrase"] and creator_posts else None
+        c["creator_mentions"], c["mentioned_by"] = (None, []) if by is None else (len(by), by[:5])
         price = c["price"]
         cost = costs.get(asin, round(price * DEFAULT_COST_SHARE, 2) if price is not None else None)
         margin = unit_margin(price, cost) if price is not None else None
@@ -173,6 +191,7 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
             "bought": bought, "sales_growth": bought / before - 1 if bought is not None and before else None,
             "reviews_per_day": c["reviews_per_day"], "chart_place": -c["chart_rank"] if c["chart_rank"] else None, "chart_climb": c["chart_change"],
             "hashtag_growth": max(c["social_growth_pct"].values(), default=None), "views_per_day": c["views_per_day"],
+            "creator_mentions": c["creator_mentions"],
             "upside": c["monthly_upside"],
         }
     ranks = {name: percentiles({a: s[name] for a, s in signals.items()}) for name in next(iter(signals.values()), {})}
@@ -183,7 +202,7 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
             value = _mean([ranks[n].get(asin) for n in names])
             return None if value is None else round(value)
 
-        sales, virality, returns = part("bought", "sales_growth", "reviews_per_day", "chart_place", "chart_climb"), part("hashtag_growth", "views_per_day"), part("upside")
+        sales, virality, returns = part("bought", "sales_growth", "reviews_per_day", "chart_place", "chart_climb"), part("hashtag_growth", "views_per_day", "creator_mentions"), part("upside")
         parts = [p for p in (sales, virality, returns) if p is not None]
         if not parts:
             continue

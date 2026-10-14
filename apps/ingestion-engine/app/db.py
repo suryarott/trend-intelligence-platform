@@ -14,8 +14,8 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import BigInteger, Boolean, Column, Date, Float, Integer, MetaData, Numeric, String, Table, Text, TIMESTAMP, func, select
-from sqlalchemy.dialects.postgresql import JSONB, UUID, insert as pg_insert
+from sqlalchemy import BigInteger, Boolean, Column, Date, Float, Integer, MetaData, Numeric, String, Table, Text, TIMESTAMP, func, literal_column, select
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -63,6 +63,23 @@ collector_seed_keywords = Table(
 
 # SELECT-only (migration 0069) — the industries some active client chose, published by apps/api. No organisation id by design.
 collector_industries = Table("collector_industries", metadata, Column("industry", String, primary_key=True))
+
+# SELECT/INSERT/UPDATE (migration 0071) — the e-commerce creators tracked weekly. Discovery adds `pending` rows; admins approve.
+tracked_creators = Table(
+    "tracked_creators",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True),
+    Column("platform", String, nullable=False),
+    Column("handle", String, nullable=False),
+    Column("name", String, nullable=False),
+    Column("followers", BigInteger),
+    Column("profile_url", Text, nullable=False),
+    Column("selling_signals", ARRAY(String), nullable=False),
+    Column("status", String, nullable=False),
+    Column("source", String, nullable=False),
+    Column("updated_at", TIMESTAMP(timezone=True)),
+    Column("last_tracked_on", Date),
+)
 
 # INSERT-only (migration 0061) — Amazon US listings per client phrase, from app/connectors/amazon_products.py.
 amazon_listing_snapshots = Table(
@@ -475,6 +492,56 @@ async def enabled_in_admin(source_names) -> set[str]:
 
 async def is_enabled_in_admin(source_name: str) -> bool:
     return source_name in await enabled_in_admin([source_name])
+
+
+async def save_creator_candidates(candidates: list[dict]) -> int:
+    """Discovery's candidates into tracked_creators as `pending`: {platform, handle, name, followers, profile_url, selling_signals}.
+    A known account keeps its status (an admin's approval or rejection stands); its name, audience and signals are refreshed.
+    Returns the number of new rows."""
+    if not candidates:
+        return 0
+    new = 0
+    async with session() as db:
+        for c in candidates:
+            stmt = pg_insert(tracked_creators).values(
+                id=uuid.uuid4(), platform=c["platform"], handle=c["handle"].lower().lstrip("@"), name=c["name"], followers=c.get("followers"),
+                profile_url=c["profile_url"], selling_signals=sorted(c.get("selling_signals") or []), status="pending", source="discovery",
+            )
+            result = await db.execute(stmt.on_conflict_do_update(
+                constraint="uq_tracked_creators_platform_handle",
+                set_={"name": stmt.excluded.name, "followers": stmt.excluded.followers, "selling_signals": stmt.excluded.selling_signals,
+                      "updated_at": func.now()},
+            ).returning(literal_column("(xmax = 0)")))  # true when the row was inserted, false when an existing one was updated
+            new += bool(result.scalar())
+        await db.commit()
+        return new
+
+
+async def due_creators(platform: str, refresh_days: int, limit: int, today: date) -> list[dict]:
+    """Approved creators of a platform not tracked in the last `refresh_days` days, longest waiting first."""
+    async with session() as db:
+        rows = await db.execute(
+            select(tracked_creators.c.id, tracked_creators.c.handle, tracked_creators.c.profile_url)
+            .where(tracked_creators.c.platform == platform, tracked_creators.c.status == "approved",
+                   (tracked_creators.c.last_tracked_on.is_(None)) | (tracked_creators.c.last_tracked_on <= today - timedelta(days=refresh_days)))
+            .order_by(tracked_creators.c.last_tracked_on.asc().nulls_first(), tracked_creators.c.handle)
+            .limit(limit)
+        )
+        return [dict(r._mapping) for r in rows]
+
+
+async def mark_creators_tracked(ids: list, today: date, followers: dict | None = None) -> None:
+    """Record that these creators were read today, and the audience their posts reported (when they did)."""
+    if not ids:
+        return
+    followers = followers or {}
+    async with session() as db:
+        for creator_id in ids:
+            values = {"last_tracked_on": today}
+            if followers.get(creator_id):
+                values["followers"] = followers[creator_id]
+            await db.execute(tracked_creators.update().where(tracked_creators.c.id == creator_id).values(**values))
+        await db.commit()
 
 
 async def chosen_industries() -> set[str]:

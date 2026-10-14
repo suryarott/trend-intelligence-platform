@@ -175,3 +175,31 @@ async def test_colour_and_size_variants_of_one_product_show_once(market, admin_c
         assert market["asins"]["FAST"] in asins and variant not in asins  # same reviews, same first words: one family, the better one kept
     finally:
         await admin_conn.execute("DELETE FROM amazon_listing_snapshots WHERE asin = $1", variant)
+
+
+def test_mentions_need_every_word_of_the_phrase():
+    posts = [("ana", "My new SLOW feeder bowl!"), ("ben", "slow cooker and a bowl"), ("ana", "slow feeder bowl again"), ("cy", "Slow-feeder bowl")]
+    assert upside.mentions("slow feeder bowl", posts) == ["ana", "cy"]
+    assert upside.mentions("", posts) == []
+
+
+async def test_tracked_creators_posting_about_the_idea_raise_its_virality(market, admin_conn):
+    asins = market["asins"]
+    phrase = await admin_conn.fetchval("SELECT phrase FROM amazon_listing_snapshots WHERE asin = $1 LIMIT 1", asins["FAST"])
+    before = {i.asin: i for i in (await read(market["a"])).items}
+    assert before[asins["FAST"]].creator_mentions is None  # no tracking posts at all yet: no data, not zero
+    tag = uuid.uuid4().hex[:6]
+    for handle, text, version in [("zzana", f"TikTok: loving this {phrase}!", "creator-tracking-2026-10-14"),
+                                  ("zzben", f"TikTok: my {phrase} review", "creator-tracking-2026-10-14"),
+                                  ("zzcy", f"TikTok: {phrase}", "v1-other")]:  # a phrase search, not a tracked creator
+        await admin_conn.execute(
+            "INSERT INTO raw_signals (source, external_id, raw_text, language, is_spam, query, query_set_version) VALUES ('apify_tiktok', $1, $2, 'en', false, $3, $4)",
+            f"zzcr-{tag}-{handle}", text, handle, version)
+    try:
+        after = {i.asin: i for i in (await read(market["a"])).items}
+        fast = after[asins["FAST"]]
+        assert (fast.creator_mentions, fast.mentioned_by) == (2, ["zzana", "zzben"])
+        assert after[asins["CHRT"]].creator_mentions is None  # a chart product has no phrase to look for
+        assert fast.virality is not None and before[asins["FAST"]].virality is None
+    finally:
+        await admin_conn.execute("DELETE FROM raw_signals WHERE external_id LIKE $1", f"zzcr-{tag}-%")
