@@ -50,7 +50,7 @@ export const CLIENT_NAVIGATION: NavGroup[] = [
     items: [
       { name: "Dashboard", href: "/", icon: Activity },
       { name: "Trends Explorer", href: "/trends", icon: Compass },
-      { name: "Relevant Trends", href: "/trends/relevant", icon: Sparkles },
+      { name: "Product Opportunities", href: "/trends/relevant", icon: Sparkles },
       { name: "Market Research", href: "/research", icon: Search },
       { name: "Discover", href: "/discover", icon: Lightbulb },
       { name: "E-commerce News", href: "/news", icon: Newspaper },

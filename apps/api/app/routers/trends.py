@@ -11,11 +11,12 @@ are correctly scoped to the caller's own org by RLS, not by an explicit
 WHERE organization_id here.
 """
 
-import uuid
+from collections import defaultdict
 from datetime import datetime
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,7 +37,6 @@ from app.models import (
 
 router = APIRouter(prefix="/trends", tags=["trends"])
 
-
 class TrendResponse(BaseModel):
     id: uuid.UUID
     name: str
@@ -50,11 +50,8 @@ class TrendResponse(BaseModel):
     signal_count: int
     total_engagement: int
     merged_into_id: uuid.UUID | None
-    # §27.8's "Relevant?" column — whether score_trend_relevance_task has
-    # produced ANY row for this trend under the caller's own org. Null
-    # (not False) when the caller isn't authenticated against an org
-    # context at all; in practice CurrentUser always has one, so this is
-    # always a real bool in responses from this router.
+    # Legacy score-presence flag; product-fit UI should use the explicit
+    # mappings below because scores may include industry watchlist ideas.
     relevant: bool = False
     # §27.8's "Strength" column — this org's most recently computed
     # TrendStrength (§18) for the trend, null until score_trend_relevance
@@ -62,6 +59,8 @@ class TrendResponse(BaseModel):
     # platform-wide number, even on this platform-wide-trend screen — see
     # list_trends() for how the latest value per trend is picked.
     trend_strength: float | None = None
+    matched_catalog_products: list[str] = Field(default_factory=list)
+    suggested_products: list[str] = Field(default_factory=list)
 
     class Config:
         from_attributes = True
@@ -102,11 +101,7 @@ class TrendDetailResponse(TrendResponse):
 
 
 class RelevantTrendResponse(BaseModel):
-    """§27.9 Relevant Trends — one card per trend the caller's org has an
-    Opportunity row for (BR-006: at least one active product mapping).
-    Trend-shaped rather than Opportunity-shaped so the frontend can link
-    a card straight to Trend Detail, matching the wireframe's own layout
-    (trend name + Opp score + action, not a product pairing).
+    """One opportunity with the caller's matching catalog items and market ideas.
     """
 
     trend_id: uuid.UUID
@@ -123,6 +118,8 @@ class RelevantTrendResponse(BaseModel):
     # call POST /opportunities/{id}/act|dismiss; trend_id alone isn't
     # enough since that's a foreign key here, not the row's own id.
     opportunity_id: uuid.UUID
+    matched_catalog_products: list[str]
+    suggested_products: list[str]
 
     class Config:
         from_attributes = True
@@ -158,6 +155,27 @@ async def list_trends(
         await db.execute(query.order_by(Trend.signal_count.desc()).offset(offset).limit(limit))
     ).scalars().all()
 
+    trend_ids = [trend.id for trend in trends]
+    catalog_by_trend: dict[uuid.UUID, list[str]] = defaultdict(list)
+    ideas_by_trend: dict[uuid.UUID, list[str]] = defaultdict(list)
+    if trend_ids:
+        mapping_rows = (
+            await db.execute(
+                select(TrendProductMapping.trend_id, Product.name, Product.status)
+                .join(Product, Product.id == TrendProductMapping.product_id)
+                .where(
+                    TrendProductMapping.organization_id == current_user.organization_id,
+                    TrendProductMapping.trend_id.in_(trend_ids),
+                    Product.status.in_(("active", WATCH_STATUS)),
+                )
+                .order_by(TrendProductMapping.match_score.desc())
+            )
+        ).all()
+        for trend_id, product_name, product_status in mapping_rows:
+            bucket = catalog_by_trend if product_status == "active" else ideas_by_trend
+            if product_name not in bucket[trend_id]:
+                bucket[trend_id].append(product_name)
+
     # TrendRelevanceScore is RLS-protected (unlike `trends`) — this
     # naturally scopes to the caller's own org, no explicit WHERE needed.
     # Ordered oldest-first so the dict-build below ends up holding each
@@ -171,9 +189,18 @@ async def list_trends(
 
     return [
         TrendResponse(
-            **TrendResponse.model_validate(t).model_dump(exclude={"relevant", "trend_strength"}),
+            **TrendResponse.model_validate(t).model_dump(
+                exclude={
+                    "relevant",
+                    "trend_strength",
+                    "matched_catalog_products",
+                    "suggested_products",
+                }
+            ),
             relevant=t.id in strength_by_trend,
             trend_strength=strength_by_trend.get(t.id),
+            matched_catalog_products=catalog_by_trend[t.id],
+            suggested_products=ideas_by_trend[t.id],
         )
         for t in trends
     ]
@@ -225,6 +252,23 @@ async def get_relevant_trends(
     rows = (
         await db.execute(query.order_by(TrendRelevanceScore.opportunity.desc()).offset(offset).limit(limit))
     ).all()
+    trend_ids = [row[0] for row in rows]
+    catalog_products: dict[uuid.UUID, set[str]] = defaultdict(set)
+    suggested_products: dict[uuid.UUID, set[str]] = defaultdict(set)
+    if trend_ids:
+        mapped_rows = (
+            await db.execute(
+                select(TrendProductMapping.trend_id, Product.name, Product.status)
+                .join(Product, Product.id == TrendProductMapping.product_id)
+                .where(
+                    TrendProductMapping.trend_id.in_(trend_ids),
+                    Product.status.in_(("active", WATCH_STATUS)),
+                )
+            )
+        ).all()
+        for trend_id, product_name, product_status in mapped_rows:
+            target = catalog_products if product_status == "active" else suggested_products
+            target[trend_id].add(product_name)
     return [
         RelevantTrendResponse(
             trend_id=r[0],
@@ -238,6 +282,8 @@ async def get_relevant_trends(
             action=r[8],
             opportunity_status=r[9],
             opportunity_id=r[10],
+            matched_catalog_products=sorted(catalog_products[r[0]]),
+            suggested_products=sorted(suggested_products[r[0]]),
         )
         for r in rows
     ]
@@ -333,8 +379,13 @@ async def get_trend(
         )
         .all()
     )
+    direct_catalog_names = {name for _, name, product_status in mappings if product_status == "active"}
     return TrendDetailResponse(
-        **TrendResponse.model_validate(trend).model_dump(),
+        **TrendResponse.model_validate(trend).model_dump(
+            exclude={"matched_catalog_products", "suggested_products"}
+        ),
+        matched_catalog_products=sorted(direct_catalog_names),
+        suggested_products=sorted({name for _, name, product_status in mappings if product_status == WATCH_STATUS}),
         signals=[SignalResponse.model_validate(s) for s in signals],
         aliases=[a.alias_text for a in aliases],
         mapped_products=[

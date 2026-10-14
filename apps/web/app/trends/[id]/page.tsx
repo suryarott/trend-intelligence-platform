@@ -55,6 +55,8 @@ export default function TrendDetailPage({ params }: { params: Promise<{ id: stri
   }, [ready, session, resolvedParams.id]);
 
   if (!ready) return null;
+  const hasCatalogMatch = trend?.mapped_products.some((product) => product.in_catalogue) ?? false;
+  const hasIndustryIdeaMatch = trend?.mapped_products.some((product) => !product.in_catalogue) ?? false;
 
   return (
     <AppShell>
@@ -102,8 +104,16 @@ export default function TrendDetailPage({ params }: { params: Promise<{ id: stri
                       </span>
                     )}
                     <StatusBadge
-                      label={trend.relevant ? "Relevant to your org" : "Not relevant"}
-                      variant={trend.relevant ? "emerald" : "neutral"}
+                      label={
+                        hasCatalogMatch && hasIndustryIdeaMatch
+                          ? "Catalog + industry match"
+                          : hasCatalogMatch
+                          ? "Catalog match"
+                          : hasIndustryIdeaMatch
+                          ? "Industry idea match"
+                          : "No product match"
+                      }
+                      variant={hasCatalogMatch ? "emerald" : hasIndustryIdeaMatch ? "indigo" : "neutral"}
                     />
                     {trend.classification_needs_review && (
                       <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-mono font-medium border bg-amber-500/15 text-amber-400 border-amber-500/30">
@@ -250,7 +260,7 @@ export default function TrendDetailPage({ params }: { params: Promise<{ id: stri
                 </div>
 
                 {trend.mapped_products.length === 0 ? (
-                  <p className="text-sm text-white/40 text-center py-8">No products mapped yet.</p>
+                  <p className="text-sm text-white/40 text-center py-8">No direct product matches yet.</p>
                 ) : (
                   <div className="space-y-3">
                     {trend.mapped_products.map((prod) => {

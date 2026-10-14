@@ -99,7 +99,7 @@ export default function DashboardPage() {
                 href="/trends/relevant"
                 className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.1] text-white text-xs font-medium hover:bg-white/[0.08] transition-all"
               >
-                <span>Relevant Trends</span>
+                <span>Product Opportunities</span>
               </Link>
             </div>
           </div>
@@ -109,21 +109,33 @@ export default function DashboardPage() {
 
         {/* Top Metric Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <KPICard title="Tracked Trends" value={loading ? "—" : trends.length} subtitle="platform-wide" icon={<TrendingUp className="h-5 w-5" />} />
+          <KPICard title="Tracked Trends" value={loading ? "—" : trends.length} subtitle="all discovered market trends" icon={<TrendingUp className="h-5 w-5" />} />
           <KPICard
             title="Relevant To You"
             value={loading ? "—" : relevantCount}
             subtitle={trends.length ? `${Math.round((relevantCount / trends.length) * 100)}% of tracked trends` : undefined}
             icon={<Sparkles className="h-5 w-5" />}
+            href="/trends/relevant"
           />
           <KPICard
             title="Open Opportunities"
             value={loading ? "—" : openOpportunities.length}
             subtitle={openOpportunities.filter((o) => o.action === "ACT_NOW").length ? `${openOpportunities.filter((o) => o.action === "ACT_NOW").length} act now` : undefined}
             icon={<Zap className="h-5 w-5 text-amber-400" />}
+            href="/opportunities"
           />
-          <KPICard title="Alert Deliveries" value={loading ? "—" : alertCount} subtitle="all-time" icon={<Bell className="h-5 w-5 text-indigo-400" />} />
+          <KPICard title="Alert Deliveries" value={loading ? "—" : alertCount} subtitle="all-time" icon={<Bell className="h-5 w-5 text-indigo-400" />} href="/alerts" />
         </div>
+
+        <GlassCard className="p-5 sm:p-6">
+          <h2 className="text-sm font-semibold text-white">What are tracked trends?</h2>
+          <p className="mt-2 max-w-4xl text-sm leading-relaxed text-white/60">
+            A trend is a group of related market signals collected from the platform’s configured sources. The ingestion service gathers new signals and groups related ones into trends. Open a trend from Product Opportunities to inspect its sources, dates, search queries, engagement data, and evidence links. “Relevant to you” means the trend has been matched to your catalog; other tracked trends are platform-wide discoveries.
+          </p>
+          <Link href="/trends/relevant" className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-teal-400 hover:text-teal-300">
+            See the trends matched to your products <ChevronRight className="h-3.5 w-3.5" />
+          </Link>
+        </GlassCard>
 
         {/* Charts Row */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
