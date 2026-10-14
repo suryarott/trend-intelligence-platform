@@ -84,13 +84,56 @@ function growthNote(nextCountOn: string): string {
 
 function priceCell(p: ProductInsight["price"]): React.ReactNode {
   if (!p) return <span className="text-white/30">Not followed</span>;
-  if (p.state !== "ready" || p.median == null) return <span className="text-white/40">Checking…</span>;
+  if (p.state !== "ready" || p.median == null) return <span className="text-white/40">{p.state === "failed" ? "Price check failed" : "Checking…"}</span>;
   const where = p.position === "low" ? "Below market" : p.position === "high" ? "Above market" : p.position === "typical" ? "In line" : null;
   return (
     <div>
       <div className="text-white/80">{where ?? "Market"}</div>
       <div className="text-[11px] text-white/40">median {money(p.median, p.currency)}</div>
+      {p.checked_at && <div className="text-[10px] text-white/30">Checked {dateLabel(p.checked_at)}</div>}
     </div>
+  );
+}
+
+function dateLabel(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+function CoverageSummary({ rows }: { rows: ProductInsight[] }) {
+  if (rows.length === 0) return null;
+  const checks = [
+    { label: "Search volume", target: 90, ready: (r: ProductInsight) => r.volume?.monthly != null },
+    { label: "Social rank", target: 90, ready: (r: ProductInsight) => r.social?.reach.rank != null },
+    { label: "Forecast", target: 90, ready: (r: ProductInsight) => r.forecast.weekly != null },
+    { label: "Price comparison", target: 70, ready: (r: ProductInsight) => r.price?.state === "ready" && r.price.median != null },
+  ];
+  return (
+    <GlassCard className="p-4">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h4 className="text-xs font-semibold text-white">Data coverage</h4>
+        <p className="text-[11px] text-white/40">Across {rows.length} catalog {rows.length === 1 ? "product" : "products"} · pilot targets</p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {checks.map((check) => {
+          const count = rows.filter(check.ready).length;
+          const percent = Math.round((count / rows.length) * 100);
+          const meetsTarget = percent >= check.target;
+          return (
+            <div key={check.label}>
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-white/65">{check.label}</span>
+                <span className={meetsTarget ? "text-emerald-300" : "text-amber-200"}>{count}/{rows.length}</span>
+              </div>
+              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label={`${check.label} coverage`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+                <div className={`h-full rounded-full ${meetsTarget ? "bg-emerald-400" : "bg-amber-300"}`} style={{ width: `${percent}%` }} />
+              </div>
+              <div className="mt-1 text-[10px] text-white/35">{percent}% · target {check.target}%</div>
+            </div>
+          );
+        })}
+      </div>
+    </GlassCard>
   );
 }
 
@@ -171,10 +214,13 @@ function InsightsTable({ rows }: { rows: ProductInsight[] }) {
               </td>
               <td className="px-4 py-3">
                 {r.market ? (
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-white">{Math.round(r.market.score)}</span>
-                    <Direction value={r.market.direction} />
-                    <Sparkline values={r.market.curve} />
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-white">{Math.round(r.market.score)}</span>
+                      <Direction value={r.market.direction} />
+                      <Sparkline values={r.market.curve} />
+                    </div>
+                    {r.market.fetched_at && <div className="mt-1 text-[10px] text-white/30">Updated {dateLabel(r.market.fetched_at)}</div>}
                   </div>
                 ) : (
                   <span className="text-white/30">—</span>
@@ -323,6 +369,7 @@ export function AnalysisPanel({ token, role, productCount }: { token: string; ro
 
   const finishedAt = run?.finished_at ? new Date(run.finished_at).toLocaleString() : null;
   const problems = run?.steps.filter((s) => s.status === "failed").length ?? 0;
+  const failedSteps = run?.steps.filter((s) => s.status === "failed") ?? [];
   const stepsOpen = running || showSteps;
 
   return (
@@ -370,6 +417,12 @@ export function AnalysisPanel({ token, role, productCount }: { token: string; ro
             </div>
           </div>
           {note && <div className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">{note}</div>}
+          {run.status === "failed" && run.error && <div role="alert" className="rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{run.error}</div>}
+          {failedSteps.length > 0 && (
+            <div role="alert" className="space-y-1 rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+              {failedSteps.map((step) => <p key={step.key}><span className="font-semibold">{step.label}:</span> {step.detail || "This step did not return data."}</p>)}
+            </div>
+          )}
           {stepsOpen && (
             <ol className="space-y-2 pt-1">
               {run.steps.map((s) => (
@@ -388,6 +441,7 @@ export function AnalysisPanel({ token, role, productCount }: { token: string; ro
           )}
         </GlassCard>
       )}
+      {insights && insights.length > 0 && <CoverageSummary rows={insights} />}
       {insights && insights.length > 0 && <InsightsTable rows={insights} />}
     </div>
   );
