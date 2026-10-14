@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.config import settings
@@ -29,7 +30,9 @@ from app.connectors.dataforseo_trends import (
     parse_report,
 )
 from app.db import get_db
+from app.llm import get_llm_client
 from app.models import ResearchReport
+from app.query_relevance import clean_rising_queries
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/research", tags=["research"])
@@ -85,6 +88,16 @@ def _response(row: ResearchReport, cached: bool = False) -> ReportResponse:
     )
 
 
+async def _checked(row: ResearchReport) -> None:
+    """Takes the rising searches that are not about the report's phrase out of the stored report, once (app/query_relevance.py): Google lists
+    "what time is the super bowl 2026" under "slow feeder dog bowl". The caller commits. A report is still shown if the check fails."""
+    try:
+        if await clean_rising_queries(row.report, row.keywords, get_llm_client()):
+            flag_modified(row, "report")
+    except Exception:  # noqa: BLE001
+        logger.exception("could not check the rising searches of report %s", row.id)
+
+
 def _cache_key(keywords: list[str], location: str, time_range: str) -> str:
     raw = json.dumps([[k.lower() for k in keywords], location, time_range])
     return hashlib.sha256(raw.encode()).hexdigest()
@@ -110,7 +123,10 @@ async def create_report(
         .limit(1)
     )
     if fresh is not None:
-        return _response(fresh, cached=True)
+        await _checked(fresh)
+        response = _response(fresh, cached=True)
+        await db.commit()
+        return response
 
     today = await db.scalar(
         select(func.count()).select_from(ResearchReport).where(
@@ -146,6 +162,7 @@ async def create_report(
     )
     db.add(row)
     await db.flush()  # fills id/created_at; a refresh after commit would lose the tenant setting (RLS)
+    await _checked(row)
     response = _response(row)
     await db.commit()
     return response
@@ -166,4 +183,7 @@ async def get_report(
     row = await db.get(ResearchReport, report_id)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Report not found")
-    return _response(row, cached=True)
+    await _checked(row)
+    response = _response(row, cached=True)
+    await db.commit()  # saves the cleaned list, so an old report is checked once
+    return response

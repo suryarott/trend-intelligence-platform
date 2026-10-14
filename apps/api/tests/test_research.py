@@ -1,6 +1,7 @@
 """Market Research: parsing a DataForSEO Google Trends result, and the
 endpoint's cache + daily cap (the paid call is faked)."""
 
+import json
 import uuid
 from datetime import date, timedelta
 
@@ -166,3 +167,93 @@ async def test_a_report_that_cannot_be_read_is_a_clear_error_not_a_server_crash(
             await research.create_report(research.ReportRequest(keywords=["dog bed"]), user, db)
     assert err.value.status_code == 502 and "read" in err.value.detail.lower()
 
+
+class _Judge:
+    """A stand-in model: says 'unrelated' for the searches it is told are, and remembers every question."""
+
+    def __init__(self, unrelated=()):
+        self.unrelated, self.asked = set(unrelated), []
+
+    async def classify(self, text, taxonomy, *, multi_label=True, max_labels=None):
+        from types import SimpleNamespace
+
+        self.asked.append(text.split('"')[1])
+        return SimpleNamespace(labels=["unrelated" if text.split('"')[1] in self.unrelated else "related"], confidence=0.9)
+
+
+async def test_unrelated_rising_searches_are_taken_out_of_a_new_report_and_of_an_old_one_once(make_org, admin_conn, monkeypatch):
+    """2026-10-13: "what time is the super bowl 2026" was listed under "slow feeder dog bowl". New reports are cleaned when they are made,
+    stored ones the first time they are opened, and the cleaned list is saved so the model is asked once."""
+    junk, brand, fine = "what time is the super bowl 2026", "outward hound brand", "slow feeder bowl for dogs"
+    judge = _Judge(unrelated=[junk])
+
+    async def explore(self, keywords, location_code, time_range):
+        extra = {"type": "google_trends_queries_list", "keywords": keywords, "data": {
+            "top": [{"query": "dog bowl", "value": 100}], "rising": [{"query": junk, "value": 15200}, {"query": brand, "value": 80}, {"query": fine, "value": 40}]}}
+        return _result(keywords, [[10]] * 6, items=[extra]), 0.011
+
+    monkeypatch.setattr(trends.TrendsAPI, "__init__", lambda self, client=None: None)
+    monkeypatch.setattr(trends.TrendsAPI, "explore", explore)
+    monkeypatch.setattr(research, "get_llm_client", lambda: judge)
+    org_id = await make_org()
+    user_id = await admin_conn.fetchval(
+        "INSERT INTO users (organization_id, role_id, email) VALUES ($1, (SELECT id FROM roles LIMIT 1), $2) RETURNING id",
+        org_id, f"{uuid.uuid4().hex[:8]}@test.invalid")
+    user = CurrentUser(user_id=user_id, organization_id=org_id, role="client_admin")
+    names = lambda response: [i["name"] for i in response.report["related_queries"]["rising"]]  # noqa: E731
+    try:
+        async with fresh_worker_session() as db:
+            await set_tenant(db, org_id)
+            new = await research.create_report(research.ReportRequest(keywords=["slow feeder dog bowl"]), user, db)
+        assert names(new) == [brand, fine] and new.report["rising_checked"] is True and new.report["rising_dropped"] == 1
+        assert sorted(judge.asked) == [brand, junk]  # "slow feeder bowl for dogs" has four of the phrase's words: not asked
+        stored = await admin_conn.fetchval("SELECT report FROM research_reports WHERE id = $1", new.id)
+        assert junk not in str(stored) and '"rising_checked": true' in stored
+
+        # an old report, stored before the check existed
+        old_report = {"keywords": ["dog bed"], "series": [], "summary": [], "regions": [], "related_topics": None, "related_queries": {
+            "top": [], "rising": [{"name": "bed bath and beyond", "value": 900}, {"name": "dog beds for large dogs", "value": 50}]}}
+        old_id = await admin_conn.fetchval(
+            "INSERT INTO research_reports (organization_id, cache_key, keywords, location, time_range, report, cost_usd, requested_by) "
+            "VALUES ($1, $2, to_jsonb(ARRAY['dog bed']), 'US', 'past_12_months', $3::jsonb, 0.011, $4) RETURNING id",
+            org_id, uuid.uuid4().hex, json.dumps(old_report), user_id)
+        judge.unrelated.add("bed bath and beyond")
+        judge.asked.clear()
+        async with fresh_worker_session() as db:
+            await set_tenant(db, org_id)
+            opened = await research.get_report(old_id, user, db)
+        assert names(opened) == ["dog beds for large dogs"] and judge.asked == ["bed bath and beyond"]
+        assert "bed bath" not in str(await admin_conn.fetchval("SELECT report FROM research_reports WHERE id = $1", old_id))  # saved
+        async with fresh_worker_session() as db:
+            await set_tenant(db, org_id)
+            again = await research.get_report(old_id, user, db)
+        assert names(again) == ["dog beds for large dogs"] and judge.asked == ["bed bath and beyond"]  # not asked a second time
+    finally:
+        await admin_conn.execute("DELETE FROM research_reports WHERE organization_id = $1", org_id)
+        await admin_conn.execute("DELETE FROM users WHERE organization_id = $1", org_id)
+
+
+async def test_a_failing_check_never_stops_a_report_from_being_shown(make_org, admin_conn, monkeypatch):
+    def broken():
+        raise RuntimeError("no model configured")
+
+    async def explore(self, keywords, location_code, time_range):
+        extra = {"type": "google_trends_queries_list", "keywords": keywords, "data": {"top": [], "rising": [{"query": "what time is the super bowl 2026", "value": 5}]}}
+        return _result(keywords, [[10]] * 6, items=[extra]), 0.011
+
+    monkeypatch.setattr(trends.TrendsAPI, "__init__", lambda self, client=None: None)
+    monkeypatch.setattr(trends.TrendsAPI, "explore", explore)
+    monkeypatch.setattr(research, "get_llm_client", broken)
+    org_id = await make_org()
+    user_id = await admin_conn.fetchval(
+        "INSERT INTO users (organization_id, role_id, email) VALUES ($1, (SELECT id FROM roles LIMIT 1), $2) RETURNING id",
+        org_id, f"{uuid.uuid4().hex[:8]}@test.invalid")
+    user = CurrentUser(user_id=user_id, organization_id=org_id, role="client_admin")
+    try:
+        async with fresh_worker_session() as db:
+            await set_tenant(db, org_id)
+            response = await research.create_report(research.ReportRequest(keywords=["slow feeder dog bowl"]), user, db)
+        assert len(response.report["related_queries"]["rising"]) == 1 and "rising_checked" not in response.report  # shown unchecked, asked again later
+    finally:
+        await admin_conn.execute("DELETE FROM research_reports WHERE organization_id = $1", org_id)
+        await admin_conn.execute("DELETE FROM users WHERE organization_id = $1", org_id)
