@@ -1,16 +1,16 @@
 import type React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/discover" }));
 vi.mock("@/components/AppShell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 vi.mock("@/lib/session", () => ({ useRequireSession: () => ({ session: { accessToken: "tok", organizationId: "o", role: "client_admin" }, ready: true }) }));
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, getDiscovery: vi.fn(), getCreatorDiscovery: vi.fn(), followCreator: vi.fn(), unfollowCreator: vi.fn() };
+  return { ...actual, getDiscovery: vi.fn(), getCreatorDiscovery: vi.fn(), getViralProducts: vi.fn(), followCreator: vi.fn(), unfollowCreator: vi.fn() };
 });
 
-import { ApiError, followCreator, getCreatorDiscovery, getDiscovery, unfollowCreator, type CreatorPost, type Discovery } from "@/lib/api";
+import { ApiError, followCreator, getCreatorDiscovery, getDiscovery, getViralProducts, unfollowCreator, type CreatorPost, type Discovery, type ViralProduct } from "@/lib/api";
 import DiscoverPage from "@/app/discover/page";
 
 const listing = { asin: "B1", title: "Cork Yoga Mat 6mm", rank: 2, price: 39.5, reviews: 1200, bought_past_month: 3000, best_seller: true, amazon_choice: false, fast_seller: false, url: "https://www.amazon.com/dp/B1" };
@@ -27,9 +27,42 @@ const creator = (over: Partial<CreatorPost> = {}): CreatorPost => ({
   engagement: 50, posts_seen: 1, published_at: null, seen_at: null, ...over,
 });
 
+const viral = (over: Partial<ViralProduct> = {}): ViralProduct => ({
+  phrase: "dog bed", kind: "idea", products: ["Orthopedic dog bed"], views_per_day: 806293, videos: 12, reach_rank: 1, reach_of: 8, vs_size: null,
+  social_growth_pct: {}, next_count_on: null, amazon: null, ...over,
+});
+
+beforeEach(() => vi.mocked(getViralProducts).mockResolvedValue({ tracked: 3, products: [] }));
 afterEach(() => vi.clearAllMocks());
 
 describe("the Discover page", () => {
+  it("leads with the products taking off: hashtag growth, views a day and the Amazon listing selling more, as measured", async () => {
+    vi.mocked(getDiscovery).mockResolvedValue(discovery);
+    vi.mocked(getCreatorDiscovery).mockResolvedValue({ tracked_phrases: 1, creators: [], product_leads: [] });
+    vi.mocked(getViralProducts).mockResolvedValue({ tracked: 3, products: [
+      viral({ phrase: "slow feeder bowl", kind: "product", social_growth_pct: { tiktok: 12.5, instagram: -1 }, views_per_day: null,
+        amazon: { asin: "B2", title: "Bowl", price: 12, reviews: 40, bought_past_month: 3000, bought_before: 2000, url: "https://www.amazon.com/dp/B2" } }),
+      viral({ next_count_on: "2026-10-20" }),
+    ] });
+    render(<DiscoverPage />);
+    expect(await screen.findByText("slow feeder bowl")).toBeTruthy();
+    expect(screen.getByText("TikTok +12.5% / week · Instagram -1.0% / week")).toBeTruthy();
+    expect(screen.getByText(/3,000 bought last month, up from 2,000/)).toBeTruthy();
+    expect(screen.getByText("YOU SELL IT")).toBeTruthy();
+    expect(screen.getByText(/second count due/)).toBeTruthy();
+    expect(screen.getByText("806,293 · 1 of 8")).toBeTruthy();
+  });
+
+  it("shows the creators' product mentions on the Creators tab, not with the product leads", async () => {
+    vi.mocked(getDiscovery).mockResolvedValue(discovery);
+    vi.mocked(getCreatorDiscovery).mockResolvedValue({ tracked_phrases: 1, creators: [], product_leads: [{ product_phrase: "Ring Light", mentions: 2, evidence: [] }] });
+    render(<DiscoverPage />);
+    await screen.findByText("Cork Yoga Mat 6mm");
+    expect(screen.queryByText("Ring Light")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Creators/ }));
+    expect(screen.getByText("Ring Light")).toBeTruthy();
+  });
+
   it("shows the Amazon listings and rising-search ideas for the client's phrases", async () => {
     vi.mocked(getDiscovery).mockResolvedValue(discovery);
     vi.mocked(getCreatorDiscovery).mockResolvedValue({ tracked_phrases: 1, creators: [], product_leads: [] });

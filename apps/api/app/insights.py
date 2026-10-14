@@ -154,23 +154,10 @@ async def _video_collections(db, now: datetime) -> dict[str, tuple[dict | None, 
     return {phrase: (velocity(videos, at), videos, at) for phrase, (videos, at) in grouped.items()}
 
 
-async def build_insights(db, org: Organization) -> list[dict]:
-    now = datetime.now(timezone.utc)
-    products = (await db.execute(select(Product).where(Product.status != WATCH_STATUS).order_by(Product.created_at))).scalars().all()
-    if not products:
-        return []
-    keywords = {p.id: search_keyword(p) for p in products}
-    wanted = sorted({k for k in keywords.values() if k})
-    tags = {k: hashtag_candidates(k) for k in wanted}
-    volume_phrases = sorted({p for k in wanted for p in (k, *broader_phrases(k))})
-
-    readings = {
-        r.keyword: r for r in (await db.execute(
-            select(KeywordMarketTrend).where(KeywordMarketTrend.keyword.in_(wanted), KeywordMarketTrend.status.in_(("ok", "broader")), KeywordMarketTrend.score.is_not(None))
-        )).scalars().all()
-    }
-    volumes = {v.keyword: v for v in (await db.execute(select(KeywordSearchVolume).where(KeywordSearchVolume.keyword.in_(volume_phrases)))).scalars().all()}
-    outlooks = {o.keyword: o for o in (await db.execute(select(KeywordSeasonalOutlook).where(KeywordSeasonalOutlook.keyword.in_(volume_phrases)))).scalars().all()}
+async def social_readings(db, phrases: list[str], now: datetime) -> dict[str, dict]:
+    """{phrase: social_reading} for each phrase: its hashtags' post counts, its newest videos, and where its views a day rank among every
+    phrase with videos (the panel). Shared by the Analysis table and the Discover page's viral list."""
+    tags = {k: hashtag_candidates(k) for k in phrases}
     counters: dict[str, list[dict]] = {}
     tag_set = sorted({t for candidates in tags.values() for t in candidates})
     if tag_set:
@@ -180,10 +167,33 @@ async def build_insights(db, org: Organization) -> list[dict]:
             })
     collections = await _video_collections(db, now)
     panel = {phrase: v["views_per_day"] for phrase, (v, _videos, _at) in collections.items() if v}
-    more = sorted({p for k in panel for p in (k, *broader_phrases(k))} - set(volumes))  # monthly searches of the panel's phrases, for "vs size"
-    if more:
-        volumes.update({v.keyword: v for v in (await db.execute(select(KeywordSearchVolume).where(KeywordSearchVolume.keyword.in_(more)))).scalars().all()})
+    panel_phrases = sorted({p for k in panel for p in (k, *broader_phrases(k))})  # monthly searches of the panel's phrases, for "vs size"
+    volumes = {v.keyword: v for v in (await db.execute(select(KeywordSearchVolume).where(KeywordSearchVolume.keyword.in_(panel_phrases)))).scalars().all()} if panel_phrases else {}
     panel_searches = {phrase: v["monthly"] for phrase in panel if (v := _volume(phrase, volumes))}
+    out = {}
+    for kw in phrases:
+        _velocity, videos, collected_at = collections.get(kw, (None, [], None))
+        out[kw] = social_reading(kw, _counters_for(tags[kw], counters), videos, panel, collected_at, panel_searches)
+    return out
+
+
+async def build_insights(db, org: Organization) -> list[dict]:
+    now = datetime.now(timezone.utc)
+    products = (await db.execute(select(Product).where(Product.status != WATCH_STATUS).order_by(Product.created_at))).scalars().all()
+    if not products:
+        return []
+    keywords = {p.id: search_keyword(p) for p in products}
+    wanted = sorted({k for k in keywords.values() if k})
+    volume_phrases = sorted({p for k in wanted for p in (k, *broader_phrases(k))})
+
+    readings = {
+        r.keyword: r for r in (await db.execute(
+            select(KeywordMarketTrend).where(KeywordMarketTrend.keyword.in_(wanted), KeywordMarketTrend.status.in_(("ok", "broader")), KeywordMarketTrend.score.is_not(None))
+        )).scalars().all()
+    }
+    volumes = {v.keyword: v for v in (await db.execute(select(KeywordSearchVolume).where(KeywordSearchVolume.keyword.in_(volume_phrases)))).scalars().all()}
+    outlooks = {o.keyword: o for o in (await db.execute(select(KeywordSeasonalOutlook).where(KeywordSeasonalOutlook.keyword.in_(volume_phrases)))).scalars().all()}
+    socials = await social_readings(db, wanted, now)
 
     rows, stockouts = await load_inputs(db, [p.id for p in products])
     today = today_utc()
@@ -208,9 +218,7 @@ async def build_insights(db, org: Organization) -> list[dict]:
     for p in products:
         kw = keywords[p.id]
         reading = readings.get(kw) if kw else None
-        tag_counters = _counters_for(tags.get(kw, []), counters) if kw else []
-        _velocity, videos, collected_at = collections.get(kw or "", (None, [], None))
-        social = social_reading(kw, tag_counters, videos, panel, collected_at, panel_searches) if kw else None
+        social = socials.get(kw) if kw else None
         forecast = forecast_product(rows, stockouts, p.id, today)
         if forecast["state"] == "ready":
             fc = {"state": "ready", "basis": "own", "weekly": round(forecast["baseline_weekly"], 1), "weeks_of_history": forecast["weeks_of_history"]}

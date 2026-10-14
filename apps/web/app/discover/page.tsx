@@ -3,9 +3,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { GlassCard } from "@/components/GlassCard";
-import { ApiError, CreatorPost, CreatorProductLead, Discovery, followCreator, getCreatorDiscovery, getDiscovery, unfollowCreator } from "@/lib/api";
+import { ApiError, CreatorPost, CreatorProductLead, Discovery, followCreator, getCreatorDiscovery, getDiscovery, getViralProducts, unfollowCreator, ViralProduct } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
-import { ArrowUpRight, Bookmark, BookmarkCheck, ExternalLink, Loader2, PackageSearch, Radio, ShoppingBag, Users, Video } from "lucide-react";
+import { ArrowUpRight, Bookmark, BookmarkCheck, ExternalLink, Flame, Loader2, PackageSearch, Radio, ShoppingBag, Users, Video } from "lucide-react";
 
 type Section = "products" | "creators" | "following";
 const number = (value: number | null) => value == null ? "—" : new Intl.NumberFormat("en-US", { notation: value >= 1_000_000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(value);
@@ -17,6 +17,8 @@ export default function DiscoverPage() {
   const [data, setData] = useState<Discovery | null>(null);
   const [creators, setCreators] = useState<CreatorPost[]>([]);
   const [creatorProducts, setCreatorProducts] = useState<CreatorProductLead[]>([]);
+  const [viral, setViral] = useState<ViralProduct[]>([]);
+  const [viralTracked, setViralTracked] = useState(0);
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +28,11 @@ export default function DiscoverPage() {
     setLoading(true);
     setError(null);
     try {
-      const [discoveryResult, creatorResult] = await Promise.allSettled([getDiscovery(token), getCreatorDiscovery(token)]);
+      const [discoveryResult, creatorResult, viralResult] = await Promise.allSettled([getDiscovery(token), getCreatorDiscovery(token), getViralProducts(token)]);
+      if (viralResult.status === "fulfilled") {
+        setViral(viralResult.value.products);
+        setViralTracked(viralResult.value.tracked);
+      }
       if (discoveryResult.status === "rejected") throw discoveryResult.reason;
       setData(discoveryResult.value);
       if (creatorResult.status === "fulfilled") {
@@ -106,6 +112,14 @@ export default function DiscoverPage() {
         {section === "products" && <div className="space-y-7">
           <section className="space-y-3">
             <div>
+              <h2 className="flex items-center gap-2 text-lg font-bold text-white"><Flame className="h-4 w-4 text-orange-300" />Taking off: your products and ideas by measured attention</h2>
+              <p className="mt-1 text-sm text-white/45">Ranked by the weekly growth in posts under each phrase’s hashtag, then by views a day of its newest videos. Amazon shows the listing whose monthly sales grew most. These are measurements, not a verdict: we have not yet checked them against what happened next.</p>
+            </div>
+            {loading ? <LoadingCards /> : viral.length ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{viral.slice(0, 12).map((item) => <ViralCard key={item.phrase} item={item} />)}</div> : <EmptyState>No social or sales readings yet for your {viralTracked} phrases. They appear once videos, hashtag counts or two Amazon snapshots have been collected for them.</EmptyState>}
+          </section>
+
+          <section className="space-y-3">
+            <div>
               <h2 className="flex items-center gap-2 text-lg font-bold text-white"><ShoppingBag className="h-4 w-4 text-teal-300" />Products appearing in your catalog searches</h2>
               <p className="mt-1 text-sm text-white/45">Amazon US listings found for searches matched to your catalog. Best-seller labels and Amazon’s rounded monthly sales are source signals, not proof of profit or a recommendation to stock.</p>
             </div>
@@ -123,7 +137,9 @@ export default function DiscoverPage() {
               <div className="text-base font-semibold text-white">{search.query}</div><div className="mt-1 text-xs text-white/40">Rising around “{phrase.phrase}”</div><div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-3 text-xs"><span className="text-white/50">{search.days_seen} recent {search.days_seen === 1 ? "sighting" : "sightings"}</span><span className="font-mono text-teal-200">{search.growth_pct >= 5000 ? "Breakout" : `+${search.growth_pct.toLocaleString()}%`}</span></div>
             </GlassCard>)}</div> : <EmptyState>Rising product ideas appear here when shoppers add new attributes to searches around your product phrases.</EmptyState>}
           </section>
+        </div>}
 
+        {section === "creators" && <div className="space-y-3">
           <section className="space-y-3">
             <div><h2 className="flex items-center gap-2 text-lg font-bold text-white"><Video className="h-4 w-4 text-rose-300" />Products mentioned by creators</h2><p className="mt-1 text-sm text-white/45">Product phrases are extracted only after explicit review, use, purchase, or recommendation wording in a sampled post. Views are source-reported reach, not sales or a virality score.</p></div>
             {loading ? <LoadingCards /> : creatorProducts.length ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{creatorProducts.map((lead) => <CreatorProductCard key={lead.product_phrase} lead={lead} />)}</div> : <EmptyState>No creator product mentions have been captured yet. When a creator search finds a recent post with an explicit product mention, its phrase and source link will appear here.</EmptyState>}
@@ -160,5 +176,23 @@ function CreatorProductCard({ lead }: { lead: CreatorProductLead }) {
   return <GlassCard className="p-4">
     <div className="flex items-start justify-between gap-3"><div className="font-semibold text-white">{lead.product_phrase}</div><span className="shrink-0 rounded-lg bg-rose-400/10 px-2 py-1 text-[10px] font-mono text-rose-200">{lead.mentions} {lead.mentions === 1 ? "mention" : "mentions"}</span></div>
     {evidence && <><p className="mt-3 line-clamp-3 text-sm leading-5 text-white/65">“{evidence.post_text}”</p><div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-white/[0.06] pt-3 text-[11px] text-white/40"><span>{evidence.creator} · {evidence.platform}</span>{evidence.views !== null && <span>{number(evidence.views)} views</span>}{evidence.seen_at && <span>Seen {new Date(evidence.seen_at).toLocaleDateString()}</span>}<a href={evidence.post_url} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 text-white/65 hover:text-teal-200">Evidence <ExternalLink className="h-3 w-3" /></a></div></>}
+  </GlassCard>;
+}
+
+const PLATFORM: Record<string, string> = { tiktok: "TikTok", instagram: "Instagram" };
+
+function ViralCard({ item }: { item: ViralProduct }) {
+  const growth = Object.entries(item.social_growth_pct).sort((a, b) => b[1] - a[1]);
+  const amazon = item.amazon;
+  return <GlassCard className="p-4">
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0"><div className="font-semibold text-white">{item.phrase}</div><div className="mt-1 truncate text-xs text-white/40">{item.products.join(", ")}</div></div>
+      <span className={`shrink-0 rounded-lg px-2 py-1 text-[10px] font-mono ${item.kind === "product" ? "bg-teal-400/10 text-teal-200" : "bg-amber-400/10 text-amber-200"}`}>{item.kind === "product" ? "YOU SELL IT" : "INDUSTRY IDEA"}</span>
+    </div>
+    <dl className="mt-4 space-y-2 border-t border-white/[0.06] pt-3 text-xs">
+      <div className="flex justify-between gap-3"><dt className="text-white/45">Hashtag posts</dt><dd className="text-right text-white/80">{growth.length ? growth.map(([platform, pct]) => `${PLATFORM[platform] ?? platform} ${pct > 0 ? "+" : ""}${pct.toFixed(1)}% / week`).join(" · ") : item.next_count_on ? `second count due ${new Date(item.next_count_on).toLocaleDateString()}` : "not counted yet"}</dd></div>
+      <div className="flex justify-between gap-3"><dt className="text-white/45">Video views a day</dt><dd className="text-right text-white/80">{item.views_per_day == null ? "no recent videos" : `${number(Math.round(item.views_per_day))}${item.reach_rank ? ` · ${item.reach_rank} of ${item.reach_of}` : ""}${item.vs_size ? ` · ${item.vs_size}× its size` : ""}`}</dd></div>
+      <div className="flex justify-between gap-3"><dt className="text-white/45">Amazon</dt><dd className="min-w-0 text-right text-white/80">{amazon ? <a href={amazon.url} target="_blank" rel="noopener noreferrer" className="hover:text-teal-200">{number(amazon.bought_past_month)} bought last month, up from {number(amazon.bought_before)} <ExternalLink className="inline h-3 w-3" /></a> : "no listing selling more yet"}</dd></div>
+    </dl>
   </GlassCard>;
 }

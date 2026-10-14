@@ -37,6 +37,7 @@ from app.auth.dependencies import CurrentUser, get_current_user
 from app.db import get_db
 from app.market_trend import search_keyword
 from app.fast_sellers import pick_fast_sellers
+from app.insights import social_readings
 from app.market_watchlist import WATCH_STATUS
 from app.models import AmazonListingSnapshot, CreatorWatch, PhraseSentiment, Product, RawSignal
 from app.query_relevance import parse_rising_query, shares_a_word, stem, stemmed_words
@@ -193,6 +194,57 @@ async def discovery(
 ) -> DiscoveryOut:
     """Rising searches of the last 14 days under each of the client's phrases, newest growth first."""
     return await discovery_for_client(db)
+
+
+class ViralProduct(BaseModel):
+    """Measured attention for one of the client's phrases: no score and no verdict (app/virality.py says why)."""
+
+    phrase: str
+    kind: str  # product (they sell it) | idea (a market idea for their industries)
+    products: list[str]
+    views_per_day: float | None  # median views a day of the fastest recent videos
+    videos: int
+    reach_rank: int | None  # where views a day ranks among every phrase with videos ("4th of 19")
+    reach_of: int | None
+    vs_size: float | None  # views a day against what a topic of this many searches usually gets
+    social_growth_pct: dict[str, float]  # weekly change in hashtag posts, per platform
+    next_count_on: date | None  # one count so far: when growth can first be measured
+    amazon: FastSeller | None  # the fast seller whose monthly sales grew most since a snapshot 5+ days earlier (only if they grew)
+
+
+class ViralOut(BaseModel):
+    tracked: int
+    products: list[ViralProduct]
+
+
+@router.get("/viral", response_model=ViralOut)
+async def viral_products(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ViralOut:
+    """The client's phrases (products and market ideas) by measured social growth, then by views a day, with Amazon sales growth beside."""
+    products = (await db.execute(select(Product).where(Product.status.in_(("active", WATCH_STATUS))))).scalars().all()
+    phrases: dict[str, dict] = {}
+    for p in sorted(products, key=lambda p: p.status != "active"):
+        if keyword := search_keyword(p):
+            phrases.setdefault(keyword, {"kind": "product" if p.status == "active" else "idea", "products": []})["products"].append(p.name)
+    socials = await social_readings(db, list(phrases), datetime.now(timezone.utc))
+    amazon = _fast_sellers(await _snapshots(db, list(phrases)))
+    out = []
+    for phrase, entry in phrases.items():
+        reach, momentum = socials[phrase]["reach"], socials[phrase]["momentum"]
+        movers = [f for f in amazon.get(phrase, (None, []))[1] if f.bought_before and f.bought_past_month > f.bought_before]  # selling more
+        best = max(movers, key=lambda f: f.bought_past_month / f.bought_before, default=None)
+        if reach["views_per_day"] is None and not momentum["growth_pct"] and best is None:
+            continue
+        out.append(ViralProduct(
+            phrase=phrase, kind=entry["kind"], products=sorted(set(entry["products"])), views_per_day=reach["views_per_day"],
+            videos=reach["videos"], reach_rank=reach["rank"], reach_of=reach["of"] if reach["rank"] else None,
+            vs_size=reach["vs_size"]["times"] if reach["vs_size"] else None, social_growth_pct=momentum["growth_pct"],
+            next_count_on=momentum["next_count_on"], amazon=best,
+        ))
+    out.sort(key=lambda v: (-max(v.social_growth_pct.values(), default=float("-inf")), -(v.views_per_day or 0), v.phrase))
+    return ViralOut(tracked=len(phrases), products=out)
 
 
 @router.get("/creators", response_model=CreatorDiscoveryOut)

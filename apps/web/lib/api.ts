@@ -1269,6 +1269,24 @@ export interface CreatorProductLead {
   evidence: CreatorProductEvidence[];
 }
 
+export interface ViralProduct {
+  phrase: string;
+  kind: "product" | "idea";
+  products: string[];
+  views_per_day: number | null; // median views a day of the fastest recent videos
+  videos: number;
+  reach_rank: number | null; // where views a day ranks among every phrase with videos
+  reach_of: number | null;
+  vs_size: number | null; // views a day against what a topic of this many searches usually gets
+  social_growth_pct: Record<string, number>; // weekly change in hashtag posts, per platform
+  next_count_on: string | null; // one count so far: when growth can first be measured
+  amazon: FastSeller | null; // the fast seller whose monthly sales grew most (only when they grew)
+}
+
+export function getViralProducts(token: string) {
+  return request<{ tracked: number; products: ViralProduct[] }>("/discovery/viral", { token });
+}
+
 export function getCreatorDiscovery(token: string) {
   return request<CreatorDiscovery>("/discovery/creators", { token });
 }
