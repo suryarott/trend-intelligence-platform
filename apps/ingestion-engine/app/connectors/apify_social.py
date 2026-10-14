@@ -445,7 +445,10 @@ class RunOutcome:
     problem: str | None  # None only for a clean SUCCEEDED run
 
 
-async def _run_actor(client: httpx.AsyncClient, actor_id: str, run_input: dict, max_items: int, timeout_seconds: int = ACTOR_RUN_TIMEOUT_SECONDS) -> RunOutcome:
+async def _run_actor(
+    client: httpx.AsyncClient, actor_id: str, run_input: dict, max_items: int, timeout_seconds: int = ACTOR_RUN_TIMEOUT_SECONDS,
+    max_charge_usd: float | None = None,  # some Actors refuse a ceiling below their own minimum (Pinterest search: $1)
+) -> RunOutcome:
     """Start the run, poll until it's terminal, then read its dataset.
 
     Not Apify's one-call `run-sync-get-dataset-items`: live-tested
@@ -471,7 +474,7 @@ async def _run_actor(client: httpx.AsyncClient, actor_id: str, run_input: dict, 
                 "timeout": timeout_seconds,
                 "waitForFinish": 0,
                 "maxItems": max_items,
-                "maxTotalChargeUsd": settings.apify_max_charge_usd_per_run,
+                "maxTotalChargeUsd": max_charge_usd if max_charge_usd is not None else settings.apify_max_charge_usd_per_run,
             },
             json=run_input,
         )
