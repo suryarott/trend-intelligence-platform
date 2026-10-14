@@ -88,13 +88,13 @@ describe("UpsideList", () => {
 
 describe("Breakdown", () => {
   it("shows each measurement's value and rank, the part as their average, and the score sum", () => {
-    render(<Breakdown item={item({ virality: null, score: 79 })} />);
+    render(<Breakdown item={item({ virality: null, score: 71 })} />);
     expect(screen.getByText("4,000 · rank 95/100")).toBeTruthy();
     expect(screen.getByText("+300% · rank 99/100")).toBeTruthy();
     expect(screen.getByText("+12.5% · rank 80/100 of all phrases")).toBeTruthy();
     expect(screen.getAllByText("no data").length).toBe(1);
     expect(screen.getByText("no data → counts as 50")).toBeTruthy();
-    expect(screen.getByText(/\(92 \+ 50 \+ 96\) ÷ 3 = 79/)).toBeTruthy();
+    expect(screen.getByText(/\(92 \+ 50\) ÷ 2 = 71\. Est\. returns is shown for reference and is not part of the score/)).toBeTruthy();
   });
 });
 

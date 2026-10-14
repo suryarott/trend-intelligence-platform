@@ -65,7 +65,7 @@ export function Breakdown({ item }: { item: UpsideItem }) {
           </ul>
         </div>
       ))}
-      <p className="border-t border-white/[0.06] pt-2 text-white/40">Score = (sales speed + virality + est. returns) ÷ 3 = ({item.sales_speed ?? 50} + {item.virality ?? 50} + {item.returns ?? 50}) ÷ 3 = {item.score}. A rank is where the value sits among the products in this list, or for “of all phrases” among every phrase we track (100 = highest): the products under one phrase share its social readings.</p>
+      <p className="border-t border-white/[0.06] pt-2 text-white/40">Score = (sales speed + virality) ÷ 2 = ({item.sales_speed ?? 50} + {item.virality ?? 50}) ÷ 2 = {item.score}. Est. returns is shown for reference and is not part of the score. A rank is where the value sits among the products in this list, or for “of all phrases” among every phrase we track (100 = highest): the products under one phrase share its social readings.</p>
     </div>
   );
 }
@@ -150,8 +150,9 @@ export function UpsideList({ token }: { token: string }) {
         <div className="max-w-3xl">
           <h2 className="flex items-center gap-2 text-base font-semibold text-white"><TrendingUp className="h-4 w-4 text-teal-300" />Products with upside in your industries</h2>
           <p className="text-xs leading-5 text-white/50">
-            Products selling in {data?.industries.length ? data.industries.join(", ") : "your industries"}, whether or not you sell them. The score is three equal parts:
-            sales speed, virality and estimated returns, each ranked against the other products here; a part with no data counts as average.
+            Products selling in {data?.industries.length ? data.industries.join(", ") : "your industries"}, whether or not you sell them. The score is two equal parts,
+            sales speed and virality, each ranked against the other products here (virality against every phrase we track); a part with no data counts as average.
+            Estimated returns is shown beside it, not scored.
             Fees, your supplier cost and Amazon&apos;s rounded monthly sales make the returns an estimate. Stages (New, Rising, Peaking, Steady, Fading) come from the change since the week before.
           </p>
           {data && <p className="mt-1 text-xs leading-5 text-white/60">{checksLine(data.checks)}</p>}
@@ -190,7 +191,7 @@ export function UpsideList({ token }: { token: string }) {
               <div className="space-y-2.5 border-t border-white/[0.06] pt-3">
                 <Part label="Sales speed" value={item.sales_speed} line={salesLine(item)} />
                 <Part label="Virality" value={item.virality} line={viralityLine(item)} />
-                <Part label="Est. returns" value={item.returns} line={returnsLine(item)} />
+                <Part label="Est. returns (not in the score)" value={item.returns} line={returnsLine(item)} />
               </div>
               <details className="group">
                 <summary className="cursor-pointer text-[11px] text-teal-300 hover:text-teal-200">How the score is worked out</summary>

@@ -1,5 +1,6 @@
 """Products with upside in the client's industries: market products (not only the client's catalogue) ranked by a 0-100 score made of
-three equal parts, each a percentile within this client's candidates, each shown with what it rests on.
+two equal parts, sales speed and virality, each a percentile, each shown with what it rests on. Estimated returns are worked out and
+shown beside the score but are not part of it (owner, 2026-10-14).
 
   sales speed  Amazon's rounded "bought in the past month", its change since a snapshot 5+ days older, reviews gained a day, and the
                product's Best Sellers chart rank and how many places it climbed (amazon_listing_snapshots, amazon_bestseller_snapshots)
@@ -18,7 +19,7 @@ for lack of data we did not collect.
 
 Estimates, all shown on the card: referral fee 15% (Amazon's rate for most categories), fulfilment fee by price band (the real fee depends on
 size and weight, which we do not have), supplier cost 30% of the price unless the client typed theirs. "Bought in the past month" is rounded
-by Amazon ("1K+"), so the monthly upside is a rough figure. The weights are a choice (equal thirds, the owner's), not a measurement: the score
+by Amazon ("1K+"), so the monthly upside is a rough figure. The weights are a choice (equal halves, the owner's), not a measurement: the score
 is labelled "not yet checked" until 30+ weekly picks (upside_picks) have been compared with what happened 28 days later.
 
 Lifecycle stage (lifecycle()): New (newly in the search results or on the chart), Rising, Peaking (rising last week, flat now), Fading,
@@ -197,7 +198,7 @@ class UpsideItem(BaseModel):
     virality: int | None
     returns: int | None
     score: int
-    parts_used: int
+    parts_used: int  # of the two scored parts (sales speed, virality), how many rest on data
     breakdown: list[Measurement]  # every measurement behind the three parts, so the score can be checked
     stage: str  # New | Rising | Peaking | Steady | Fading | Not enough data (lifecycle())
     stage_reason: str
@@ -335,10 +336,10 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
         breakdown = [Measurement(part=p, name=n, value=signals[asin][n], percentile=None if ranks[n].get(asin) is None else round(ranks[n][asin]),
                                  ranked_among="phrases" if n in PANEL_RANKED else "products")
                      for p, names in PARTS.items() for n in names]
-        parts = [p for p in (sales, virality, returns) if p is not None]
+        parts = [p for p in (sales, virality) if p is not None]
         if not parts:
             continue
-        score = round(statistics.fmean(MISSING_PART if p is None else p for p in (sales, virality, returns)))
+        score = round(statistics.fmean(MISSING_PART if p is None else p for p in (sales, virality)))  # est. returns is shown, not scored
         stage, stage_reason = lifecycle(sales_growth=signals[asin]["sales_growth"], chart_change=c["chart_change"], new_on_chart=c["new_on_chart"],
                                         new_in_search=c.pop("new_in_search"), hashtag_growth=signals[asin]["hashtag_growth"],
                                         previous_stage=previous_stage.get(asin))

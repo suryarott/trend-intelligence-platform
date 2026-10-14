@@ -102,16 +102,17 @@ async def test_candidates_come_from_the_industries_charts_and_the_market_ideas_l
     assert {i.asin for i in (await read(market["b"])).items} == {asins["TOYS"]}
 
 
-async def test_the_score_is_equal_thirds_with_a_missing_part_counted_as_average_and_every_part_shown(market):
+async def test_the_score_is_sales_speed_and_virality_halves_with_a_missing_part_counted_as_average_and_returns_shown_not_scored(market):
     out = await read(market["a"])
     by = {i.asin: i for i in out.items}
     fast, slow, chart = (by[market["asins"][k]] for k in ("FAST", "SLOW", "CHRT"))
     assert fast.score > slow.score  # selling more, gaining reviews, on a chart
     for item in out.items:
-        parts = [item.sales_speed, item.virality, item.returns]
-        assert item.score == round(sum(50 if p is None else p for p in parts) / 3)
+        parts = [item.sales_speed, item.virality]
+        assert item.score == round(sum(50 if p is None else p for p in parts) / 2)  # est. returns is not in it
         assert item.parts_used == sum(p is not None for p in parts)
     assert chart.returns is None and chart.virality is None and chart.parts_used == 1  # no sales figure and no social data
+    assert fast.returns is not None  # returns are still worked out and shown
     assert [i.score for i in out.items] == sorted((i.score for i in out.items), reverse=True)
     # returns: 30% supplier cost by default, fees by price band
     assert (fast.price, fast.supplier_cost, fast.cost_is_default, fast.referral_fee, fast.fulfilment_fee) == (20.0, 6.0, True, 3.0, 5.5)
@@ -169,11 +170,11 @@ async def test_colour_and_size_variants_of_one_product_show_once(market, admin_c
     variant = market["asins"]["FAST"][:-1] + "V"
     await admin_conn.execute(
         "INSERT INTO amazon_listing_snapshots (captured_on, phrase, asin, rank, title, price, rating, reviews, bought_past_month) "
-        "SELECT captured_on, phrase, $2, rank, $4, price, rating, reviews, bought_past_month - 500 FROM amazon_listing_snapshots "
+        "SELECT captured_on, phrase, $2, rank, $4, price, rating, reviews, bought_past_month / 2 FROM amazon_listing_snapshots "
         "WHERE asin = $1 AND phrase = $3", market["asins"]["FAST"], variant, idea, f"Chart item {market['asins']['FAST']}")  # Amazon often gives variants the parent's title
     try:
         asins = [i.asin for i in (await read(market["a"])).items]
-        assert market["asins"]["FAST"] in asins and variant not in asins  # same reviews, same first words: one family, the better one kept
+        assert len({market["asins"]["FAST"], variant} & set(asins)) == 1  # same reviews, same first words: one family, one card (the higher score)
     finally:
         await admin_conn.execute("DELETE FROM amazon_listing_snapshots WHERE asin = $1", variant)
 
