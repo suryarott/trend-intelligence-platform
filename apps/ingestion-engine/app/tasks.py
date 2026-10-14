@@ -477,3 +477,43 @@ async def _run_apify_social() -> dict:
     summary["total_cost_usd"] = round(total_cost, 4)
     summary["monthly_usage_usd"] = connector.monthly_usage_usd
     return summary
+
+
+@celery_app.task(name="app.tasks.run_apify_creator_roster")
+def run_apify_creator_roster() -> dict:
+    return asyncio.run(track_run("collect_apify_creator_roster", _run_apify_creator_roster()))
+
+
+async def _run_apify_creator_roster() -> dict:
+    """Collect recent public TikTok/YouTube search results for roster names."""
+    if not settings.apify_connector_enabled:
+        return {"skipped_disabled": True}
+    from app.creator_roster import CREATOR_ROSTER_VERSION, search_seeds
+    from app.connectors.apify_social import ApifyBudgetReached, ApifySocialConnector
+
+    try:
+        connector = ApifySocialConnector()
+    except RuntimeError as exc:
+        return {"skipped_disabled": True, "reason": str(exc)}
+    seeds = search_seeds()
+    if not seeds:
+        return {"skipped_disabled": True, "reason": "creator roster is empty"}
+    skipped = await connector.drop_disabled_platforms()
+    summary: dict[str, dict] = {source: _DISABLED_IN_ADMIN for source in skipped}
+    try:
+        fetched = await connector.fetch_creator_roster(seeds)
+    except ApifyBudgetReached as exc:
+        return {"skipped_disabled": True, "reason": str(exc)}
+    total_cost = 0.0
+    for source, result in fetched.items():
+        summary[source] = {
+            "fetched": len(result.signals),
+            "inserted": await insert_raw_signals(result.signals),
+            "failed": result.failed,
+            "cost_usd": round(result.cost_usd, 4),
+            "query_set_version": CREATOR_ROSTER_VERSION,
+        }
+        total_cost += result.cost_usd
+    summary["total_cost_usd"] = round(total_cost, 4)
+    summary["monthly_usage_usd"] = connector.monthly_usage_usd
+    return summary

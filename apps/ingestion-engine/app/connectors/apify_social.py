@@ -561,6 +561,46 @@ class ApifySocialConnector:
             self.monthly_usage_usd = await self._monthly_usage(client)
         return {platform.source: result for platform, result in zip(self.platforms, results)}
 
+    async def fetch_creator_roster(self, seeds: list[str]) -> dict[str, PlatformResult]:
+        """Fetch a capped batch from the public creator roster on TikTok/YouTube.
+
+        One actor run per enabled platform keeps the roster pull inside the
+        existing per-run charge ceiling. Each platform uses the shared daily
+        item quota and Admin -> Sources switch like other Apify jobs.
+        """
+        wanted = [p for p in self.platforms if p.key in {"tiktok", "youtube"}]
+        results: dict[str, PlatformResult] = {}
+        if not wanted:
+            return results
+        semaphore = asyncio.Semaphore(max(1, settings.apify_max_concurrent_runs))
+        headers = {"Authorization": f"Bearer {settings.apify_api_token}"}
+        async with httpx.AsyncClient(timeout=POLL_WAIT_SECONDS + 30, headers=headers) as client:
+            await check_monthly_budget(client)
+
+            async def fetch(platform: Platform) -> PlatformResult:
+                # _fetch_platform applies the daily quota, rotates this full
+                # seed list down to the actor item cap, and enforces the
+                # Apify-side maxTotalChargeUsd for the run.
+                return await self._fetch_platform(
+                    client, semaphore, dataclasses.replace(platform, seeds=lambda: seeds),
+                    cap=settings.apify_max_items_per_platform,
+                )
+
+            gathered = await asyncio.gather(*(fetch(p) for p in wanted), return_exceptions=True)
+            for platform, result in zip(wanted, gathered):
+                if isinstance(result, Exception):
+                    results[platform.source] = PlatformResult([], [f"{type(result).__name__}: {result}"])
+                else:
+                    for signal in result.signals:
+                        signal["query_set_version"] = "creator-roster-2026-10-10.1"
+                    results[platform.source] = result
+            if any(result.run_ids for result in results.values()):
+                await asyncio.sleep(COST_SETTLE_SECONDS)
+                for result in results.values():
+                    await self._settle_cost(client, result)
+            self.monthly_usage_usd = await self._monthly_usage(client)
+        return results
+
     async def _settle_cost(self, client: httpx.AsyncClient, result: PlatformResult) -> None:
         """Replace the at-completion cost with the settled one. Keeps the
         provisional figure if a re-read fails — never blocks the data."""

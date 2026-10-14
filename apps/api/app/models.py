@@ -1521,6 +1521,21 @@ class ProductPriceTracking(Base):
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
+class CreatorWatch(Base):
+    """Migration 0067 — a creator a client wants to keep an eye on. Tenant-scoped (RLS)."""
+
+    __tablename__ = "creator_watches"
+    __table_args__ = (UniqueConstraint("organization_id", "platform", "creator_key", name="uq_creator_watches_org_creator"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    platform: Mapped[str] = mapped_column(String, nullable=False)
+    creator_key: Mapped[str] = mapped_column(String, nullable=False)
+    creator_name: Mapped[str] = mapped_column(String, nullable=False)
+    profile_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+
+
 class ProductStockout(Base):
     """Migration 0056 — a stretch of days a product was out of stock (end_date NULL = still out). The sales on
     those days are low because there was nothing to sell, so the forecast must not read them as low demand.

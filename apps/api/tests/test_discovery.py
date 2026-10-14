@@ -171,8 +171,15 @@ async def test_fast_sellers_come_from_the_phrases_newest_snapshot_with_last_week
     await add_snapshot(admin_conn, sparse, 0, FIELD[:5])  # too few listings to know what a typical one sells
     try:
         out = await read(mine)
-        (entry,) = out.phrases  # listed although nothing is rising under it; the sparse phrase is not listed
+        by_phrase = {d.phrase: d for d in out.phrases}  # listed although nothing is rising under it
+        assert set(by_phrase) == {phrase, sparse}
+        entry = by_phrase[phrase]
         assert (entry.phrase, entry.searches, entry.amazon_checked) == (phrase, [], date.today())
+        # the sparse phrase shows its Amazon results, but too few listings to call any of them a fast seller
+        assert by_phrase[sparse].fast_sellers == [] and len(by_phrase[sparse].marketplace_products) == 5
+        fast = {f.asin for f in entry.fast_sellers}  # at most 8 listings are shown; each says whether it is a fast seller
+        assert len(entry.marketplace_products) == 8
+        assert all(p.fast_seller == (p.asin in fast) for p in entry.marketplace_products)
         first = entry.fast_sellers[0]
         assert (first.asin, first.bought_past_month, first.bought_before, first.reviews, first.price) == ("NEW", 4000, 1000, 200, 19.99)
         assert first.url == "https://www.amazon.com/dp/NEW" and len(entry.fast_sellers) == 3

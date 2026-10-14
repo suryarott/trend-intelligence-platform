@@ -6,7 +6,11 @@
 
 import { clearSession } from "@/lib/session";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+// In local development, proxy through Next so the browser only needs access
+// to the web origin; next.config.ts forwards these requests to the API.
+const API_URL = process.env.NODE_ENV === "development"
+  ? "/backend-api"
+  : process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 // Start of the API's SUSPENDED_DETAIL (apps/api/app/org_status.py).
 const SUSPENDED_MESSAGE = "This organization is suspended";
 
@@ -384,6 +388,9 @@ export interface Trend {
   // This org's most recently computed TrendStrength; null until
   // score_trend_relevance has run for this (trend, org) pair.
   trend_strength: number | null;
+  // Explicit organization links. Industry ideas are not products the client sells.
+  matched_catalog_products: string[];
+  suggested_products: string[];
 }
 
 export interface TrendSignal {
@@ -436,6 +443,8 @@ export interface RelevantTrend {
   action: string;
   opportunity_status: string;
   opportunity_id: string;
+  matched_catalog_products?: string[];
+  suggested_products?: string[];
 }
 
 export function getRelevantTrends(token: string, filters: { action?: string; lifecycle_stage?: string } = {}) {
@@ -1171,6 +1180,19 @@ export interface FastSeller {
   url: string; // the listing on Amazon US
 }
 
+export interface MarketplaceProduct {
+  asin: string;
+  title: string;
+  rank: number | null;
+  price: number | null;
+  reviews: number | null;
+  bought_past_month: number | null;
+  best_seller: boolean;
+  amazon_choice: boolean;
+  fast_seller: boolean;
+  url: string;
+}
+
 export interface Buyers {
   reading: string; // Mostly positive | Mixed | Mostly negative | Not enough reviews yet
   reviews_read: number; // reviews about the product that were counted
@@ -1188,6 +1210,7 @@ export interface DiscoveryPhrase {
   kind: "product" | "idea"; // idea: a market idea for the client's industries, not in their catalogue
   products: string[];
   searches: RisingSearch[]; // may be empty when the phrase is listed for its fast sellers
+  marketplace_products: MarketplaceProduct[]; // latest Amazon US results for this catalog-linked search
   fast_sellers: FastSeller[]; // Amazon listings selling at least as much as the typical one for this search, fewest reviews for it first
   amazon_checked: string | null; // date of the Amazon snapshot the fast sellers come from
   amazon_rating: number | null; // review-weighted stars of the listings in that snapshot: how buyers rate this kind of product
@@ -1201,6 +1224,67 @@ export interface Discovery {
 
 export function getDiscovery(token: string) {
   return request<Discovery>("/discovery", { token });
+}
+
+export interface CreatorPost {
+  platform: "TikTok" | "YouTube";
+  creator: string;
+  creator_key: string;
+  followed: boolean;
+  handle: string | null;
+  profile_url: string | null;
+  post_url: string | null;
+  post_text: string;
+  niche: string | null;
+  products: string[];
+  followers: number | null;
+  views: number | null;
+  engagement: number | null;
+  posts_seen: number;
+  published_at: string | null;
+  seen_at: string | null;
+}
+
+export interface CreatorDiscovery {
+  tracked_phrases: number;
+  creators: CreatorPost[];
+  product_leads: CreatorProductLead[];
+}
+
+export interface CreatorProductEvidence {
+  platform: "TikTok" | "YouTube";
+  creator: string;
+  search_query: string | null;
+  post_url: string;
+  post_text: string;
+  views: number | null;
+  engagement: number | null;
+  followers: number | null;
+  seen_at: string | null;
+}
+
+export interface CreatorProductLead {
+  product_phrase: string;
+  mentions: number;
+  evidence: CreatorProductEvidence[];
+}
+
+export function getCreatorDiscovery(token: string) {
+  return request<CreatorDiscovery>("/discovery/creators", { token });
+}
+
+export function followCreator(token: string, creator: Pick<CreatorPost, "platform" | "creator_key" | "creator" | "profile_url">) {
+  return request<{ platform: string; creator_key: string; creator_name: string; profile_url: string | null }>(
+    "/discovery/creators/follow", { method: "PUT", token, json: {
+      platform: creator.platform, creator_key: creator.creator_key,
+      creator_name: creator.creator, profile_url: creator.profile_url,
+    } },
+  );
+}
+
+export function unfollowCreator(token: string, creator: Pick<CreatorPost, "platform" | "creator_key">) {
+  const query = new URLSearchParams({ platform: creator.platform, creator_key: creator.creator_key });
+  return request<void>(`/discovery/creators/follow?${query.toString()}`, { method: "DELETE", token });
 }
 
 // --- market trend (Google Trends reading per product; apps/api/app/market_trend.py) ---
@@ -1617,7 +1701,7 @@ export interface ProductInsight {
   sku: string | null;
   category: string | null;
   keyword: string | null;
-  market: { score: number; direction: "rising" | "steady" | "falling" | null; momentum_4w: number | null; yoy: number | null; read_as: string | null; curve: number[] } | null;
+  market: { score: number; direction: "rising" | "steady" | "falling" | null; momentum_4w: number | null; yoy: number | null; read_as: string | null; curve: number[]; fetched_at?: string } | null;
   volume: { monthly: number | null; growth_pct: number | null; read_as: string | null } | null; // read_as: the broader phrase the number is for
   // The seasonal pattern: how the next three months compared with the last three in each of the last two years. A pattern, not a forecast of sales.
   // both_years_pct is the smaller of the two changes for a ramp (it rose at least this much in each year) and the smaller fall for a dip.
@@ -1652,7 +1736,7 @@ export interface ProductInsight {
       next_count_on: string | null; // while there is one count: the day growth can first be measured
     };
   } | null;
-  price: { state: string; median: number | null; currency: string; own_price: number | null; position: "low" | "typical" | "high" | null } | null;
+  price: { state: string; median: number | null; currency: string; own_price: number | null; position: "low" | "typical" | "high" | null; checked_at?: string | null } | null;
   forecast: { state: string; basis: "own" | "early" | null; weekly: number | null; weeks_of_history: number };
   opportunity: { matched_trends: number; best_action: string | null; top_trend: string | null };
   restock: { recommended_qty: number; risk_level: string; trend_driven: boolean } | null;
@@ -1714,6 +1798,7 @@ export interface PricingOverview {
   tracked: number;
   tracked_limit: number;
   not_followed: number;
+  not_followed_products?: { product_id: string; name: string }[];
   rows: PricingRow[];
 }
 

@@ -264,3 +264,17 @@ def test_the_author_audience_is_kept_with_a_tiktok_and_a_youtube_video_when_the_
     # an actor version without the field, or with an author block of None, loses nothing else
     assert "followers" not in _parse_tiktok({"id": "t2", "text": "dog bed", "playCount": 10, "authorMeta": None}).metrics
     assert "followers" not in _parse_youtube({"id": "y2", "title": "t", "viewCount": 10}).metrics
+
+
+def test_creator_roster_searches_only_tiktok_and_youtube_and_tags_what_it_finds(fake):
+    connector = mod.ApifySocialConnector()
+    results = asyncio.run(connector.fetch_creator_roster(["Marques Brownlee MKBHD", "Unbox Therapy"]))
+
+    assert {actor for actor, _, _ in fake.starts} == {"clockworks~tiktok-scraper", "streamers~youtube-scraper"}
+    for _, params, run_input in fake.starts:
+        assert float(params["maxTotalChargeUsd"]) == 0.5  # the same per-run ceiling as the client pulls
+        assert "Unbox Therapy" in json.dumps(run_input)  # the roster names are what is searched
+    assert set(results) == {"apify_tiktok", "apify_youtube"}
+    assert results["apify_tiktok"].failed  # the fake TikTok actor crashes: reported, not raised
+    youtube = results["apify_youtube"].signals
+    assert youtube and all(s["query_set_version"] == "creator-roster-2026-10-10.1" for s in youtube)
