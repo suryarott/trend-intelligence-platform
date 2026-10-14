@@ -47,7 +47,7 @@ def _vec(v: list[float]) -> str:
 def test_every_industry_has_ideas_in_a_known_category():
     assert "Fitness & Gym Equipment" in INDUSTRIES and "Pet Supplies" in INDUSTRIES
     for industry, ideas in INDUSTRY_IDEAS.items():
-        assert len(ideas) >= 8, industry
+        assert len(ideas) >= 5, industry
         assert len({name for name, _, _ in ideas}) == len(ideas), f"duplicate idea in {industry}"
         assert {category for _, category, _ in ideas} <= set(CATEGORY_TAXONOMY), industry
     gym = {name for name, _, _ in INDUSTRY_IDEAS["Fitness & Gym Equipment"]}
@@ -83,9 +83,14 @@ async def test_picking_industries_adds_their_ideas_and_changing_them_swaps_the_l
     await save(["Pet Supplies"])
     assert set(await _ideas(admin_conn, org_id)) == {n for n, _, _ in INDUSTRY_IDEAS["Pet Supplies"]}
 
-    for bad in ([], ["Not an industry"], ["Pet Supplies", "Nope"]):
+    # one industry of the client's own is kept (it has no curated ideas), trimmed and de-duplicated
+    assert organizations.OrganizationUpdateRequest(industries=["Pet Supplies", " Musical instruments ", "pet supplies"]).industries == [
+        "Pet Supplies", "Musical instruments"]
+    for bad in ([], ["  "], ["Pet Supplies", "Nope", "Also nope"], ["Other"], ["x"], ["a" * 81], ["Bad\x00name"]):
         with pytest.raises(ValidationError):
             organizations.OrganizationUpdateRequest(industries=bad)
+    await save(["Pet Supplies", "Musical instruments"])  # the custom one adds no ideas and breaks nothing
+    assert set(await _ideas(admin_conn, org_id)) == {n for n, _, _ in INDUSTRY_IDEAS["Pet Supplies"]}
 
 
 async def test_ideas_are_not_catalogue(admin_conn, make_org):

@@ -35,7 +35,7 @@ class OrganizationUpdateRequest(BaseModel):
     name: str | None = None
     # Every industry the client sells into; each adds its product ideas to
     # their market-idea list (app/market_watchlist.py).
-    industries: list[str] | None = Field(None, max_length=len(INDUSTRIES))
+    industries: list[str] | None = Field(None, max_length=len(INDUSTRIES) + 1)
     primary_market: str | None = None
     price_position: str | None = None
 
@@ -44,10 +44,25 @@ class OrganizationUpdateRequest(BaseModel):
     def _known_industries(cls, value: list[str] | None) -> list[str] | None:
         if value is None:
             return None
-        unknown = [v for v in value if v not in INDUSTRIES]
-        if unknown or not value:
-            raise ValueError(f"Pick at least one of: {', '.join(INDUSTRIES)}")
-        return list(dict.fromkeys(value))
+        normalized = [v.strip() for v in value if v.strip()]
+        if not normalized:
+            raise ValueError("Pick at least one industry")
+        unique: list[str] = []
+        seen: set[str] = set()
+        for industry in normalized:
+            key = industry.casefold()
+            if key not in seen:
+                unique.append(industry)
+                seen.add(key)
+        custom = [v for v in unique if v not in INDUSTRIES]
+        if len(custom) > 1:
+            raise ValueError("Choose at most one custom industry")
+        if any(
+            len(v) > 80 or len(v) < 2 or not all(char.isprintable() for char in v) or v.casefold() == "other"
+            for v in custom
+        ):
+            raise ValueError("Custom industry must be 2–80 printable characters")
+        return unique
 
 
 @router.get("/me", response_model=OrganizationResponse)

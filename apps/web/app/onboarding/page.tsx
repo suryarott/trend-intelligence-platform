@@ -35,6 +35,15 @@ const INDUSTRIES = [
   "Home Goods & Furniture",
   "Beauty & Personal Care",
   "Pet Supplies",
+  "Food & Beverage",
+  "Toys & Games",
+  "Baby & Kids Products",
+  "Jewelry & Accessories",
+  "Automotive & Motorcycle",
+  "Office & Business Supplies",
+  "Travel & Luggage",
+  "Tools & Home Improvement",
+  "Arts, Crafts & Hobbies",
 ];
 
 // label -> business_profiles.geography codes read by relevance scoring
@@ -134,6 +143,8 @@ export default function OnboardingWizardPage() {
   const [orgId, setOrgId] = useState<string | null>(null);
   const [step, setStep] = useState(1);
   const [industries, setIndustries] = useState<string[]>([]);
+  const [otherSelected, setOtherSelected] = useState(false);
+  const [otherIndustry, setOtherIndustry] = useState("");
   const [market, setMarket] = useState(MARKETS[0].label);
   const [pricePosition, setPricePosition] = useState("PREMIUM");
   const [audience, setAudience] = useState("");
@@ -165,10 +176,14 @@ export default function OnboardingWizardPage() {
     (async () => {
       try {
         const org = await getMyOrganization(session.accessToken);
-        const saved = (org.industries?.length ? org.industries : org.industry ? [org.industry] : []).filter((i) =>
-          INDUSTRIES.includes(i),
-        );
+        const savedIndustries = org.industries?.length ? org.industries : org.industry ? [org.industry] : [];
+        const saved = savedIndustries.filter((i) => INDUSTRIES.includes(i));
+        const savedOther = savedIndustries.find((i) => !INDUSTRIES.includes(i));
         if (saved.length) setIndustries(saved);
+        if (savedOther) {
+          setOtherSelected(true);
+          setOtherIndustry(savedOther);
+        }
         if (org.primary_market && MARKETS.some((m) => m.label === org.primary_market)) setMarket(org.primary_market);
         if (org.price_position && PRICE_POSITIONS.some((p) => p.id === org.price_position))
           setPricePosition(org.price_position);
@@ -192,7 +207,21 @@ export default function OnboardingWizardPage() {
     setError(null);
     try {
       const priceBand = PRICE_POSITIONS.find((p) => p.id === pricePosition)?.band ?? null;
-      await updateMyOrganization(token, { industries, primary_market: market, price_position: pricePosition });
+      const selectedIndustries = [
+        ...industries,
+        ...(otherSelected && otherIndustry.trim() ? [otherIndustry.trim()] : []),
+      ];
+      if (selectedIndustries.length === 0) {
+        setError("Choose at least one industry.");
+        setSaving(false);
+        return;
+      }
+      if (otherSelected && !otherIndustry.trim()) {
+        setError("Enter your industry name, or unselect Other.");
+        setSaving(false);
+        return;
+      }
+      await updateMyOrganization(token, { industries: selectedIndustries, primary_market: market, price_position: pricePosition });
       await updateBusinessProfile(token, orgId, {
         audience_description: audience.trim() || null,
         geography: MARKETS.find((m) => m.label === market)?.geography ?? null,
@@ -276,8 +305,43 @@ export default function OnboardingWizardPage() {
                     </div>
                   );
                 })}
+                <div
+                  role="checkbox"
+                  aria-checked={otherSelected}
+                  tabIndex={0}
+                  onClick={() => setOtherSelected((selected) => !selected)}
+                  onKeyDown={(e) => {
+                    if (e.key === " " || e.key === "Enter") {
+                      e.preventDefault();
+                      setOtherSelected((selected) => !selected);
+                    }
+                  }}
+                  className={`${optionClass(otherSelected, "teal")} flex items-center justify-between`}
+                >
+                  <span className="text-sm font-medium">Other</span>
+                  {otherSelected && <CheckCircle2 className="h-4 w-4 text-teal-400" />}
+                </div>
               </div>
-              <Nav onNext={() => setStep(2)} busy={industries.length === 0} nextLabel="Next: Market" />
+              {otherSelected && (
+                <label className="block space-y-2">
+                  <span className="text-xs font-medium text-white/70">Your industry</span>
+                  <input
+                    value={otherIndustry}
+                    onChange={(e) => setOtherIndustry(e.target.value)}
+                    maxLength={80}
+                    placeholder="e.g. Musical instruments"
+                    className={inputClass}
+                  />
+                  <span className="block text-[11px] text-white/40">
+                    Your custom industry will be saved. Suggested-product watchlists are currently curated for the industries above.
+                  </span>
+                </label>
+              )}
+              <Nav
+                onNext={() => setStep(2)}
+                busy={industries.length === 0 && (!otherSelected || !otherIndustry.trim())}
+                nextLabel="Next: Market"
+              />
             </div>
           )}
 
