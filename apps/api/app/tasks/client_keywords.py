@@ -25,7 +25,7 @@ from app.jobs import track_job
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.org_status import active_organization_ids
-from app.models import CollectorSeedKeyword, Organization, Product
+from app.models import CollectorIndustry, CollectorSeedKeyword, Organization, Product
 from app.worker import celery_app
 
 MAX_KEYWORD_LENGTH = 100  # longer than any real search phrase: a description pasted into a name
@@ -43,9 +43,12 @@ async def publish_client_seed_keywords() -> dict:
 
     own_lists: list[list[str]] = []  # per client: their own products' phrases
     idea_lists: list[list[str]] = []  # per client: their market ideas' phrases
+    industries: set[str] = set()  # every industry an active client chose (migration 0069)
     for org_id in org_ids:
         async with fresh_worker_session() as db:
             await set_tenant(db, org_id)
+            org = await db.get(Organization, org_id)
+            industries.update((org.industries or []) if org else [])
             products = (
                 await db.execute(
                     select(Product)
@@ -72,8 +75,12 @@ async def publish_client_seed_keywords() -> dict:
         for position, keyword in enumerate(keywords):
             stmt = pg_insert(CollectorSeedKeyword).values(keyword=keyword, rank=position)
             await db.execute(stmt.on_conflict_do_update(index_elements=["keyword"], set_={"rank": position}))
+        await db.execute(delete(CollectorIndustry).where(CollectorIndustry.industry.not_in(industries)))
+        for industry in industries:
+            await db.execute(pg_insert(CollectorIndustry).values(industry=industry).on_conflict_do_nothing())
         await db.commit()
-    return {"organizations": len(org_ids), "keywords_published": len(keywords), "own_products": sum(1 for k in keywords if k in own_published)}
+    return {"organizations": len(org_ids), "keywords_published": len(keywords), "own_products": sum(1 for k in keywords if k in own_published),
+            "industries_published": len(industries)}
 
 
 def _round_robin(lists: list[list[str]]) -> list[str]:

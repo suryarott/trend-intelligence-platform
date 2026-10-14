@@ -261,6 +261,32 @@ def test_snapshots_are_idempotent_per_day_and_the_series_grows_one_row_a_week():
         asyncio.run(cleanup())
 
 
+@pytest.mark.skipif(not ADMIN_DSN, reason="needs TEST_ADMIN_DATABASE_URL")
+def test_a_tag_stays_due_while_a_platform_that_counted_it_before_came_back_empty():
+    tag, only_tiktok = f"zz{uuid.uuid4().hex[:8]}", f"zz{uuid.uuid4().hex[:8]}"
+
+    def counter(hashtag, platform, day):
+        return {"platform": platform, "hashtag": hashtag, "posts_total": 10, "views_total": None, "related": None, "captured_on": day,
+                "collector_run_id": "r1"}
+
+    async def cleanup():
+        conn = await asyncpg.connect(ADMIN_DSN.replace("postgresql+asyncpg://", "postgresql://"))
+        try:
+            await conn.execute("DELETE FROM social_hashtag_counters WHERE hashtag = ANY($1)", [tag, only_tiktok])
+        finally:
+            await conn.close()
+
+    try:
+        asyncio.run(db.insert_social_counters([
+            counter(tag, "instagram", date(2026, 10, 8)), counter(tag, "tiktok", date(2026, 10, 8)),
+            counter(tag, "tiktok", date(2026, 10, 14)),  # Instagram came back empty on the 14th
+            counter(only_tiktok, "tiktok", date(2026, 10, 14)),  # Instagram never had it: no reason to keep asking
+        ]))
+        assert asyncio.run(db.latest_counter_dates([tag, only_tiktok])) == {tag: date(2026, 10, 8), only_tiktok: date(2026, 10, 14)}
+    finally:
+        asyncio.run(cleanup())
+
+
 # --- which hashtags are counted, and when ---------------------------------------------------------------------------
 
 

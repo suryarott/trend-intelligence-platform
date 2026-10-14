@@ -17,6 +17,7 @@ from app.db import (
     amazon_review_candidates,
     amazon_snapshot_dates,
     bestseller_snapshot_dates,
+    chosen_industries,
     client_seed_keywords,
     hashtags_counted_today,
     hashtag_sizes,
@@ -411,12 +412,14 @@ async def _run_amazon_bestsellers() -> dict:
     from app.connectors.apify_social import ApifyBudgetReached
 
     today = datetime.now(timezone.utc).date()
-    last = await bestseller_snapshot_dates([c.key for c in CHARTS])
-    due = [c for c in CHARTS if c.key not in last or (today - last[c.key]).days >= settings.amazon_bestsellers_refresh_days][
+    wanted = await chosen_industries()  # only the charts of industries some client chose: all 22 would cost ~$2 a week of a $19 Apify month
+    charts = [c for c in CHARTS if c.industry in wanted]
+    last = await bestseller_snapshot_dates([c.key for c in charts])
+    due = [c for c in charts if c.key not in last or (today - last[c.key]).days >= settings.amazon_bestsellers_refresh_days][
         : settings.amazon_bestsellers_max_lists_per_run
     ]
     if not due:
-        return {"charts": len(CHARTS), "due": 0}
+        return {"charts": len(charts), "due": 0}
     if not await try_reserve("apify_amazon_bestsellers", settings.amazon_bestsellers_daily_budget, period="day", cost=len(due) * settings.amazon_bestsellers_per_list):
         return {"skipped_disabled": True, "reason": "the daily Amazon Best Sellers budget is used up"}
     try:
@@ -424,7 +427,7 @@ async def _run_amazon_bestsellers() -> dict:
     except ApifyBudgetReached as exc:  # shown as a skipped paid call in the batch alerts on purpose
         return {"skipped_disabled": True, "reason": str(exc)}
     summary = {
-        "charts": len(CHARTS), "due": len(due), "inserted": await insert_bestseller_snapshots(result.rows),
+        "charts": len(charts), "due": len(due), "inserted": await insert_bestseller_snapshots(result.rows),
         "failed": result.failed[:10], "cost_usd": round(result.cost_usd, 4),
     }
     logger.info("amazon_bestsellers: %s", summary)

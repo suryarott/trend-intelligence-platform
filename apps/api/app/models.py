@@ -1462,6 +1462,16 @@ class NewsArticle(Base):
     categories: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
 
 
+class CollectorIndustry(Base):
+    """Migration 0069 — the industries some active client chose, published hourly by app/tasks/client_keywords.py so the Best Sellers
+    collector reads only their charts. Platform-wide, no organisation id."""
+
+    __tablename__ = "collector_industries"
+
+    industry: Mapped[str] = mapped_column(String, primary_key=True)
+    updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+
+
 class CollectorSeedKeyword(Base):
     """Migration 0051 — the generic search phrases of every client's products and
     market ideas, published hourly by app/tasks/client_keywords.py for the

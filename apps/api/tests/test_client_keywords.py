@@ -59,3 +59,24 @@ async def test_every_client_gets_a_share_when_the_pool_is_smaller_than_the_catal
     finally:
         await admin_conn.execute("DELETE FROM collector_seed_keywords")
 
+
+
+async def test_the_industries_active_clients_chose_are_published_without_saying_who_chose_them(admin_conn, make_org):
+    a, b, gone = await make_org(), await make_org(), await make_org()
+    await admin_conn.execute("UPDATE organizations SET industries = $2 WHERE id = $1", a, ["Pet Supplies", "Home Goods & Furniture"])
+    await admin_conn.execute("UPDATE organizations SET industries = $2 WHERE id = $1", b, ["Pet Supplies", "Musical instruments zz"])
+    await admin_conn.execute("UPDATE organizations SET industries = $2, status = 'suspended' WHERE id = $1", gone, ["Toys & Games"])
+    await admin_conn.execute("DELETE FROM collector_industries")
+    await admin_conn.execute("INSERT INTO collector_industries (industry) VALUES ('Stale industry zz')")
+    try:
+        result = await publish_client_seed_keywords()
+        published = {r["industry"] for r in await admin_conn.fetch("SELECT industry FROM collector_industries")}
+        assert {"Pet Supplies", "Home Goods & Furniture", "Musical instruments zz"} <= published
+        assert "Toys & Games" not in published and "Stale industry zz" not in published  # a suspended client's, and one nobody chose now
+        assert result["industries_published"] == len(published)
+        columns = {r["column_name"] for r in await admin_conn.fetch(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'collector_industries'")}
+        assert columns == {"industry", "updated_at"}
+    finally:
+        await admin_conn.execute("DELETE FROM collector_industries")
+        await admin_conn.execute("DELETE FROM collector_seed_keywords")

@@ -14,5 +14,5 @@ def test_collector_cadence():
     assert _when("run-dataforseo-keywords") == ([1, 7, 13, 19], [15])  # ~$0.09 a run
     assert _when("run-apify-social") == ([7], [30])  # pay-per-result: once a day
     assert _when("run-news") == ([0, 6, 12, 18], [40])  # free RSS, 8 requests a run
-    assert _when("run-social-counters") == ([4], [0])  # daily, but it counts only the hashtags that are due (about weekly each)
+    assert _when("run-social-counters") == ([14], [0])  # daily, but it counts only the hashtags that are due (about weekly each)
     assert celery_app.conf.beat_schedule["run-social-counters"]["schedule"].day_of_week == set(range(7))

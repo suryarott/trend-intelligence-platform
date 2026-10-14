@@ -142,7 +142,7 @@ def test_the_apify_monthly_budget_stops_the_whole_read_before_any_run(monkeypatc
 
 
 class Stub:
-    def __init__(self, monkeypatch, last=None, switch=True, budget=True, fetch_error=None):
+    def __init__(self, monkeypatch, last=None, switch=True, budget=True, fetch_error=None, industries=None):
         self.asked, self.reserved, self.inserted = [], [], []
         monkeypatch.setattr(settings, "amazon_bestsellers_enabled", True)
         monkeypatch.setattr(settings, "apify_api_token", "token")
@@ -172,6 +172,10 @@ class Stub:
                 raise fetch_error
             return ab.ChartResult(rows=[{"list_key": c.key} for c in due], failed=["x: nothing"], cost_usd=0.5)
 
+        async def chosen():
+            return {c.industry for c in ab.CHARTS} if industries is None else industries
+
+        monkeypatch.setattr(tasks, "chosen_industries", chosen)
         monkeypatch.setattr(tasks, "bestseller_snapshot_dates", dates)
         monkeypatch.setattr(tasks, "switch_is_on", on)
         monkeypatch.setattr(tasks, "try_reserve", reserve)
@@ -185,6 +189,15 @@ def test_the_task_reads_every_chart_that_has_no_snapshot_and_claims_the_daily_bu
     assert stub.asked == [[c.key for c in ab.CHARTS]]
     assert stub.reserved == [("apify_amazon_bestsellers", settings.amazon_bestsellers_daily_budget, "day", len(ab.CHARTS) * 30)]
     assert out == {"charts": len(ab.CHARTS), "due": len(ab.CHARTS), "inserted": len(ab.CHARTS), "failed": ["x: nothing"], "cost_usd": 0.5}
+
+
+def test_only_the_charts_of_industries_a_client_chose_are_read(monkeypatch):
+    stub = Stub(monkeypatch, industries={"Pet Supplies", "Musical instruments"})  # a custom industry has no chart
+    out = asyncio.run(tasks._run_amazon_bestsellers())
+    assert stub.asked == [["pet-supplies", "pet-supplies/2975312011"]] and out["charts"] == 2
+    assert stub.reserved[0][3] == 2 * 30
+    stub = Stub(monkeypatch, industries=set())  # no client yet: nothing bought
+    assert asyncio.run(tasks._run_amazon_bestsellers()) == {"charts": 0, "due": 0} and stub.asked == [] and stub.reserved == []
 
 
 def test_only_charts_whose_last_snapshot_is_old_enough_are_read(monkeypatch):

@@ -61,6 +61,9 @@ collector_seed_keywords = Table(
     Column("rank", Integer, nullable=False),
 )
 
+# SELECT-only (migration 0069) — the industries some active client chose, published by apps/api. No organisation id by design.
+collector_industries = Table("collector_industries", metadata, Column("industry", String, primary_key=True))
+
 # INSERT-only (migration 0061) — Amazon US listings per client phrase, from app/connectors/amazon_products.py.
 amazon_listing_snapshots = Table(
     "amazon_listing_snapshots",
@@ -278,16 +281,22 @@ async def hashtags_counted_today(hashtags: list[str]) -> set[str]:
 
 
 async def latest_counter_dates(hashtags: list[str]) -> dict[str, date]:
-    """{hashtag: the day of its newest counter snapshot}, for the hashtags that have one."""
+    """{hashtag: the day its stalest platform was last counted}, for the hashtags that have a count. A platform that has never counted
+    the tag is left out (some tags only exist on one platform), but one that counted it before and came back empty on the last run
+    keeps the tag due, so the next daily run tries again instead of waiting a week (Instagram came back empty for every tag at 04:00
+    UTC from 9 to 14 October 2026, while TikTok's counts on the same runs made the tags look fresh)."""
     if not hashtags:
         return {}
     async with session() as db:
         rows = await db.execute(
             select(social_hashtag_counters.c.hashtag, func.max(social_hashtag_counters.c.captured_on))
             .where(social_hashtag_counters.c.hashtag.in_(hashtags))
-            .group_by(social_hashtag_counters.c.hashtag)
+            .group_by(social_hashtag_counters.c.hashtag, social_hashtag_counters.c.platform)
         )
-        return {r[0]: r[1] for r in rows}
+        out: dict[str, date] = {}
+        for tag, newest in rows:
+            out[tag] = min(out.get(tag, newest), newest)
+        return out
 
 
 async def hashtag_sizes(hashtags: list[str]) -> dict[str, int]:
@@ -466,6 +475,12 @@ async def enabled_in_admin(source_names) -> set[str]:
 
 async def is_enabled_in_admin(source_name: str) -> bool:
     return source_name in await enabled_in_admin([source_name])
+
+
+async def chosen_industries() -> set[str]:
+    """The industries some active client chose (migration 0069)."""
+    async with session() as db:
+        return set((await db.execute(select(collector_industries.c.industry))).scalars().all())
 
 
 async def client_seed_keywords() -> list[str]:
