@@ -1462,6 +1462,36 @@ class NewsArticle(Base):
     categories: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
 
 
+class UpsideCost(Base):
+    """Migration 0070 — the supplier cost a client typed for a market product (app/upside.py). Tenant-scoped (RLS)."""
+
+    __tablename__ = "upside_costs"
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True)
+    asin: Mapped[str] = mapped_column(String, primary_key=True)
+    supplier_cost: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+
+
+class UpsidePick(Base):
+    """Migration 0070 — what the upside list showed a client in a week, for the 28-day check (app/upside.py). Tenant-scoped (RLS)."""
+
+    __tablename__ = "upside_picks"
+    __table_args__ = (UniqueConstraint("organization_id", "week", "asin", name="uq_upside_picks_org_week_asin"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    week: Mapped[date] = mapped_column(Date, nullable=False)
+    asin: Mapped[str] = mapped_column(String, nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    score: Mapped[int] = mapped_column(Integer, nullable=False)
+    parts: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    price: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+    bought_past_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+
+
 class CollectorIndustry(Base):
     """Migration 0069 — the industries some active client chose, published hourly by app/tasks/client_keywords.py so the Best Sellers
     collector reads only their charts. Platform-wide, no organisation id."""

@@ -129,6 +129,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.forecasting.snapshot_forecasts_task",
         "schedule": crontab(minute=30, hour=2, day_of_week=1),
     },
+    "record-upside-picks": {
+        # Keeps what each client's upside list showed this week (app/tasks/upside_picks.py), for the 28-day check. Mondays, after the
+        # weekend's Amazon and Best Sellers snapshots.
+        "task": "app.tasks.upside_picks.record_upside_picks_task",
+        "schedule": crontab(minute=0, hour=8, day_of_week=1),
+    },
     "score-outcomes": {
         # Scores the saved forecasts and recommendations against what sold (app/tasks/outcomes.py). Idempotent:
         # only what is due and not yet scored is written, so daily is plenty.
@@ -213,3 +219,4 @@ from app.tasks import sales  # noqa: E402,F401 — registers parse_sales_csv (Sp
 from app.tasks import sentiment  # noqa: E402,F401 — registers label_review_sentiment_task
 from app.tasks import shopify_sync  # noqa: E402,F401 — registers sync_shopify_orders_task (Sprint 13)
 from app.tasks import sources  # noqa: E402,F401 — registers source_health_check_task
+from app.tasks import upside_picks  # noqa: E402,F401 — registers record_upside_picks_task

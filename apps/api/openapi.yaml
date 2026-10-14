@@ -2415,6 +2415,23 @@ paths:
                 $ref: '#/components/schemas/DiscoveryOut'
       security:
       - HTTPBearer: []
+  /discovery/viral:
+    get:
+      tags:
+      - discovery
+      summary: Viral Products
+      description: The client's phrases (products and market ideas) by measured social
+        growth, then by views a day, with Amazon sales growth beside.
+      operationId: viral_products_discovery_viral_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ViralOut'
+      security:
+      - HTTPBearer: []
   /discovery/creators:
     get:
       tags:
@@ -2492,6 +2509,90 @@ paths:
           minLength: 1
           maxLength: 160
           title: Creator Key
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /upside:
+    get:
+      tags:
+      - upside
+      summary: Upside
+      operationId: upside_upside_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpsideOut'
+      security:
+      - HTTPBearer: []
+  /upside.csv:
+    get:
+      tags:
+      - upside
+      summary: Upside Csv
+      operationId: upside_csv_upside_csv_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /upside/costs/{asin}:
+    put:
+      tags:
+      - upside
+      summary: Set Cost
+      operationId: set_cost_upside_costs__asin__put
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: asin
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Z0-9]{10}$
+          title: Asin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CostIn'
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - upside
+      summary: Reset Cost
+      operationId: reset_cost_upside_costs__asin__delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: asin
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Z0-9]{10}$
+          title: Asin
       responses:
         '204':
           description: Successful Response
@@ -4574,6 +4675,17 @@ components:
       - previous_on
       - items
       title: ChartOut
+    CostIn:
+      properties:
+        supplier_cost:
+          type: number
+          maximum: 100000.0
+          minimum: 0.0
+          title: Supplier Cost
+      type: object
+      required:
+      - supplier_cost
+      title: CostIn
     CreatorDiscoveryOut:
       properties:
         tracked_phrases:
@@ -8176,6 +8288,174 @@ components:
       - total_engagement
       - merged_into_id
       title: TrendResponse
+    UpsideItem:
+      properties:
+        asin:
+          type: string
+          title: Asin
+        title:
+          type: string
+          title: Title
+        url:
+          type: string
+          title: Url
+        price:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Price
+        chart:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Chart
+        chart_rank:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Chart Rank
+        chart_change:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Chart Change
+        new_on_chart:
+          type: boolean
+          title: New On Chart
+        phrase:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Phrase
+        bought_past_month:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Bought Past Month
+        bought_before:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Bought Before
+        reviews:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Reviews
+        reviews_per_day:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Reviews Per Day
+        social_growth_pct:
+          additionalProperties:
+            type: number
+          type: object
+          title: Social Growth Pct
+        views_per_day:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Views Per Day
+        supplier_cost:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Supplier Cost
+        cost_is_default:
+          type: boolean
+          title: Cost Is Default
+        referral_fee:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Referral Fee
+        fulfilment_fee:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Fulfilment Fee
+        unit_margin:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Unit Margin
+        monthly_upside:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Monthly Upside
+        sales_speed:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Sales Speed
+        virality:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Virality
+        returns:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Returns
+        score:
+          type: integer
+          title: Score
+        parts_used:
+          type: integer
+          title: Parts Used
+      type: object
+      required:
+      - asin
+      - title
+      - url
+      - price
+      - chart
+      - chart_rank
+      - chart_change
+      - new_on_chart
+      - phrase
+      - bought_past_month
+      - bought_before
+      - reviews
+      - reviews_per_day
+      - social_growth_pct
+      - views_per_day
+      - supplier_cost
+      - cost_is_default
+      - referral_fee
+      - fulfilment_fee
+      - unit_margin
+      - monthly_upside
+      - sales_speed
+      - virality
+      - returns
+      - score
+      - parts_used
+      title: UpsideItem
+    UpsideOut:
+      properties:
+        industries:
+          items:
+            type: string
+          type: array
+          title: Industries
+        candidates:
+          type: integer
+          title: Candidates
+        items:
+          items:
+            $ref: '#/components/schemas/UpsideItem'
+          type: array
+          title: Items
+      type: object
+      required:
+      - industries
+      - candidates
+      - items
+      title: UpsideOut
     ValidationError:
       properties:
         loc:
@@ -8197,6 +8477,88 @@ components:
       - msg
       - type
       title: ValidationError
+    ViralOut:
+      properties:
+        tracked:
+          type: integer
+          title: Tracked
+        products:
+          items:
+            $ref: '#/components/schemas/ViralProduct'
+          type: array
+          title: Products
+      type: object
+      required:
+      - tracked
+      - products
+      title: ViralOut
+    ViralProduct:
+      properties:
+        phrase:
+          type: string
+          title: Phrase
+        kind:
+          type: string
+          title: Kind
+        products:
+          items:
+            type: string
+          type: array
+          title: Products
+        views_per_day:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Views Per Day
+        videos:
+          type: integer
+          title: Videos
+        reach_rank:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Reach Rank
+        reach_of:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Reach Of
+        vs_size:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Vs Size
+        social_growth_pct:
+          additionalProperties:
+            type: number
+          type: object
+          title: Social Growth Pct
+        next_count_on:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Next Count On
+        amazon:
+          anyOf:
+          - $ref: '#/components/schemas/FastSeller'
+          - type: 'null'
+      type: object
+      required:
+      - phrase
+      - kind
+      - products
+      - views_per_day
+      - videos
+      - reach_rank
+      - reach_of
+      - vs_size
+      - social_growth_pct
+      - next_count_on
+      - amazon
+      title: ViralProduct
+      description: 'Measured attention for one of the client''s phrases: no score
+        and no verdict (app/virality.py says why).'
     app__routers__admin_forecast_rules__SimulateRow:
       properties:
         product_id:

@@ -1,0 +1,177 @@
+"""Products with upside in the client's industries (app/upside.py): fees and margin, percentiles, the three parts and the score, where
+candidates come from, the client's own supplier cost, the CSV and the weekly picks."""
+
+import csv
+import io
+import json
+import uuid
+
+import pytest
+from pydantic import ValidationError
+from sqlalchemy import select
+
+from app import upside
+from app.auth.dependencies import CurrentUser
+from app.db import fresh_worker_session, set_tenant
+from app.models import UpsideCost
+from app.routers import upside as upside_router
+from app.tasks.upside_picks import record_upside_picks
+
+
+@pytest.mark.parametrize("price, fee", [(9.99, 3.50), (10.0, 4.50), (19.99, 4.50), (20.0, 5.50), (49.99, 5.50), (50.0, 7.50), (400.0, 7.50)])
+def test_fulfilment_fee_by_price_band(price, fee):
+    assert upside.fulfilment_fee(price) == fee
+
+
+def test_unit_margin_is_price_less_referral_fulfilment_and_supplier_cost():
+    assert upside.unit_margin(40.0, 12.0) == 40 - 6 - 5.50 - 12  # 16.5
+    assert upside.unit_margin(8.0, 2.4) == round(8 - 1.2 - 3.5 - 2.4, 2)  # 0.9: cheap items keep little after fees
+
+
+def test_percentiles_share_ties_and_skip_unknowns():
+    assert upside.percentiles({"a": 1, "b": 2, "c": 3, "d": None}) == {"a": 100 / 6, "b": 50.0, "c": 500 / 6}
+    assert upside.percentiles({"a": 5, "b": 5}) == {"a": 50.0, "b": 50.0}
+    assert upside.percentiles({"a": 7}) == {"a": 50.0}
+    assert upside.percentiles({}) == {}
+
+
+async def add_product(admin_conn, org, phrase, name, status):
+    await admin_conn.execute(
+        "INSERT INTO products (organization_id, name, source, status, attributes) VALUES ($1, $2, 'manual', $3, $4::jsonb)",
+        org, name, status, json.dumps({"search_query": [phrase]}))
+
+
+async def add_listing(admin_conn, phrase, asin, days_ago, bought, reviews, price=20.0):
+    await admin_conn.execute(
+        "INSERT INTO amazon_listing_snapshots (captured_on, phrase, asin, rank, title, price, rating, reviews, bought_past_month) "
+        "VALUES (current_date - $3::int, $1, $2, 1, $7, $6, 4.5, $5, $4)", phrase, asin, days_ago, bought, reviews, price, f"Listing {asin}")
+
+
+async def add_chart_row(admin_conn, list_key, industry, asin, rank, days_ago, price=30.0):
+    await admin_conn.execute(
+        "INSERT INTO amazon_bestseller_snapshots (captured_on, marketplace, list_key, list_label, industry, rank, asin, title, price, rating, reviews) "
+        "VALUES (current_date - $6::int, 'com', $1, $2, $3, $4, $5, $7, $8, 4.6, 100)",
+        list_key, f"Chart {list_key}", industry, rank, asin, days_ago, f"Chart item {asin}", price)
+
+
+def user(org):
+    return CurrentUser(user_id=uuid.uuid4(), organization_id=org, role="client_admin")
+
+
+async def read(org):
+    async with fresh_worker_session() as db:
+        await set_tenant(db, org)
+        return await upside_router.upside(user(org), db)
+
+
+@pytest.fixture
+async def market(admin_conn, make_org):
+    """Two clients; client A sells "dog bed" and has the market idea "slow feeder bowl" in Pet Supplies, client B is in Toys & Games."""
+    tag = uuid.uuid4().hex[:4].upper()
+    a, b = await make_org(), await make_org()
+    await admin_conn.execute("UPDATE organizations SET industries = $2 WHERE id = $1", a, ["Pet Supplies"])
+    await admin_conn.execute("UPDATE organizations SET industries = $2 WHERE id = $1", b, ["Toys & Games"])
+    idea, own = f"slow feeder bowl {tag.lower()}", f"dog bed {tag.lower()}"  # phrases are lower case; ASINs upper
+    await add_product(admin_conn, a, own, "Dog Bed", "active")
+    await add_product(admin_conn, a, idea, "Slow feeder bowl", "watchlist")
+    asins = {k: f"T{tag}{k}".ljust(10, "0")[:10] for k in ("FAST", "SLOW", "OWN", "CHRT", "TOYS")}
+    await add_listing(admin_conn, idea, asins["FAST"], 7, 1000, 100)
+    await add_listing(admin_conn, idea, asins["FAST"], 0, 4000, 170)  # sales x4, 10 reviews a day
+    await add_listing(admin_conn, idea, asins["SLOW"], 7, 2000, 500)
+    await add_listing(admin_conn, idea, asins["SLOW"], 0, 2000, 507)
+    await add_listing(admin_conn, own, asins["OWN"], 0, 9000, 900)  # under the client's own product: their catalogue's market, not a lead
+    lk = f"pet-{tag}"
+    await add_chart_row(admin_conn, lk, "Pet Supplies", asins["CHRT"], 2, 0)
+    await add_chart_row(admin_conn, lk, "Pet Supplies", asins["CHRT"], 9, 7)  # climbed 7 places
+    await add_chart_row(admin_conn, lk, "Pet Supplies", asins["FAST"], 5, 0, price=20.0)
+    await add_chart_row(admin_conn, f"toys-{tag}", "Toys & Games", asins["TOYS"], 1, 0)
+    yield {"a": a, "b": b, "asins": asins, "chart": f"Chart {lk}"}
+    await admin_conn.execute("DELETE FROM amazon_listing_snapshots WHERE asin = ANY($1)", list(asins.values()))
+    await admin_conn.execute("DELETE FROM amazon_bestseller_snapshots WHERE asin = ANY($1)", list(asins.values()))
+
+
+async def test_candidates_come_from_the_industries_charts_and_the_market_ideas_listings(market):
+    out = await read(market["a"])
+    by = {i.asin: i for i in out.items}
+    asins = market["asins"]
+    assert set(by) == {asins["FAST"], asins["SLOW"], asins["CHRT"]}  # not the toy chart (other industry), not the own product's listing
+    fast, chart = by[asins["FAST"]], by[asins["CHRT"]]
+    assert fast.bought_past_month == 4000 and fast.bought_before == 1000 and fast.reviews_per_day == 10.0 and fast.chart_rank == 5
+    assert (chart.chart, chart.chart_rank, chart.chart_change, chart.bought_past_month, chart.monthly_upside) == (market["chart"], 2, 7, None, None)
+    assert {i.asin for i in (await read(market["b"])).items} == {asins["TOYS"]}
+
+
+async def test_the_score_is_equal_thirds_with_a_missing_part_counted_as_average_and_every_part_shown(market):
+    out = await read(market["a"])
+    by = {i.asin: i for i in out.items}
+    fast, slow, chart = (by[market["asins"][k]] for k in ("FAST", "SLOW", "CHRT"))
+    assert fast.score > slow.score  # selling more, gaining reviews, on a chart
+    for item in out.items:
+        parts = [item.sales_speed, item.virality, item.returns]
+        assert item.score == round(sum(50 if p is None else p for p in parts) / 3)
+        assert item.parts_used == sum(p is not None for p in parts)
+    assert chart.returns is None and chart.virality is None and chart.parts_used == 1  # no sales figure and no social data
+    assert [i.score for i in out.items] == sorted((i.score for i in out.items), reverse=True)
+    # returns: 30% supplier cost by default, fees by price band
+    assert (fast.price, fast.supplier_cost, fast.cost_is_default, fast.referral_fee, fast.fulfilment_fee) == (20.0, 6.0, True, 3.0, 5.5)
+    assert fast.unit_margin == 5.5 and fast.monthly_upside == 5.5 * 4000
+
+
+async def test_a_typed_supplier_cost_changes_the_margin_for_that_client_only_and_can_be_reset(market):
+    a, b, asin = market["a"], market["b"], market["asins"]["FAST"]
+
+    async def call(org, fn, *args):
+        async with fresh_worker_session() as db:
+            await set_tenant(db, org)
+            return await fn(*args, user(org), db)
+
+    await call(a, upside_router.set_cost, upside_router.CostIn(supplier_cost=2.5), asin)
+    item = next(i for i in (await read(a)).items if i.asin == asin)
+    assert (item.supplier_cost, item.cost_is_default, item.unit_margin) == (2.5, False, 9.0)
+    async with fresh_worker_session() as db:  # client B sees none of A's costs
+        await set_tenant(db, b)
+        assert (await db.execute(select(UpsideCost))).scalars().all() == []
+    await call(a, upside_router.reset_cost, asin)
+    assert next(i for i in (await read(a)).items if i.asin == asin).cost_is_default
+
+
+async def test_the_csv_lists_every_item_with_its_inputs_and_quotes_formula_like_titles(market, admin_conn):
+    await admin_conn.execute("UPDATE amazon_bestseller_snapshots SET title = '=HYPERLINK(1)' WHERE asin = $1", market["asins"]["CHRT"])
+    async with fresh_worker_session() as db:
+        await set_tenant(db, market["a"])
+        response = await upside_router.upside_csv(user(market["a"]), db)
+    rows = list(csv.DictReader(io.StringIO(response.body.decode())))
+    assert len(rows) == 3 and {"score", "monthly_upside", "supplier_cost", "social_growth_pct"} <= set(rows[0])
+    assert next(r for r in rows if r["asin"] == market["asins"]["CHRT"])["title"] == "'=HYPERLINK(1)"
+
+
+async def test_the_weekly_picks_keep_what_the_list_showed_once_per_week(market, admin_conn):
+    first = await record_upside_picks()
+    again = await record_upside_picks()
+    assert first["recorded"] >= 3 and again["recorded"] == 0  # the same week adds nothing
+    rows = await admin_conn.fetch("SELECT asin, position, score, parts FROM upside_picks WHERE organization_id = $1 ORDER BY position", market["a"])
+    assert [r["position"] for r in rows] == list(range(1, len(rows) + 1))
+    assert set(json.loads(rows[0]["parts"])) >= {"sales_speed", "virality", "returns", "monthly_upside"}
+
+
+async def test_an_org_without_industries_still_gets_its_market_ideas_and_a_negative_cost_is_refused(market, admin_conn):
+    await admin_conn.execute("UPDATE organizations SET industries = '{}' WHERE id = $1", market["a"])
+    out = await read(market["a"])
+    assert out.industries == [] and market["asins"]["CHRT"] not in {i.asin for i in out.items}
+    assert market["asins"]["FAST"] in {i.asin for i in out.items}
+    with pytest.raises(ValidationError):
+        upside_router.CostIn(supplier_cost=-1)
+
+
+async def test_colour_and_size_variants_of_one_product_show_once(market, admin_conn):
+    idea = (await admin_conn.fetchval("SELECT phrase FROM amazon_listing_snapshots WHERE asin = $1 LIMIT 1", market["asins"]["FAST"]))
+    variant = market["asins"]["FAST"][:-1] + "V"
+    await admin_conn.execute(
+        "INSERT INTO amazon_listing_snapshots (captured_on, phrase, asin, rank, title, price, rating, reviews, bought_past_month) "
+        "SELECT captured_on, phrase, $2, rank, $4, price, rating, reviews, bought_past_month - 500 FROM amazon_listing_snapshots "
+        "WHERE asin = $1 AND phrase = $3", market["asins"]["FAST"], variant, idea, f"Chart item {market['asins']['FAST']}")  # Amazon often gives variants the parent's title
+    try:
+        asins = [i.asin for i in (await read(market["a"])).items]
+        assert market["asins"]["FAST"] in asins and variant not in asins  # same reviews, same first words: one family, the better one kept
+    finally:
+        await admin_conn.execute("DELETE FROM amazon_listing_snapshots WHERE asin = $1", variant)

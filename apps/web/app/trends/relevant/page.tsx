@@ -10,7 +10,8 @@ import { ACTION_STYLES, LIFECYCLE_STYLES, formatAction, formatNumber } from "@/l
 import { useRequireSession } from "@/lib/session";
 import { getDiscovery, getRelevantTrends, getYourProductsTrends, DiscoveryPhrase, ProductDemandTrend, RelevantTrend, ApiError } from "@/lib/api";
 import { ProductDemandSection } from "@/components/ProductDemandSection";
-import { noAdditionsNote, splitRelevantTrends } from "@/lib/relevantTrends";
+import { splitRelevantTrends } from "@/lib/relevantTrends";
+import { UpsideList } from "@/components/UpsideList";
 
 const ACTION_OPTIONS = ["ALL", "ACT_NOW", "TEST", "MARKET", "MONITOR", "IGNORE"];
 
@@ -239,23 +240,19 @@ export default function RelevantTrendsPage() {
           </div>
         ) : (
           <div className="space-y-8">
-            <section className="space-y-3">
-              <div>
-                <h2 className="text-base font-semibold text-white">Potential products to add</h2>
-                <p className="text-xs text-white/50">
-                  Ideas appear only when a trend matches both an existing catalog product and a related product missing from your catalog. Opportunity scores summarize market fit and trend signals; they are not profit forecasts.
-                </p>
-              </div>
-              {expansionItems.length === 0 ? (
-                <GlassCard className="p-6 text-sm text-white/55">
-                  {noAdditionsNote(unlinkedIdeaItems.length)}
-                </GlassCard>
-              ) : (
+            {session && <UpsideList token={session.accessToken} />}
+
+            {expansionItems.length > 0 && (
+              <section className="space-y-3">
+                <div>
+                  <h2 className="text-base font-semibold text-white">Trends linking what you sell to a new product</h2>
+                  <p className="text-xs text-white/50">A trend that matches a product you sell also matches one you do not. Opportunity scores summarize market fit and trend signals; they are not profit forecasts.</p>
+                </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {expansionItems.map((item) => <RecommendationCard key={item.trend_id} item={item} expansion marketIdeas={marketIdeas} marketIdeasLoaded={marketIdeasLoaded} />)}
                 </div>
-              )}
-            </section>
+              </section>
+            )}
 
             {unlinkedIdeaItems.length > 0 && (
               <section className="space-y-3">

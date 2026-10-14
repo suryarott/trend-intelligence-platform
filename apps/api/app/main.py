@@ -40,6 +40,7 @@ from app.routers import (
     research,
     sales,
     trends,
+    upside,
 )
 
 # In production the interactive docs and the OpenAPI schema are not served: they list every route to anyone who asks. Local and test runs keep them.
@@ -75,6 +76,7 @@ app.include_router(research.router)
 app.include_router(news.router)
 app.include_router(bestsellers.router)
 app.include_router(discovery.router)
+app.include_router(upside.router)
 app.include_router(sales.router)
 app.include_router(admin_dashboard.router)
 app.include_router(admin_alerts.router)

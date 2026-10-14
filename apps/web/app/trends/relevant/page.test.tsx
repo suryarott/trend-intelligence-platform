@@ -6,6 +6,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePat
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 vi.mock("@/components/AppShell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 vi.mock("@/components/ProductDemandSection", () => ({ ProductDemandSection: () => null }));
+vi.mock("@/components/UpsideList", () => ({ UpsideList: () => <h2>Products with upside in your industries</h2> }));
 vi.mock("@/lib/session", () => ({ useRequireSession: () => ({ session: { accessToken: "tok", organizationId: "o", role: "client_admin" }, ready: true }) }));
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -46,23 +47,25 @@ describe("the relevant trends page", () => {
     expect(screen.getByRole("heading", { name: "Trends affecting products you already sell" })).toBeTruthy();
   });
 
-  it("says why there are no additions, pointing to the ideas only when there are some", async () => {
-    serve([trend("a", "Recovery sandals", [], ["Recovery slides"], 12)]);
-    const { unmount } = render(<RelevantTrendsPage />);
-    expect(await screen.findByText(/The ideas below are demand in your industries/)).toBeTruthy();
-    unmount();
-
-    serve([trend("c", "Portable speakers", ["Anker Motion Boom"], [], 15)]);
+  it("leads with the products with upside in the client's industries", async () => {
+    serve([]);
     render(<RelevantTrendsPage />);
-    expect(await screen.findByText(/No additions yet/)).toBeTruthy();
-    expect(screen.queryByText(/ideas below/)).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Ideas in your industries" })).toBeNull();
+    expect(await screen.findByRole("heading", { name: "Products with upside in your industries" })).toBeTruthy();
+    expect(screen.queryByText(/No additions yet/)).toBeNull();
   });
 
-  it("keeps a trend that matches both what they sell and an idea under 'Potential products to add', not in the ideas list", async () => {
+  it("lists a trend that matches both what they sell and an idea on its own, not in the ideas list, and hides that list when empty", async () => {
     serve([trend("a", "Badminton", ["Badminton racket"], ["Pickleball paddle"], 40)]);
     render(<RelevantTrendsPage />);
     expect(await screen.findByText("Potential addition · not in your catalog")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Trends linking what you sell to a new product" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Ideas in your industries" })).toBeNull();
+  });
+
+  it("shows no linking section when no trend links what they sell to a new product", async () => {
+    serve([trend("c", "Portable speakers", ["Anker Motion Boom"], [], 15)]);
+    render(<RelevantTrendsPage />);
+    await screen.findByRole("heading", { name: "Trends affecting products you already sell" });
+    expect(screen.queryByRole("heading", { name: "Trends linking what you sell to a new product" })).toBeNull();
   });
 });

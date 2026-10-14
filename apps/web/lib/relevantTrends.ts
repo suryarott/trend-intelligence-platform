@@ -16,10 +16,3 @@ export function splitRelevantTrends<T extends Item>(items: T[]) {
     ideas: items.filter((item) => !sold(item) && idea(item)).sort((a, b) => (b.trend_strength ?? 0) - (a.trend_strength ?? 0)),
   };
 }
-
-/** What the empty "Potential products to add" box says: it points to the ideas list only when there is one. */
-export function noAdditionsNote(ideaCount: number): string {
-  return ideaCount > 0
-    ? "Nothing that connects to what you sell points to a product to add yet. The ideas below are demand in your industries that nothing you sell links to."
-    : "No additions yet: no trend matches both something you sell and a product you do not.";
-}

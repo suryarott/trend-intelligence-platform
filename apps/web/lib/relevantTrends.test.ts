@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { noAdditionsNote, splitRelevantTrends } from "@/lib/relevantTrends";
+import { splitRelevantTrends } from "@/lib/relevantTrends";
 
 const trend = (name: string, sells: string[], ideas: string[], strength: number | null = 50) => ({
   trend_name: name, matched_catalog_products: sells, suggested_products: ideas, trend_strength: strength,
@@ -34,13 +34,5 @@ describe("splitRelevantTrends", () => {
     const input = [trend("B", [], ["b"], 10), trend("A", [], ["a"], 90)];
     splitRelevantTrends(input);
     expect(input.map((i) => i.trend_name)).toEqual(["B", "A"]);
-  });
-});
-
-describe("noAdditionsNote", () => {
-  it("points to the ideas below only when there are some", () => {
-    expect(noAdditionsNote(3)).toContain("ideas below");
-    expect(noAdditionsNote(0)).not.toContain("below");
-    expect(noAdditionsNote(0)).toContain("No additions yet");
   });
 });

@@ -1849,6 +1849,66 @@ export async function downloadPricingCsv(token: string): Promise<void> {
   URL.revokeObjectURL(url);
 }
 
+// --- products with upside in the client's industries (apps/api app/upside.py) ---
+
+export interface UpsideItem {
+  asin: string;
+  title: string;
+  url: string;
+  price: number | null;
+  chart: string | null; // the Best Sellers chart it is on (its best place)
+  chart_rank: number | null;
+  chart_change: number | null; // places climbed since the chart's previous snapshot
+  new_on_chart: boolean;
+  phrase: string | null; // the market idea it was found under
+  bought_past_month: number | null; // Amazon's rounded figure
+  bought_before: number | null; // the same figure at least 5 days earlier
+  reviews: number | null;
+  reviews_per_day: number | null;
+  social_growth_pct: Record<string, number>;
+  views_per_day: number | null;
+  supplier_cost: number | null;
+  cost_is_default: boolean; // 30% of the price: the client has not typed one
+  referral_fee: number | null;
+  fulfilment_fee: number | null;
+  unit_margin: number | null;
+  monthly_upside: number | null;
+  sales_speed: number | null; // 0-100 percentile among this client's candidates; null = no data
+  virality: number | null;
+  returns: number | null;
+  score: number;
+  parts_used: number;
+}
+
+export interface Upside {
+  industries: string[];
+  candidates: number;
+  items: UpsideItem[];
+}
+
+export function getUpside(token: string) {
+  return request<Upside>("/upside", { token });
+}
+
+export function setUpsideCost(token: string, asin: string, supplierCost: number) {
+  return request<void>(`/upside/costs/${asin}`, { method: "PUT", token, json: { supplier_cost: supplierCost } });
+}
+
+export function resetUpsideCost(token: string, asin: string) {
+  return request<void>(`/upside/costs/${asin}`, { method: "DELETE", token });
+}
+
+export async function downloadUpsideCsv(token: string): Promise<void> {
+  const res = await fetch(`${API_URL}/upside.csv`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new ApiError(res.status, res.statusText);
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `products-with-upside-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export function listPriceEvents(token: string) {
   return request<PriceEvent[]>("/pricing/events", { token });
 }
