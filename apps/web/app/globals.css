@@ -32,6 +32,16 @@
   scrollbar-color: rgba(255, 255, 255, 0.1) transparent;
 }
 
+/* The app is dark only: native controls (a select's open list, date pickers, scrollbars) follow, instead of opening white. */
+:root {
+  color-scheme: dark;
+}
+
+option {
+  background: var(--color-surface-raised);
+  color: var(--color-text-primary);
+}
+
 body {
   font-family: var(--font-body);
   background: var(--color-surface-base);

@@ -5,7 +5,8 @@ import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { GlassCard } from "@/components/GlassCard";
 import { isLowVolume, momentumPercent, searchLevel, socialLines } from "@/lib/marketCard";
-import { ApiError, createResearchReport, getPipelineInsights, getResearchReport, listResearchReports, ProductInsight, ResearchLocation, ResearchReport, ResearchReportSummary } from "@/lib/api";
+import { ApiError, createResearchReport, Discovery, getDiscovery, getPipelineInsights, getResearchReport, listResearchReports, ProductInsight, ResearchLocation, ResearchReport, ResearchReportSummary } from "@/lib/api";
+import { emergingItems, EmergingSource } from "@/lib/emerging";
 import { useRequireSession } from "@/lib/session";
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Globe2, Loader2, Radio, RefreshCw, Sparkles, TrendingUp } from "lucide-react";
 
@@ -22,6 +23,12 @@ const COUNTRIES: { value: ResearchLocation; label: string }[] = [
 const currency = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const pct = (value: number | null | undefined) => value == null ? "—" : `${value > 0 ? "+" : ""}${Math.round(value)}%`;
 type ProductReport = { product: ProductInsight; report: ResearchReport };
+const SOURCE_STYLE: Record<EmergingSource, string> = {
+  Google: "border-emerald-400/20 bg-emerald-400/10 text-emerald-300",
+  Amazon: "border-amber-400/20 bg-amber-400/10 text-amber-200",
+  TikTok: "border-rose-400/20 bg-rose-400/10 text-rose-200",
+  Instagram: "border-indigo-400/20 bg-indigo-400/10 text-indigo-200",
+};
 
 export default function TrendsExplorerPage() {
   const { session, ready } = useRequireSession();
@@ -30,6 +37,7 @@ export default function TrendsExplorerPage() {
   const [products, setProducts] = useState<ProductInsight[]>([]);
   const [reports, setReports] = useState<ProductReport[]>([]);
   const [recentReports, setRecentReports] = useState<ResearchReportSummary[]>([]);
+  const [discovery, setDiscovery] = useState<Discovery | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingSaved, setLoadingSaved] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -40,11 +48,12 @@ export default function TrendsExplorerPage() {
     if (!ready || !token) return;
     let cancelled = false;
     setLoading(true);
-    Promise.all([getPipelineInsights(token), listResearchReports(token).catch(() => [])])
-      .then(([insights, saved]) => {
+    Promise.all([getPipelineInsights(token), listResearchReports(token).catch(() => []), getDiscovery(token).catch(() => null)])
+      .then(([insights, saved, found]) => {
         if (cancelled) return;
         setProducts(insights.products);
         setRecentReports(saved);
+        setDiscovery(found);
         setError(null);
       })
       .catch((err) => {
@@ -150,6 +159,11 @@ export default function TrendsExplorerPage() {
     }).sort((a, b) => b.value - a.value).slice(0, 12);
   }, [reports]);
 
+  const countryLabel = COUNTRIES.find((item) => item.value === country)?.label ?? country;
+  const emerging = useMemo(() => emergingItems({
+    rising: emergingQueries, phrases: discovery?.phrases ?? [], products, countryLabel, amazon: country === "US",
+  }).slice(0, 12), [emergingQueries, discovery, products, countryLabel, country]);
+
   if (!ready) return null;
 
   return (
@@ -231,21 +245,22 @@ export default function TrendsExplorerPage() {
         <section className="space-y-3">
           <div className="flex items-end justify-between gap-3">
             <div>
-              <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-widest text-white/40"><Sparkles className="h-3.5 w-3.5 text-indigo-300" /> Emerging searches around your products</div>
-              <p className="mt-1 text-sm text-white/50">Rising related searches from Google Trends, linked to the catalog phrase that surfaced them.</p>
+              <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-widest text-white/40"><Sparkles className="h-3.5 w-3.5 text-indigo-300" /> Emerging around your products</div>
+              <p className="mt-1 text-sm text-white/50">What is growing next to your products: rising Google searches, Amazon listings selling more, and hashtags with more posts. Each shows the measurement it rests on.</p>
             </div>
             <Link href="/research" className="hidden items-center gap-1 text-xs text-white/45 hover:text-white sm:inline-flex">Market research <ArrowRight className="h-3.5 w-3.5" /></Link>
           </div>
-          {emergingQueries.length ? (
+          {emerging.length ? (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {emergingQueries.map((item) => <GlassCard key={`${item.name}-${item.product}`} className="p-4">
-                <div className="flex items-start justify-between gap-3"><div className="font-semibold leading-5 text-white">{item.name}</div><span className="shrink-0 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2 py-1 text-[10px] font-mono text-emerald-300">RISING</span></div>
-                <div className="mt-4 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3 text-xs"><span className="truncate text-white/40">Related to {item.product}</span><span className="shrink-0 text-teal-300">{item.value > 0 ? `+${item.value}%` : "Breakout"}</span></div>
+              {emerging.map((item) => <GlassCard key={item.key} className="flex flex-col p-4">
+                <div className="flex items-start justify-between gap-3"><div className="line-clamp-2 font-semibold leading-5 text-white" title={item.title}>{item.url ? <a href={item.url} target="_blank" rel="noopener noreferrer" className="hover:text-teal-200">{item.title}</a> : item.title}</div><span className={`shrink-0 rounded-full border px-2 py-1 text-[10px] font-mono uppercase ${SOURCE_STYLE[item.source]}`}>{item.source}</span></div>
+                <p className="mt-2 text-xs leading-5 text-white/65">{item.evidence}</p>
+                <div className="mt-auto truncate border-t border-white/[0.06] pt-3 text-xs text-white/40">Related to {item.related}</div>
               </GlassCard>)}
             </div>
           ) : (
             <GlassCard className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
-              <p className="max-w-2xl text-sm leading-6 text-white/55">{reports.length ? "Google Trends did not return rising related searches for these phrases yet. Try a broader country market or refresh after the next collection window." : `Run an exploration to collect rising searches for up to ${Math.min(products.filter((item) => item.keyword?.trim()).length, 10)} catalog phrases in ${COUNTRIES.find((item) => item.value === country)?.label ?? country}.`}</p>
+              <p className="max-w-2xl text-sm leading-6 text-white/55">{reports.length ? "Nothing is growing around these phrases yet: no rising Google searches, no Amazon listing selling more and no hashtag with more posts." : `Run an exploration to collect rising searches for up to ${Math.min(products.filter((item) => item.keyword?.trim()).length, 10)} catalog phrases in ${COUNTRIES.find((item) => item.value === country)?.label ?? country}.`}</p>
               <button type="button" onClick={runCountryRefresh} disabled={loading || refreshing || products.length === 0} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-indigo-300/20 bg-indigo-400/10 px-3.5 py-2.5 text-xs font-medium text-indigo-200 hover:bg-indigo-400/15 disabled:opacity-50">
                 {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} Explore rising searches
               </button>
