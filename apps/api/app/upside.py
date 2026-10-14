@@ -17,6 +17,10 @@ Estimates, all shown on the card: referral fee 15% (Amazon's rate for most categ
 size and weight, which we do not have), supplier cost 30% of the price unless the client typed theirs. "Bought in the past month" is rounded
 by Amazon ("1K+"), so the monthly upside is a rough figure. The weights are a choice (equal thirds, the owner's), not a measurement: the score
 is labelled "not yet checked" until 30+ weekly picks (upside_picks) have been compared with what happened 28 days later.
+
+Lifecycle stage (lifecycle()): New (newly in the search results or on the chart), Rising, Peaking (rising last week, flat now), Fading,
+Steady, or "Not enough data" - from the same measurements, thresholds in RISING/FADING. The 28-day check (outcome(), app/tasks/upside_picks.py
+check_upside_picks) compares each week's picks with Amazon 28+ days later: rose, held, fell, gone (off the chart), or no_data.
 """
 
 from __future__ import annotations
@@ -33,7 +37,7 @@ from app.bestsellers import charts_for
 from app.insights import social_readings
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
-from app.models import AmazonListingSnapshot, Organization, Product, RawSignal, UpsideCost
+from app.models import AmazonListingSnapshot, Organization, Product, RawSignal, UpsideCost, UpsidePick
 
 REFERRAL_FEE = 0.15
 DEFAULT_COST_SHARE = 0.30
@@ -45,6 +49,16 @@ LIST_SIZE = 30
 CREATOR_DAYS = 14  # tracked creators' posts counted
 CREATOR_TRACKING = "creator-tracking%"  # their query_set_version
 MISSING_PART = 50  # a part with no data counts as average
+RISING, FADING = 0.20, -0.20  # monthly sales up or down this much since 5+ days earlier (also the 28-day check's rose / fell)
+CHART_MOVE = 5  # places climbed or dropped on a Best Sellers chart that count as a move
+HASHTAG_RISING = 10.0  # weekly % growth in hashtag posts that counts as rising
+CHECK_DAYS = 28
+MIN_CHECKED = 30  # checked picks before the score stops being "not yet checked"
+PARTS = {  # part -> the measurements it averages (each a percentile among the client's candidates)
+    "sales_speed": ("bought", "sales_growth", "reviews_per_day", "chart_place", "chart_climb"),
+    "virality": ("hashtag_growth", "views_per_day", "creator_mentions"),
+    "returns": ("upside",),
+}
 
 
 def fulfilment_fee(price: float) -> float:
@@ -72,9 +86,48 @@ def mentions(phrase: str, posts: list[tuple[str, str]]) -> list[str]:
     return sorted({handle for handle, text in posts if words and words <= set(re.findall(r"[a-z0-9]+", text.lower()))})
 
 
+def lifecycle(*, sales_growth: float | None, chart_change: int | None, new_on_chart: bool, new_in_search: bool,
+              hashtag_growth: float | None, previous_stage: str | None) -> tuple[str, str]:
+    """(stage, why) for one product. Measurements win in this order: new, falling, rising, then flat (peaking if it rose last week)."""
+    if new_on_chart or new_in_search:
+        return "New", "new on the Best Sellers chart" if new_on_chart else "newly in the Amazon search results"
+    if (sales_growth is not None and sales_growth <= FADING) or (chart_change is not None and chart_change <= -CHART_MOVE):
+        return "Fading", f"monthly sales {sales_growth:+.0%}" if sales_growth is not None and sales_growth <= FADING else f"down {-chart_change} places on the chart"
+    if sales_growth is not None and sales_growth >= RISING:
+        return "Rising", f"monthly sales {sales_growth:+.0%}"
+    if chart_change is not None and chart_change >= CHART_MOVE:
+        return "Rising", f"up {chart_change} places on the chart"
+    if hashtag_growth is not None and hashtag_growth >= HASHTAG_RISING:
+        return "Rising", f"hashtag posts {hashtag_growth:+.1f}% a week"
+    if sales_growth is None and chart_change is None:
+        return "Not enough data", "one snapshot so far: a stage needs two a week apart"
+    if previous_stage == "Rising":
+        return "Peaking", "rising last week, flat now"
+    return "Steady", "sales and chart place about flat"
+
+
+def outcome(bought_before: int | None, bought_after: int | None, rank_before: int | None, rank_after: int | None) -> str:
+    """What happened to a pick 28+ days later. Sales when both figures exist; else the chart (gone = it was on a chart and no longer is)."""
+    if bought_before and bought_after is not None:
+        change = round(bought_after / bought_before - 1, 6)  # 1,200 / 1,000 - 1 is 0.19999999999999996 in floating point
+        return "rose" if change >= RISING else "fell" if change <= FADING else "held"
+    if rank_before is not None:
+        if rank_after is None:
+            return "gone"
+        return "rose" if rank_before - rank_after >= CHART_MOVE else "fell" if rank_after - rank_before >= CHART_MOVE else "held"
+    return "no_data"
+
+
 def _mean(values: list[float | None]) -> float | None:
     known = [v for v in values if v is not None]
     return statistics.fmean(known) if known else None
+
+
+class Measurement(BaseModel):
+    part: str  # sales_speed | virality | returns
+    name: str  # bought, sales_growth, ... (PARTS)
+    value: float | None  # the raw measurement; None = no data
+    percentile: int | None  # its rank among this client's candidates, 0-100
 
 
 class UpsideItem(BaseModel):
@@ -106,17 +159,34 @@ class UpsideItem(BaseModel):
     returns: int | None
     score: int
     parts_used: int
+    breakdown: list[Measurement]  # every measurement behind the three parts, so the score can be checked
+    stage: str  # New | Rising | Peaking | Steady | Fading | Not enough data (lifecycle())
+    stage_reason: str
+
+
+class Checks(BaseModel):
+    """What happened to this client's past picks 28+ days later (upside_picks, check_upside_picks)."""
+
+    checked: int  # picks compared (no_data ones not counted)
+    rose: int
+    held: int
+    fell: int
+    gone: int
+    top_rose_pct: float | None  # of the checked picks in the top third by score, the share that rose
+    bottom_rose_pct: float | None  # the same for the bottom third
+    enough: bool  # MIN_CHECKED or more: the score is no longer "not yet checked"
 
 
 class UpsideOut(BaseModel):
     industries: list[str]
     candidates: int
     items: list[UpsideItem]
+    checks: Checks
 
 
 def _base(asin: str, title: str | None, price) -> dict:
     return {"asin": asin, "title": title or "Untitled Amazon listing", "price": None if price is None else float(price), "chart": None,
-            "chart_rank": None, "chart_change": None, "new_on_chart": False, "phrase": None, "bought_past_month": None, "bought_before": None,
+            "chart_rank": None, "chart_change": None, "new_on_chart": False, "new_in_search": False, "phrase": None, "bought_past_month": None, "bought_before": None,
             "reviews": None, "reviews_per_day": None}
 
 
@@ -143,8 +213,10 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
         conditions.append(snap.asin.in_(list(cands)))
     rows = (await db.execute(select(snap).where(snap.captured_on >= today - timedelta(days=SNAPSHOT_DAYS), or_(*conditions)))).scalars().all() if conditions else []
     by_asin: dict[str, list] = {}
+    phrase_days: dict[str, set[date]] = {}
     for r in rows:
         by_asin.setdefault(r.asin, []).append(r)
+        phrase_days.setdefault(r.phrase, set()).add(r.captured_on)
     for asin, listing in by_asin.items():
         newest_day = max(r.captured_on for r in listing)
         newest = min((r for r in listing if r.captured_on == newest_day), key=lambda r: (r.phrase not in ideas, r.rank or 999))
@@ -158,6 +230,8 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
         c["bought_past_month"] = newest.bought_past_month
         if newest.reviews is not None:
             c["reviews"] = newest.reviews
+        # newly in the search results: its phrase was searched 5+ days earlier and it was not among the results then
+        c["new_in_search"] = not earlier and c["phrase"] is not None and any((newest_day - d).days >= MIN_GAP_DAYS for d in phrase_days.get(c["phrase"], ()))
         if earlier:
             before = max(earlier, key=lambda r: r.captured_on)
             c["bought_before"] = before.bought_past_month
@@ -170,6 +244,10 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
             RawSignal.query_set_version.like(CREATOR_TRACKING), RawSignal.ingested_at >= datetime.now(timezone.utc) - timedelta(days=CREATOR_DAYS))
     )).all()]
     costs = {r.asin: float(r.supplier_cost) for r in (await db.execute(select(UpsideCost))).scalars().all()}
+    this_week = today - timedelta(days=today.weekday())
+    previous_stage: dict[str, str] = {}
+    for asin, parts in (await db.execute(select(UpsidePick.asin, UpsidePick.parts).where(UpsidePick.week < this_week).order_by(UpsidePick.week.desc()))).all():
+        previous_stage.setdefault(asin, (parts or {}).get("stage"))
 
     signals: dict[str, dict[str, float | None]] = {}
     for asin, c in cands.items():
@@ -188,7 +266,7 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
         )
         bought, before = c["bought_past_month"], c["bought_before"]
         signals[asin] = {
-            "bought": bought, "sales_growth": bought / before - 1 if bought is not None and before else None,
+            "bought": bought, "sales_growth": round(bought / before - 1, 6) if bought is not None and before else None,
             "reviews_per_day": c["reviews_per_day"], "chart_place": -c["chart_rank"] if c["chart_rank"] else None, "chart_climb": c["chart_change"],
             "hashtag_growth": max(c["social_growth_pct"].values(), default=None), "views_per_day": c["views_per_day"],
             "creator_mentions": c["creator_mentions"],
@@ -198,17 +276,22 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
 
     items = []
     for asin, c in cands.items():
-        def part(*names):
+        def part(names):
             value = _mean([ranks[n].get(asin) for n in names])
             return None if value is None else round(value)
 
-        sales, virality, returns = part("bought", "sales_growth", "reviews_per_day", "chart_place", "chart_climb"), part("hashtag_growth", "views_per_day", "creator_mentions"), part("upside")
+        sales, virality, returns = (part(PARTS[p]) for p in ("sales_speed", "virality", "returns"))
+        breakdown = [Measurement(part=p, name=n, value=signals[asin][n], percentile=None if ranks[n].get(asin) is None else round(ranks[n][asin]))
+                     for p, names in PARTS.items() for n in names]
         parts = [p for p in (sales, virality, returns) if p is not None]
         if not parts:
             continue
         score = round(statistics.fmean(MISSING_PART if p is None else p for p in (sales, virality, returns)))
+        stage, stage_reason = lifecycle(sales_growth=signals[asin]["sales_growth"], chart_change=c["chart_change"], new_on_chart=c["new_on_chart"],
+                                        new_in_search=c.pop("new_in_search"), hashtag_growth=signals[asin]["hashtag_growth"],
+                                        previous_stage=previous_stage.get(asin))
         items.append(UpsideItem(**c, url=f"https://www.amazon.com/dp/{asin}", sales_speed=sales, virality=virality, returns=returns,
-                                score=score, parts_used=len(parts)))
+                                score=score, parts_used=len(parts), breakdown=breakdown, stage=stage, stage_reason=stage_reason))
     items.sort(key=lambda i: (-i.score, -i.parts_used, -(i.sales_speed or 0), i.asin))
     # Colour and size variants of one product are separate listings that share the parent's reviews: keep the best-scoring one.
     # ponytail: same review count + same first four title words; a real parent-ASIN lookup if variants still slip through.
@@ -218,4 +301,18 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
         if family not in seen:
             seen.add(family)
             unique.append(item)
-    return UpsideOut(industries=industries, candidates=len(unique), items=unique[:LIST_SIZE])
+    return UpsideOut(industries=industries, candidates=len(unique), items=unique[:LIST_SIZE], checks=await checks(db))
+
+
+async def checks(db) -> Checks:
+    """The 28-day results of this client's picks so far (tenant set on `db`)."""
+    rows = (await db.execute(select(UpsidePick.score, UpsidePick.outcome).where(UpsidePick.outcome.is_not(None), UpsidePick.outcome != "no_data"))).all()
+    counts = {k: sum(1 for _, o in rows if o == k) for k in ("rose", "held", "fell", "gone")}
+    ordered = sorted(rows, key=lambda r: r[0])
+    third = len(ordered) // 3
+
+    def rose_pct(group):
+        return round(100 * sum(1 for _, o in group if o == "rose") / len(group), 1) if group else None
+
+    return Checks(checked=len(rows), **counts, top_rose_pct=rose_pct(ordered[-third:]) if third else None,
+                  bottom_rose_pct=rose_pct(ordered[:third]) if third else None, enough=len(rows) >= MIN_CHECKED)

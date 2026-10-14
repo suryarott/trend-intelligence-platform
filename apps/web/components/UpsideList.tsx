@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Download, ExternalLink, Loader2, TrendingUp } from "lucide-react";
 import { GlassCard } from "@/components/GlassCard";
-import { ApiError, downloadUpsideCsv, getUpside, resetUpsideCost, setUpsideCost, Upside, UpsideItem } from "@/lib/api";
+import { ApiError, downloadUpsideCsv, getUpside, resetUpsideCost, setUpsideCost, Upside, UpsideChecks, UpsideItem, UpsideMeasurement } from "@/lib/api";
 
 const n = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 0 });
 const usd = (value: number) => `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -31,6 +31,59 @@ export function returnsLine(item: UpsideItem): string {
   if (item.price == null || item.unit_margin == null) return "No price yet";
   const unit = `${usd(item.price)} − ${usd(item.referral_fee ?? 0)} referral − ${usd(item.fulfilment_fee ?? 0)} fulfilment − ${usd(item.supplier_cost ?? 0)} supplier = ${usd(item.unit_margin)} a unit`;
   return item.monthly_upside != null ? `${unit} × ${n(item.bought_past_month ?? 0)} = about ${usd(item.monthly_upside)} a month` : `${unit} (monthly sales unknown: counted as average)`;
+}
+
+const MEASUREMENT: Record<string, { label: string; format: (v: number) => string }> = {
+  bought: { label: "Bought last month (Amazon, rounded)", format: (v) => n(v) },
+  sales_growth: { label: "Change in monthly sales since 5+ days earlier", format: (v) => `${v >= 0 ? "+" : ""}${Math.round(v * 100)}%` },
+  reviews_per_day: { label: "Reviews gained a day", format: (v) => `${v}` },
+  chart_place: { label: "Best Sellers chart place", format: (v) => `#${-v}` },
+  chart_climb: { label: "Places climbed on the chart", format: (v) => (v >= 0 ? `+${v}` : `${v}`) },
+  hashtag_growth: { label: "Hashtag posts, weekly growth (best platform)", format: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}%` },
+  views_per_day: { label: "Video views a day (newest videos)", format: (v) => n(v) },
+  creator_mentions: { label: "Tracked creators who posted about it (14 days)", format: (v) => n(v) },
+  upside: { label: "Estimated monthly upside", format: (v) => usd(v) },
+};
+const PART_LABEL: Record<UpsideMeasurement["part"], string> = { sales_speed: "Sales speed", virality: "Virality", returns: "Est. returns" };
+
+/** Every measurement behind the score: its value and where it ranks among the client's products. A part is the average of its ranks. */
+export function Breakdown({ item }: { item: UpsideItem }) {
+  const parts = (["sales_speed", "virality", "returns"] as const).map((part) => ({ part, rows: item.breakdown.filter((m) => m.part === part) }));
+  return (
+    <div className="space-y-2 rounded-lg bg-black/20 p-3 text-[11px]">
+      {parts.map(({ part, rows }) => (
+        <div key={part}>
+          <div className="flex justify-between font-medium text-white/70"><span>{PART_LABEL[part]}</span><span className="font-mono">{item[part] == null ? "no data → counts as 50" : `${item[part]}/100 = average of the ranks below`}</span></div>
+          <ul className="mt-1 space-y-0.5">
+            {rows.map((m) => (
+              <li key={m.name} className="flex justify-between gap-3 text-white/45">
+                <span>{MEASUREMENT[m.name]?.label ?? m.name}</span>
+                <span className="shrink-0 font-mono text-white/60">{m.value == null ? "no data" : `${MEASUREMENT[m.name]?.format(m.value) ?? m.value} · rank ${m.percentile}/100`}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      <p className="border-t border-white/[0.06] pt-2 text-white/40">Score = (sales speed + virality + est. returns) ÷ 3 = ({item.sales_speed ?? 50} + {item.virality ?? 50} + {item.returns ?? 50}) ÷ 3 = {item.score}. A rank is where the value sits among the products in this list (100 = highest).</p>
+    </div>
+  );
+}
+
+const STAGE_STYLE: Record<UpsideItem["stage"], string> = {
+  New: "border-sky-400/30 bg-sky-400/10 text-sky-200",
+  Rising: "border-emerald-400/30 bg-emerald-400/10 text-emerald-200",
+  Peaking: "border-amber-400/30 bg-amber-400/10 text-amber-200",
+  Steady: "border-white/15 bg-white/[0.04] text-white/60",
+  Fading: "border-rose-400/30 bg-rose-400/10 text-rose-200",
+  "Not enough data": "border-white/10 bg-transparent text-white/40",
+};
+
+/** What the 28-day check has found so far, in one or two sentences. */
+export function checksLine(c: UpsideChecks): string {
+  if (c.checked === 0) return "No pick has been checked yet: each week's list is saved on Monday and compared with Amazon 28 days later.";
+  const parts = `${c.rose} rose, ${c.held} held, ${c.fell} fell${c.gone ? `, ${c.gone} left the chart` : ""}`;
+  const bands = c.top_rose_pct != null && c.bottom_rose_pct != null ? ` Of the top third by score ${c.top_rose_pct}% rose, of the bottom third ${c.bottom_rose_pct}%.` : "";
+  return `Checked ${c.checked} past ${c.checked === 1 ? "pick" : "picks"} 28 days later: ${parts}.${bands}${c.enough ? "" : " The score counts as checked from 30 picks."}`;
 }
 
 function Part({ label, value, line }: { label: string; value: number | null; line: string }) {
@@ -98,8 +151,9 @@ export function UpsideList({ token }: { token: string }) {
           <p className="text-xs leading-5 text-white/50">
             Products selling in {data?.industries.length ? data.industries.join(", ") : "your industries"}, whether or not you sell them. The score is three equal parts:
             sales speed, virality and estimated returns, each ranked against the other products here; a part with no data counts as average.
-            Fees, your supplier cost and Amazon&apos;s rounded monthly sales make the returns an estimate, and the score has not yet been checked against what happened next.
+            Fees, your supplier cost and Amazon&apos;s rounded monthly sales make the returns an estimate. Stages (New, Rising, Peaking, Steady, Fading) come from the change since the week before.
           </p>
+          {data && <p className="mt-1 text-xs leading-5 text-white/60">{checksLine(data.checks)}</p>}
         </div>
         {data && data.items.length > 0 && (
           <button type="button" disabled={downloading} onClick={() => { setDownloading(true); downloadUpsideCsv(token).catch(() => setError("Could not download the spreadsheet.")).finally(() => setDownloading(false)); }} className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-white/70 hover:text-white disabled:opacity-50">
@@ -122,10 +176,14 @@ export function UpsideList({ token }: { token: string }) {
                 <div className="min-w-0">
                   <a href={item.url} target="_blank" rel="noopener noreferrer" title={item.title} className="line-clamp-2 text-sm font-semibold leading-5 text-white hover:text-teal-200">{item.title} <ExternalLink className="inline h-3 w-3" /></a>
                   <p className="mt-1 text-[11px] text-white/40">{item.phrase ? `Found under “${item.phrase}”` : item.chart ? `On the ${item.chart} Best Sellers chart` : "Amazon US"}{item.price != null ? ` · ${usd(item.price)}` : ""}</p>
+                  <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-white/45">
+                    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${STAGE_STYLE[item.stage]}`}>{item.stage}</span>
+                    <span>{item.stage_reason}</span>
+                  </p>
                 </div>
                 <div className="shrink-0 text-right">
                   <div className="text-2xl font-bold text-white">{item.score}<span className="text-xs font-normal text-white/35">/100</span></div>
-                  <div className="text-[10px] text-amber-200/70" title="The score has not yet been compared with what happened 28 days later.">not yet checked</div>
+                  <div className={`text-[10px] ${data?.checks.enough ? "text-emerald-200/70" : "text-amber-200/70"}`} title={data ? checksLine(data.checks) : undefined}>{data?.checks.enough ? `checked on ${data.checks.checked} picks` : "not yet checked"}</div>
                 </div>
               </div>
               <div className="space-y-2.5 border-t border-white/[0.06] pt-3">
@@ -133,6 +191,10 @@ export function UpsideList({ token }: { token: string }) {
                 <Part label="Virality" value={item.virality} line={viralityLine(item)} />
                 <Part label="Est. returns" value={item.returns} line={returnsLine(item)} />
               </div>
+              <details className="group">
+                <summary className="cursor-pointer text-[11px] text-teal-300 hover:text-teal-200">How the score is worked out</summary>
+                <div className="mt-2"><Breakdown item={item} /></div>
+              </details>
               <div className="mt-auto border-t border-white/[0.06] pt-3"><CostEditor item={item} token={token} onSaved={load} /></div>
             </GlassCard>
           ))}

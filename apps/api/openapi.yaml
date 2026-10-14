@@ -4782,6 +4782,49 @@ components:
       - previous_on
       - items
       title: ChartOut
+    Checks:
+      properties:
+        checked:
+          type: integer
+          title: Checked
+        rose:
+          type: integer
+          title: Rose
+        held:
+          type: integer
+          title: Held
+        fell:
+          type: integer
+          title: Fell
+        gone:
+          type: integer
+          title: Gone
+        top_rose_pct:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Top Rose Pct
+        bottom_rose_pct:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Bottom Rose Pct
+        enough:
+          type: boolean
+          title: Enough
+      type: object
+      required:
+      - checked
+      - rose
+      - held
+      - fell
+      - gone
+      - top_rose_pct
+      - bottom_rose_pct
+      - enough
+      title: Checks
+      description: What happened to this client's past picks 28+ days later (upside_picks,
+        check_upside_picks).
     CostIn:
       properties:
         supplier_cost:
@@ -5984,6 +6027,31 @@ components:
       - organization_id
       - role
       title: MeResponse
+    Measurement:
+      properties:
+        part:
+          type: string
+          title: Part
+        name:
+          type: string
+          title: Name
+        value:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Value
+        percentile:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Percentile
+      type: object
+      required:
+      - part
+      - name
+      - value
+      - percentile
+      title: Measurement
     NewsArticleOut:
       properties:
         id:
@@ -8634,6 +8702,17 @@ components:
         parts_used:
           type: integer
           title: Parts Used
+        breakdown:
+          items:
+            $ref: '#/components/schemas/Measurement'
+          type: array
+          title: Breakdown
+        stage:
+          type: string
+          title: Stage
+        stage_reason:
+          type: string
+          title: Stage Reason
       type: object
       required:
       - asin
@@ -8664,6 +8743,9 @@ components:
       - returns
       - score
       - parts_used
+      - breakdown
+      - stage
+      - stage_reason
       title: UpsideItem
     UpsideOut:
       properties:
@@ -8680,11 +8762,14 @@ components:
             $ref: '#/components/schemas/UpsideItem'
           type: array
           title: Items
+        checks:
+          $ref: '#/components/schemas/Checks'
       type: object
       required:
       - industries
       - candidates
       - items
+      - checks
       title: UpsideOut
     ValidationError:
       properties:

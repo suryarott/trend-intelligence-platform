@@ -47,6 +47,7 @@ SCHEDULE: dict[str, Cadence] = {
     "send_batch_summary": Cadence("daily", 36),
     "snapshot_forecasts": Cadence("weekly", 8 * 24),
     "record_upside_picks": Cadence("weekly", 8 * 24),
+    "check_upside_picks": Cadence("daily", 36),
     # apps/forecasting-engine
     "market_trend_refresh": Cadence("every 6 hours", 14),
     "product_keyword_refresh": Cadence("weekly", 8 * 24),

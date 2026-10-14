@@ -84,6 +84,7 @@ async def market(admin_conn, make_org):
     await add_chart_row(admin_conn, lk, "Pet Supplies", asins["CHRT"], 2, 0)
     await add_chart_row(admin_conn, lk, "Pet Supplies", asins["CHRT"], 9, 7)  # climbed 7 places
     await add_chart_row(admin_conn, lk, "Pet Supplies", asins["FAST"], 5, 0, price=20.0)
+    await add_chart_row(admin_conn, lk, "Pet Supplies", asins["FAST"], 8, 7, price=20.0)  # on the chart a week ago too: not new
     await add_chart_row(admin_conn, f"toys-{tag}", "Toys & Games", asins["TOYS"], 1, 0)
     yield {"a": a, "b": b, "asins": asins, "chart": f"Chart {lk}"}
     await admin_conn.execute("DELETE FROM amazon_listing_snapshots WHERE asin = ANY($1)", list(asins.values()))
@@ -203,3 +204,147 @@ async def test_tracked_creators_posting_about_the_idea_raise_its_virality(market
         assert fast.virality is not None and before[asins["FAST"]].virality is None
     finally:
         await admin_conn.execute("DELETE FROM raw_signals WHERE external_id LIKE $1", f"zzcr-{tag}-%")
+
+
+async def test_every_card_carries_the_measurements_its_parts_are_averaged_from(market):
+    for item in (await read(market["a"])).items:
+        assert [(m.part, m.name) for m in item.breakdown] == [(p, n) for p, names in upside.PARTS.items() for n in names]
+        for part in upside.PARTS:
+            known = [m.percentile for m in item.breakdown if m.part == part and m.percentile is not None]
+            # the part is the rounded mean of its measurements' unrounded percentiles: within one point of the rounded ones' mean
+            assert (getattr(item, part) is None) == (not known)
+            if known:
+                assert abs(getattr(item, part) - sum(known) / len(known)) <= 1
+            assert all((m.value is None) == (m.percentile is None) for m in item.breakdown)
+    fast = next(i for i in (await read(market["a"])).items if i.asin == market["asins"]["FAST"])
+    bought = next(m for m in fast.breakdown if m.name == "bought")
+    assert (bought.value, bought.part) == (4000, "sales_speed")
+
+
+@pytest.mark.parametrize("kw, stage", [
+    (dict(new_on_chart=True, sales_growth=-0.5), "New"),
+    (dict(new_in_search=True), "New"),
+    (dict(sales_growth=-0.25), "Fading"),
+    (dict(chart_change=-5), "Fading"),
+    (dict(sales_growth=0.25), "Rising"),
+    (dict(sales_growth=0.19, chart_change=5), "Rising"),
+    (dict(sales_growth=0.0, hashtag_growth=12.0), "Rising"),
+    (dict(sales_growth=0.05, previous_stage="Rising"), "Peaking"),
+    (dict(sales_growth=0.05, previous_stage="Steady"), "Steady"),
+    (dict(chart_change=4), "Steady"),
+    (dict(), "Not enough data"),
+    (dict(hashtag_growth=3.0), "Not enough data"),
+])
+def test_lifecycle_stage(kw, stage):
+    args = dict(sales_growth=None, chart_change=None, new_on_chart=False, new_in_search=False, hashtag_growth=None, previous_stage=None) | kw
+    got, why = upside.lifecycle(**args)
+    assert got == stage and why
+
+
+@pytest.mark.parametrize("args, result", [
+    ((1000, 1300, None, None), "rose"), ((1000, 1200, 5, 30), "rose"),  # sales decide when both figures exist
+    ((1000, 1100, None, None), "held"), ((1000, 800, None, None), "fell"),
+    ((None, None, 10, 4), "rose"), ((None, None, 10, 12), "held"), ((None, None, 10, 15), "fell"),
+    ((None, None, 10, None), "gone"), ((1000, None, None, None), "no_data"), ((None, 500, None, None), "no_data"),
+])
+def test_outcome_after_28_days(args, result):
+    assert upside.outcome(*args) == result
+
+
+async def test_each_card_has_a_lifecycle_stage_with_its_reason(market, admin_conn):
+    idea = await admin_conn.fetchval("SELECT phrase FROM amazon_listing_snapshots WHERE asin = $1 LIMIT 1", market["asins"]["FAST"])
+    newcomer = market["asins"]["SLOW"][:-1] + "N"
+    await add_listing(admin_conn, idea, newcomer, 0, 500, 3)  # only in today's results; the phrase was searched a week ago too
+    try:
+        by = {i.asin: i for i in (await read(market["a"])).items}
+        a = market["asins"]
+        assert (by[a["FAST"]].stage, by[a["FAST"]].stage_reason) == ("Rising", "monthly sales +300%")
+        assert by[a["SLOW"]].stage == "Steady"
+        assert (by[a["CHRT"]].stage, by[a["CHRT"]].stage_reason) == ("Rising", "up 7 places on the chart")
+        assert (by[newcomer].stage, by[newcomer].stage_reason) == ("New", "newly in the Amazon search results")
+    finally:
+        await admin_conn.execute("DELETE FROM amazon_listing_snapshots WHERE asin = $1", newcomer)
+
+
+async def test_a_product_rising_last_week_and_flat_now_is_peaking(market, admin_conn):
+    slow = market["asins"]["SLOW"]
+    await admin_conn.execute(
+        "INSERT INTO upside_picks (organization_id, week, asin, title, position, score, parts) "
+        "VALUES ($1, current_date - 7 - extract(isodow FROM current_date)::int + 1, $2, 'x', 1, 70, '{\"stage\": \"Rising\"}')", market["a"], slow)
+    try:
+        assert next(i for i in (await read(market["a"])).items if i.asin == slow).stage == "Peaking"
+    finally:
+        await admin_conn.execute("DELETE FROM upside_picks WHERE organization_id = $1", market["a"])
+
+
+async def test_picks_28_days_old_are_checked_once_against_fresh_snapshots_and_summarised(market, admin_conn):
+    from app.tasks.upside_picks import check_upside_picks
+
+    org, a = market["a"], market["asins"]
+    picks = [  # asin, score, bought then, chart rank then
+        (a["FAST"], 90, 1000, None),  # now 4,000 (fresh listing) -> rose
+        (a["SLOW"], 40, 2500, None),  # now 2,000 -> fell
+        (a["CHRT"], 80, None, 9),  # now #2 on its chart -> rose
+        ("TZZZZGONE0", 30, None, 3),  # not on the chart now -> gone
+        ("TZZZZNONE0", 20, None, None),  # nothing to compare -> no_data
+    ]
+    for asin, score, bought, rank in picks:
+        await admin_conn.execute(
+            "INSERT INTO upside_picks (organization_id, week, asin, title, position, score, parts, bought_past_month, chart_rank) "
+            "VALUES ($1, current_date - 35, $2, $6, 1, $3, '{}', $4, $5)", org, asin, score, bought, rank, f"pick {asin}")
+    await admin_conn.execute(  # a recent pick: not due yet
+        "INSERT INTO upside_picks (organization_id, week, asin, title, position, score, parts) VALUES ($1, current_date - 7, 'TZZZZRCNT0', 'r', 1, 50, '{}')", org)
+    try:
+        first = await check_upside_picks()
+        assert first["checked"] >= 5 and (await check_upside_picks())["checked"] == 0  # once only
+        got = dict(await admin_conn.fetch("SELECT asin, outcome FROM upside_picks WHERE organization_id = $1 AND checked_on IS NOT NULL", org))
+        assert got == {a["FAST"]: "rose", a["SLOW"]: "fell", a["CHRT"]: "rose", "TZZZZGONE0": "gone", "TZZZZNONE0": "no_data"}
+        assert await admin_conn.fetchval("SELECT bought_after FROM upside_picks WHERE asin = $1 AND organization_id = $2", a["FAST"], org) == 4000
+        assert await admin_conn.fetchval("SELECT checked_on FROM upside_picks WHERE asin = 'TZZZZRCNT0'") is None
+        summary = (await read(org)).checks
+        assert (summary.checked, summary.rose, summary.fell, summary.gone, summary.held, summary.enough) == (4, 2, 1, 1, 0, False)  # no_data not counted
+        assert (summary.top_rose_pct, summary.bottom_rose_pct) == (100.0, 0.0)  # top third (score 90) rose; bottom third (30) went
+    finally:
+        await admin_conn.execute("DELETE FROM upside_picks WHERE organization_id = $1", org)
+
+
+async def test_only_last_weeks_pick_counts_for_peaking_not_this_weeks(market, admin_conn):
+    slow = market["asins"]["SLOW"]
+    await admin_conn.execute(  # recorded this week (Monday): it is the same week, not the week before
+        "INSERT INTO upside_picks (organization_id, week, asin, title, position, score, parts) "
+        "VALUES ($1, current_date - extract(isodow FROM current_date)::int + 1, $2, 'x', 1, 70, '{\"stage\": \"Rising\"}')", market["a"], slow)
+    try:
+        assert next(i for i in (await read(market["a"])).items if i.asin == slow).stage == "Steady"
+    finally:
+        await admin_conn.execute("DELETE FROM upside_picks WHERE organization_id = $1", market["a"])
+
+
+async def test_the_check_reads_only_each_charts_newest_snapshot(market, admin_conn):
+    from app.tasks.upside_picks import check_upside_picks
+
+    org, lk = market["a"], (await admin_conn.fetchval("SELECT list_key FROM amazon_bestseller_snapshots WHERE asin = $1 LIMIT 1", market["asins"]["CHRT"]))
+    dropped = "TZZZZDROP0"
+    await add_chart_row(admin_conn, lk, "Pet Supplies", dropped, 4, 3)  # on the chart 3 days ago, not in today's snapshot of it
+    await admin_conn.execute(
+        "INSERT INTO upside_picks (organization_id, week, asin, title, position, score, parts, chart_rank) VALUES ($1, current_date - 35, $2, 'd', 1, 60, '{}', 3)",
+        org, dropped)
+    try:
+        await check_upside_picks()
+        assert await admin_conn.fetchval("SELECT outcome FROM upside_picks WHERE asin = $1 AND organization_id = $2", dropped, org) == "gone"
+    finally:
+        await admin_conn.execute("DELETE FROM upside_picks WHERE organization_id = $1", org)
+        await admin_conn.execute("DELETE FROM amazon_bestseller_snapshots WHERE asin = $1", dropped)
+
+
+async def test_without_any_fresh_chart_snapshot_a_chart_pick_is_no_data_not_gone(admin_conn, make_org):
+    from app.tasks.upside_picks import check_upside_picks
+
+    assert await admin_conn.fetchval("SELECT count(*) FROM amazon_bestseller_snapshots WHERE captured_on >= current_date - 7") == 0
+    org = await make_org()
+    await admin_conn.execute(
+        "INSERT INTO upside_picks (organization_id, week, asin, title, position, score, parts, chart_rank) VALUES ($1, current_date - 35, 'TZZZZSTAL0', 's', 1, 60, '{}', 3)", org)
+    try:
+        await check_upside_picks()
+        assert await admin_conn.fetchval("SELECT outcome FROM upside_picks WHERE organization_id = $1", org) == "no_data"
+    finally:
+        await admin_conn.execute("DELETE FROM upside_picks WHERE organization_id = $1", org)

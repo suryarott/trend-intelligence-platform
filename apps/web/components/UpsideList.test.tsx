@@ -6,15 +6,22 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return { ...actual, getUpside: vi.fn(), setUpsideCost: vi.fn(), resetUpsideCost: vi.fn(), downloadUpsideCsv: vi.fn() };
 });
 
-import { downloadUpsideCsv, getUpside, resetUpsideCost, setUpsideCost, type UpsideItem } from "@/lib/api";
-import { returnsLine, salesLine, UpsideList, viralityLine } from "@/components/UpsideList";
+import { downloadUpsideCsv, getUpside, resetUpsideCost, setUpsideCost, type UpsideChecks, type UpsideItem } from "@/lib/api";
+import { Breakdown, checksLine, returnsLine, salesLine, UpsideList, viralityLine } from "@/components/UpsideList";
 
 const item = (over: Partial<UpsideItem> = {}): UpsideItem => ({
   asin: "B000000001", title: "Slow Feeder Dog Bowl", url: "https://www.amazon.com/dp/B000000001", price: 20, chart: "Dog supplies", chart_rank: 5,
   chart_change: 3, new_on_chart: false, phrase: "slow feeder bowl", bought_past_month: 4000, bought_before: 1000, reviews: 170, reviews_per_day: 10,
   social_growth_pct: { tiktok: 12.5 }, views_per_day: 806293, creator_mentions: null, mentioned_by: [], supplier_cost: 6, cost_is_default: true, referral_fee: 3, fulfilment_fee: 5.5,
-  unit_margin: 5.5, monthly_upside: 22000, sales_speed: 92, virality: 80, returns: 96, score: 89, parts_used: 3, ...over,
+  unit_margin: 5.5, monthly_upside: 22000, sales_speed: 92, virality: 80, returns: 96, score: 89, parts_used: 3,
+  breakdown: [
+    { part: "sales_speed", name: "bought", value: 4000, percentile: 95 }, { part: "sales_speed", name: "sales_growth", value: 3, percentile: 99 },
+    { part: "virality", name: "hashtag_growth", value: 12.5, percentile: 80 }, { part: "virality", name: "creator_mentions", value: null, percentile: null },
+    { part: "returns", name: "upside", value: 22000, percentile: 96 },
+  ], stage: "Rising", stage_reason: "monthly sales +300%", ...over,
 });
+
+const NONE: UpsideChecks = { checked: 0, rose: 0, held: 0, fell: 0, gone: 0, top_rose_pct: null, bottom_rose_pct: null, enough: false };
 
 afterEach(() => vi.clearAllMocks());
 
@@ -36,20 +43,21 @@ describe("the evidence lines", () => {
 
 describe("UpsideList", () => {
   it("shows each product with its score, three parts and the 'not yet checked' label, and offers the spreadsheet", async () => {
-    vi.mocked(getUpside).mockResolvedValue({ industries: ["Pet Supplies"], candidates: 1, items: [item({ virality: null })] });
+    vi.mocked(getUpside).mockResolvedValue({ industries: ["Pet Supplies"], candidates: 1, items: [item({ virality: null })], checks: NONE });
     vi.mocked(downloadUpsideCsv).mockResolvedValue(undefined);
     render(<UpsideList token="t" />);
     expect(await screen.findByText("Slow Feeder Dog Bowl")).toBeTruthy();
     expect(screen.getByText("89")).toBeTruthy();
     expect(screen.getByText("not yet checked")).toBeTruthy();
-    expect(screen.getByText("no data")).toBeTruthy(); // virality
+    expect(screen.getByRole("progressbar", { name: "Virality part" }).getAttribute("aria-valuenow")).toBe("50"); // no data: drawn as average
+    expect(screen.getByText("How the score is worked out")).toBeTruthy();
     expect(screen.getByText(/Products selling in Pet Supplies/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Download spreadsheet/ }));
     await waitFor(() => expect(downloadUpsideCsv).toHaveBeenCalledWith("t"));
   });
 
   it("saves a typed supplier cost and reloads, and can go back to the 30% assumption", async () => {
-    vi.mocked(getUpside).mockResolvedValue({ industries: ["Pet Supplies"], candidates: 1, items: [item()] });
+    vi.mocked(getUpside).mockResolvedValue({ industries: ["Pet Supplies"], candidates: 1, items: [item()], checks: NONE });
     vi.mocked(setUpsideCost).mockResolvedValue(undefined);
     render(<UpsideList token="t" />);
     const input = await screen.findByLabelText("Supplier cost for Slow Feeder Dog Bowl");
@@ -58,7 +66,7 @@ describe("UpsideList", () => {
     await waitFor(() => expect(setUpsideCost).toHaveBeenCalledWith("t", "B000000001", 2.5));
     await waitFor(() => expect(getUpside).toHaveBeenCalledTimes(2));
 
-    vi.mocked(getUpside).mockResolvedValue({ industries: ["Pet Supplies"], candidates: 1, items: [item({ cost_is_default: false, supplier_cost: 2.5 })] });
+    vi.mocked(getUpside).mockResolvedValue({ industries: ["Pet Supplies"], candidates: 1, items: [item({ cost_is_default: false, supplier_cost: 2.5 })], checks: NONE });
     vi.mocked(resetUpsideCost).mockResolvedValue(undefined);
     render(<UpsideList token="u" />);
     fireEvent.click(await screen.findByRole("button", { name: "use 30% again" }));
@@ -66,12 +74,43 @@ describe("UpsideList", () => {
   });
 
   it("explains an empty list: no industries chosen, or nothing collected yet", async () => {
-    vi.mocked(getUpside).mockResolvedValue({ industries: [], candidates: 0, items: [] });
+    vi.mocked(getUpside).mockResolvedValue({ industries: [], candidates: 0, items: [], checks: NONE });
     const { unmount } = render(<UpsideList token="t" />);
     expect(await screen.findByText(/Choose your industries/)).toBeTruthy();
     unmount();
-    vi.mocked(getUpside).mockResolvedValue({ industries: ["Pet Supplies"], candidates: 0, items: [] });
+    vi.mocked(getUpside).mockResolvedValue({ industries: ["Pet Supplies"], candidates: 0, items: [], checks: NONE });
     render(<UpsideList token="t" />);
     expect(await screen.findByText(/No market products collected for your industries yet/)).toBeTruthy();
+  });
+});
+
+
+describe("Breakdown", () => {
+  it("shows each measurement's value and rank, the part as their average, and the score sum", () => {
+    render(<Breakdown item={item({ virality: null, score: 79 })} />);
+    expect(screen.getByText("4,000 · rank 95/100")).toBeTruthy();
+    expect(screen.getByText("+300% · rank 99/100")).toBeTruthy();
+    expect(screen.getByText("+12.5% · rank 80/100")).toBeTruthy();
+    expect(screen.getAllByText("no data").length).toBe(1);
+    expect(screen.getByText("no data → counts as 50")).toBeTruthy();
+    expect(screen.getByText(/\(92 \+ 50 \+ 96\) ÷ 3 = 79/)).toBeTruthy();
+  });
+});
+
+
+describe("lifecycle and the 28-day check", () => {
+  it("shows the stage and why on each card, and the check results in the header", async () => {
+    vi.mocked(getUpside).mockResolvedValue({ industries: ["Pet Supplies"], candidates: 1, items: [item({ stage: "Peaking", stage_reason: "rising last week, flat now" })],
+      checks: { checked: 34, rose: 14, held: 12, fell: 6, gone: 2, top_rose_pct: 63.6, bottom_rose_pct: 18.2, enough: true } });
+    render(<UpsideList token="t" />);
+    expect(await screen.findByText("Peaking")).toBeTruthy();
+    expect(screen.getByText("rising last week, flat now")).toBeTruthy();
+    expect(screen.getByText("checked on 34 picks")).toBeTruthy();
+    expect(screen.getByText(/Checked 34 past picks 28 days later: 14 rose, 12 held, 6 fell, 2 left the chart\. Of the top third by score 63\.6% rose/)).toBeTruthy();
+  });
+
+  it("says plainly when nothing is checked yet, and when too few are", () => {
+    expect(checksLine(NONE)).toMatch(/No pick has been checked yet/);
+    expect(checksLine({ ...NONE, checked: 1, held: 1 })).toBe("Checked 1 past pick 28 days later: 0 rose, 1 held, 0 fell. The score counts as checked from 30 picks.");
   });
 });

@@ -135,6 +135,11 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.upside_picks.record_upside_picks_task",
         "schedule": crontab(minute=0, hour=8, day_of_week=1),
     },
+    "check-upside-picks": {
+        # Compares the upside picks of 28+ days ago with Amazon now (app/tasks/upside_picks.py). Idempotent: each pick is checked once.
+        "task": "app.tasks.upside_picks.check_upside_picks_task",
+        "schedule": crontab(minute=30, hour=9),
+    },
     "score-outcomes": {
         # Scores the saved forecasts and recommendations against what sold (app/tasks/outcomes.py). Idempotent:
         # only what is due and not yet scored is written, so daily is plenty.

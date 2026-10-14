@@ -1490,6 +1490,31 @@ class UpsidePick(Base):
     price: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
     bought_past_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    chart_rank: Mapped[int | None] = mapped_column(Integer, nullable=True)  # migration 0072
+    checked_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    bought_after: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    chart_rank_after: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    outcome: Mapped[str | None] = mapped_column(String, nullable=True)  # rose | held | fell | gone | no_data
+
+
+class AmazonBestsellerSnapshot(Base):
+    """Migration 0068 — Amazon US Best Sellers charts, one row per product per chart per collection (written by apps/ingestion-engine;
+    read here by app/bestsellers.py and the upside 28-day check). Public data, no RLS."""
+
+    __tablename__ = "amazon_bestseller_snapshots"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    captured_on: Mapped[date] = mapped_column(Date, nullable=False)
+    marketplace: Mapped[str] = mapped_column(String, nullable=False)
+    list_key: Mapped[str] = mapped_column(String, nullable=False)
+    list_label: Mapped[str] = mapped_column(String, nullable=False)
+    industry: Mapped[str] = mapped_column(String, nullable=False)
+    rank: Mapped[int] = mapped_column(Integer, nullable=False)
+    asin: Mapped[str] = mapped_column(String, nullable=False)
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    price: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+    rating: Mapped[float | None] = mapped_column(Numeric(3, 1), nullable=True)
+    reviews: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class TrackedCreator(Base):

@@ -1911,12 +1911,34 @@ export interface UpsideItem {
   returns: number | null;
   score: number;
   parts_used: number;
+  breakdown: UpsideMeasurement[]; // every measurement behind the three parts
+  stage: "New" | "Rising" | "Peaking" | "Steady" | "Fading" | "Not enough data";
+  stage_reason: string;
+}
+
+export interface UpsideChecks {
+  checked: number; // picks compared with Amazon 28+ days later (no-data ones not counted)
+  rose: number;
+  held: number;
+  fell: number;
+  gone: number; // no longer on the chart
+  top_rose_pct: number | null; // top third by score: share that rose
+  bottom_rose_pct: number | null;
+  enough: boolean; // 30+ checked: the score is no longer "not yet checked"
+}
+
+export interface UpsideMeasurement {
+  part: "sales_speed" | "virality" | "returns";
+  name: string;
+  value: number | null; // null = no data
+  percentile: number | null; // its rank among this client's products, 0-100
 }
 
 export interface Upside {
   industries: string[];
   candidates: number;
   items: UpsideItem[];
+  checks: UpsideChecks;
 }
 
 export function getUpside(token: string) {
