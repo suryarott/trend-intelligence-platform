@@ -1,4 +1,4 @@
-/** What a "Top trending in your catalog" card prints, kept out of the page so it can be tested. */
+/** What a "Search movement in your catalog" card prints, kept out of the page so it can be tested. */
 
 /** The API stores the 4-week search change as a fraction (0.4 is +40%); the card prints percents, and printed the fraction as one: +40% showed as "+0%". */
 export const momentumPercent = (fraction: number | null | undefined): number | null => (fraction == null ? null : fraction * 100);
