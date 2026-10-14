@@ -115,6 +115,13 @@ def about_enough(query: str, seed: str) -> bool:
     return len(words & seed_words) >= 2 or (len(seed_words) == 1 and words == seed_words)
 
 
+def already_sold(idea: str, product_names: list[str]) -> bool:
+    """True when the client already sells what a market idea names: every word of the idea is in one of their product names ("Insulated water
+    bottle" in "Insulated Water Bottle", "Resistance bands" in "Resistance Band Set"). Such an idea is not something to add."""
+    words = _content_words(idea)
+    return bool(words) and any(words <= _content_words(name) for name in product_names)
+
+
 async def clean_rising_queries(report: dict, keywords: list[str], llm) -> bool:
     """Takes out of `report["related_queries"]["rising"]` the searches that are not about the one phrase the report is for, and marks the
     report (`rising_checked`) so it is judged once; True when the report changed. A comparison of several phrases is left alone (its

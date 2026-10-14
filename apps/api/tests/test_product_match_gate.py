@@ -81,3 +81,62 @@ async def test_close_in_meaning_is_necessary_but_not_enough_on_its_own(admin_con
     matched = {r["product_id"] for r in await admin_conn.fetch(
         "SELECT product_id FROM trend_product_mapping WHERE trend_id = $1 AND organization_id = $2", trend_id, org_id)}
     assert matched == {well_over} and just_over_the_floor not in matched
+
+
+async def _idea(admin_conn, org_id, name, cosine, category="fitness_wellness"):
+    """A market idea: a hidden 'watchlist' product (app/market_watchlist.py)."""
+    return await admin_conn.fetchval(
+        "INSERT INTO products (organization_id, name, source, status, category, description, description_embedding, attributes) "
+        "VALUES ($1, $2, 'industry_watch', 'watchlist', $5, $3, $4::vector, '{\"search_query\": []}'::jsonb) RETURNING id",
+        org_id, name, f"{name} idea", _vec(cosine), category,
+    )
+
+
+async def _mapped(admin_conn, trend_id, org_id):
+    return {r["product_id"] for r in await admin_conn.fetch(
+        "SELECT product_id FROM trend_product_mapping WHERE trend_id = $1 AND organization_id = $2", trend_id, org_id)}
+
+
+async def test_a_market_idea_the_client_already_sells_is_not_matched_and_its_old_match_goes(admin_conn, make_org, make_trend, no_llm):
+    """Production 2026-10-13: "Insulated water bottle" (an idea) beside "Insulated Water Bottle" (a product) counted as a potential addition."""
+    org_id = await make_org()
+    trend_id = await make_trend("Insulated water bottles", category=["fitness_wellness"], status="validated")
+    await admin_conn.execute("UPDATE trends SET centroid_embedding = $1::vector WHERE id = $2", _vec(1.0), trend_id)
+    sold = await _product(admin_conn, org_id, "Insulated Water Bottle", 0.95)
+    duplicate = await _idea(admin_conn, org_id, "Insulated water bottle", 0.95)
+    real_idea = await _idea(admin_conn, org_id, "Pickleball paddles", 0.9)
+    await admin_conn.execute(  # matched in an earlier run, before the check existed
+        "INSERT INTO trend_product_mapping (trend_id, product_id, organization_id, match_score, semantic_sim, attribute_overlap, category_match) "
+        "VALUES ($1, $2, $3, 0.8, 0.95, 0, 1)", trend_id, duplicate, org_id)
+
+    await mapping._map_products_for_org(str(org_id))
+
+    assert await _mapped(admin_conn, trend_id, org_id) == {sold, real_idea}  # the product and the genuinely new idea; not the duplicate
+
+
+async def test_the_idea_comes_back_when_the_client_stops_selling_the_product(admin_conn, make_org, make_trend, no_llm):
+    org_id = await make_org()
+    trend_id = await make_trend("Insulated water bottles", category=["fitness_wellness"], status="validated")
+    await admin_conn.execute("UPDATE trends SET centroid_embedding = $1::vector WHERE id = $2", _vec(1.0), trend_id)
+    sold = await _product(admin_conn, org_id, "Insulated Water Bottle", 0.95)
+    idea = await _idea(admin_conn, org_id, "Insulated water bottle", 0.95)
+
+    await mapping._map_products_for_org(str(org_id))
+    assert await _mapped(admin_conn, trend_id, org_id) == {sold}
+
+    await admin_conn.execute("DELETE FROM trend_product_mapping WHERE product_id = $1", sold)
+    await admin_conn.execute("DELETE FROM products WHERE id = $1", sold)
+    await mapping._map_products_for_org(str(org_id))
+    assert await _mapped(admin_conn, trend_id, org_id) == {idea}
+
+
+async def test_an_idea_that_is_only_close_to_a_product_is_still_matched(admin_conn, make_org, make_trend, no_llm):
+    org_id = await make_org()
+    trend_id = await make_trend("Camping stoves", category=["fitness_wellness"], status="validated")
+    await admin_conn.execute("UPDATE trends SET centroid_embedding = $1::vector WHERE id = $2", _vec(1.0), trend_id)
+    await _product(admin_conn, org_id, "Camping tent", 0.5)
+    idea = await _idea(admin_conn, org_id, "Portable camping stove", 0.95)  # shares "camping" with the tent: not the same product
+
+    await mapping._map_products_for_org(str(org_id))
+
+    assert idea in await _mapped(admin_conn, trend_id, org_id)

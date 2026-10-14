@@ -176,3 +176,22 @@ async def test_a_comparison_of_several_phrases_and_a_report_with_no_lists_are_le
     assert len(comparison["related_queries"]["rising"]) == 1 and llm.asked == []
     assert await qr.clean_rising_queries({"keywords": ["dog bowl"], "related_queries": None}, ["dog bowl"], llm) is False
     assert await qr.clean_rising_queries({"keywords": ["dog bowl"]}, ["dog bowl"], llm) is False
+
+
+# --- a market idea the client already sells is not an addition ---------------------------------------------------------------------------
+# Production 2026-10-13: the idea "Insulated water bottle" sat next to the client's own "Insulated Water Bottle" and counted as a "potential product to add".
+
+
+@pytest.mark.parametrize("idea,sold,expected", [
+    ("Insulated water bottle", ["Insulated Water Bottle"], True),  # the same product, only the capitals differ
+    ("Resistance bands", ["Resistance Band Set", "Yoga Mat"], True),  # a plural and a longer name
+    ("Hiking backpack", ["Hiking Backpack 40L Waterproof"], True),  # the idea is a part of the product's name
+    ("Pickleball paddles", ["Badminton", "Cricket Bat"], False),  # a different product
+    ("Cooler and picnic gear", ["Insulated Water Bottle"], False),  # shares no word
+    ("Camping tent", ["Camping stove"], False),  # one of two words is not the idea
+    ("Yoga mat", [], False),  # a client with nothing in the catalogue sells nothing
+    ("", ["Yoga Mat"], False),  # nothing to compare
+    ("the best", ["The Best Dog Bed"], False),  # filler words are not an idea
+])
+def test_an_idea_is_already_sold_when_all_its_words_are_in_a_product_name(idea, sold, expected):
+    assert qr.already_sold(idea, sold) is expected

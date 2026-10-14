@@ -26,7 +26,7 @@ import asyncio
 import uuid
 
 import numpy as np
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.category_classifier import classify_category_by_embedding
 from app.config import settings
@@ -36,6 +36,7 @@ from app.llm import get_embedding_client, get_llm_client
 from app.market_watchlist import WATCH_STATUS
 from app.org_status import active_organization_ids
 from app.models import Organization, Product, Trend, TrendProductMapping
+from app.query_relevance import already_sold
 from app.worker import celery_app
 
 _SEMANTIC_SIM_WEIGHT = 0.5
@@ -86,8 +87,15 @@ async def _map_products_for_org(organization_id: str) -> dict:
 
         created, updated, removed, skipped = 0, 0, 0, 0
         seen_pairs: set[tuple[uuid.UUID, uuid.UUID]] = set()
+        sold_names = [p.name for p in products if p.status != WATCH_STATUS]
 
         for product in products:
+            if product.status == WATCH_STATUS and already_sold(product.name, sold_names):
+                # The client already sells this market idea, so it is not something to add: it matches nothing, and what it matched
+                # before goes. It comes back by itself the day the product leaves the catalogue.
+                gone = await db.execute(delete(TrendProductMapping).where(TrendProductMapping.product_id == product.id))
+                removed += gone.rowcount or 0
+                continue
             await _ensure_product_attributes(db, product)
             for trend in trends:
                 await _ensure_trend_attributes(db, trend)
