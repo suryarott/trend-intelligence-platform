@@ -18,7 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -66,6 +66,11 @@ class OverviewRow(BaseModel):
     new_events: int = 0
 
 
+class NotFollowedProduct(BaseModel):
+    product_id: uuid.UUID
+    name: str
+
+
 class Overview(BaseModel):
     available: bool  # the client's market has price comparison switched on
     country: str
@@ -74,6 +79,7 @@ class Overview(BaseModel):
     tracked: int
     tracked_limit: int
     not_followed: int  # products of the client that are not followed yet
+    not_followed_products: list[NotFollowedProduct] = Field(default_factory=list)  # products offered by the bulk follow action
     rows: list[OverviewRow]
 
 
@@ -149,7 +155,15 @@ async def build_overview(db: AsyncSession, org: Organization) -> Overview:
     base = dict(country=org.country, currency=org.currency, tracked_limit=settings.price_tracked_products_per_org)
     products = (await db.execute(select(Product).where(Product.status != WATCH_STATUS))).scalars().all()
     if market is None:
-        return Overview(available=False, message=f"Price comparison isn't available for {org.country} yet.", tracked=0, not_followed=len(products), rows=[], **base)
+        return Overview(
+            available=False,
+            message=f"Price comparison isn't available for {org.country} yet.",
+            tracked=0,
+            not_followed=len(products),
+            not_followed_products=[NotFollowedProduct(product_id=p.id, name=p.name) for p in products],
+            rows=[],
+            **base,
+        )
     trackings = {t.product_id: t for t in (await db.execute(select(ProductPriceTracking).where(ProductPriceTracking.status == "active"))).scalars()}
     by_id = {p.id: p for p in products}
     followed = [(by_id[pid], t) for pid, t in trackings.items() if pid in by_id]
@@ -197,7 +211,19 @@ async def build_overview(db: AsyncSession, org: Organization) -> Overview:
             own_note=summary["own_note"], confidence=m["confidence"], offers_used=m["offers_used"], sellers=m["sellers"],
             cheapest_seller=m["cheapest_seller"], cheapest_price=cheapest["price"], change_30d_pct=change["pct"] if change else None, **row,
         ))
-    return Overview(available=True, tracked=len(followed), not_followed=len(products) - len(followed), rows=rows, **base)
+    not_followed_products = [
+        NotFollowedProduct(product_id=product.id, name=product.name)
+        for product in products
+        if product.id not in trackings
+    ]
+    return Overview(
+        available=True,
+        tracked=len(followed),
+        not_followed=len(not_followed_products),
+        not_followed_products=not_followed_products,
+        rows=rows,
+        **base,
+    )
 
 
 @router.get("/overview", response_model=Overview)

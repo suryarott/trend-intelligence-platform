@@ -7,7 +7,7 @@ import { GlassCard } from "@/components/GlassCard";
 import { StatusBadge, StatusVariant } from "@/components/StatusBadge";
 import {
   ApiError, PriceEvent, PriceEventKind, PricePositionName, PricingOverview as Overview, PricingRow,
-  acknowledgePriceEvent, downloadPricingCsv, getPricingOverview, listPriceEvents,
+  acknowledgePriceEvent, downloadPricingCsv, getPricingOverview, listPriceEvents, startPriceTracking,
 } from "@/lib/api";
 import { formatCurrency, formatRelativeTime, plural } from "@/lib/utils";
 
@@ -102,8 +102,12 @@ export function PricingOverview({ token, role }: { token: string; role: string }
   const [position, setPosition] = useState<PricePositionName | "">("");
   const [sort, setSort] = useState<Sort>("gap");
   const [busy, setBusy] = useState<string | null>(null);
+  const [bulkFollowBusy, setBulkFollowBusy] = useState(false);
+  const [bulkFollowMessage, setBulkFollowMessage] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
   const canEdit = EDITOR_ROLES.includes(role);
+  const followableProducts = data?.not_followed_products ?? [];
+  const followCount = data ? Math.min(followableProducts.length, Math.max(0, data.tracked_limit - data.tracked)) : 0;
 
   const load = useCallback(async () => {
     try {
@@ -135,6 +139,38 @@ export function PricingOverview({ token, role }: { token: string; role: string }
     }
   }
 
+  async function followRemaining() {
+    const products = followableProducts.slice(0, followCount);
+    if (products.length === 0 || bulkFollowBusy) return;
+    setBulkFollowBusy(true);
+    setBulkFollowMessage(null);
+    let followed = 0;
+    let failed = 0;
+    let stoppedReason: string | null = null;
+    try {
+      for (const product of products) {
+        try {
+          await startPriceTracking(token, product.product_id);
+          followed += 1;
+        } catch (err) {
+          failed += 1;
+          if (err instanceof ApiError && [401, 403, 409, 503].includes(err.status)) {
+            stoppedReason = err.message;
+            break;
+          }
+        }
+      }
+      await load();
+      setBulkFollowMessage(
+        stoppedReason
+          ? `Started following ${followed} products. ${failed ? `${failed} could not be added. ` : ""}${stoppedReason}`
+          : `Started following ${followed} products.${failed ? ` ${failed} could not be added; retry from its product page.` : " Initial market readings may wait for provider capacity."}`,
+      );
+    } finally {
+      setBulkFollowBusy(false);
+    }
+  }
+
   async function download() {
     setDownloading(true);
     try {
@@ -163,12 +199,23 @@ export function PricingOverview({ token, role }: { token: string; role: string }
   }
   if (data.tracked === 0) {
     return (
-      <GlassCard variant="subtle" className="p-6 text-sm text-white/60 space-y-2">
+      <GlassCard variant="subtle" className="p-6 text-sm text-white/60 space-y-3">
         <p>You are not following prices for any product yet.</p>
         <p>
-          Open a product in your <Link href="/catalog" className="text-teal-300 underline">catalogue</Link> and choose “Follow prices”. We read the Google Shopping offers for it every week and show here where your price sits.
-          You can follow up to {data.tracked_limit} products{data.not_followed > 0 ? `; ${plural(data.not_followed, "product")} of yours can be followed` : ""}.
+          We read Google Shopping offers weekly and compare them with your prices. You can follow up to {data.tracked_limit} products.
         </p>
+        {bulkFollowMessage && <p className="text-teal-300">{bulkFollowMessage}</p>}
+        {canEdit && followCount > 0 && (
+          <button
+            type="button"
+            disabled={bulkFollowBusy}
+            onClick={followRemaining}
+            className="inline-flex items-center gap-2 rounded-xl bg-teal-500 px-4 py-2 font-medium text-[#071016] disabled:opacity-50"
+          >
+            {bulkFollowBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+            Follow all {followCount} products
+          </button>
+        )}
       </GlassCard>
     );
   }
@@ -176,6 +223,7 @@ export function PricingOverview({ token, role }: { token: string; role: string }
   return (
     <div className="space-y-4">
       {error && <div className="text-sm text-rose-300">{error}</div>}
+      {bulkFollowMessage && <div className="text-sm text-teal-300">{bulkFollowMessage}</div>}
 
       {events.length > 0 && (
         <GlassCard className="p-5 space-y-3 border-amber-500/20">
@@ -216,11 +264,27 @@ export function PricingOverview({ token, role }: { token: string; role: string }
 
       <GlassCard className="p-0">
         <div className="flex flex-wrap items-end justify-between gap-3 p-5 pb-3">
-          <p className="text-xs text-white/50">
-            Following {data.tracked} of your products (up to {data.tracked_limit})
-            {data.not_followed > 0 ? `; ${plural(data.not_followed, "product")} not followed` : ""}.
-          </p>
+          <div className="space-y-1">
+            <p className="text-xs text-white/50">
+              Following {data.tracked} of your products (up to {data.tracked_limit})
+              {data.not_followed > 0 ? `; ${plural(data.not_followed, "product")} not followed` : ""}.
+            </p>
+            <p className="max-w-xl text-[11px] text-white/35">
+              Following is separate from catalog upload. A product stays on the weekly monitor even when its first market reading must wait for provider capacity.
+            </p>
+          </div>
           <div className="flex flex-wrap items-end gap-3 text-xs">
+            {canEdit && followCount > 0 && (
+              <button
+                type="button"
+                disabled={bulkFollowBusy}
+                onClick={followRemaining}
+                className="flex items-center gap-1.5 rounded-lg bg-teal-500 px-3 py-1.5 font-medium text-[#071016] disabled:opacity-50"
+              >
+                {bulkFollowBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                Follow {plural(followCount, "product")}
+              </button>
+            )}
             <label className="space-y-1">
               <span className="block text-white/40">Show</span>
               <select

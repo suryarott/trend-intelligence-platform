@@ -328,7 +328,8 @@ async def step_prices(ctx: Context) -> StepResult:
     if not settings.competitor_pricing_enabled:
         return StepResult("skipped", "Competitor price tracking is switched off.")
     api = _merchant_api()
-    posted, followed, spent = 0, 0, 0.0
+    posted, followed, spent, deferred_searches = 0, 0, 0.0, 0
+    search_limit_reached = False
     keywords: set[str] = set()
     async with fresh_worker_session() as db:
         await set_tenant(db, ctx.org_id)
@@ -345,25 +346,27 @@ async def step_prices(ctx: Context) -> StepResult:
                 continue
             if room <= 0:
                 break
-            if ctx.cap("prices") - spent < PRICE_SEARCH_COST:
-                break
-            try:
-                row, new = await price_checks.ensure_reading(db, keyword, market.location_code, market.language_code, 7, api)
-            except price_checks.PriceCheckLimitError:
-                break
-            except Exception as exc:  # noqa: BLE001 — one product's failure isolated
-                logger.warning("price search for %r failed: %s", keyword, exc)
-                continue
+            if not search_limit_reached and ctx.cap("prices") - spent >= PRICE_SEARCH_COST:
+                try:
+                    row, new = await price_checks.ensure_reading(db, keyword, market.location_code, market.language_code, 7, api)
+                    if new:
+                        posted += 1
+                        spent += float(row.cost_usd or PRICE_SEARCH_COST)
+                        keywords.add(keyword)
+                except price_checks.PriceCheckLimitError:
+                    search_limit_reached = True
+                    deferred_searches += 1
+                except Exception as exc:  # noqa: BLE001 — one product's failure isolated
+                    logger.warning("price search for %r failed; following it for a later retry: %s", keyword, exc)
+                    deferred_searches += 1
+            else:
+                deferred_searches += 1
             db.add(ProductPriceTracking(
                 product_id=product.id, organization_id=ctx.org_id, keyword=keyword, location_code=market.location_code,
                 language_code=market.language_code, currency=market.currency,
             ))
             followed += 1
             room -= 1
-            keywords.add(keyword)
-            if new:
-                posted += 1
-                spent += float(row.cost_usd or PRICE_SEARCH_COST)
         await db.commit()
     for _ in range(PRICE_POLLS if posted else 0):  # a Google Shopping search finishes in about a minute
         await asyncio.sleep(PRICE_POLL_SECONDS)
@@ -374,7 +377,10 @@ async def step_prices(ctx: Context) -> StepResult:
             break
     if not followed:
         return StepResult("done", "Every product is already followed, or the daily limit was reached.", 0.0)
-    return StepResult("done", f"Following {followed} products' markets; {posted} searches posted", spent)
+    detail = f"Following {followed} products' markets; {posted} searches posted"
+    if deferred_searches:
+        detail += f"; {deferred_searches} searches deferred until provider capacity is available"
+    return StepResult("done", detail, spent)
 
 
 async def _active_rules():

@@ -4,16 +4,17 @@ import type { PriceEvent, PricingOverview as Overview, PricingRow } from "@/lib/
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, getPricingOverview: vi.fn(), listPriceEvents: vi.fn(), acknowledgePriceEvent: vi.fn(), downloadPricingCsv: vi.fn() };
+  return { ...actual, getPricingOverview: vi.fn(), listPriceEvents: vi.fn(), acknowledgePriceEvent: vi.fn(), downloadPricingCsv: vi.fn(), startPriceTracking: vi.fn() };
 });
 
-import { ApiError, acknowledgePriceEvent, downloadPricingCsv, getPricingOverview, listPriceEvents } from "@/lib/api";
+import { ApiError, acknowledgePriceEvent, downloadPricingCsv, getPricingOverview, listPriceEvents, startPriceTracking } from "@/lib/api";
 import { PricingOverview, cheaperThan } from "@/components/PricingOverview";
 
 const overview = vi.mocked(getPricingOverview);
 const events = vi.mocked(listPriceEvents);
 const ack = vi.mocked(acknowledgePriceEvent);
 const csv = vi.mocked(downloadPricingCsv);
+const follow = vi.mocked(startPriceTracking);
 
 const row = (over: Partial<PricingRow> = {}): PricingRow => ({
   product_id: "p1", name: "Premium Cricket Bat", sku: "SKU-1", keyword: "cricket bat", own_price: 100, currency: "USD", state: "ready", message: null,
@@ -127,13 +128,39 @@ describe("PricingOverview", () => {
     overview.mockResolvedValue(data({ rows: [] }));
     const { rerender } = render(<PricingOverview token="t" role="client_admin" />);
     expect(await screen.findByText(/No followed product is listed/)).toBeTruthy();
-    overview.mockResolvedValue(data({ tracked: 0, not_followed: 7, rows: [] }));
+    const seven = Array.from({ length: 7 }, (_, i) => ({ product_id: `p${i}`, name: `Product ${i}` }));
+    overview.mockResolvedValue(data({ tracked: 0, not_followed: 7, not_followed_products: seven, rows: [] }));
     rerender(<PricingOverview token="u" role="client_admin" />);
     expect(await screen.findByText("You are not following prices for any product yet.")).toBeTruthy();
-    expect(screen.getByText(/7 products of yours can be followed/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Follow all 7 products" })).toBeTruthy();
     overview.mockResolvedValue(data({ available: false, message: "Price comparison isn't available for FR yet.", rows: [] }));
     rerender(<PricingOverview token="v" role="client_admin" />);
     expect(await screen.findByText("Price comparison isn't available for FR yet.")).toBeTruthy();
+  });
+
+  it("follows the products not followed yet, no more than the limit allows, and stops when the server refuses", async () => {
+    events.mockResolvedValue([]);
+    const five = Array.from({ length: 5 }, (_, i) => ({ product_id: `p${i}`, name: `Product ${i}` }));
+    overview.mockResolvedValue(data({ tracked: 57, tracked_limit: 60, not_followed: 5, not_followed_products: five }));
+    follow.mockResolvedValue(undefined as never);
+    render(<PricingOverview token="t" role="client_admin" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Follow 3 products" })); // 60 - 57 places left
+    expect(await screen.findByText(/Started following 3 products/)).toBeTruthy();
+    expect(follow.mock.calls.map((c) => c[1])).toEqual(["p0", "p1", "p2"]);
+
+    follow.mockReset();
+    follow.mockResolvedValueOnce(undefined as never).mockRejectedValueOnce(new ApiError(409, "You follow the most products you can."));
+    fireEvent.click(screen.getByRole("button", { name: "Follow 3 products" }));
+    expect(await screen.findByText(/Started following 1 products\. 1 could not be added\. You follow the most products you can\./)).toBeTruthy();
+    expect(follow).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not offer to follow products to a viewer", async () => {
+    events.mockResolvedValue([]);
+    overview.mockResolvedValue(data({ tracked: 0, not_followed: 2, not_followed_products: [{ product_id: "p1", name: "A" }, { product_id: "p2", name: "B" }], rows: [] }));
+    render(<PricingOverview token="t" role="viewer" />);
+    expect(await screen.findByText("You are not following prices for any product yet.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Follow all/ })).toBeNull();
   });
 
   it("shows the server's error when the prices cannot be loaded", async () => {

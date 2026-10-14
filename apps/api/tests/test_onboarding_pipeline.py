@@ -350,12 +350,14 @@ async def test_prices_step_follows_each_products_market_and_counts_the_searches_
             await admin_conn.execute("DELETE FROM merchant_search_prices WHERE keyword = $1", p)
 
 
-async def test_prices_step_stops_when_the_run_has_no_budget_left(world, monkeypatch, admin_conn):
+async def test_prices_step_with_no_budget_left_follows_the_product_but_pays_for_no_search(world, monkeypatch, admin_conn):
+    """The product joins the weekly price check; its first search waits for that check instead of this run's budget."""
     org = await world.org()
     pid = await world.product(org, "Bat", "Sports", f"cricket bat {uuid.uuid4().hex[:8]}", price=10)
     monkeypatch.setattr(settings, "competitor_pricing_enabled", True)
     out = await pipeline.step_prices(pipeline.Context(org_id=org, run_id=uuid.uuid4(), budget=1.0, spent=0.999, product_ids=[pid]))
-    assert out.cost == 0 and await admin_conn.fetchval("SELECT count(*) FROM product_price_tracking WHERE organization_id = $1", org) == 0
+    assert out.cost == 0 and out.detail.endswith("0 searches posted; 1 searches deferred until provider capacity is available")
+    assert await admin_conn.fetchval("SELECT count(*) FROM product_price_tracking WHERE organization_id = $1", org) == 1
 
 
 # --- one run at a time, and the upload hook --------------------------------------------------------------------------------
