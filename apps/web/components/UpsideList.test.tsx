@@ -11,13 +11,13 @@ import { Breakdown, checksLine, returnsLine, salesLine, UpsideList, viralityLine
 
 const item = (over: Partial<UpsideItem> = {}): UpsideItem => ({
   asin: "B000000001", title: "Slow Feeder Dog Bowl", url: "https://www.amazon.com/dp/B000000001", price: 20, chart: "Dog supplies", chart_rank: 5,
-  chart_change: 3, new_on_chart: false, phrase: "slow feeder bowl", bought_past_month: 4000, bought_before: 1000, reviews: 170, reviews_per_day: 10,
+  chart_change: 3, new_on_chart: false, phrase: "slow feeder bowl", social_phrase: "slow feeder bowl", bought_past_month: 4000, bought_before: 1000, reviews: 170, reviews_per_day: 10,
   social_growth_pct: { tiktok: 12.5 }, views_per_day: 806293, creator_mentions: null, mentioned_by: [], supplier_cost: 6, cost_is_default: true, referral_fee: 3, fulfilment_fee: 5.5,
   unit_margin: 5.5, monthly_upside: 22000, sales_speed: 92, virality: 80, returns: 96, score: 89, parts_used: 3,
   breakdown: [
-    { part: "sales_speed", name: "bought", value: 4000, percentile: 95 }, { part: "sales_speed", name: "sales_growth", value: 3, percentile: 99 },
-    { part: "virality", name: "hashtag_growth", value: 12.5, percentile: 80 }, { part: "virality", name: "creator_mentions", value: null, percentile: null },
-    { part: "returns", name: "upside", value: 22000, percentile: 96 },
+    { part: "sales_speed", name: "bought", value: 4000, percentile: 95, ranked_among: "products" }, { part: "sales_speed", name: "sales_growth", value: 3, percentile: 99, ranked_among: "products" },
+    { part: "virality", name: "hashtag_growth", value: 12.5, percentile: 80, ranked_among: "phrases" }, { part: "virality", name: "creator_mentions", value: null, percentile: null, ranked_among: "products" },
+    { part: "returns", name: "upside", value: 22000, percentile: 96, ranked_among: "products" },
   ], stage: "Rising", stage_reason: "monthly sales +300%", ...over,
 });
 
@@ -35,6 +35,7 @@ describe("the evidence lines", () => {
     expect(viralityLine(item({ social_growth_pct: {}, views_per_day: null, creator_mentions: 2, mentioned_by: ["ana", "ben"] }))).toBe("posted by 2 tracked creators (@ana, @ben)");
     expect(viralityLine(item({ social_growth_pct: {}, views_per_day: null, creator_mentions: 1, mentioned_by: ["ana"] }))).toBe("posted by 1 tracked creator (@ana)");
     expect(viralityLine(item({ social_growth_pct: {}, views_per_day: null, creator_mentions: 0 }))).toBe("No social reading yet (counted as average)");
+    expect(viralityLine(item({ phrase: null, social_phrase: "cat litter", views_per_day: null }))).toBe("TikTok posts +12.5% a week · for “cat litter”, named in its title");
     expect(returnsLine(item())).toBe("$20.00 − $3.00 referral − $5.50 fulfilment − $6.00 supplier = $5.50 a unit × 4,000 = about $22,000.00 a month");
     expect(returnsLine(item({ monthly_upside: null }))).toMatch(/monthly sales unknown/);
     expect(returnsLine(item({ price: null, unit_margin: null }))).toBe("No price yet");
@@ -90,7 +91,7 @@ describe("Breakdown", () => {
     render(<Breakdown item={item({ virality: null, score: 79 })} />);
     expect(screen.getByText("4,000 · rank 95/100")).toBeTruthy();
     expect(screen.getByText("+300% · rank 99/100")).toBeTruthy();
-    expect(screen.getByText("+12.5% · rank 80/100")).toBeTruthy();
+    expect(screen.getByText("+12.5% · rank 80/100 of all phrases")).toBeTruthy();
     expect(screen.getAllByText("no data").length).toBe(1);
     expect(screen.getByText("no data → counts as 50")).toBeTruthy();
     expect(screen.getByText(/\(92 \+ 50 \+ 96\) ÷ 3 = 79/)).toBeTruthy();

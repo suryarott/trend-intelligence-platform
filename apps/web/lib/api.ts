@@ -1892,6 +1892,7 @@ export interface UpsideItem {
   chart_change: number | null; // places climbed since the chart's previous snapshot
   new_on_chart: boolean;
   phrase: string | null; // the market idea it was found under
+  social_phrase: string | null; // the phrase its virality is read for (a chart product: the client's phrase its title contains)
   bought_past_month: number | null; // Amazon's rounded figure
   bought_before: number | null; // the same figure at least 5 days earlier
   reviews: number | null;
@@ -1931,7 +1932,8 @@ export interface UpsideMeasurement {
   part: "sales_speed" | "virality" | "returns";
   name: string;
   value: number | null; // null = no data
-  percentile: number | null; // its rank among this client's products, 0-100
+  percentile: number | null; // its rank, 0-100
+  ranked_among: "products" | "phrases"; // this client's products, or every tracked phrase
 }
 
 export interface Upside {

@@ -6045,12 +6045,16 @@ components:
           - type: integer
           - type: 'null'
           title: Percentile
+        ranked_among:
+          type: string
+          title: Ranked Among
       type: object
       required:
       - part
       - name
       - value
       - percentile
+      - ranked_among
       title: Measurement
     NewsArticleOut:
       properties:
@@ -8613,6 +8617,11 @@ components:
           - type: string
           - type: 'null'
           title: Phrase
+        social_phrase:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Social Phrase
         bought_past_month:
           anyOf:
           - type: integer
@@ -8724,6 +8733,7 @@ components:
       - chart_change
       - new_on_chart
       - phrase
+      - social_phrase
       - bought_past_month
       - bought_before
       - reviews

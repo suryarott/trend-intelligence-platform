@@ -348,3 +348,41 @@ async def test_without_any_fresh_chart_snapshot_a_chart_pick_is_no_data_not_gone
         assert await admin_conn.fetchval("SELECT outcome FROM upside_picks WHERE organization_id = $1", org) == "no_data"
     finally:
         await admin_conn.execute("DELETE FROM upside_picks WHERE organization_id = $1", org)
+
+
+def test_a_chart_title_borrows_the_most_specific_phrase_it_contains():
+    phrases = {"cat litter", "clumping cat litter", "dog bed", "litter"}
+    assert upside.phrase_in_title("Dr. Elsey's Ultra Unscented Clumping Clay Cat Litter, 40 lb", phrases) == "clumping cat litter"  # every word, any order
+    assert upside.phrase_in_title("Tidy Cats Lightweight Cat Litter", phrases) == "cat litter"
+    assert upside.phrase_in_title("Orthopedic Dog Bed for Large Dogs", phrases) == "dog bed"
+    assert upside.phrase_in_title("Stainless Water Bottle", phrases) is None
+
+
+def test_panel_percentile_ranks_against_every_tracked_phrase():
+    panel = [-5.0, 0.0, 2.0, 10.0]
+    assert upside.panel_percentile(10.0, panel) == 87.5 and upside.panel_percentile(-5.0, panel) == 12.5
+    assert upside.panel_percentile(3.0, panel) == 75.0  # between values: above three of four
+    assert upside.panel_percentile(None, panel) is None and upside.panel_percentile(1.0, []) is None
+
+
+async def test_virality_tells_phrases_apart_and_a_chart_product_reads_the_phrase_in_its_title(market, admin_conn):
+    a, org = market["asins"], market["a"]
+    idea = await admin_conn.fetchval("SELECT phrase FROM amazon_listing_snapshots WHERE asin = $1 LIMIT 1", a["FAST"])
+    tag = idea.replace(" ", "")
+    quiet = f"quiet{tag}"
+    for platform, hashtag, days_ago, posts in [("tiktok", tag, 7, 1000), ("tiktok", tag, 0, 1500),  # the idea's hashtag: +50% a week
+                                               ("tiktok", quiet, 7, 1000), ("tiktok", quiet, 0, 1001)]:  # another tracked phrase: flat
+        await admin_conn.execute(
+            "INSERT INTO social_hashtag_counters (platform, hashtag, posts_total, captured_on) VALUES ($1, $2, $3, current_date - $4::int)", platform, hashtag, posts, days_ago)
+    await admin_conn.execute("UPDATE amazon_bestseller_snapshots SET title = $2 WHERE asin = $1", a["CHRT"], f"Deluxe {idea.title()} for big dogs")
+    try:
+        by = {i.asin: i for i in (await read(org)).items}
+        fast, chart = by[a["FAST"]], by[a["CHRT"]]
+        growth = next(m for m in fast.breakdown if m.name == "hashtag_growth")
+        assert (growth.value, growth.ranked_among) == (50.0, "phrases") and growth.percentile >= 75  # well above the flat tag, not a tie at 50
+        assert fast.virality is not None and fast.virality > 50
+        assert (chart.phrase, chart.social_phrase) == (None, idea)  # not found under it, but its title names it
+        assert next(m for m in chart.breakdown if m.name == "hashtag_growth").value == 50.0
+        assert next(m for m in fast.breakdown if m.name == "bought").ranked_among == "products"
+    finally:
+        await admin_conn.execute("DELETE FROM social_hashtag_counters WHERE hashtag IN ($1, $2)", tag, quiet)

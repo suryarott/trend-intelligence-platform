@@ -23,6 +23,7 @@ export function salesLine(item: UpsideItem): string {
 export function viralityLine(item: UpsideItem): string {
   const bits = Object.entries(item.social_growth_pct).sort((a, b) => b[1] - a[1]).map(([p, pct]) => `${PLATFORM[p] ?? p} posts ${pct > 0 ? "+" : ""}${pct.toFixed(1)}% a week`);
   if (item.views_per_day != null) bits.push(`${n(item.views_per_day)} video views a day`);
+  if (bits.length && item.social_phrase && item.social_phrase !== item.phrase) bits.push(`for “${item.social_phrase}”, named in its title`);
   if (item.creator_mentions) bits.push(`posted by ${item.creator_mentions} tracked creator${item.creator_mentions === 1 ? "" : "s"} (${item.mentioned_by.map((h) => `@${h}`).join(", ")})`);
   return bits.join(" · ") || "No social reading yet (counted as average)";
 }
@@ -58,13 +59,13 @@ export function Breakdown({ item }: { item: UpsideItem }) {
             {rows.map((m) => (
               <li key={m.name} className="flex justify-between gap-3 text-white/45">
                 <span>{MEASUREMENT[m.name]?.label ?? m.name}</span>
-                <span className="shrink-0 font-mono text-white/60">{m.value == null ? "no data" : `${MEASUREMENT[m.name]?.format(m.value) ?? m.value} · rank ${m.percentile}/100`}</span>
+                <span className="shrink-0 font-mono text-white/60">{m.value == null ? "no data" : `${MEASUREMENT[m.name]?.format(m.value) ?? m.value} · rank ${m.percentile}/100${m.ranked_among === "phrases" ? " of all phrases" : ""}`}</span>
               </li>
             ))}
           </ul>
         </div>
       ))}
-      <p className="border-t border-white/[0.06] pt-2 text-white/40">Score = (sales speed + virality + est. returns) ÷ 3 = ({item.sales_speed ?? 50} + {item.virality ?? 50} + {item.returns ?? 50}) ÷ 3 = {item.score}. A rank is where the value sits among the products in this list (100 = highest).</p>
+      <p className="border-t border-white/[0.06] pt-2 text-white/40">Score = (sales speed + virality + est. returns) ÷ 3 = ({item.sales_speed ?? 50} + {item.virality ?? 50} + {item.returns ?? 50}) ÷ 3 = {item.score}. A rank is where the value sits among the products in this list, or for “of all phrases” among every phrase we track (100 = highest): the products under one phrase share its social readings.</p>
     </div>
   );
 }
