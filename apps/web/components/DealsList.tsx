@@ -3,12 +3,12 @@
 import React, { useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { GlassCard } from "@/components/GlassCard";
-import { ApiError, Deal, Deals, getDeals } from "@/lib/api";
+import { ApiError, Deal, Deals, getDeals, OutsideDeal } from "@/lib/api";
 
 const SYMBOL: Record<string, string> = { USD: "$", GBP: "£", EUR: "€", INR: "₹" };
 const money = (value: number, currency: string | null) =>
   `${SYMBOL[currency ?? ""] ?? ""}${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${SYMBOL[currency ?? ""] ? "" : ` ${currency ?? ""}`.trimEnd()}`;
-const SOURCE: Record<Deal["source"], string> = { google_shopping: "Google Shopping", amazon: "Amazon" };
+const SOURCE: Record<Deal["source"], string> = { google_shopping: "Google Shopping", amazon: "Amazon", best_sellers: "Best Sellers" };
 
 /** What the deal is, in one line: "$33.99, was $40.00 (15% off)", "$36.00 → $27.00 with the coupon (25% off)", "Exclusive Prime price". */
 export function dealLine(deal: Deal): string {
@@ -17,6 +17,44 @@ export function dealLine(deal: Deal): string {
   if (deal.kind === "price_cut") return `${money(deal.price, deal.currency)}, down from ${money(deal.was_price ?? deal.price, deal.currency)} at the last check${off}`;
   if (deal.deal_price != null) return `${money(deal.price, deal.currency)} → ${money(deal.deal_price, deal.currency)} with “${deal.label}”${off}`;
   return `${money(deal.price, deal.currency)} · “${deal.label}”`;
+}
+
+function Outside({ data }: { data: Deals }) {
+  return (
+    <section className="space-y-4">
+      <div>
+        <h2 className="text-lg font-bold text-white">Deals driving demand outside your catalog</h2>
+        <p className="mt-1 max-w-3xl text-xs leading-5 text-white/50">
+          Products you don&apos;t sell that are on a deal and selling: a deal in the Amazon results for one of your market ideas where more people are buying (or 1,000+ a
+          month, or a best-seller badge), and products on a deal that are climbing the Best Sellers charts of your industries.
+          {` Checked: ${data.ideas_checked} market idea${data.ideas_checked === 1 ? "" : "s"}, ${data.charts_checked} chart${data.charts_checked === 1 ? "" : "s"}.`}
+        </p>
+      </div>
+      {data.outside.length === 0 ? (
+        <GlassCard className="p-6 text-sm text-white/55">
+          {data.ideas_checked || data.charts_checked
+            ? "No deals with demand behind them right now. This list changes with the weekly Amazon searches and Best Sellers charts."
+            : "Nothing to check yet: add market ideas on Product Opportunities and choose your industries in your organization settings."}
+        </GlassCard>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {data.outside.map((deal: OutsideDeal) => (
+            <GlassCard key={deal.asin} className="flex flex-col gap-1.5 p-4">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="rounded-full border border-white/10 px-2 py-0.5 text-[10px] text-white/60">{SOURCE[deal.source]}</span>
+                {deal.rising && <span className="rounded-full border border-emerald-400/30 px-2 py-0.5 text-[10px] text-emerald-200">demand rising</span>}
+                <span className="text-white/40">seen {deal.seen_on}</span>
+              </div>
+              <a href={deal.url ?? undefined} target="_blank" rel="noopener noreferrer" className="line-clamp-2 text-xs font-semibold text-white/90 hover:text-teal-200">{deal.title} <ExternalLink className="inline h-3 w-3" /></a>
+              <p className="font-mono text-[11px] text-white/60">{dealLine(deal)}</p>
+              <p className="text-[11px] text-teal-100">{deal.demand}</p>
+              <p className="text-[10px] text-white/40">{deal.where}</p>
+            </GlassCard>
+          ))}
+        </div>
+      )}
+    </section>
+  );
 }
 
 export function DealsList({ token }: { token: string }) {
@@ -28,6 +66,7 @@ export function DealsList({ token }: { token: string }) {
   }, [token]);
 
   return (
+    <div className="space-y-10">
     <section className="space-y-4">
       <div>
         <h2 className="text-lg font-bold text-white">Discounts on your products</h2>
@@ -77,5 +116,7 @@ export function DealsList({ token }: { token: string }) {
         </div>
       )}
     </section>
+    {data && <Outside data={data} />}
+    </div>
   );
 }

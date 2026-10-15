@@ -4432,6 +4432,11 @@ components:
         new_on_chart:
           type: boolean
           title: New On Chart
+        previous_price:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Previous Price
         asin:
           type: string
           title: Asin
@@ -5247,12 +5252,26 @@ components:
             $ref: '#/components/schemas/ProductDeals'
           type: array
           title: Products
+        ideas_checked:
+          type: integer
+          title: Ideas Checked
+        charts_checked:
+          type: integer
+          title: Charts Checked
+        outside:
+          items:
+            $ref: '#/components/schemas/OutsideDeal'
+          type: array
+          title: Outside
       type: object
       required:
       - currency
       - followed
       - amazon_checked
       - products
+      - ideas_checked
+      - charts_checked
+      - outside
       title: DealsOut
     DemandEventOut:
       properties:
@@ -6446,6 +6465,96 @@ components:
       - by_rules_version
       - organizations
       title: OutcomesResponse
+    OutsideDeal:
+      properties:
+        source:
+          type: string
+          title: Source
+        kind:
+          type: string
+          title: Kind
+        seller:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Seller
+        title:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Title
+        url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Url
+        price:
+          type: number
+          title: Price
+        was_price:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Was Price
+        deal_price:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Deal Price
+        pct:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Pct
+        label:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Label
+        currency:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Currency
+        lasting:
+          type: boolean
+          title: Lasting
+        seen_on:
+          type: string
+          format: date
+          title: Seen On
+        asin:
+          type: string
+          title: Asin
+        where:
+          type: string
+          title: Where
+        demand:
+          type: string
+          title: Demand
+        rising:
+          type: boolean
+          title: Rising
+      type: object
+      required:
+      - source
+      - kind
+      - seller
+      - title
+      - url
+      - price
+      - was_price
+      - deal_price
+      - pct
+      - label
+      - currency
+      - lasting
+      - seen_on
+      - asin
+      - where
+      - demand
+      - rising
+      title: OutsideDeal
     OverrideIn:
       properties:
         qty:

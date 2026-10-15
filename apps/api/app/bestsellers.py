@@ -39,6 +39,7 @@ class BestSellerOut(BaseModel):
     previous_rank: int | None  # its place in the previous snapshot; empty when it was not there or there is no previous snapshot
     change: int | None  # places climbed (previous rank minus rank): positive = climbing, negative = falling
     new_on_chart: bool  # on the chart now, not in the previous snapshot
+    previous_price: float | None = None  # its price in the previous snapshot (the Deals page reads price cuts from it)
     asin: str
     title: str
     price: float | None
@@ -69,7 +70,7 @@ def build_charts(rows: list[Mapping[str, Any]], industries: list[str]) -> list[C
             chart["latest"].append(row)
             chart["latest_on"] = row["captured_on"]
         else:
-            chart["previous"][row["asin"]] = row["rank"]
+            chart["previous"][row["asin"]] = row
             chart["previous_on"] = row["captured_on"]
     order = {name: i for i, name in enumerate(industries)}
     out: list[ChartOut] = []
@@ -77,9 +78,11 @@ def build_charts(rows: list[Mapping[str, Any]], industries: list[str]) -> list[C
         compared = c["previous_on"] is not None
         items = []
         for row in sorted(c["latest"], key=lambda r: r["rank"]):
-            before = c["previous"].get(row["asin"])
+            prev = c["previous"].get(row["asin"])
+            before = prev["rank"] if prev else None
             items.append(BestSellerOut(
                 rank=row["rank"], previous_rank=before, change=None if before is None else before - row["rank"], new_on_chart=compared and before is None,
+                previous_price=_number(prev["price"]) if prev else None,
                 asin=row["asin"], title=row["title"], price=_number(row["price"]), rating=_number(row["rating"]), reviews=row["reviews"],
                 url=f"https://www.amazon.com/dp/{row['asin']}",
             ))

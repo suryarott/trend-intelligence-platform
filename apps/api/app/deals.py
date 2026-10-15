@@ -12,6 +12,12 @@ Two sources, both already collected (no extra paid call):
                     deal         any other deal wording ("Limited time deal")
                     price_cut    the same ASIN at least CUT_MIN_PCT cheaper than at its snapshot before
 
+Outside the catalogue (phase 2), a deal counts only when demand backs it ("deal-driven demand"):
+  market ideas      a deal in the Amazon results for one of the client's market ideas, on a listing whose "bought in the past month" rose
+                    since its snapshot before, or is at least HIGH_BOUGHT, or that carries Amazon's best-seller badge
+  Best Sellers      a product of a chart in the client's industries that climbed at least CHART_MOVE places or is new on the chart, and is
+                    either at least CUT_MIN_PCT cheaper than at the chart's snapshot before or on a deal label in its newest Amazon result
+
 Only comparable offers count: the outlier rule of app/price_position.py drops accessories and bundles priced far from the rest.
 `lasting` means the same offer was already discounted at the check before, so it is not a one-off.
 """
@@ -20,12 +26,16 @@ from __future__ import annotations
 
 import re
 
+from app.bestsellers import ChartOut
 from app.price_events import money
 from app.price_position import usable_offers
+from app.upside import CHART_MOVE  # places climbed that count as a move
 
 MARKDOWN_MIN_PCT = 5.0  # a "was" price only a few cents higher is not a deal
 CUT_MIN_PCT = 10.0  # a cut between two readings, smaller moves are ordinary price noise
 PER_PRODUCT = 5  # deals shown per product, deepest first
+HIGH_BOUGHT = 1000  # Amazon's "1K+ bought in past month": enough demand on its own
+OUTSIDE_SHOWN = 30
 
 _PAY = re.compile(r"you pay \$\s*([\d,]+(?:\.\d+)?)", re.I)
 _SAVE_PCT = re.compile(r"save\s+(\d+(?:\.\d+)?)\s*%", re.I)
@@ -105,7 +115,7 @@ def amazon_deals(previous: list[dict], latest: list[dict], skip_asins: set[str] 
             kind, pct, deal_price, label, was, lasting = "price_cut", _pct(float(prev["price"]), price), price, None, float(prev["price"]), False
         else:
             continue
-        out.append({"source": "amazon", "kind": kind, "seller": None, "title": row.get("title"), "url": f"https://www.amazon.com/dp/{row['asin']}",
+        out.append({"source": "amazon", "asin": row["asin"], "kind": kind, "seller": None, "title": row.get("title"), "url": f"https://www.amazon.com/dp/{row['asin']}",
                     "price": price, "was_price": was, "deal_price": deal_price, "pct": pct, "label": label, "currency": "USD", "lasting": lasting})
     return sorted(out, key=lambda d: -(d["pct"] or 0))
 
@@ -138,3 +148,54 @@ def discount_event(previous: list[dict] | None, latest: list[dict]) -> list[dict
         "headline": f"{d['seller'] or 'A seller'} {how} “{d['title']}” {d['pct']:g}%: {money(d['price'], d['currency'])}, was {money(d['was_price'], d['currency'])}.",
         "details": {k: d[k] for k in ("kind", "seller", "title", "price", "was_price", "pct", "currency", "url")},
     }]
+
+
+def _n(value) -> str:
+    return f"{int(value):,}"
+
+
+def idea_deals(phrase: str, previous: list[dict], latest: list[dict], skip_asins: set[str] = frozenset()) -> list[dict]:
+    """Deals with demand behind them in the Amazon results for a market idea (rows also carry bought_past_month and best_seller)."""
+    before = {r["asin"]: r for r in previous}
+    rows = {r["asin"]: r for r in latest}
+    out = []
+    for deal in amazon_deals(previous, latest, skip_asins):
+        row = rows[deal["asin"]]
+        bought, prior = row.get("bought_past_month"), (before.get(deal["asin"]) or {}).get("bought_past_month")
+        rising = bool(bought and prior and bought > prior)
+        if not (rising or (bought or 0) >= HIGH_BOUGHT or row.get("best_seller")):
+            continue
+        demand = (f"{_n(bought)}+ bought last month, up from {_n(prior)}" if rising else f"{_n(bought)}+ bought last month" if bought else "Amazon best seller")
+        out.append({**deal, "where": f"Amazon results for “{phrase}”", "demand": demand, "rising": rising})
+    return out
+
+
+def chart_deals(chart: ChartOut, labels: dict[str, list[str]], skip_asins: set[str] = frozenset()) -> list[dict]:
+    """Products climbing a Best Sellers chart (or new on it) that are on a deal: cheaper than at the chart's snapshot before, or carrying a
+    deal label in their newest Amazon result (`labels`: {asin: labels})."""
+    out = []
+    for item in chart.items:
+        if item.asin in skip_asins or not item.price or not (item.new_on_chart or (item.change or 0) >= CHART_MOVE):
+            continue
+        deal = None
+        if item.previous_price and _pct(item.previous_price, item.price) >= CUT_MIN_PCT:
+            deal = {"kind": "price_cut", "pct": _pct(item.previous_price, item.price), "deal_price": item.price, "was_price": item.previous_price, "label": None}
+        reads = [(label, read) for label in labels.get(item.asin) or [] if (read := read_label(label, item.price))]
+        if reads:
+            label, (kind, pct, deal_price) = max(reads, key=lambda r: r[1][1] or 0)
+            if deal is None or (pct or 0) > deal["pct"]:
+                deal = {"kind": kind, "pct": pct, "deal_price": deal_price, "was_price": None, "label": label}
+        if deal is None:
+            continue
+        demand = f"new on the {chart.label} chart at #{item.rank}" if item.new_on_chart else f"up {item.change} places to #{item.rank} on the {chart.label} chart"
+        out.append({"source": "best_sellers", "asin": item.asin, "seller": None, "title": item.title, "url": item.url, "price": item.price,
+                    "currency": "USD", "lasting": False, **deal, "where": f"{chart.label} Best Sellers", "demand": demand[0].upper() + demand[1:], "rising": True})
+    return out
+
+
+def rank_outside(deals: list[dict]) -> list[dict]:
+    """One entry per product, rising demand first, then the deepest deal; at most OUTSIDE_SHOWN."""
+    best: dict[str, dict] = {}
+    for d in sorted(deals, key=lambda d: (not d["rising"], -(d["pct"] or 0))):
+        best.setdefault(d["asin"], d)
+    return list(best.values())[:OUTSIDE_SHOWN]

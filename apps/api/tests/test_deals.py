@@ -130,6 +130,60 @@ def test_the_alert_names_the_deepest_new_discount_and_a_lasting_one_raises_nothi
     assert cut["headline"] == "Best Buy cut “MagSafe charger” 25%: $30.00, was $40.00."
 
 
+# --- outside the catalogue: deals with demand behind them --------------------------------------------------------------------------
+
+
+def idea_row(asin, price, labels=(), bought=None, best_seller=False):
+    return {**listing(asin, price, labels), "bought_past_month": bought, "best_seller": best_seller}
+
+
+def test_a_market_idea_deal_counts_only_with_demand_behind_it():
+    previous = market_rows() + [idea_row("UP", 125, bought=500), idea_row("FLAT", 125, bought=500)]
+    latest = market_rows() + [idea_row("UP", 125, ["Save 10%"], bought=600), idea_row("FLAT", 125, ["Save 10%"], bought=500),
+                              idea_row("BIG", 125, ["Save 15%"], bought=1000), idea_row("BADGE", 125, ["Save 12%"], best_seller=True),
+                              idea_row("OWN", 125, ["Save 30%"], bought=5000)]
+    found = dl.idea_deals("air fryer", previous, latest, {"OWN"})
+    assert [(d["asin"], d["demand"], d["rising"]) for d in found] == [
+        ("BIG", "1,000+ bought last month", False), ("BADGE", "Amazon best seller", False), ("UP", "600+ bought last month, up from 500", True)]
+    assert found[0]["where"] == "Amazon results for “air fryer”"  # FLAT: on a deal, but 500 a month and not rising
+
+
+def chart(*items, label="Kitchen & Dining"):
+    from app.bestsellers import BestSellerOut, ChartOut
+
+    return ChartOut(industry="Home", label=label, list_key="kitchen", captured_on=date(2026, 10, 15), previous_on=date(2026, 10, 8), items=[
+        BestSellerOut(rank=r, previous_rank=None if change is None else r + change, change=change, new_on_chart=change is None, previous_price=prev,
+                      asin=a, title=f"Item {a}", price=price, rating=None, reviews=None, url=f"https://www.amazon.com/dp/{a}")
+        for a, r, change, price, prev in items])
+
+
+def test_a_best_seller_counts_when_it_climbs_or_is_new_and_is_cheaper_or_on_a_deal_label():
+    c = chart(("CUT", 8, 12, 34.0, 40.0),  # climbed 12 and 15% cheaper
+              ("SLOW", 3, 2, 30.0, 40.0),  # cheaper, but climbed only 2
+              ("NOCUT", 9, 7, 39.0, 40.0),  # climbed, only 2.5% cheaper, no label
+              ("NEW", 20, None, 25.0, None),  # new on the chart, with a coupon
+              ("LABEL", 5, 6, 40.0, 40.0),  # climbed, same price, on a label
+              ("OWN", 1, 9, 10.0, 40.0))
+    found = dl.chart_deals(c, {"NEW": ["You pay $20 with coupon"], "LABEL": ["Save 5%"], "CUT": ["Save 5%"]}, {"OWN"})
+    assert [(d["asin"], d["kind"], d["pct"], d["demand"]) for d in found] == [
+        ("CUT", "price_cut", 15.0, "Up 12 places to #8 on the Kitchen & Dining chart"),  # the 15% cut beats the 5% label
+        ("NEW", "coupon", 20.0, "New on the Kitchen & Dining chart at #20"),
+        ("LABEL", "save", 5.0, "Up 6 places to #5 on the Kitchen & Dining chart")]
+    assert found[0]["was_price"] == 40.0 and found[0]["where"] == "Kitchen & Dining Best Sellers" and all(d["rising"] for d in found)
+
+
+def test_a_label_deeper_than_the_cut_wins():
+    [found] = dl.chart_deals(chart(("A", 8, 12, 34.0, 40.0)), {"A": ["Save 30%", "Save 20%"]})  # and the deepest of its labels
+    assert (found["kind"], found["pct"], found["was_price"]) == ("save", 30.0, None)
+
+
+def test_outside_deals_rising_first_then_deepest_one_per_product_and_capped():
+    deals = [{"asin": "A", "rising": False, "pct": 50}, {"asin": "B", "rising": True, "pct": 5}, {"asin": "C", "rising": True, "pct": 20},
+             {"asin": "B", "rising": True, "pct": 30}, {"asin": "D", "rising": False, "pct": None}]
+    assert [(d["asin"], d["pct"]) for d in dl.rank_outside(deals)] == [("B", 30), ("C", 20), ("A", 50), ("D", None)]
+    assert len(dl.rank_outside([{"asin": str(i), "rising": True, "pct": i} for i in range(40)])) == 30
+
+
 # --- with the database -------------------------------------------------------------------------------------------------------------
 
 
@@ -161,7 +215,35 @@ async def shop(admin_conn, make_org):
                                     [(today, f"F{i}{tag}", 30 + i, []) for i in range(6)] + [(today, f"L{tag}", 20, [])]:
         await admin_conn.execute("INSERT INTO amazon_listing_snapshots (captured_on, phrase, asin, price, title, special_offers) VALUES ($1, $2, $3, $4, $5, $6)",
                                  day, quiet if asin == f"L{tag}" else phrase, asin, price, f"Listing {asin}", labels)
+    idea, other_idea, industry, key = f"air fryer {tag}", f"secret idea {tag}", f"Kitchen {tag}", f"kitchen-{tag}"
+    await admin_conn.execute("UPDATE organizations SET industries = $2 WHERE id = $1", org, [industry])
+    await admin_conn.execute("INSERT INTO products (organization_id, name, source, status, attributes) VALUES ($1, 'Unsearched idea', 'manual', 'watchlist', $2::jsonb)",
+                             org, json.dumps({"search_query": [f"unsearched idea {tag}"]}))
+    await admin_conn.execute("INSERT INTO products (organization_id, name, source, status, attributes) VALUES ($1, 'Air fryer idea', 'manual', 'watchlist', $2::jsonb)",
+                             org, json.dumps({"search_query": [idea]}))
+    other = await make_org()
+    await admin_conn.execute("INSERT INTO products (organization_id, name, source, status, attributes) VALUES ($1, 'Their idea', 'manual', 'watchlist', $2::jsonb)",
+                             other, json.dumps({"search_query": [other_idea]}))
+    for ph in (idea, other_idea):
+        for day, bought, labels in ((today - timedelta(days=7), 500, []), (today, 2000, ["Save 20%"])):
+            await admin_conn.execute("INSERT INTO amazon_listing_snapshots (captured_on, phrase, asin, price, title, special_offers, bought_past_month) "
+                                     "VALUES ($1, $2, $3, 50, $4, $5, $6)", day, ph, f"I{ph[:3].upper()}{tag}", f"Fryer {ph}", labels, bought)
+            for i in range(4):
+                await admin_conn.execute("INSERT INTO amazon_listing_snapshots (captured_on, phrase, asin, price, title) VALUES ($1, $2, $3, $4, 'Other fryer')",
+                                         day, ph, f"X{i}{ph[:3].upper()}{tag}", 45 + i)
+    for chart_key, label, chart_industry, asin, rank_then, rank_now, price_then, price_now in (
+            (key, "Kitchen", industry, f"C{tag}", 20, 4, 40, 30),  # climbed 16 and 25% cheaper
+            (key, "Kitchen", industry, f"S{tag}", 30, 10, 40, 40),  # climbed, same price; its deal label is an old one
+            (f"toys-{tag}", "Toys", f"Toys {tag}", f"T{tag}", 20, 4, 40, 30)):  # the same story in an industry the client did not choose
+        for day, rank, price in ((today - timedelta(days=7), rank_then, price_then), (today, rank_now, price_now)):
+            await admin_conn.execute("INSERT INTO amazon_bestseller_snapshots (captured_on, marketplace, list_key, list_label, industry, rank, asin, title, price) "
+                                     "VALUES ($1, 'com', $2, $3, $4, $5, $6, 'Chart item', $7)", day, chart_key, label, chart_industry, rank, asin, price)
+    for day, labels in ((today - timedelta(days=7), ["Save 30%"]), (today, [])):  # S's newest Amazon result has no deal any more
+        await admin_conn.execute("INSERT INTO amazon_listing_snapshots (captured_on, phrase, asin, price, title, special_offers) VALUES ($1, $2, $3, 40, 'Chart item', $4)",
+                                 day, f"elsewhere {tag}", f"S{tag}", labels)
     yield type("S", (), {"org": org, "pid": pid, "tag": tag, "latest": readings[1]})
+    await admin_conn.execute("DELETE FROM amazon_listing_snapshots WHERE phrase = ANY($1)", [idea, other_idea, f"elsewhere {tag}"])
+    await admin_conn.execute("DELETE FROM amazon_bestseller_snapshots WHERE list_key = ANY($1)", [key, f"toys-{tag}"])
     await admin_conn.execute("DELETE FROM price_events WHERE reading_id = ANY($1)", readings)
     await admin_conn.execute("DELETE FROM merchant_search_prices WHERE keyword = $1", phrase)
     await admin_conn.execute("DELETE FROM amazon_listing_snapshots WHERE phrase = ANY($1)", [phrase, quiet])
@@ -179,6 +261,20 @@ async def test_the_deals_page_lists_each_product_with_its_competitor_deals_deepe
     assert all(f"OWN{shop.tag}" not in (d.url or "") for d in product.deals)  # their own Amazon listing is not a competitor
     assert product.deals[0].seen_on == date.today() and product.deals[0].url == f"https://www.amazon.com/dp/A{shop.tag}"
     assert product.action.startswith("An Amazon listing at $27.00 looks like a short promotion")
+
+
+
+async def test_outside_the_catalogue_lists_the_clients_own_idea_and_chart_deals_with_their_demand_and_no_one_elses(shop):
+    async with fresh_worker_session() as db:
+        await set_tenant(db, shop.org)
+        out = await deals_router.deals(CurrentUser(user_id=uuid.uuid4(), organization_id=shop.org, role="client_admin"), db)
+    assert (out.ideas_checked, out.charts_checked) == (1, 1)  # the unsearched idea has no Amazon results yet
+    assert [(d.source, d.kind, d.pct, d.demand, d.rising) for d in out.outside] == [
+        ("best_sellers", "price_cut", 25.0, "Up 16 places to #4 on the Kitchen chart", True),
+        ("amazon", "save", 20.0, "2,000+ bought last month, up from 500", True)]
+    assert out.outside[1].where == f"Amazon results for “air fryer {shop.tag}”"
+    assert all("secret idea" not in d.where for d in out.outside)  # another client's market idea is never read
+    assert {d.asin for d in out.outside} == {f"C{shop.tag}", f"IAIR{shop.tag}"}  # not the Toys chart (not their industry), not S (its deal is over)
 
 
 async def test_a_new_competitor_markdown_is_one_alert_per_reading(shop, admin_conn, monkeypatch):

@@ -1,5 +1,8 @@
-"""The Deals page: competitor discounts on the client's own products (app/deals.py), from data already collected:
-the Google Shopping readings of the products they follow, and the Amazon search results for each catalogue product's phrase."""
+"""The Deals page (app/deals.py), from data already collected:
+  products     competitor discounts on the client's own products: the Google Shopping readings of the products they follow, and the Amazon
+               search results for each catalogue product's phrase
+  outside      deals with demand behind them outside the catalogue: the Amazon results for the client's market ideas, and the Best Sellers
+               charts of their industries. Only the client's own ideas and industries are read, never another client's phrases."""
 
 from collections import defaultdict
 from datetime import date, timedelta
@@ -11,7 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CurrentUser, get_current_user
 from app.db import get_db
-from app.deals import PER_PRODUCT, action, amazon_deals, google_discounts
+from app.bestsellers import charts_for
+from app.deals import PER_PRODUCT, action, amazon_deals, chart_deals, google_discounts, idea_deals, rank_outside
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.models import AmazonListingSnapshot, MerchantSearchPrice, Organization, Product, ProductPriceTracking
@@ -44,11 +48,22 @@ class ProductDeals(BaseModel):
     action: str
 
 
+class OutsideDeal(Deal):
+    source: str  # amazon | best_sellers
+    asin: str
+    where: str  # the market idea's Amazon results, or the chart
+    demand: str  # what shows demand behind the deal
+    rising: bool  # bought more than at the check before, or climbing the chart
+
+
 class DealsOut(BaseModel):
     currency: str | None
     followed: int  # products whose Google Shopping prices are followed
     amazon_checked: int  # catalogue products whose phrase has Amazon results
     products: list[ProductDeals]
+    ideas_checked: int  # market ideas whose phrase has Amazon results
+    charts_checked: int  # Best Sellers charts of the client's industries
+    outside: list[OutsideDeal]
 
 
 async def _google(db: AsyncSession, tracking: ProductPriceTracking) -> list[dict]:
@@ -72,7 +87,8 @@ async def _amazon(db: AsyncSession, phrases: set[str]) -> dict[str, list[dict]]:
                              )).scalars().all() if phrases else []
     days: dict[str, dict[date, list[dict]]] = defaultdict(lambda: defaultdict(list))
     for r in rows:
-        days[r.phrase][r.captured_on].append({"asin": r.asin, "title": r.title, "price": r.price, "special_offers": r.special_offers})
+        days[r.phrase][r.captured_on].append({"asin": r.asin, "title": r.title, "price": r.price, "special_offers": r.special_offers,
+                                              "bought_past_month": r.bought_past_month, "best_seller": r.best_seller})
     out = {}
     for phrase, by_day in days.items():
         newest, *older = sorted(by_day, reverse=True)
@@ -85,10 +101,12 @@ async def deals(current_user: CurrentUser = Depends(get_current_user), db: Async
     org = await db.get(Organization, current_user.organization_id)
     if org is None:
         raise HTTPException(status_code=404, detail="Organization not found")
-    products = (await db.execute(select(Product).where(Product.status != WATCH_STATUS))).scalars().all()
+    everything = (await db.execute(select(Product))).scalars().all()
+    products = [p for p in everything if p.status != WATCH_STATUS]
     trackings = {t.product_id: t for t in (await db.execute(select(ProductPriceTracking).where(ProductPriceTracking.status == "active"))).scalars()}
     phrase_of = {p.id: search_keyword(p) for p in products}
-    amazon = await _amazon(db, {ph for ph in phrase_of.values() if ph})
+    ideas = {ph for p in everything if p.status == WATCH_STATUS and (ph := search_keyword(p))} - set(phrase_of.values())
+    amazon = await _amazon(db, {ph for ph in phrase_of.values() if ph} | ideas)
 
     out: list[ProductDeals] = []
     for product in products:
@@ -104,4 +122,22 @@ async def deals(current_user: CurrentUser = Depends(get_current_user), db: Async
         out.append(ProductDeals(product_id=str(product.id), name=product.name, own_price=own_price, deals=[Deal(**d) for d in found[:PER_PRODUCT]],
                                 action=action(found, own_price, org.currency)))
     out.sort(key=lambda p: -(p.deals[0].pct or 0))
-    return DealsOut(currency=org.currency, followed=len(trackings), amazon_checked=sum(1 for p in products if phrase_of[p.id] in amazon), products=out)
+
+    catalog_asins = {x for p in products for x in (p.external_id, p.sku) if x}
+    outside = [{**d, "seen_on": amazon[ph][0]} for ph in ideas if ph in amazon for d in idea_deals(ph, amazon[ph][1], amazon[ph][2], catalog_asins)]
+    charts = await charts_for(db, list(org.industries)) if org.industries else []
+    labels = await _labels(db, {i.asin for c in charts for i in c.items})
+    outside += [{**d, "seen_on": chart.captured_on} for chart in charts for d in chart_deals(chart, labels, catalog_asins)]
+    return DealsOut(currency=org.currency, followed=len(trackings), amazon_checked=sum(1 for p in products if phrase_of[p.id] in amazon), products=out,
+                    ideas_checked=sum(1 for ph in ideas if ph in amazon), charts_checked=len(charts), outside=[OutsideDeal(**d) for d in rank_outside(outside)])
+
+
+async def _labels(db: AsyncSession, asins: set[str]) -> dict[str, list[str]]:
+    """{asin: the deal labels of its newest Amazon result} for chart products that showed up in an Amazon search lately."""
+    snap = AmazonListingSnapshot
+    rows = (await db.execute(select(snap.asin, snap.special_offers).where(snap.asin.in_(asins), snap.captured_on >= date.today() - timedelta(days=AMAZON_DAYS))
+                             .order_by(snap.captured_on.desc()))).all() if asins else []
+    out: dict[str, list[str]] = {}
+    for asin, offers in rows:
+        out.setdefault(asin, offers)
+    return out

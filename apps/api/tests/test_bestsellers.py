@@ -26,7 +26,7 @@ def row(asin, rank, n, key="pet-supplies", label="Pet Supplies", industry="Pet S
 def test_each_product_shows_how_far_it_moved_and_which_are_new_on_the_chart():
     (chart,) = build_charts([
         row("B000000003", 3, 1), row("B000000001", 1, 1), row("B000000004", 4, 1), row("B000000002", 2, 1),  # the newest snapshot, in no particular order
-        row("B000000002", 1, 2), row("B000000001", 5, 2), row("B000000009", 3, 2),  # the one before: B3 and B4 were not there; B9 dropped off
+        row("B000000002", 1, 2), row("B000000001", 5, 2, price=Decimal("29.99")), row("B000000009", 3, 2),  # the one before: B3 and B4 were not there; B9 dropped off
     ], ["Pet Supplies"])
     by_asin = {i.asin: i for i in chart.items}
     assert [i.rank for i in chart.items] == [1, 2, 3, 4]
@@ -34,6 +34,7 @@ def test_each_product_shows_how_far_it_moved_and_which_are_new_on_the_chart():
     assert (by_asin["B000000002"].previous_rank, by_asin["B000000002"].change) == (1, -1)  # fell one place
     assert (by_asin["B000000003"].previous_rank, by_asin["B000000003"].change, by_asin["B000000003"].new_on_chart) == (None, None, True)
     assert by_asin["B000000004"].new_on_chart is True
+    assert (by_asin["B000000001"].previous_price, by_asin["B000000003"].previous_price) == (29.99, None)  # last week's price, for price cuts
     assert "B000000009" not in by_asin  # a product that left the chart is not shown
     assert (chart.captured_on, chart.previous_on) == (NEW, PREV)
 

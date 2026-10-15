@@ -1951,7 +1951,7 @@ export function getUpside(token: string) {
 
 /** A competitor offer on a deal (apps/api/app/deals.py): a Google Shopping markdown or cut, or an Amazon coupon, saving, Prime price or cut. */
 export interface Deal {
-  source: "google_shopping" | "amazon";
+  source: "google_shopping" | "amazon" | "best_sellers";
   kind: "marked_down" | "price_cut" | "coupon" | "save" | "prime" | "deal";
   seller: string | null;
   title: string | null;
@@ -1974,11 +1974,22 @@ export interface ProductDeals {
   action: string;
 }
 
+/** A deal outside the catalogue with demand behind it: a market idea's Amazon result, or a product climbing a Best Sellers chart. */
+export interface OutsideDeal extends Deal {
+  asin: string;
+  where: string;
+  demand: string;
+  rising: boolean;
+}
+
 export interface Deals {
   currency: string | null;
   followed: number;
   amazon_checked: number;
   products: ProductDeals[];
+  ideas_checked: number;
+  charts_checked: number;
+  outside: OutsideDeal[];
 }
 
 export function getDeals(token: string) {
