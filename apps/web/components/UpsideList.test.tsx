@@ -15,9 +15,9 @@ const item = (over: Partial<UpsideItem> = {}): UpsideItem => ({
   social_growth_pct: { tiktok: 12.5 }, views_per_day: 806293, creator_mentions: null, mentioned_by: [], supplier_cost: 6, cost_is_default: true, referral_fee: 3, fulfilment_fee: 5.5,
   unit_margin: 5.5, monthly_upside: 22000, sales_speed: 92, virality: 80, returns: 96, score: 89, parts_used: 3,
   breakdown: [
-    { part: "sales_speed", name: "bought", value: 4000, percentile: 95, ranked_among: "products" }, { part: "sales_speed", name: "sales_growth", value: 3, percentile: 99, ranked_among: "products" },
-    { part: "virality", name: "hashtag_growth", value: 12.5, percentile: 80, ranked_among: "phrases" }, { part: "virality", name: "creator_mentions", value: null, percentile: null, ranked_among: "products" },
-    { part: "returns", name: "upside", value: 22000, percentile: 96, ranked_among: "products" },
+    { part: "sales_speed", name: "bought", value: 4000, percentile: 95 }, { part: "sales_speed", name: "sales_growth", value: 3, percentile: 99 },
+    { part: "virality", name: "velocity", value: 0.4, percentile: null, weight: 0.3 }, { part: "virality", name: "volatility_penalty", value: 0.2, percentile: null, weight: -0.15 },
+    { part: "returns", name: "upside", value: 22000, percentile: 96 },
   ], stage: "Rising", stage_reason: "monthly sales +300%", ...over,
 });
 
@@ -88,13 +88,14 @@ describe("UpsideList", () => {
 
 describe("Breakdown", () => {
   it("shows each measurement's value and rank, the part as their average, and the score sum", () => {
-    render(<Breakdown item={item({ virality: null, score: 71 })} />);
+    render(<Breakdown item={item({ virality: 39, score: 66 })} />);
     expect(screen.getByText("4,000 · rank 95/100")).toBeTruthy();
     expect(screen.getByText("+300% · rank 99/100")).toBeTruthy();
-    expect(screen.getByText("+12.5% · rank 80/100 of all phrases")).toBeTruthy();
-    expect(screen.getAllByText("no data").length).toBe(1);
-    expect(screen.getByText("no data → counts as 50")).toBeTruthy();
-    expect(screen.getByText(/\(92 \+ 50\) ÷ 2 = 71\. Est\. returns is shown for reference and is not part of the score/)).toBeTruthy();
+    expect(screen.getByText("0.40 × 30%")).toBeTruthy();
+    expect(screen.getByText("0.20 × −15%")).toBeTruthy();
+    expect(screen.getByText("39/100 = 100 × the sum below")).toBeTruthy();
+    expect(screen.getByText(/\(92 \+ 39\) ÷ 2 = 66\. Est\. returns is shown for reference and is not part of the score/)).toBeTruthy();
+    expect(screen.getByText(/Virality is the trend-strength formula for “slow feeder bowl”/)).toBeTruthy();
   });
 });
 

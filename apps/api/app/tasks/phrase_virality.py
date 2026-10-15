@@ -1,0 +1,97 @@
+"""Celery task: compute_phrase_virality — the virality formula (app/phrase_virality.py) for every client search phrase
+(collector_seed_keywords), daily. Buying-language labels are asked of the AI for at most INTENT_PER_PHRASE new signals a phrase a run
+(each answer is kept on the signal, as the trend score does), and novelty once every 30 days."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime, timezone
+
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from app import phrase_virality as pv
+from app.db import fresh_worker_session
+from app.jobs import track_job
+from app.llm import PURCHASE_INTENT_TAXONOMY, get_llm_client
+from app.models import CollectorSeedKeyword, PhraseVirality, RawSignal, ScoringRule
+from app.scoring_calibration import calibration_value
+from app.worker import celery_app
+
+logger = logging.getLogger(__name__)
+INTENT_PER_PHRASE = 40
+INTENT_CONCURRENCY = 6
+
+
+@celery_app.task(name="app.tasks.phrase_virality.compute_phrase_virality_task")
+def compute_phrase_virality_task() -> dict:
+    return asyncio.run(compute_phrase_virality())
+
+
+async def _intent(signals: list[RawSignal]) -> float:
+    """Share of signals with buying language; unlabelled ones (newest first, up to INTENT_PER_PHRASE) are labelled now. 0.5 when none are."""
+    unknown = sorted((s for s in signals if s.has_purchase_intent is None), key=lambda s: s.ingested_at or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+    gate = asyncio.Semaphore(INTENT_CONCURRENCY)
+
+    async def label(signal: RawSignal) -> None:
+        async with gate:
+            try:
+                result = await get_llm_client().classify(signal.raw_text, PURCHASE_INTENT_TAXONOMY, multi_label=False, max_labels=1)
+                signal.has_purchase_intent = "purchase_intent" in result.labels
+            except Exception:  # noqa: BLE001 — left unknown, out of the share
+                pass
+
+    await asyncio.gather(*(label(s) for s in unknown[:INTENT_PER_PHRASE]))
+    known = [s.has_purchase_intent for s in signals if s.has_purchase_intent is not None]
+    return sum(known) / len(known) if known else 0.5
+
+
+async def phrase_row(db, phrase: str, weights: dict, calibration: dict | None, now: datetime) -> dict:
+    signals = (await db.execute(select(RawSignal).where(RawSignal.query == phrase, RawSignal.is_spam.is_(False)))).scalars().all()
+    seen = [s.observed_at or s.ingested_at for s in signals if (s.observed_at or s.ingested_at)]
+    previous = await db.get(PhraseVirality, phrase)
+    if previous is not None and pv.novelty_is_fresh(previous.novelty_scored_at, now):
+        novelty, novelty_at = previous.novelty, previous.novelty_scored_at
+    else:
+        try:
+            novelty, novelty_at = pv.clamp01(await get_llm_client().score_novelty(phrase)), now
+        except Exception:  # noqa: BLE001 — neutral, asked again next run
+            novelty, novelty_at = 0.5, None
+    inputs = {
+        "velocity": pv.velocity(seen, now, calibration_value(calibration, "velocity_reference")),
+        "persistence": pv.persistence(seen, now, calibration_value(calibration, "persistence_days")),
+        "source_confirmation": pv.source_confirmation([s.source for s in signals]),
+        "commercial_intent": await _intent(signals) if signals else 0.5,
+        "novelty": novelty,
+        "volatility_penalty": pv.volatility(seen, now),
+    }
+    return {"phrase": phrase, "signals": len(signals), **inputs, "novelty_scored_at": novelty_at, "score": pv.score(inputs, weights), "computed_at": now}
+
+
+@track_job("compute_phrase_virality")
+async def compute_phrase_virality() -> dict:
+    now = datetime.now(timezone.utc)
+    async with fresh_worker_session() as db:
+        rule = await db.scalar(select(ScoringRule).where(ScoringRule.active.is_(True)))
+        if rule is None:
+            raise RuntimeError("No active scoring_rules version — BR-018 requires one at all times")
+        weights, calibration = rule.params_json["trend_strength"], rule.params_json.get("calibration")
+        phrases = (await db.execute(select(CollectorSeedKeyword.keyword).order_by(CollectorSeedKeyword.rank))).scalars().all()
+    done, failed = 0, 0
+    for phrase in phrases:
+        try:
+            async with fresh_worker_session() as db:
+                row = await phrase_row(db, phrase, weights, calibration, now)
+                stmt = pg_insert(PhraseVirality).values(**row)
+                await db.execute(stmt.on_conflict_do_update(index_elements=["phrase"], set_={k: stmt.excluded[k] for k in row if k != "phrase"}))
+                await db.commit()  # also keeps the intent labels set on the signals
+                done += 1
+        except Exception:  # noqa: BLE001 — one phrase's failure does not stop the others
+            logger.exception("phrase virality failed for %r", phrase)
+            failed += 1
+    async with fresh_worker_session() as db:  # phrases no client searches any more
+        await db.execute(PhraseVirality.__table__.delete().where(PhraseVirality.phrase.not_in(select(CollectorSeedKeyword.keyword))))
+        await db.commit()
+        kept = await db.scalar(select(func.count()).select_from(PhraseVirality))
+    return {"phrases": len(phrases), "computed": done, "failed": failed, "kept": kept}

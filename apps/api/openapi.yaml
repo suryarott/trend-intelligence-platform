@@ -6045,16 +6045,17 @@ components:
           - type: integer
           - type: 'null'
           title: Percentile
-        ranked_among:
-          type: string
-          title: Ranked Among
+        weight:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Weight
       type: object
       required:
       - part
       - name
       - value
       - percentile
-      - ranked_among
       title: Measurement
     NewsArticleOut:
       properties:

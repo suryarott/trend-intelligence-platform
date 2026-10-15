@@ -4,12 +4,11 @@ shown beside the score but are not part of it (owner, 2026-10-14).
 
   sales speed  Amazon's rounded "bought in the past month", its change since a snapshot 5+ days older, reviews gained a day, and the
                product's Best Sellers chart rank and how many places it climbed (amazon_listing_snapshots, amazon_bestseller_snapshots)
-  virality     weekly growth in posts under the product phrase's hashtags (TikTok, Instagram) and views a day of its newest videos
-               (insights.social_readings), each ranked against EVERY tracked phrase (not the client's candidates: the listings under one
-               phrase share its readings, so ranked against each other they all sat at 50), and how many tracked e-commerce creators
-               posted about the phrase in the last 14 days (tracked_creators, apps/ingestion-engine app/connectors/creator_tracking.py).
-               A chart product has no search phrase: it borrows the longest of the client's phrases whose every word is in its title
-               ("... Clumping Clay Cat Litter" -> "cat litter"), shown as `social_phrase`
+  virality     the trend-strength formula for the product's phrase (app/phrase_virality.py, stored daily in phrase_virality):
+               velocity 30%, persistence 20%, source confirmation 20%, commercial intent 15%, novelty 10%, volatility -15%. It is a
+               0-100 score on its own, not a rank. Hashtag growth, video views a day and tracked creators' posts are shown beside it as
+               evidence. A chart product has no search phrase: it borrows the longest of the client's phrases whose every word is in its
+               title ("... Clumping Clay Cat Litter" -> "cat litter"), shown as `social_phrase`
   returns      estimated monthly upside: (price - Amazon referral fee - fulfilment fee - supplier cost) x bought in the past month
 
 Candidates: the Best Sellers charts of the industries the client chose, and the Amazon listings found for their industries' market ideas.
@@ -41,8 +40,7 @@ from app.bestsellers import charts_for
 from app.insights import social_readings
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
-from app.models import AmazonListingSnapshot, Organization, Product, RawSignal, SocialHashtagCounter, UpsideCost, UpsidePick
-from app.virality import weekly_growth_pct
+from app.models import AmazonListingSnapshot, Organization, PhraseVirality, Product, RawSignal, ScoringRule, UpsideCost, UpsidePick
 
 REFERRAL_FEE = 0.15
 DEFAULT_COST_SHARE = 0.30
@@ -61,7 +59,7 @@ CHECK_DAYS = 28
 MIN_CHECKED = 30  # checked picks before the score stops being "not yet checked"
 PARTS = {  # part -> the measurements it averages (each a percentile among the client's candidates)
     "sales_speed": ("bought", "sales_growth", "reviews_per_day", "chart_place", "chart_climb"),
-    "virality": ("hashtag_growth", "views_per_day", "creator_mentions"),
+    "virality": ("velocity", "persistence", "source_confirmation", "commercial_intent", "novelty", "volatility_penalty"),  # the formula's inputs
     "returns": ("upside",),
 }
 
@@ -85,9 +83,6 @@ def percentiles(values: dict[str, float | None]) -> dict[str, float]:
     return out
 
 
-PANEL_RANKED = {"hashtag_growth", "views_per_day"}  # ranked against every tracked phrase
-
-
 def _words(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", text.lower()))
 
@@ -97,25 +92,6 @@ def phrase_in_title(title: str, phrases: set[str]) -> str | None:
     words = _words(title)
     found = [p for p in phrases if _words(p) and _words(p) <= words]
     return max(found, key=lambda p: (len(_words(p)), p)) if found else None
-
-
-def panel_percentile(value: float | None, panel: list[float]) -> float | None:
-    """Where a value sits among every tracked phrase's values (ties share the middle), None without a value or a panel."""
-    if value is None or not panel:
-        return None
-    ordered = sorted(panel)
-    below, equal = bisect_left(ordered, value), bisect_right(ordered, value) - bisect_left(ordered, value)
-    return 100 * (below + equal / 2) / len(ordered)
-
-
-async def hashtag_growth_panel(db) -> list[float]:
-    """The weekly post growth of every counted hashtag that has two counts 5+ days apart, on every platform."""
-    series: dict[tuple[str, str], list[tuple[date, int]]] = {}
-    for platform, tag, day, posts in (await db.execute(
-        select(SocialHashtagCounter.platform, SocialHashtagCounter.hashtag, SocialHashtagCounter.captured_on, SocialHashtagCounter.posts_total)
-    )).all():
-        series.setdefault((platform, tag), []).append((day, posts))
-    return [g for snaps in series.values() if (g := weekly_growth_pct(snaps)) is not None]
 
 
 def mentions(phrase: str, posts: list[tuple[str, str]]) -> list[str]:
@@ -165,8 +141,8 @@ class Measurement(BaseModel):
     part: str  # sales_speed | virality | returns
     name: str  # bought, sales_growth, ... (PARTS)
     value: float | None  # the raw measurement; None = no data
-    percentile: int | None  # its rank, 0-100
-    ranked_among: str  # "products" (this client's candidates) or "phrases" (every tracked phrase)
+    percentile: int | None  # its rank among this client's products, 0-100 (sales speed and returns)
+    weight: float | None = None  # its weight in the virality formula (virality inputs, value 0-1)
 
 
 class UpsideItem(BaseModel):
@@ -282,7 +258,10 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
     for c in cands.values():
         c["social_phrase"] = c["phrase"] or phrase_in_title(c["title"], all_phrases)
     socials = await social_readings(db, sorted({c["social_phrase"] for c in cands.values() if c["social_phrase"]}), datetime.now(timezone.utc))
-    growth_panel = await hashtag_growth_panel(db)
+    formula = {r.phrase: r for r in (await db.execute(
+        select(PhraseVirality).where(PhraseVirality.phrase.in_({c["social_phrase"] for c in cands.values() if c["social_phrase"]}))
+    )).scalars().all()}
+    weights = await _strength_weights(db)
     creator_posts = [(handle, text or "") for handle, text in (await db.execute(
         select(RawSignal.query, RawSignal.raw_text).where(
             RawSignal.query_set_version.like(CREATOR_TRACKING), RawSignal.ingested_at >= datetime.now(timezone.utc) - timedelta(days=CREATOR_DAYS))
@@ -317,14 +296,7 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
             "upside": c["monthly_upside"],
         }
     ranks = {name: percentiles({a: s[name] for a, s in signals.items()}) for name in next(iter(signals.values()), {})}
-    for asin, c in cands.items():  # the phrase-level readings, ranked against every tracked phrase instead
-        reading = socials.get(c["social_phrase"]) if c["social_phrase"] else None
-        ranks["hashtag_growth"][asin] = panel_percentile(signals[asin]["hashtag_growth"], growth_panel)
-        reach = reading["reach"] if reading else {}
-        ranks["views_per_day"][asin] = 100 * (reach["of"] - reach["rank"] + 0.5) / reach["of"] if reach.get("rank") and reach.get("of") else None
-        for name in PANEL_RANKED:
-            if ranks[name][asin] is None:
-                del ranks[name][asin]
+
 
     items = []
     for asin, c in cands.items():
@@ -332,10 +304,15 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
             value = _mean([ranks[n].get(asin) for n in names])
             return None if value is None else round(value)
 
-        sales, virality, returns = (part(PARTS[p]) for p in ("sales_speed", "virality", "returns"))
-        breakdown = [Measurement(part=p, name=n, value=signals[asin][n], percentile=None if ranks[n].get(asin) is None else round(ranks[n][asin]),
-                                 ranked_among="phrases" if n in PANEL_RANKED else "products")
-                     for p, names in PARTS.items() for n in names]
+        sales, returns = part(PARTS["sales_speed"]), part(PARTS["returns"])
+        row = formula.get(c["social_phrase"]) if c["social_phrase"] else None
+        virality = round(row.score) if row is not None and row.signals else None  # a phrase with no signals has nothing to measure
+        breakdown = [
+            Measurement(part=p, name=n, value=None if virality is None else round(getattr(row, n), 3), percentile=None, weight=weights.get(n))
+            if p == "virality" else
+            Measurement(part=p, name=n, value=signals[asin][n], percentile=None if ranks[n].get(asin) is None else round(ranks[n][asin]))
+            for p, names in PARTS.items() for n in names
+        ]
         parts = [p for p in (sales, virality) if p is not None]
         if not parts:
             continue
@@ -355,6 +332,12 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
             seen.add(family)
             unique.append(item)
     return UpsideOut(industries=industries, candidates=len(unique), items=unique[:LIST_SIZE], checks=await checks(db))
+
+
+async def _strength_weights(db) -> dict[str, float]:
+    """The active scoring rules' trend_strength weights: the virality formula's, so Admin -> Scoring Rules moves both."""
+    rule = await db.scalar(select(ScoringRule).where(ScoringRule.active.is_(True)))
+    return dict(rule.params_json["trend_strength"]) if rule else {}
 
 
 async def checks(db) -> Checks:

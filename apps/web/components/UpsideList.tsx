@@ -40,9 +40,12 @@ const MEASUREMENT: Record<string, { label: string; format: (v: number) => string
   reviews_per_day: { label: "Reviews gained a day", format: (v) => `${v}` },
   chart_place: { label: "Best Sellers chart place", format: (v) => `#${-v}` },
   chart_climb: { label: "Places climbed on the chart", format: (v) => (v >= 0 ? `+${v}` : `${v}`) },
-  hashtag_growth: { label: "Hashtag posts, weekly growth (best platform)", format: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}%` },
-  views_per_day: { label: "Video views a day (newest videos)", format: (v) => n(v) },
-  creator_mentions: { label: "Tracked creators who posted about it (14 days)", format: (v) => n(v) },
+  velocity: { label: "Velocity: signals a day over 7 days (5 a day = 1)", format: (v) => v.toFixed(2) },
+  persistence: { label: "Persistence: days since first seen ÷ 90", format: (v) => v.toFixed(2) },
+  source_confirmation: { label: "Source confirmation: of Google Trends, DataForSEO, Apify", format: (v) => v.toFixed(2) },
+  commercial_intent: { label: "Commercial intent: share with buying language (AI)", format: (v) => v.toFixed(2) },
+  novelty: { label: "Novelty: how new the idea is (AI)", format: (v) => v.toFixed(2) },
+  volatility_penalty: { label: "Volatility: week-to-week swings over 8 weeks", format: (v) => v.toFixed(2) },
   upside: { label: "Estimated monthly upside", format: (v) => usd(v) },
 };
 const PART_LABEL: Record<UpsideMeasurement["part"], string> = { sales_speed: "Sales speed", virality: "Virality", returns: "Est. returns" };
@@ -54,18 +57,18 @@ export function Breakdown({ item }: { item: UpsideItem }) {
     <div className="space-y-2 rounded-lg bg-black/20 p-3 text-[11px]">
       {parts.map(({ part, rows }) => (
         <div key={part}>
-          <div className="flex justify-between font-medium text-white/70"><span>{PART_LABEL[part]}</span><span className="font-mono">{item[part] == null ? "no data → counts as 50" : `${item[part]}/100 = average of the ranks below`}</span></div>
+          <div className="flex justify-between font-medium text-white/70"><span>{PART_LABEL[part]}{part === "returns" ? " (not in the score)" : ""}</span><span className="font-mono">{item[part] == null ? (part === "returns" ? "no data" : "no data → counts as 50") : part === "virality" ? `${item[part]}/100 = 100 × the sum below` : `${item[part]}/100 = average of the ranks below`}</span></div>
           <ul className="mt-1 space-y-0.5">
             {rows.map((m) => (
               <li key={m.name} className="flex justify-between gap-3 text-white/45">
                 <span>{MEASUREMENT[m.name]?.label ?? m.name}</span>
-                <span className="shrink-0 font-mono text-white/60">{m.value == null ? "no data" : `${MEASUREMENT[m.name]?.format(m.value) ?? m.value} · rank ${m.percentile}/100${m.ranked_among === "phrases" ? " of all phrases" : ""}`}</span>
+                <span className="shrink-0 font-mono text-white/60">{m.value == null ? "no data" : m.weight != null ? `${MEASUREMENT[m.name]?.format(m.value) ?? m.value} × ${m.weight > 0 ? "" : "−"}${Math.round(Math.abs(m.weight) * 100)}%` : `${MEASUREMENT[m.name]?.format(m.value) ?? m.value} · rank ${m.percentile}/100`}</span>
               </li>
             ))}
           </ul>
         </div>
       ))}
-      <p className="border-t border-white/[0.06] pt-2 text-white/40">Score = (sales speed + virality) ÷ 2 = ({item.sales_speed ?? 50} + {item.virality ?? 50}) ÷ 2 = {item.score}. Est. returns is shown for reference and is not part of the score. A rank is where the value sits among the products in this list, or for “of all phrases” among every phrase we track (100 = highest): the products under one phrase share its social readings.</p>
+      <p className="border-t border-white/[0.06] pt-2 text-white/40">Score = (sales speed + virality) ÷ 2 = ({item.sales_speed ?? 50} + {item.virality ?? 50}) ÷ 2 = {item.score}. Est. returns is shown for reference and is not part of the score. A rank is where the value sits among the products in this list (100 = highest). Virality is the trend-strength formula for {item.social_phrase ? `“${item.social_phrase}”` : "the product's phrase"}, from the signals we collect for it, so every product under one phrase shares it.</p>
     </div>
   );
 }

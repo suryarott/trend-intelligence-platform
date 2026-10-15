@@ -201,8 +201,8 @@ async def test_tracked_creators_posting_about_the_idea_raise_its_virality(market
         after = {i.asin: i for i in (await read(market["a"])).items}
         fast = after[asins["FAST"]]
         assert (fast.creator_mentions, fast.mentioned_by) == (2, ["zzana", "zzben"])
-        assert after[asins["CHRT"]].creator_mentions is None  # a chart product has no phrase to look for
-        assert fast.virality is not None and before[asins["FAST"]].virality is None
+        assert after[asins["CHRT"]].creator_mentions is None  # its title names no phrase
+        assert fast.virality == before[asins["FAST"]].virality  # shown as evidence: not part of the virality formula
     finally:
         await admin_conn.execute("DELETE FROM raw_signals WHERE external_id LIKE $1", f"zzcr-{tag}-%")
 
@@ -210,13 +210,13 @@ async def test_tracked_creators_posting_about_the_idea_raise_its_virality(market
 async def test_every_card_carries_the_measurements_its_parts_are_averaged_from(market):
     for item in (await read(market["a"])).items:
         assert [(m.part, m.name) for m in item.breakdown] == [(p, n) for p, names in upside.PARTS.items() for n in names]
-        for part in upside.PARTS:
+        for part in ("sales_speed", "returns"):  # averaged ranks; virality is the formula (its own test)
             known = [m.percentile for m in item.breakdown if m.part == part and m.percentile is not None]
             # the part is the rounded mean of its measurements' unrounded percentiles: within one point of the rounded ones' mean
             assert (getattr(item, part) is None) == (not known)
             if known:
                 assert abs(getattr(item, part) - sum(known) / len(known)) <= 1
-            assert all((m.value is None) == (m.percentile is None) for m in item.breakdown)
+            assert all((m.value is None) == (m.percentile is None) for m in item.breakdown if m.part != "virality")
     fast = next(i for i in (await read(market["a"])).items if i.asin == market["asins"]["FAST"])
     bought = next(m for m in fast.breakdown if m.name == "bought")
     assert (bought.value, bought.part) == (4000, "sales_speed")
@@ -359,31 +359,25 @@ def test_a_chart_title_borrows_the_most_specific_phrase_it_contains():
     assert upside.phrase_in_title("Stainless Water Bottle", phrases) is None
 
 
-def test_panel_percentile_ranks_against_every_tracked_phrase():
-    panel = [-5.0, 0.0, 2.0, 10.0]
-    assert upside.panel_percentile(10.0, panel) == 87.5 and upside.panel_percentile(-5.0, panel) == 12.5
-    assert upside.panel_percentile(3.0, panel) == 75.0  # between values: above three of four
-    assert upside.panel_percentile(None, panel) is None and upside.panel_percentile(1.0, []) is None
 
 
-async def test_virality_tells_phrases_apart_and_a_chart_product_reads_the_phrase_in_its_title(market, admin_conn):
+async def test_virality_is_the_formula_score_of_the_phrase_with_its_inputs_and_weights(market, admin_conn):
     a, org = market["asins"], market["a"]
     idea = await admin_conn.fetchval("SELECT phrase FROM amazon_listing_snapshots WHERE asin = $1 LIMIT 1", a["FAST"])
-    tag = idea.replace(" ", "")
-    quiet = f"quiet{tag}"
-    for platform, hashtag, days_ago, posts in [("tiktok", tag, 7, 1000), ("tiktok", tag, 0, 1500),  # the idea's hashtag: +50% a week
-                                               ("tiktok", quiet, 7, 1000), ("tiktok", quiet, 0, 1001)]:  # another tracked phrase: flat
-        await admin_conn.execute(
-            "INSERT INTO social_hashtag_counters (platform, hashtag, posts_total, captured_on) VALUES ($1, $2, $3, current_date - $4::int)", platform, hashtag, posts, days_ago)
+    await admin_conn.execute(
+        "INSERT INTO phrase_virality (phrase, signals, velocity, persistence, source_confirmation, commercial_intent, novelty, volatility_penalty, score) "
+        "VALUES ($1, 12, 0.4, 0.5, 0.667, 0.25, 0.6, 0.2, 39.1)", idea)
     await admin_conn.execute("UPDATE amazon_bestseller_snapshots SET title = $2 WHERE asin = $1", a["CHRT"], f"Deluxe {idea.title()} for big dogs")
     try:
         by = {i.asin: i for i in (await read(org)).items}
         fast, chart = by[a["FAST"]], by[a["CHRT"]]
-        growth = next(m for m in fast.breakdown if m.name == "hashtag_growth")
-        assert (growth.value, growth.ranked_among) == (50.0, "phrases") and growth.percentile >= 75  # well above the flat tag, not a tie at 50
-        assert fast.virality is not None and fast.virality > 50
-        assert (chart.phrase, chart.social_phrase) == (None, idea)  # not found under it, but its title names it
-        assert next(m for m in chart.breakdown if m.name == "hashtag_growth").value == 50.0
-        assert next(m for m in fast.breakdown if m.name == "bought").ranked_among == "products"
+        assert fast.virality == 39 and fast.score == round((fast.sales_speed + 39) / 2)
+        inputs = {m.name: (m.value, m.weight) for m in fast.breakdown if m.part == "virality"}
+        assert inputs == {"velocity": (0.4, 0.30), "persistence": (0.5, 0.20), "source_confirmation": (0.667, 0.20),
+                          "commercial_intent": (0.25, 0.15), "novelty": (0.6, 0.10), "volatility_penalty": (0.2, -0.15)}
+        assert (chart.phrase, chart.social_phrase, chart.virality) == (None, idea, 39)  # its title names the idea
+        assert by[a["SLOW"]].virality == 39  # the same phrase, the same virality: measured on the phrase
+        await admin_conn.execute("UPDATE phrase_virality SET signals = 0 WHERE phrase = $1", idea)
+        assert next(i for i in (await read(org)).items if i.asin == a["FAST"]).virality is None  # nothing measured: no data, counts as 50
     finally:
-        await admin_conn.execute("DELETE FROM social_hashtag_counters WHERE hashtag IN ($1, $2)", tag, quiet)
+        await admin_conn.execute("DELETE FROM phrase_virality WHERE phrase = $1", idea)

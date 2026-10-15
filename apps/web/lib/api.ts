@@ -1932,8 +1932,8 @@ export interface UpsideMeasurement {
   part: "sales_speed" | "virality" | "returns";
   name: string;
   value: number | null; // null = no data
-  percentile: number | null; // its rank, 0-100
-  ranked_among: "products" | "phrases"; // this client's products, or every tracked phrase
+  percentile: number | null; // its rank among this client's products, 0-100 (sales speed, returns)
+  weight?: number | null; // its weight in the virality formula (virality inputs, value 0-1)
 }
 
 export interface Upside {

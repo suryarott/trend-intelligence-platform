@@ -135,6 +135,11 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.upside_picks.record_upside_picks_task",
         "schedule": crontab(minute=0, hour=8, day_of_week=1),
     },
+    "compute-phrase-virality": {
+        # The trend-strength virality formula for every client phrase (app/tasks/phrase_virality.py), read by the upside list.
+        "task": "app.tasks.phrase_virality.compute_phrase_virality_task",
+        "schedule": crontab(minute=15, hour=10),
+    },
     "check-upside-picks": {
         # Compares the upside picks of 28+ days ago with Amazon now (app/tasks/upside_picks.py). Idempotent: each pick is checked once.
         "task": "app.tasks.upside_picks.check_upside_picks_task",
@@ -225,3 +230,4 @@ from app.tasks import sentiment  # noqa: E402,F401 — registers label_review_se
 from app.tasks import shopify_sync  # noqa: E402,F401 — registers sync_shopify_orders_task (Sprint 13)
 from app.tasks import sources  # noqa: E402,F401 — registers source_health_check_task
 from app.tasks import upside_picks  # noqa: E402,F401 — registers record_upside_picks_task
+from app.tasks import phrase_virality  # noqa: E402,F401 — registers compute_phrase_virality_task

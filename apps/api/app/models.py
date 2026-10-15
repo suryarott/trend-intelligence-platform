@@ -1497,6 +1497,24 @@ class UpsidePick(Base):
     outcome: Mapped[str | None] = mapped_column(String, nullable=True)  # rose | held | fell | gone | no_data
 
 
+class PhraseVirality(Base):
+    """Migration 0073 — the trend-strength virality formula for one client search phrase (app/phrase_virality.py). Platform-wide."""
+
+    __tablename__ = "phrase_virality"
+
+    phrase: Mapped[str] = mapped_column(String, primary_key=True)
+    computed_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    signals: Mapped[int] = mapped_column(Integer, nullable=False)
+    velocity: Mapped[float] = mapped_column(Float, nullable=False)
+    persistence: Mapped[float] = mapped_column(Float, nullable=False)
+    source_confirmation: Mapped[float] = mapped_column(Float, nullable=False)
+    commercial_intent: Mapped[float] = mapped_column(Float, nullable=False)
+    novelty: Mapped[float] = mapped_column(Float, nullable=False)
+    novelty_scored_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    volatility_penalty: Mapped[float] = mapped_column(Float, nullable=False)
+    score: Mapped[float] = mapped_column(Float, nullable=False)
+
+
 class AmazonBestsellerSnapshot(Base):
     """Migration 0068 — Amazon US Best Sellers charts, one row per product per chart per collection (written by apps/ingestion-engine;
     read here by app/bestsellers.py and the upside 28-day check). Public data, no RLS."""
