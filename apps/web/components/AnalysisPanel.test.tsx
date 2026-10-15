@@ -9,7 +9,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 import { ApiError, getLatestPipelineRun, getPipelineInsights, getPipelineState, startPipelineRun } from "@/lib/api";
-import { AnalysisPanel } from "@/components/AnalysisPanel";
+import { AdCell, AnalysisPanel } from "@/components/AnalysisPanel";
 
 const latest = vi.mocked(getLatestPipelineRun);
 const insights = vi.mocked(getPipelineInsights);
@@ -252,5 +252,18 @@ describe("AnalysisPanel", () => {
     expect(within(stand).getByText(/^growth shows from /)).toBeTruthy();
     const old = screen.getByText("Old Count").closest("tr") as HTMLElement;
     expect(within(old).getByText("next count due: growth shows after it")).toBeTruthy();
+  });
+});
+
+
+describe("AdCell", () => {
+  it("shows the ad spend action and why, or a dash when nothing is known", () => {
+    const { rerender } = render(<AdCell ads={{ action: "pull_back", reasons: ["Google interest down 30% over 4 weeks", "stock runs out before new stock can arrive"] }} />);
+    expect(screen.getByText("Pull back")).toBeTruthy();
+    expect(screen.getByText("Google interest down 30% over 4 weeks")).toBeTruthy();
+    rerender(<AdCell ads={{ action: "scale_up", reasons: ["searches usually rise in November to January"] }} />);
+    expect(screen.getByText("Scale up")).toBeTruthy();
+    rerender(<AdCell ads={null} />);
+    expect(screen.getByText("—")).toBeTruthy();
   });
 });

@@ -100,6 +100,24 @@ function dateLabel(value: string): string {
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
+const AD_STYLE = {
+  scale_up: { label: "Scale up", tone: "text-emerald-300" },
+  hold: { label: "Hold", tone: "text-white/70" },
+  pull_back: { label: "Pull back", tone: "text-rose-300" },
+} as const;
+
+/** Scale up / hold / pull back ad spend, with its reasons (from demand, stock and price, not ad results). */
+export function AdCell({ ads }: { ads: ProductInsight["ads"] }) {
+  if (!ads) return <span className="text-white/30">—</span>;
+  const style = AD_STYLE[ads.action];
+  return (
+    <div className="max-w-[14rem]">
+      <div className={`font-medium ${style.tone}`}>{style.label}</div>
+      <ul className="mt-0.5 space-y-0.5 text-[11px] leading-4 text-white/45">{ads.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
+    </div>
+  );
+}
+
 function CoverageSummary({ rows }: { rows: ProductInsight[] }) {
   if (rows.length === 0) return null;
   const checks = [
@@ -203,6 +221,7 @@ function InsightsTable({ rows }: { rows: ProductInsight[] }) {
             <th className="px-4 py-3 font-medium">Price vs market</th>
             <th className="px-4 py-3 font-medium">Forecast</th>
             <th className="px-4 py-3 font-medium">Trends</th>
+            <th className="px-4 py-3 font-medium" title="From demand, stock and price. We have no ad data, so this is not a return on ad spend.">Ad spend</th>
           </tr>
         </thead>
         <tbody>
@@ -290,6 +309,7 @@ function InsightsTable({ rows }: { rows: ProductInsight[] }) {
                   <span className="text-white/30">None yet</span>
                 )}
               </td>
+              <td className="px-4 py-3"><AdCell ads={r.ads} /></td>
             </tr>
           ))}
         </tbody>

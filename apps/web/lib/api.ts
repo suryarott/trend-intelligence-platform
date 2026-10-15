@@ -1758,6 +1758,8 @@ export interface ProductInsight {
   forecast: { state: string; basis: "own" | "early" | null; weekly: number | null; weeks_of_history: number };
   opportunity: { matched_trends: number; best_action: string | null; top_trend: string | null };
   restock: { recommended_qty: number; risk_level: string; trend_driven: boolean } | null;
+  // Ad spend guidance from demand, stock and price (apps/api app/ad_guidance.py); no ad data, so no return on ad spend. null = nothing known.
+  ads?: { action: "scale_up" | "hold" | "pull_back"; reasons: string[] } | null;
 }
 
 export function getLatestPipelineRun(token: string) {

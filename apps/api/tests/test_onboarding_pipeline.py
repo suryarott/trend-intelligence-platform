@@ -478,6 +478,8 @@ async def test_insights_put_each_products_market_search_volume_virality_forecast
     empty = rows["Mystery Box"]
     assert empty["market"] is None and empty["volume"] is None and empty["social"]["reach"]["rank"] is None and empty["forecast"]["state"] == "insufficient"
     assert empty["opportunity"]["matched_trends"] == 0 and empty["restock"] is None
+    assert mat["ads"]["action"] in ("scale_up", "hold", "pull_back") and mat["ads"]["reasons"]  # ad spend guidance rides on every row
+    assert empty["ads"] is None  # nothing known about its demand or stock
 
 
 async def test_insights_with_no_products_is_an_empty_list(world, asgi_app):

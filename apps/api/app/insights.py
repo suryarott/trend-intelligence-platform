@@ -22,6 +22,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import and_, func, select
 
+from app.ad_guidance import ad_guidance
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.models import (
@@ -239,4 +240,5 @@ async def build_insights(db, org: Organization) -> list[dict]:
             "opportunity": {"matched_trends": len(trends), "best_action": trends[0][1] if trends else None, "top_trend": trends[0][2] if trends else None},
             "restock": None if best is None else {"recommended_qty": best.recommended_qty, "risk_level": best.risk_level, "trend_driven": best.trend_driven},
         })
+        out[-1]["ads"] = ad_guidance(out[-1])  # scale up / hold / pull back ad spend, from the row's own demand, stock and price
     return out
