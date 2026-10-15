@@ -64,6 +64,9 @@ collector_seed_keywords = Table(
 # SELECT-only (migration 0069) — the industries some active client chose, published by apps/api. No organisation id by design.
 collector_industries = Table("collector_industries", metadata, Column("industry", String, primary_key=True))
 
+# SELECT-only (migration 0076) — a search phrase for each Best Sellers chart product, written by apps/api.
+market_product_phrases = Table("market_product_phrases", metadata, Column("asin", String, primary_key=True), Column("phrase", String), Column("last_seen_on", Date))
+
 # SELECT/INSERT/UPDATE (migration 0071) — the e-commerce creators tracked weekly. Discovery adds `pending` rows; admins approve.
 tracked_creators = Table(
     "tracked_creators",
@@ -542,6 +545,13 @@ async def mark_creators_tracked(ids: list, today: date, followers: dict | None =
                 values["followers"] = followers[creator_id]
             await db.execute(tracked_creators.update().where(tracked_creators.c.id == creator_id).values(**values))
         await db.commit()
+
+
+async def market_phrases() -> list[str]:
+    """The Best Sellers chart products' phrases (migration 0076), the most recently charted first, once each."""
+    async with session() as db:
+        rows = (await db.execute(select(market_product_phrases.c.phrase).order_by(market_product_phrases.c.last_seen_on.desc()))).scalars().all()
+    return list(dict.fromkeys(rows))
 
 
 async def chosen_industries() -> set[str]:

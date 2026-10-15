@@ -2547,61 +2547,6 @@ paths:
               schema: {}
       security:
       - HTTPBearer: []
-  /upside/costs/{asin}:
-    put:
-      tags:
-      - upside
-      summary: Set Cost
-      operationId: set_cost_upside_costs__asin__put
-      security:
-      - HTTPBearer: []
-      parameters:
-      - name: asin
-        in: path
-        required: true
-        schema:
-          type: string
-          pattern: ^[A-Z0-9]{10}$
-          title: Asin
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CostIn'
-      responses:
-        '204':
-          description: Successful Response
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-    delete:
-      tags:
-      - upside
-      summary: Reset Cost
-      operationId: reset_cost_upside_costs__asin__delete
-      security:
-      - HTTPBearer: []
-      parameters:
-      - name: asin
-        in: path
-        required: true
-        schema:
-          type: string
-          pattern: ^[A-Z0-9]{10}$
-          title: Asin
-      responses:
-        '204':
-          description: Successful Response
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
   /sales/uploads/{upload_id}:
     get:
       tags:
@@ -4825,17 +4770,6 @@ components:
       title: Checks
       description: What happened to this client's past picks 28+ days later (upside_picks,
         check_upside_picks).
-    CostIn:
-      properties:
-        supplier_cost:
-          type: number
-          maximum: 100000.0
-          minimum: 0.0
-          title: Supplier Cost
-      type: object
-      required:
-      - supplier_cost
-      title: CostIn
     CreatorAdd:
       properties:
         platform:
@@ -8673,9 +8607,6 @@ components:
           - type: number
           - type: 'null'
           title: Supplier Cost
-        cost_is_default:
-          type: boolean
-          title: Cost Is Default
         referral_fee:
           anyOf:
           - type: number
@@ -8749,7 +8680,6 @@ components:
       - creator_mentions
       - mentioned_by
       - supplier_cost
-      - cost_is_default
       - referral_fee
       - fulfilment_fee
       - unit_margin

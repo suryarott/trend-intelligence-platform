@@ -16,7 +16,7 @@ from app.db import fresh_worker_session
 from app.jobs import track_job
 from app.llm import PURCHASE_INTENT_TAXONOMY, get_llm_client
 from app.insights import _counters_for, hashtag_candidates
-from app.models import CollectorSeedKeyword, KeywordMarketTrend, PhraseVirality, RawSignal, ScoringRule, SocialHashtagCounter
+from app.models import CollectorSeedKeyword, KeywordMarketTrend, MarketProductPhrase, PhraseVirality, RawSignal, ScoringRule, SocialHashtagCounter
 from app.virality import growth_by_platform
 from app.scoring_calibration import calibration_value
 from app.worker import celery_app
@@ -103,7 +103,8 @@ async def compute_phrase_virality() -> dict:
         if rule is None:
             raise RuntimeError("No active scoring_rules version â€” BR-018 requires one at all times")
         weights, calibration = rule.params_json["trend_strength"], rule.params_json.get("calibration")
-        phrases = (await db.execute(select(CollectorSeedKeyword.keyword).order_by(CollectorSeedKeyword.rank))).scalars().all()
+        phrases = list((await db.execute(select(CollectorSeedKeyword.keyword).order_by(CollectorSeedKeyword.rank))).scalars().all())
+        phrases += [p for p in (await db.execute(select(MarketProductPhrase.phrase).distinct())).scalars().all() if p not in phrases]  # chart products
     done, failed = 0, 0
     for phrase in phrases:
         try:
@@ -117,7 +118,7 @@ async def compute_phrase_virality() -> dict:
             logger.exception("phrase virality failed for %r", phrase)
             failed += 1
     async with fresh_worker_session() as db:  # phrases no client searches any more
-        await db.execute(PhraseVirality.__table__.delete().where(PhraseVirality.phrase.not_in(select(CollectorSeedKeyword.keyword))))
+        await db.execute(PhraseVirality.__table__.delete().where(PhraseVirality.phrase.not_in(phrases)))
         await db.commit()
         kept = await db.scalar(select(func.count()).select_from(PhraseVirality))
     return {"phrases": len(phrases), "computed": done, "failed": failed, "kept": kept}

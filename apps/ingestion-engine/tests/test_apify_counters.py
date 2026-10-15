@@ -158,7 +158,7 @@ def test_nothing_starts_once_the_monthly_budget_is_used(fake):
 
 
 def test_the_tag_list_puts_the_clients_keywords_first_and_is_capped(monkeypatch):
-    monkeypatch.setattr(mod, "active_keywords", lambda: ["Dog Bed", "dog  bed", "cricket bat", "ab", "yoga mat"])
+    monkeypatch.setattr(mod, "counter_keywords", lambda: ["Dog Bed", "dog  bed", "cricket bat", "ab", "yoga mat"])
     monkeypatch.setattr(settings, "social_counters_max_hashtags", 2)
     assert mod.counter_hashtags() == ["dogbed", "cricketbat"]  # de-duplicated, too-short tags dropped, then capped
 
@@ -192,7 +192,7 @@ def test_the_task_is_off_by_default_and_reports_a_missing_token(monkeypatch):
 
 def test_the_task_inserts_both_tables_and_reports_the_cost(monkeypatch):
     _task_env(monkeypatch)
-    monkeypatch.setattr(mod, "active_keywords", lambda: ["dog bed"])
+    monkeypatch.setattr(mod, "counter_keywords", lambda: ["dog bed"])
     seen = {}
 
     async def fake_collect(hashtags, include_trending=None):
@@ -215,7 +215,7 @@ def test_the_task_inserts_both_tables_and_reports_the_cost(monkeypatch):
 
 def test_a_budget_stop_is_recorded_as_a_failed_run_not_hidden(monkeypatch):
     _task_env(monkeypatch)
-    monkeypatch.setattr(mod, "active_keywords", lambda: ["dog bed"])
+    monkeypatch.setattr(mod, "counter_keywords", lambda: ["dog bed"])
 
     async def over_budget(hashtags, include_trending=None):
         raise mod.ApifyBudgetReached("Apify budget reached: $46.00 used this month of $45.00")
@@ -320,7 +320,7 @@ def _job(monkeypatch, last, day):
     from datetime import date
 
     _task_env(monkeypatch)
-    monkeypatch.setattr(mod, "active_keywords", lambda: ["dog bed", "cricket bat", "yoga mat"])
+    monkeypatch.setattr(mod, "counter_keywords", lambda: ["dog bed", "cricket bat", "yoga mat"])
     monkeypatch.setattr(tasks, "datetime", _Day(day))
     seen = {}
 
@@ -384,3 +384,14 @@ def test_the_size_of_a_tag_is_its_newest_count_on_the_platform_where_it_is_bigge
 
     # the biggest platform, the newest count, and a tag that never answered is absent
     assert asyncio.run(run()) == {"zzlongtag": 150, "zzrealtag": 123716, "zzgrowingtag": 120}
+
+
+def test_chart_product_phrases_are_counted_after_the_clients_keywords_and_before_the_fixed_sets(monkeypatch):
+    from app import query_sets
+
+    monkeypatch.setattr(query_sets, "_client_keywords", ["dog bed"])
+    monkeypatch.setattr(query_sets, "_market_keywords", ["velvet hangers", "dog bed"])
+    keywords = query_sets.counter_keywords()
+    assert keywords[:2] == ["dog bed", "velvet hangers"] and keywords.count("dog bed") == 1
+    assert "velvet hangers" not in query_sets.active_keywords()  # counted only: not searched by the other collectors
+    assert mod.counter_hashtags()[:2] == ["dogbed", "velvethangers"]

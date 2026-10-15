@@ -7,13 +7,10 @@ import json
 import uuid
 
 import pytest
-from pydantic import ValidationError
-from sqlalchemy import select
 
 from app import upside
 from app.auth.dependencies import CurrentUser
 from app.db import fresh_worker_session, set_tenant
-from app.models import UpsideCost
 from app.routers import upside as upside_router
 from app.tasks.upside_picks import record_upside_picks
 
@@ -115,26 +112,8 @@ async def test_the_score_is_sales_speed_and_virality_halves_with_a_missing_part_
     assert fast.returns is not None  # returns are still worked out and shown
     assert [i.score for i in out.items] == sorted((i.score for i in out.items), reverse=True)
     # returns: 30% supplier cost by default, fees by price band
-    assert (fast.price, fast.supplier_cost, fast.cost_is_default, fast.referral_fee, fast.fulfilment_fee) == (20.0, 6.0, True, 3.0, 5.5)
+    assert (fast.price, fast.supplier_cost, fast.referral_fee, fast.fulfilment_fee) == (20.0, 6.0, 3.0, 5.5)  # 30% of the price
     assert fast.unit_margin == 5.5 and fast.monthly_upside == 5.5 * 4000
-
-
-async def test_a_typed_supplier_cost_changes_the_margin_for_that_client_only_and_can_be_reset(market):
-    a, b, asin = market["a"], market["b"], market["asins"]["FAST"]
-
-    async def call(org, fn, *args):
-        async with fresh_worker_session() as db:
-            await set_tenant(db, org)
-            return await fn(*args, user(org), db)
-
-    await call(a, upside_router.set_cost, upside_router.CostIn(supplier_cost=2.5), asin)
-    item = next(i for i in (await read(a)).items if i.asin == asin)
-    assert (item.supplier_cost, item.cost_is_default, item.unit_margin) == (2.5, False, 9.0)
-    async with fresh_worker_session() as db:  # client B sees none of A's costs
-        await set_tenant(db, b)
-        assert (await db.execute(select(UpsideCost))).scalars().all() == []
-    await call(a, upside_router.reset_cost, asin)
-    assert next(i for i in (await read(a)).items if i.asin == asin).cost_is_default
 
 
 async def test_the_csv_lists_every_item_with_its_inputs_and_quotes_formula_like_titles(market, admin_conn):
@@ -156,13 +135,11 @@ async def test_the_weekly_picks_keep_what_the_list_showed_once_per_week(market, 
     assert set(json.loads(rows[0]["parts"])) >= {"sales_speed", "virality", "returns", "monthly_upside"}
 
 
-async def test_an_org_without_industries_still_gets_its_market_ideas_and_a_negative_cost_is_refused(market, admin_conn):
+async def test_an_org_without_industries_still_gets_its_market_ideas(market, admin_conn):
     await admin_conn.execute("UPDATE organizations SET industries = '{}' WHERE id = $1", market["a"])
     out = await read(market["a"])
     assert out.industries == [] and market["asins"]["CHRT"] not in {i.asin for i in out.items}
     assert market["asins"]["FAST"] in {i.asin for i in out.items}
-    with pytest.raises(ValidationError):
-        upside_router.CostIn(supplier_cost=-1)
 
 
 async def test_colour_and_size_variants_of_one_product_show_once(market, admin_conn):
@@ -382,3 +359,17 @@ async def test_virality_is_the_formula_score_of_the_phrase_with_its_inputs_and_w
         assert next(i for i in (await read(org)).items if i.asin == a["FAST"]).virality is None  # nothing measured: no data, counts as 50
     finally:
         await admin_conn.execute("DELETE FROM phrase_virality WHERE phrase = $1", idea)
+
+
+async def test_a_chart_product_naming_none_of_the_clients_phrases_reads_the_phrase_the_ai_gave_it(market, admin_conn):
+    a = market["asins"]["CHRT"]
+    await admin_conn.execute("INSERT INTO market_product_phrases (asin, phrase, last_seen_on) VALUES ($1, 'velvet hangers', current_date)", a)
+    await admin_conn.execute(
+        "INSERT INTO phrase_virality (phrase, signals, velocity, persistence, source_confirmation, commercial_intent, novelty, volatility_penalty, score) "
+        "VALUES ('velvet hangers', 3, 0.5, 0.2, 0.333, 0.5, 0.4, 0.1, 37.4)")
+    try:
+        chart = next(i for i in (await read(market["a"])).items if i.asin == a)
+        assert (chart.phrase, chart.social_phrase, chart.virality) == (None, "velvet hangers", 37)
+    finally:
+        await admin_conn.execute("DELETE FROM market_product_phrases WHERE asin = $1", a)
+        await admin_conn.execute("DELETE FROM phrase_virality WHERE phrase = 'velvet hangers'")

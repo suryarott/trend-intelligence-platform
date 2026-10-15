@@ -11,9 +11,20 @@ from __future__ import annotations
 import logging
 
 from app import query_sets
-from app.db import client_seed_keywords
+from app.db import client_seed_keywords, market_phrases
 
 logger = logging.getLogger(__name__)
+
+
+async def refresh_market_keywords() -> list[str]:
+    """The chart products' phrases, for the hashtag counters only (query_sets.counter_keywords)."""
+    try:
+        keywords = await market_phrases()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not read the chart products' phrases: %s", exc)
+        keywords = []
+    query_sets.set_market_keywords(keywords)
+    return keywords
 
 
 async def refresh_client_keywords() -> list[str]:

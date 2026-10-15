@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Download, ExternalLink, Loader2, TrendingUp } from "lucide-react";
 import { GlassCard } from "@/components/GlassCard";
-import { ApiError, downloadUpsideCsv, getUpside, resetUpsideCost, setUpsideCost, Upside, UpsideChecks, UpsideItem, UpsideMeasurement } from "@/lib/api";
+import { ApiError, downloadUpsideCsv, getUpside, Upside, UpsideChecks, UpsideItem, UpsideMeasurement } from "@/lib/api";
 
 const n = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 0 });
 const usd = (value: number) => `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -115,36 +115,6 @@ function Part({ label, value, line }: { label: string; value: number | null; lin
   );
 }
 
-function CostEditor({ item, token, onSaved }: { item: UpsideItem; token: string; onSaved: () => void }) {
-  const [value, setValue] = useState(item.supplier_cost?.toFixed(2) ?? "");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const run = async (action: () => Promise<void>) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await action();
-      onSaved();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not save the cost.");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const cost = Number(value);
-  return (
-    <form className="flex flex-wrap items-center gap-2 text-[11px]" onSubmit={(e) => { e.preventDefault(); if (Number.isFinite(cost) && cost >= 0) void run(() => setUpsideCost(token, item.asin, cost)); }}>
-      <label className="flex items-center gap-1.5 text-white/50">
-        Your supplier cost $
-        <input aria-label={`Supplier cost for ${item.title}`} type="number" min="0" step="0.01" value={value} onChange={(e) => setValue(e.target.value)} className="w-20 rounded-md border border-white/10 bg-black/30 px-2 py-1 text-white" />
-      </label>
-      <button type="submit" disabled={busy || value === "" || !Number.isFinite(cost) || cost < 0} className="rounded-md border border-teal-400/30 px-2 py-1 text-teal-200 disabled:opacity-40">{busy ? <Loader2 className="h-3 w-3 animate-spin" /> : "Save"}</button>
-      {item.cost_is_default ? <span className="text-white/35">assumed 30% of the price</span> : <button type="button" disabled={busy} onClick={() => void run(() => resetUpsideCost(token, item.asin))} className="text-white/45 underline">use 30% again</button>}
-      {error && <span className="text-rose-300">{error}</span>}
-    </form>
-  );
-}
-
 export function UpsideList({ token }: { token: string }) {
   const [data, setData] = useState<Upside | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -166,7 +136,7 @@ export function UpsideList({ token }: { token: string }) {
             Products selling in {data?.industries.length ? data.industries.join(", ") : "your industries"}, whether or not you sell them. The score is two equal parts,
             sales speed and virality, each ranked against the other products here (virality against every phrase we track); a part with no data counts as average.
             Estimated returns is shown beside it, not scored.
-            Fees, your supplier cost and Amazon&apos;s rounded monthly sales make the returns an estimate. Stages (New, Rising, Peaking, Steady, Fading) come from the change since the week before.
+            Est. returns assume a supplier cost of 30% of the price; with estimated fees and Amazon&apos;s rounded monthly sales, they are a rough figure. Stages (New, Rising, Peaking, Steady, Fading) come from the change since the week before.
           </p>
           {data && <p className="mt-1 text-xs leading-5 text-white/60">{checksLine(data.checks)}</p>}
         </div>
@@ -213,7 +183,6 @@ export function UpsideList({ token }: { token: string }) {
                 <summary className="cursor-pointer text-[11px] text-teal-300 hover:text-teal-200">How the score is worked out</summary>
                 <div className="mt-2"><Breakdown item={item} /></div>
               </details>
-              <div className="mt-auto border-t border-white/[0.06] pt-3"><CostEditor item={item} token={token} onSaved={load} /></div>
             </GlassCard>
           ))}
         </div>

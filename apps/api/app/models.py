@@ -1462,17 +1462,6 @@ class NewsArticle(Base):
     categories: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
 
 
-class UpsideCost(Base):
-    """Migration 0070 — the supplier cost a client typed for a market product (app/upside.py). Tenant-scoped (RLS)."""
-
-    __tablename__ = "upside_costs"
-
-    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True)
-    asin: Mapped[str] = mapped_column(String, primary_key=True)
-    supplier_cost: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
-
-
 class UpsidePick(Base):
     """Migration 0070 — what the upside list showed a client in a week, for the 28-day check (app/upside.py). Tenant-scoped (RLS)."""
 
@@ -1495,6 +1484,18 @@ class UpsidePick(Base):
     bought_after: Mapped[int | None] = mapped_column(Integer, nullable=True)
     chart_rank_after: Mapped[int | None] = mapped_column(Integer, nullable=True)
     outcome: Mapped[str | None] = mapped_column(String, nullable=True)  # rose | held | fell | gone | no_data
+
+
+class MarketProductPhrase(Base):
+    """Migration 0076 — a short generic search phrase for a Best Sellers chart product (app/tasks/market_phrases.py). Platform-wide."""
+
+    __tablename__ = "market_product_phrases"
+
+    asin: Mapped[str] = mapped_column(String, primary_key=True)
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    phrase: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    last_seen_on: Mapped[date] = mapped_column(Date, nullable=False)
 
 
 class PhraseVirality(Base):

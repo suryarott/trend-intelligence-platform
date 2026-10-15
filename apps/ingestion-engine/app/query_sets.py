@@ -104,6 +104,7 @@ def _dedupe(values) -> list[str]:
 # (app/client_keywords.py). Searched BEFORE the fixed query sets: "cricket bat" in a
 # client's catalogue is worth more than another generic hiking keyword.
 _client_keywords: list[str] = []
+_market_keywords: list[str] = []  # phrases of the Best Sellers chart products (market_product_phrases): counted, not searched
 
 
 def set_client_keywords(keywords: list[str]) -> None:
@@ -113,6 +114,16 @@ def set_client_keywords(keywords: list[str]) -> None:
 
 def client_keywords() -> list[str]:
     return list(_client_keywords)
+
+
+def set_market_keywords(keywords: list[str]) -> None:
+    global _market_keywords
+    _market_keywords = _dedupe(keywords)
+
+
+def counter_keywords() -> list[str]:
+    """What the hashtag counters count: the clients' keywords, then the chart products' phrases, then the fixed query sets."""
+    return _dedupe([*_client_keywords, *_market_keywords, *(k for qs in _active() for k in qs.keywords)])
 
 
 def active_keywords() -> list[str]:

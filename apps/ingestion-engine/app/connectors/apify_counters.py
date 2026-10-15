@@ -31,7 +31,7 @@ from app.connectors.apify_social import (  # noqa: F401 — ApifyBudgetReached i
     API_BASE, COST_SETTLE_SECONDS, POLL_WAIT_SECONDS, ApifyBudgetReached, _read, _run_actor, check_monthly_budget,
 )
 from app.phrases import broader_phrases
-from app.query_sets import active_keywords
+from app.query_sets import counter_keywords
 from app.raw_archive import archive
 
 IG_ACTOR = "apify/instagram-hashtag-analytics-scraper"
@@ -79,14 +79,14 @@ def tag_for(keyword: str, sizes: dict[str, int] | None = None) -> str | None:
 
 def all_candidate_hashtags() -> list[str]:
     """Every tag that may be counted for any active keyword, to ask which have been counted and how big they are."""
-    return sorted({t for keyword in active_keywords() for t in count_candidates(keyword)})
+    return sorted({t for keyword in counter_keywords() for t in count_candidates(keyword)})
 
 
 def counter_hashtags(sizes: dict[str, int] | None = None) -> list[str]:
-    """The clients' own keywords first, then the fixed query sets, de-duplicated, capped."""
+    """The clients' own keywords first, then the chart products' phrases, then the fixed query sets, de-duplicated, capped."""
     seen: set[str] = set()
     tags = []
-    for keyword in active_keywords():
+    for keyword in counter_keywords():
         tag = tag_for(keyword, sizes)
         if tag and tag not in seen:
             seen.add(tag)

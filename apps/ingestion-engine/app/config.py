@@ -88,7 +88,7 @@ class Settings(BaseSettings):
     # week, and the history a take-off model learns from (docs/APIFY_PROBE_2026-10.md). Off by default
     # because it spends Apify credit; the same Tier 2 vendor-scraping category as the social pull above.
     social_counters_enabled: bool = False
-    social_counters_max_hashtags: int = 100  # the clients' own keywords first, then the fixed query sets
+    social_counters_max_hashtags: int = 160  # clients' keywords, then chart products' phrases (owner 2026-10-14), then fixed sets
     social_counters_trending: bool = True  # one extra run, about $0.09, taken on Tuesdays only
     # The counters job runs every day but counts only hashtags whose last count is at least this old (or that were never counted): a
     # hashtag added on a Wednesday gets its second count 6 days later, not up to 13, and growth (which needs two counts at least 5 days

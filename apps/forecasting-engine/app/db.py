@@ -269,6 +269,15 @@ keyword_search_volume = Table(
 # Migration 0050 — one Google Trends reading per search keyword, global (no RLS)
 # like keyword_search_volume; apps/api only reads it.
 
+# SELECT-only (migration 0076) — a search phrase for each Best Sellers chart product, written by apps/api.
+market_product_phrases = Table(
+    "market_product_phrases",
+    metadata,
+    Column("asin", String, primary_key=True),
+    Column("phrase", String),
+    Column("last_seen_on", Date),
+)
+
 keyword_market_trends = Table(
     "keyword_market_trends",
     metadata,

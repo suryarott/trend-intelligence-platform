@@ -144,6 +144,11 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.stock_checks.poll_stock_checks_task",
         "schedule": crontab(minute="*/2"),
     },
+    "name-chart-products": {
+        # A search phrase for each Best Sellers chart product (app/tasks/market_phrases.py), before the virality is worked out.
+        "task": "app.tasks.market_phrases.name_chart_products_task",
+        "schedule": crontab(minute=45, hour=9),
+    },
     "compute-phrase-virality": {
         # The trend-strength virality formula for every client phrase (app/tasks/phrase_virality.py), read by the upside list.
         "task": "app.tasks.phrase_virality.compute_phrase_virality_task",
@@ -241,3 +246,4 @@ from app.tasks import sources  # noqa: E402,F401 — registers source_health_che
 from app.tasks import upside_picks  # noqa: E402,F401 — registers record_upside_picks_task
 from app.tasks import phrase_virality  # noqa: E402,F401 — registers compute_phrase_virality_task
 from app.tasks import stock_checks  # noqa: E402,F401 — registers plan_stock_checks_task / poll_stock_checks_task
+from app.tasks import market_phrases  # noqa: E402,F401 — registers name_chart_products_task

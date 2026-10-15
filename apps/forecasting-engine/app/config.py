@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     # Distinct search keywords per client (own products first, then industry market ideas). The
     # name predates counting keywords instead of products; kept so existing .env files still apply.
     market_trend_products_per_org: int = 50
+    # Best Sellers chart products' phrases (market_product_phrases) read after the clients' keywords, for their virality ($0.011 each a week).
+    market_trend_market_phrases: int = 100
     # A dollar ceiling in calls: 100 x $0.011 = $1.10 a day, $33 a month at the very most, which
     # leaves room inside the $50 DataForSEO budget for the other DataForSEO jobs. Normal use is
     # far lower: each distinct keyword is read about once a week.

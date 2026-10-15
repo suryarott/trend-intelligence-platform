@@ -3,16 +3,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, getUpside: vi.fn(), setUpsideCost: vi.fn(), resetUpsideCost: vi.fn(), downloadUpsideCsv: vi.fn() };
+  return { ...actual, getUpside: vi.fn(), downloadUpsideCsv: vi.fn() };
 });
 
-import { downloadUpsideCsv, getUpside, resetUpsideCost, setUpsideCost, type UpsideChecks, type UpsideItem } from "@/lib/api";
+import { downloadUpsideCsv, getUpside, type UpsideChecks, type UpsideItem } from "@/lib/api";
 import { Breakdown, checksLine, returnsLine, returnsValue, salesLine, UpsideList, viralityLine } from "@/components/UpsideList";
 
 const item = (over: Partial<UpsideItem> = {}): UpsideItem => ({
   asin: "B000000001", title: "Slow Feeder Dog Bowl", url: "https://www.amazon.com/dp/B000000001", price: 20, chart: "Dog supplies", chart_rank: 5,
   chart_change: 3, new_on_chart: false, phrase: "slow feeder bowl", social_phrase: "slow feeder bowl", bought_past_month: 4000, bought_before: 1000, reviews: 170, reviews_per_day: 10,
-  social_growth_pct: { tiktok: 12.5 }, views_per_day: 806293, creator_mentions: null, mentioned_by: [], supplier_cost: 6, cost_is_default: true, referral_fee: 3, fulfilment_fee: 5.5,
+  social_growth_pct: { tiktok: 12.5 }, views_per_day: 806293, creator_mentions: null, mentioned_by: [], supplier_cost: 6, referral_fee: 3, fulfilment_fee: 5.5,
   unit_margin: 5.5, monthly_upside: 22000, sales_speed: 92, virality: 80, returns: 96, score: 89, parts_used: 3,
   breakdown: [
     { part: "sales_speed", name: "bought", value: 4000, percentile: 95 }, { part: "sales_speed", name: "sales_growth", value: 3, percentile: 99 },
@@ -62,23 +62,6 @@ describe("UpsideList", () => {
     expect(screen.getByText(/Products selling in Pet Supplies/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Download spreadsheet/ }));
     await waitFor(() => expect(downloadUpsideCsv).toHaveBeenCalledWith("t"));
-  });
-
-  it("saves a typed supplier cost and reloads, and can go back to the 30% assumption", async () => {
-    vi.mocked(getUpside).mockResolvedValue({ industries: ["Pet Supplies"], candidates: 1, items: [item()], checks: NONE });
-    vi.mocked(setUpsideCost).mockResolvedValue(undefined);
-    render(<UpsideList token="t" />);
-    const input = await screen.findByLabelText("Supplier cost for Slow Feeder Dog Bowl");
-    fireEvent.change(input, { target: { value: "2.5" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(setUpsideCost).toHaveBeenCalledWith("t", "B000000001", 2.5));
-    await waitFor(() => expect(getUpside).toHaveBeenCalledTimes(2));
-
-    vi.mocked(getUpside).mockResolvedValue({ industries: ["Pet Supplies"], candidates: 1, items: [item({ cost_is_default: false, supplier_cost: 2.5 })], checks: NONE });
-    vi.mocked(resetUpsideCost).mockResolvedValue(undefined);
-    render(<UpsideList token="u" />);
-    fireEvent.click(await screen.findByRole("button", { name: "use 30% again" }));
-    await waitFor(() => expect(resetUpsideCost).toHaveBeenCalledWith("u", "B000000001"));
   });
 
   it("explains an empty list: no industries chosen, or nothing collected yet", async () => {

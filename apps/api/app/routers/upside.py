@@ -1,30 +1,22 @@
-"""Products with upside in the client's industries (app/upside.py): the list, a CSV of it, and the supplier cost a client types per product."""
+"""Products with upside in the client's industries (app/upside.py): the list and a CSV of it."""
 
 import csv
 import io
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Response
-from pydantic import BaseModel, Field
-from sqlalchemy import delete
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CurrentUser, get_current_user
 from app.db import get_db
-from app.models import Organization, UpsideCost
+from app.models import Organization
 from app.upside import UpsideOut, build_upside
 
 router = APIRouter(prefix="/upside", tags=["upside"])
-ASIN = Path(pattern="^[A-Z0-9]{10}$")
 CSV_COLUMNS = (
     "score", "parts_used", "sales_speed", "virality", "returns", "title", "asin", "url", "price", "chart", "chart_rank", "chart_change",
-    "phrase", "bought_past_month", "bought_before", "reviews", "reviews_per_day", "views_per_day", "supplier_cost", "cost_is_default",
+    "phrase", "bought_past_month", "bought_before", "reviews", "reviews_per_day", "views_per_day", "supplier_cost",
     "referral_fee", "fulfilment_fee", "unit_margin", "monthly_upside",
 )
-
-
-class CostIn(BaseModel):
-    supplier_cost: float = Field(ge=0, le=100_000)
 
 
 async def _list(current_user: CurrentUser, db: AsyncSession) -> UpsideOut:
@@ -50,16 +42,3 @@ async def upside_csv(current_user: CurrentUser = Depends(get_current_user), db: 
         # A title starting with = + - @ would run as a formula in a spreadsheet: quote it as text.
         writer.writerow([("'" + str(row[c])) if c == "title" and str(row[c])[:1] in "=+-@" else row[c] for c in CSV_COLUMNS] + [growth])
     return Response(out.getvalue(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="products-with-upside.csv"'})
-
-
-@router.put("/costs/{asin}", status_code=204)
-async def set_cost(payload: CostIn, asin: str = ASIN, current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> None:
-    stmt = pg_insert(UpsideCost).values(organization_id=current_user.organization_id, asin=asin, supplier_cost=payload.supplier_cost)
-    await db.execute(stmt.on_conflict_do_update(index_elements=["organization_id", "asin"], set_={"supplier_cost": payload.supplier_cost}))
-    await db.commit()
-
-
-@router.delete("/costs/{asin}", status_code=204)
-async def reset_cost(asin: str = ASIN, current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> None:
-    await db.execute(delete(UpsideCost).where(UpsideCost.asin == asin))
-    await db.commit()

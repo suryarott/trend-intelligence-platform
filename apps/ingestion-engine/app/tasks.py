@@ -10,7 +10,7 @@ import logging
 from datetime import datetime, timezone
 
 from app.celery_app import celery_app
-from app.client_keywords import refresh_client_keywords
+from app.client_keywords import refresh_client_keywords, refresh_market_keywords
 from app.query_sets import client_keywords
 from app.config import settings
 from app.db import (
@@ -289,6 +289,7 @@ async def _run_social_counters() -> dict:
     from app.connectors.apify_counters import ApifyBudgetReached, all_candidate_hashtags, collect, counter_hashtags
 
     await refresh_client_keywords()
+    await refresh_market_keywords()  # the chart products' phrases, counted after the clients' own
     hashtags = counter_hashtags(await hashtag_sizes(all_candidate_hashtags()))
     if not hashtags:
         return {"hashtags": 0}

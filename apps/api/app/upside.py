@@ -17,7 +17,7 @@ with no sales or social numbers scored 97 on its rank alone and topped products 
 for lack of data we did not collect.
 
 Estimates, all shown on the card: referral fee 15% (Amazon's rate for most categories), fulfilment fee by price band (the real fee depends on
-size and weight, which we do not have), supplier cost 30% of the price unless the client typed theirs. "Bought in the past month" is rounded
+size and weight, which we do not have), supplier cost 30% of the price. "Bought in the past month" is rounded
 by Amazon ("1K+"), so the monthly upside is a rough figure. The weights are a choice (equal halves, the owner's), not a measurement: the score
 is labelled "not yet checked" until 30+ weekly picks (upside_picks) have been compared with what happened 28 days later.
 
@@ -40,7 +40,7 @@ from app.bestsellers import charts_for
 from app.insights import social_readings
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
-from app.models import AmazonListingSnapshot, Organization, PhraseVirality, Product, RawSignal, ScoringRule, UpsideCost, UpsidePick
+from app.models import AmazonListingSnapshot, MarketProductPhrase, Organization, PhraseVirality, Product, RawSignal, ScoringRule, UpsidePick
 
 REFERRAL_FEE = 0.15
 DEFAULT_COST_SHARE = 0.30
@@ -166,7 +166,6 @@ class UpsideItem(BaseModel):
     creator_mentions: int | None  # tracked creators who posted about its phrase in the last 14 days; None = no phrase or no tracking yet
     mentioned_by: list[str]  # their handles (up to 5)
     supplier_cost: float | None
-    cost_is_default: bool  # 30% of the price, the client has not typed one
     referral_fee: float | None
     fulfilment_fee: float | None
     unit_margin: float | None
@@ -256,8 +255,9 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
                 c["reviews_per_day"] = round((newest.reviews - before.reviews) / (newest_day - before.captured_on).days, 1)
 
     all_phrases = own | ideas
-    for c in cands.values():
-        c["social_phrase"] = c["phrase"] or phrase_in_title(c["title"], all_phrases)
+    named = dict((await db.execute(select(MarketProductPhrase.asin, MarketProductPhrase.phrase).where(MarketProductPhrase.asin.in_(list(cands)))) ).all()) if cands else {}
+    for asin, c in cands.items():  # its search phrase, else a client phrase its title names, else the phrase the AI gave the chart product
+        c["social_phrase"] = c["phrase"] or phrase_in_title(c["title"], all_phrases) or named.get(asin)
     socials = await social_readings(db, sorted({c["social_phrase"] for c in cands.values() if c["social_phrase"]}), datetime.now(timezone.utc))
     formula = {r.phrase: r for r in (await db.execute(
         select(PhraseVirality).where(PhraseVirality.phrase.in_({c["social_phrase"] for c in cands.values() if c["social_phrase"]}))
@@ -267,7 +267,6 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
         select(RawSignal.query, RawSignal.raw_text).where(
             RawSignal.query_set_version.like(CREATOR_TRACKING), RawSignal.ingested_at >= datetime.now(timezone.utc) - timedelta(days=CREATOR_DAYS))
     )).all()]
-    costs = {r.asin: float(r.supplier_cost) for r in (await db.execute(select(UpsideCost))).scalars().all()}
     this_week = today - timedelta(days=today.weekday())
     previous_stage: dict[str, str] = {}
     for asin, parts in (await db.execute(select(UpsidePick.asin, UpsidePick.parts).where(UpsidePick.week < this_week).order_by(UpsidePick.week.desc()))).all():
@@ -281,10 +280,10 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
         by = mentions(c["social_phrase"], creator_posts) if c["social_phrase"] and creator_posts else None
         c["creator_mentions"], c["mentioned_by"] = (None, []) if by is None else (len(by), by[:5])
         price = c["price"]
-        cost = costs.get(asin, round(price * DEFAULT_COST_SHARE, 2) if price is not None else None)
+        cost = round(price * DEFAULT_COST_SHARE, 2) if price is not None else None
         margin = unit_margin(price, cost) if price is not None else None
         c.update(
-            supplier_cost=cost, cost_is_default=asin not in costs, referral_fee=round(price * REFERRAL_FEE, 2) if price is not None else None,
+            supplier_cost=cost, referral_fee=round(price * REFERRAL_FEE, 2) if price is not None else None,
             fulfilment_fee=fulfilment_fee(price) if price is not None else None, unit_margin=margin,
             monthly_upside=round(margin * c["bought_past_month"], 2) if margin is not None and c["bought_past_month"] else None,
         )

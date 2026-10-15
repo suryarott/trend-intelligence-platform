@@ -35,7 +35,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.config import settings
 from app.connectors.google_trends import fetch_weekly_interest
-from app.db import active_organizations, keyword_market_trends, organizations, products, session, set_tenant
+from app.db import active_organizations, keyword_market_trends, market_product_phrases, organizations, products, session, set_tenant
 from app.jobs import track_job
 from app.market_trend import compute_market_trend
 from app.phrases import broader_phrases
@@ -78,7 +78,11 @@ async def _wanted_keywords() -> list[str]:
                 continue
             kept.add(keyword)
             rank[keyword] = min(rank.get(keyword, 1), 0 if status == "active" else 1)
-    return sorted(rank, key=rank.__getitem__)  # stable: own products first
+    async with session() as db:  # then the Best Sellers chart products' phrases, the most recently charted first
+        charted = (await db.execute(select(market_product_phrases.c.phrase).order_by(market_product_phrases.c.last_seen_on.desc()))).scalars().all()
+    for phrase in list(dict.fromkeys(charted))[: settings.market_trend_market_phrases]:
+        rank.setdefault(phrase, 2)
+    return sorted(rank, key=rank.__getitem__)  # stable: own products first, market ideas, then chart products
 
 
 async def _needs_reading(keywords: list[str]) -> list[str]:

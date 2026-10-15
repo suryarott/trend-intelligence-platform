@@ -1904,7 +1904,6 @@ export interface UpsideItem {
   creator_mentions: number | null; // tracked creators who posted about its phrase in the last 14 days; null = no phrase or no tracking yet
   mentioned_by: string[]; // their handles (up to 5)
   supplier_cost: number | null;
-  cost_is_default: boolean; // 30% of the price: the client has not typed one
   referral_fee: number | null;
   fulfilment_fee: number | null;
   unit_margin: number | null;
@@ -1948,14 +1947,6 @@ export interface Upside {
 
 export function getUpside(token: string) {
   return request<Upside>("/upside", { token });
-}
-
-export function setUpsideCost(token: string, asin: string, supplierCost: number) {
-  return request<void>(`/upside/costs/${asin}`, { method: "PUT", token, json: { supplier_cost: supplierCost } });
-}
-
-export function resetUpsideCost(token: string, asin: string) {
-  return request<void>(`/upside/costs/${asin}`, { method: "DELETE", token });
 }
 
 export async function downloadUpsideCsv(token: string): Promise<void> {

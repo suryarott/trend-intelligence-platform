@@ -164,6 +164,25 @@ async def test_the_cap_counts_distinct_keywords_so_later_skus_of_a_big_catalogue
         await admin_conn.execute("DELETE FROM organizations WHERE id = $1", org_id)
 
 
+async def test_chart_product_phrases_are_read_after_the_clients_keywords_and_capped(admin_conn, monkeypatch):
+    tag = uuid.uuid4().hex[:6]
+    org_id = await admin_conn.fetchval("INSERT INTO organizations (name) VALUES ($1) RETURNING id", f"mt-chart-{uuid.uuid4()}")
+    await admin_conn.execute(
+        "INSERT INTO products (organization_id, name, source, status, attributes) VALUES ($1, 'Bed', 'manual', 'active', $2::jsonb)",
+        org_id, json.dumps({"search_query": [f"dog bed {tag}"]}))
+    for asin, phrase, days in [(f"A{tag}", f"velvet hangers {tag}", 0), (f"B{tag}", f"sheet set {tag}", 3), (f"C{tag}", f"velvet hangers {tag}", 1),
+                               (f"D{tag}", f"water bottle {tag}", 5)]:
+        await admin_conn.execute("INSERT INTO market_product_phrases (asin, phrase, last_seen_on) VALUES ($1, $2, current_date - $3::int)", asin, phrase, days)
+    monkeypatch.setattr(settings, "market_trend_market_phrases", 2)
+    try:
+        wanted = [k for k in await job._wanted_keywords() if k.endswith(tag)]
+        assert wanted == [f"dog bed {tag}", f"velvet hangers {tag}", f"sheet set {tag}"]  # clients first; newest charted next, once each; capped
+    finally:
+        await admin_conn.execute("DELETE FROM market_product_phrases WHERE asin LIKE $1", f"%{tag}")
+        await admin_conn.execute("DELETE FROM products WHERE organization_id = $1", org_id)
+        await admin_conn.execute("DELETE FROM organizations WHERE id = $1", org_id)
+
+
 async def test_a_reading_is_read_again_once_it_is_older_than_six_and_a_half_days(admin_conn):
     tag = uuid.uuid4().hex[:6]
     ages = {  # keyword -> (status, age)
