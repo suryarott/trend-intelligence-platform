@@ -16,7 +16,7 @@ const item = (over: Partial<UpsideItem> = {}): UpsideItem => ({
   unit_margin: 5.5, monthly_upside: 22000, sales_speed: 92, virality: 80, returns: 96, score: 89, parts_used: 3,
   breakdown: [
     { part: "sales_speed", name: "bought", value: 4000, percentile: 95 }, { part: "sales_speed", name: "sales_growth", value: 3, percentile: 99 },
-    { part: "virality", name: "velocity", value: 0.4, percentile: null, weight: 0.3 }, { part: "virality", name: "volatility_penalty", value: 0.2, percentile: null, weight: -0.15 },
+    { part: "virality", name: "velocity", value: 0.4, percentile: null, weight: 0.3, basis: "TikTok hashtag posts +4.0% a week" }, { part: "virality", name: "volatility_penalty", value: 0.2, percentile: null, weight: -0.15 },
     { part: "returns", name: "upside", value: 22000, percentile: 96 },
   ], stage: "Rising", stage_reason: "monthly sales +300%", ...over,
 });
@@ -92,6 +92,7 @@ describe("Breakdown", () => {
     expect(screen.getByText("4,000 · rank 95/100")).toBeTruthy();
     expect(screen.getByText("+300% · rank 99/100")).toBeTruthy();
     expect(screen.getByText("0.40 × 30%")).toBeTruthy();
+    expect(screen.getByText("TikTok hashtag posts +4.0% a week")).toBeTruthy();
     expect(screen.getByText("0.20 × −15%")).toBeTruthy();
     expect(screen.getByText("39/100 = 100 × the sum below")).toBeTruthy();
     expect(screen.getByText(/\(92 \+ 39\) ÷ 2 = 66\. Est\. returns is shown for reference and is not part of the score/)).toBeTruthy();

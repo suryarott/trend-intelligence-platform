@@ -6050,6 +6050,11 @@ components:
           - type: number
           - type: 'null'
           title: Weight
+        basis:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Basis
       type: object
       required:
       - part

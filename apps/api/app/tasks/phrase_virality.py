@@ -15,7 +15,9 @@ from app import phrase_virality as pv
 from app.db import fresh_worker_session
 from app.jobs import track_job
 from app.llm import PURCHASE_INTENT_TAXONOMY, get_llm_client
-from app.models import CollectorSeedKeyword, PhraseVirality, RawSignal, ScoringRule
+from app.insights import _counters_for, hashtag_candidates
+from app.models import CollectorSeedKeyword, KeywordMarketTrend, PhraseVirality, RawSignal, ScoringRule, SocialHashtagCounter
+from app.virality import growth_by_platform
 from app.scoring_calibration import calibration_value
 from app.worker import celery_app
 
@@ -58,15 +60,39 @@ async def phrase_row(db, phrase: str, weights: dict, calibration: dict | None, n
             novelty, novelty_at = pv.clamp01(await get_llm_client().score_novelty(phrase)), now
         except Exception:  # noqa: BLE001 — neutral, asked again next run
             novelty, novelty_at = 0.5, None
+    google = await db.scalar(select(KeywordMarketTrend).where(KeywordMarketTrend.keyword == phrase, KeywordMarketTrend.status.in_(("ok", "broader"))))
+    velocity, velocity_basis = pv.velocity(await _platform_growth(db, phrase, google))
+    volatility, volatility_basis = pv.volatility([point[1] for point in (google.series or [])] if google else [])
     inputs = {
-        "velocity": pv.velocity(seen, now, calibration_value(calibration, "velocity_reference")),
+        "velocity": velocity,
         "persistence": pv.persistence(seen, now, calibration_value(calibration, "persistence_days")),
         "source_confirmation": pv.source_confirmation([s.source for s in signals]),
         "commercial_intent": await _intent(signals) if signals else 0.5,
         "novelty": novelty,
-        "volatility_penalty": pv.volatility(seen, now),
+        "volatility_penalty": volatility,
     }
-    return {"phrase": phrase, "signals": len(signals), **inputs, "novelty_scored_at": novelty_at, "score": pv.score(inputs, weights), "computed_at": now}
+    return {"phrase": phrase, "signals": len(signals), **inputs, "novelty_scored_at": novelty_at, "score": pv.score(inputs, weights), "computed_at": now,
+            "basis": {"velocity": velocity_basis, "volatility": volatility_basis}}
+
+
+PLATFORM_NAME = {"tiktok": "TikTok hashtag posts", "instagram": "Instagram hashtag posts"}
+
+
+async def _platform_growth(db, phrase: str, google: KeywordMarketTrend | None) -> dict[str, float]:
+    """{count: % a week} the platforms themselves report for the phrase: its hashtags' post counts (the biggest tag counted per platform,
+    two counts 5+ days apart) and Google's weekly interest (its 4-week change spread over 4 weeks)."""
+    out: dict[str, float] = {}
+    tags = hashtag_candidates(phrase)
+    if tags:
+        by_tag: dict[str, list[dict]] = {}
+        for c in (await db.execute(select(SocialHashtagCounter).where(SocialHashtagCounter.hashtag.in_(tags)))).scalars().all():
+            by_tag.setdefault(c.hashtag, []).append({"platform": c.platform, "captured_on": c.captured_on, "posts_total": c.posts_total})
+        for platform, pct in growth_by_platform(_counters_for(tags, by_tag)).items():  # the tag the Analysis table reads, too
+            out[PLATFORM_NAME.get(platform, platform)] = pct
+    momentum = (google.metrics or {}).get("momentum_4w") if google else None
+    if momentum is not None:
+        out["Google weekly interest"] = round(float(momentum) * 100 / 4, 2)
+    return out
 
 
 @track_job("compute_phrase_virality")
@@ -75,7 +101,7 @@ async def compute_phrase_virality() -> dict:
     async with fresh_worker_session() as db:
         rule = await db.scalar(select(ScoringRule).where(ScoringRule.active.is_(True)))
         if rule is None:
-            raise RuntimeError("No active scoring_rules version — BR-018 requires one at all times")
+            raise RuntimeError("No active scoring_rules version â€” BR-018 requires one at all times")
         weights, calibration = rule.params_json["trend_strength"], rule.params_json.get("calibration")
         phrases = (await db.execute(select(CollectorSeedKeyword.keyword).order_by(CollectorSeedKeyword.rank))).scalars().all()
     done, failed = 0, 0
@@ -87,7 +113,7 @@ async def compute_phrase_virality() -> dict:
                 await db.execute(stmt.on_conflict_do_update(index_elements=["phrase"], set_={k: stmt.excluded[k] for k in row if k != "phrase"}))
                 await db.commit()  # also keeps the intent labels set on the signals
                 done += 1
-        except Exception:  # noqa: BLE001 — one phrase's failure does not stop the others
+        except Exception:  # noqa: BLE001 â€” one phrase's failure does not stop the others
             logger.exception("phrase virality failed for %r", phrase)
             failed += 1
     async with fresh_worker_session() as db:  # phrases no client searches any more

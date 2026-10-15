@@ -1,6 +1,7 @@
 """Virality of a search phrase (app/phrase_virality.py, app/tasks/phrase_virality.py): the trend-strength formula's six inputs worked out
 from the phrase's own signals, the score, and the daily task that stores it (AI answers kept, novelty kept 30 days, stale phrases dropped)."""
 
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -18,10 +19,11 @@ def days_ago(*days):
     return [NOW - timedelta(days=d) for d in days]
 
 
-def test_velocity_is_signals_a_day_over_seven_days_with_five_a_day_full_strength():
-    assert pv.velocity(days_ago(*[1] * 35), NOW, 5.0) == 1.0  # 5 a day
-    assert pv.velocity(days_ago(*[2] * 14, 30, 40), NOW, 5.0) == pytest.approx(0.4)  # 2 a day; older ones do not count
-    assert pv.velocity([], NOW, 5.0) == 0.0
+def test_velocity_is_the_fastest_weekly_growth_the_platforms_count_with_ten_percent_full_strength():
+    assert pv.velocity({"TikTok hashtag posts": 4.0, "Google weekly interest": 1.0}) == (0.4, "TikTok hashtag posts +4.0% a week")
+    assert pv.velocity({"Google weekly interest": 25.0}) == (1.0, "Google weekly interest +25.0% a week")  # capped
+    assert pv.velocity({"Instagram hashtag posts": -3.0}) == (0.0, "Instagram hashtag posts -3.0% a week")  # shrinking: no velocity
+    assert pv.velocity({}) == (0.0, "no platform count yet")
 
 
 def test_persistence_is_days_since_the_first_signal_over_ninety():
@@ -35,18 +37,18 @@ def test_source_confirmation_counts_the_ingestion_trio():
     assert pv.source_confirmation([]) == 0.0
 
 
-def test_volatility_is_week_to_week_variation_over_eight_weeks():
-    steady = days_ago(*[w * 7 + 1 for w in range(8) for _ in range(5)])  # 5 a week for 8 weeks
-    assert pv.volatility(steady, NOW) == 0.0
-    spiky = days_ago(*([1] * 40))  + days_ago(50)  # 40 this week, nothing for 6 weeks, one 7 weeks ago
-    assert pv.volatility(spiky, NOW) == 1.0  # std / mean above 1: capped
-    assert pv.volatility(days_ago(1, 2, 3), NOW) == 0.0  # under two weeks of history: nothing to compare
+def test_volatility_is_how_much_googles_weekly_interest_swings_over_eight_weeks():
+    assert pv.volatility([10, 99, 99] + [50] * 8)[0] == 0.0  # only the last 8 weeks count: flat
+    value, basis = pv.volatility([40, 60] * 4)
+    assert value == pytest.approx(0.2) and basis == "Google weekly interest over 8 weeks swings 20% around its average"
+    assert pv.volatility([0, 0, 90, 0, 0, 0, 0, 0])[0] == 1.0  # one spike: capped
+    assert pv.volatility([50]) == (0.0, "no Google weekly interest yet") and pv.volatility([])[0] == 0.0
 
 
-def test_the_score_is_the_weighted_sum_never_below_zero_and_at_most_the_positive_weights():
+def test_the_score_is_the_weighted_sum_scaled_so_full_strength_is_100_and_never_below_zero():
     inputs = {"velocity": 0.4, "persistence": 0.5, "source_confirmation": 2 / 3, "commercial_intent": 0.25, "novelty": 0.6, "volatility_penalty": 0.2}
-    assert pv.score(inputs, WEIGHTS) == round(100 * (0.12 + 0.10 + 0.4 / 3 + 0.0375 + 0.06 - 0.03), 1)
-    assert pv.score({k: 1.0 for k in inputs} | {"volatility_penalty": 0.0}, WEIGHTS) == 95.0  # the positive weights add up to 95%
+    assert pv.score(inputs, WEIGHTS) == round(100 * (0.12 + 0.10 + 0.4 / 3 + 0.0375 + 0.06 - 0.03) / 0.95, 1)  # scaled by the positive weights
+    assert pv.score({k: 1.0 for k in inputs} | {"volatility_penalty": 0.0}, WEIGHTS) == 100.0  # full strength reaches 100, not 95
     assert pv.score({k: 0.0 for k in inputs} | {"volatility_penalty": 1.0}, WEIGHTS) == 0.0
 
 
@@ -91,7 +93,8 @@ async def test_the_task_stores_every_client_phrase_keeps_ai_answers_and_drops_ph
         row = await admin_conn.fetchrow("SELECT * FROM phrase_virality WHERE phrase = $1", phrase)
         assert row["signals"] == 4  # the spam signal is not one
         assert row["source_confirmation"] == 1.0 and row["commercial_intent"] == 0.5  # 2 of 4 with buying language
-        assert row["velocity"] == pytest.approx(3 / 7 / 5) and row["persistence"] == pytest.approx(40 / 90, abs=0.02)
+        assert row["velocity"] == 0.0 and row["persistence"] == pytest.approx(40 / 90, abs=0.02)  # no platform count for it: no velocity
+        assert json.loads(row["basis"]) == {"velocity": "no platform count yet", "volatility": "no Google weekly interest yet"}
         assert row["novelty"] == 0.7 and row["novelty_scored_at"] is not None and 0 < row["score"] <= 100
         assert await admin_conn.fetchval("SELECT count(*) FROM raw_signals WHERE external_id LIKE $1 AND has_purchase_intent IS NOT NULL", f"pv-{tag}-%") == 4
         quiet_row = await admin_conn.fetchrow("SELECT signals, commercial_intent FROM phrase_virality WHERE phrase = $1", quiet)
@@ -150,5 +153,32 @@ async def test_intent_stays_neutral_when_the_ai_answers_for_no_signal(admin_conn
         assert await admin_conn.fetchval("SELECT has_purchase_intent FROM raw_signals WHERE external_id = $1", f"pv-{tag}-0") is None  # asked again next run
     finally:
         await admin_conn.execute("DELETE FROM raw_signals WHERE external_id LIKE $1", f"pv-{tag}-%")
+        await admin_conn.execute("DELETE FROM phrase_virality WHERE phrase = $1", phrase)
+        await admin_conn.execute("DELETE FROM collector_seed_keywords")
+
+
+
+async def test_velocity_and_volatility_come_from_hashtag_counts_and_googles_weekly_interest(admin_conn, llm):
+    tag = uuid.uuid4().hex[:6]
+    phrase = f"cat tree {tag}"
+    hashtag = phrase.replace(" ", "")
+    await admin_conn.execute("DELETE FROM collector_seed_keywords")
+    await admin_conn.execute("INSERT INTO collector_seed_keywords (keyword, rank) VALUES ($1, 0)", phrase)
+    for platform, days, posts in [("tiktok", 7, 1000), ("tiktok", 0, 1060), ("instagram", 7, 1000), ("instagram", 0, 1010)]:
+        await admin_conn.execute("INSERT INTO social_hashtag_counters (platform, hashtag, posts_total, captured_on) VALUES ($1, $2, $3, current_date - $4::int)",
+                                 platform, hashtag, posts, days)
+    series = [["2026-08-01", v] for v in [10, 10, 40, 60, 40, 60, 40, 60, 40, 60]]
+    await admin_conn.execute("INSERT INTO keyword_market_trends (keyword, status, source, score, metrics, series) VALUES ($1, 'ok', 'dataforseo', 55, $2::jsonb, $3::jsonb)",
+                             phrase, json.dumps({"momentum_4w": 0.08}), json.dumps(series))
+    try:
+        await task.compute_phrase_virality()
+        row = await admin_conn.fetchrow("SELECT velocity, volatility_penalty, basis FROM phrase_virality WHERE phrase = $1", phrase)
+        assert row["velocity"] == pytest.approx(0.6)  # TikTok +6% a week beats Instagram +1% and Google +2%
+        assert row["volatility_penalty"] == pytest.approx(0.2)  # the last 8 weeks of Google interest: 40/60 swings
+        basis = json.loads(row["basis"])
+        assert basis["velocity"] == "TikTok hashtag posts +6.0% a week" and basis["volatility"].startswith("Google weekly interest over 8 weeks")
+    finally:
+        await admin_conn.execute("DELETE FROM social_hashtag_counters WHERE hashtag = $1", hashtag)
+        await admin_conn.execute("DELETE FROM keyword_market_trends WHERE keyword = $1", phrase)
         await admin_conn.execute("DELETE FROM phrase_virality WHERE phrase = $1", phrase)
         await admin_conn.execute("DELETE FROM collector_seed_keywords")

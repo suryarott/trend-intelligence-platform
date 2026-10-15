@@ -143,6 +143,7 @@ class Measurement(BaseModel):
     value: float | None  # the raw measurement; None = no data
     percentile: int | None  # its rank among this client's products, 0-100 (sales speed and returns)
     weight: float | None = None  # its weight in the virality formula (virality inputs, value 0-1)
+    basis: str | None = None  # what it was read from (velocity, volatility: a platform's own count)
 
 
 class UpsideItem(BaseModel):
@@ -308,7 +309,8 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
         row = formula.get(c["social_phrase"]) if c["social_phrase"] else None
         virality = round(row.score) if row is not None and row.signals else None  # a phrase with no signals has nothing to measure
         breakdown = [
-            Measurement(part=p, name=n, value=None if virality is None else round(getattr(row, n), 3), percentile=None, weight=weights.get(n))
+            Measurement(part=p, name=n, value=None if virality is None else round(getattr(row, n), 3), percentile=None, weight=weights.get(n),
+                        basis=((row.basis or {}).get({"velocity": "velocity", "volatility_penalty": "volatility"}.get(n, "")) if virality is not None else None))
             if p == "virality" else
             Measurement(part=p, name=n, value=signals[asin][n], percentile=None if ranks[n].get(asin) is None else round(ranks[n][asin]))
             for p, names in PARTS.items() for n in names

@@ -1513,6 +1513,7 @@ class PhraseVirality(Base):
     novelty_scored_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     volatility_penalty: Mapped[float] = mapped_column(Float, nullable=False)
     score: Mapped[float] = mapped_column(Float, nullable=False)
+    basis: Mapped[dict | None] = mapped_column(JSONB, nullable=True)  # migration 0074: what velocity and volatility were read from
 
 
 class AmazonBestsellerSnapshot(Base):

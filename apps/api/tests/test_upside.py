@@ -365,8 +365,8 @@ async def test_virality_is_the_formula_score_of_the_phrase_with_its_inputs_and_w
     a, org = market["asins"], market["a"]
     idea = await admin_conn.fetchval("SELECT phrase FROM amazon_listing_snapshots WHERE asin = $1 LIMIT 1", a["FAST"])
     await admin_conn.execute(
-        "INSERT INTO phrase_virality (phrase, signals, velocity, persistence, source_confirmation, commercial_intent, novelty, volatility_penalty, score) "
-        "VALUES ($1, 12, 0.4, 0.5, 0.667, 0.25, 0.6, 0.2, 39.1)", idea)
+        "INSERT INTO phrase_virality (phrase, signals, velocity, persistence, source_confirmation, commercial_intent, novelty, volatility_penalty, score, basis) "
+        "VALUES ($1, 12, 0.4, 0.5, 0.667, 0.25, 0.6, 0.2, 39.1, '{\"velocity\": \"TikTok hashtag posts +4.0% a week\", \"volatility\": \"Google x\"}')", idea)
     await admin_conn.execute("UPDATE amazon_bestseller_snapshots SET title = $2 WHERE asin = $1", a["CHRT"], f"Deluxe {idea.title()} for big dogs")
     try:
         by = {i.asin: i for i in (await read(org)).items}
@@ -376,6 +376,7 @@ async def test_virality_is_the_formula_score_of_the_phrase_with_its_inputs_and_w
         assert inputs == {"velocity": (0.4, 0.30), "persistence": (0.5, 0.20), "source_confirmation": (0.667, 0.20),
                           "commercial_intent": (0.25, 0.15), "novelty": (0.6, 0.10), "volatility_penalty": (0.2, -0.15)}
         assert (chart.phrase, chart.social_phrase, chart.virality) == (None, idea, 39)  # its title names the idea
+        assert {m.name: m.basis for m in fast.breakdown if m.basis} == {"velocity": "TikTok hashtag posts +4.0% a week", "volatility_penalty": "Google x"}
         assert by[a["SLOW"]].virality == 39  # the same phrase, the same virality: measured on the phrase
         await admin_conn.execute("UPDATE phrase_virality SET signals = 0 WHERE phrase = $1", idea)
         assert next(i for i in (await read(org)).items if i.asin == a["FAST"]).virality is None  # nothing measured: no data, counts as 50

@@ -40,12 +40,12 @@ const MEASUREMENT: Record<string, { label: string; format: (v: number) => string
   reviews_per_day: { label: "Reviews gained a day", format: (v) => `${v}` },
   chart_place: { label: "Best Sellers chart place", format: (v) => `#${-v}` },
   chart_climb: { label: "Places climbed on the chart", format: (v) => (v >= 0 ? `+${v}` : `${v}`) },
-  velocity: { label: "Velocity: signals a day over 7 days (5 a day = 1)", format: (v) => v.toFixed(2) },
+  velocity: { label: "Velocity: fastest weekly growth a platform counts (+10% a week = 1)", format: (v) => v.toFixed(2) },
   persistence: { label: "Persistence: days since first seen ÷ 90", format: (v) => v.toFixed(2) },
   source_confirmation: { label: "Source confirmation: of Google Trends, DataForSEO, Apify", format: (v) => v.toFixed(2) },
   commercial_intent: { label: "Commercial intent: share with buying language (AI)", format: (v) => v.toFixed(2) },
   novelty: { label: "Novelty: how new the idea is (AI)", format: (v) => v.toFixed(2) },
-  volatility_penalty: { label: "Volatility: week-to-week swings over 8 weeks", format: (v) => v.toFixed(2) },
+  volatility_penalty: { label: "Volatility: swings in Google's weekly interest over 8 weeks", format: (v) => v.toFixed(2) },
   upside: { label: "Estimated monthly upside", format: (v) => usd(v) },
 };
 const PART_LABEL: Record<UpsideMeasurement["part"], string> = { sales_speed: "Sales speed", virality: "Virality", returns: "Est. returns" };
@@ -61,7 +61,7 @@ export function Breakdown({ item }: { item: UpsideItem }) {
           <ul className="mt-1 space-y-0.5">
             {rows.map((m) => (
               <li key={m.name} className="flex justify-between gap-3 text-white/45">
-                <span>{MEASUREMENT[m.name]?.label ?? m.name}</span>
+                <span>{MEASUREMENT[m.name]?.label ?? m.name}{m.basis ? <span className="block text-[10px] text-white/30">{m.basis}</span> : null}</span>
                 <span className="shrink-0 font-mono text-white/60">{m.value == null ? "no data" : m.weight != null ? `${MEASUREMENT[m.name]?.format(m.value) ?? m.value} × ${m.weight > 0 ? "" : "−"}${Math.round(Math.abs(m.weight) * 100)}%` : `${MEASUREMENT[m.name]?.format(m.value) ?? m.value} · rank ${m.percentile}/100`}</span>
               </li>
             ))}
