@@ -2,20 +2,23 @@
   products     competitor discounts on the client's own products: the Google Shopping readings of the products they follow, and the Amazon
                search results for each catalogue product's phrase
   outside      deals with demand behind them outside the catalogue: the Amazon results for the client's market ideas, and the Best Sellers
-               charts of their industries. Only the client's own ideas and industries are read, never another client's phrases."""
+               charts of their industries. Only the client's own ideas and industries choose what is shown. A chart product's deal label is
+               read from its newest Amazon result whichever phrase found it (another client's, possibly): only the label is used, never the
+               phrase, which must not be shown."""
 
 from collections import defaultdict
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.orm import load_only
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CurrentUser, get_current_user
 from app.db import get_db
 from app.bestsellers import charts_for
-from app.deals import PER_PRODUCT, action, amazon_deals, chart_deals, google_discounts, idea_deals, rank_outside
+from app.deals import PER_PRODUCT, action, amazon_deals, chart_deals, google_discounts, idea_deals, key_deal, rank_outside
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.models import AmazonListingSnapshot, MerchantSearchPrice, Organization, Product, ProductPriceTracking
@@ -101,7 +104,8 @@ async def deals(current_user: CurrentUser = Depends(get_current_user), db: Async
     org = await db.get(Organization, current_user.organization_id)
     if org is None:
         raise HTTPException(status_code=404, detail="Organization not found")
-    everything = (await db.execute(select(Product))).scalars().all()
+    columns = (Product.id, Product.name, Product.price, Product.status, Product.sku, Product.external_id, Product.attributes)
+    everything = (await db.execute(select(Product).options(load_only(*columns)))).scalars().all()  # not the embeddings or descriptions
     products = [p for p in everything if p.status != WATCH_STATUS]
     trackings = {t.product_id: t for t in (await db.execute(select(ProductPriceTracking).where(ProductPriceTracking.status == "active"))).scalars()}
     phrase_of = {p.id: search_keyword(p) for p in products}
@@ -109,8 +113,14 @@ async def deals(current_user: CurrentUser = Depends(get_current_user), db: Async
     amazon = await _amazon(db, {ph for ph in phrase_of.values() if ph} | ideas)
 
     out: list[ProductDeals] = []
+    readings: dict[tuple, list[dict]] = {}  # products following the same phrase in the same market share one reading
     for product in products:
-        found = await _google(db, trackings[product.id]) if product.id in trackings else []
+        found = []
+        if (tracking := trackings.get(product.id)) is not None:
+            market = (tracking.keyword, tracking.location_code, tracking.language_code)
+            if market not in readings:
+                readings[market] = await _google(db, tracking)
+            found = list(readings[market])
         if (snapshot := amazon.get(phrase_of[product.id])) is not None:
             newest, previous, latest = snapshot
             own = {x for x in (product.external_id, product.sku) if x}  # the client's own Amazon listing is not a competitor
@@ -119,7 +129,10 @@ async def deals(current_user: CurrentUser = Depends(get_current_user), db: Async
             continue
         found.sort(key=lambda d: -(d["pct"] or 0))
         own_price = float(product.price) if product.price is not None else None
-        out.append(ProductDeals(product_id=str(product.id), name=product.name, own_price=own_price, deals=[Deal(**d) for d in found[:PER_PRODUCT]],
+        shown = found[:PER_PRODUCT]
+        if (key := key_deal(found, org.currency)) not in shown:
+            shown = shown[:-1] + [key]  # the deal the advice is about is always on the card
+        out.append(ProductDeals(product_id=str(product.id), name=product.name, own_price=own_price, deals=[Deal(**d) for d in shown],
                                 action=action(found, own_price, org.currency)))
     out.sort(key=lambda p: -(p.deals[0].pct or 0))
 
@@ -136,7 +149,7 @@ async def _labels(db: AsyncSession, asins: set[str]) -> dict[str, list[str]]:
     """{asin: the deal labels of its newest Amazon result} for chart products that showed up in an Amazon search lately."""
     snap = AmazonListingSnapshot
     rows = (await db.execute(select(snap.asin, snap.special_offers).where(snap.asin.in_(asins), snap.captured_on >= date.today() - timedelta(days=AMAZON_DAYS))
-                             .order_by(snap.captured_on.desc()))).all() if asins else []
+                             .order_by(snap.captured_on.desc(), func.cardinality(snap.special_offers).desc(), snap.phrase))).all() if asins else []
     out: dict[str, list[str]] = {}
     for asin, offers in rows:
         out.setdefault(asin, offers)

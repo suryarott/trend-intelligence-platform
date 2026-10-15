@@ -4,10 +4,9 @@ import React, { useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { GlassCard } from "@/components/GlassCard";
 import { ApiError, Deal, Deals, getDeals, OutsideDeal } from "@/lib/api";
+import { formatCurrency } from "@/lib/utils";
 
-const SYMBOL: Record<string, string> = { USD: "$", GBP: "£", EUR: "€", INR: "₹" };
-const money = (value: number, currency: string | null) =>
-  `${SYMBOL[currency ?? ""] ?? ""}${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${SYMBOL[currency ?? ""] ? "" : ` ${currency ?? ""}`.trimEnd()}`;
+const money = (value: number, currency: string | null) => formatCurrency(value, currency ?? "USD");
 const SOURCE: Record<Deal["source"], string> = { google_shopping: "Google Shopping", amazon: "Amazon", best_sellers: "Best Sellers" };
 
 /** What the deal is, in one line: "$33.99, was $40.00 (15% off)", "$36.00 → $27.00 with the coupon (25% off)", "Exclusive Prime price". */
@@ -15,8 +14,8 @@ export function dealLine(deal: Deal): string {
   const off = deal.pct != null ? ` (${deal.pct}% off)` : "";
   if (deal.kind === "marked_down") return `${money(deal.price, deal.currency)}, was ${money(deal.was_price ?? deal.price, deal.currency)}${off}`;
   if (deal.kind === "price_cut") return `${money(deal.price, deal.currency)}, down from ${money(deal.was_price ?? deal.price, deal.currency)} at the last check${off}`;
-  if (deal.deal_price != null) return `${money(deal.price, deal.currency)} → ${money(deal.deal_price, deal.currency)} with “${deal.label}”${off}`;
-  return `${money(deal.price, deal.currency)} · “${deal.label}”`;
+  if (deal.deal_price != null && deal.deal_price < deal.price) return `${money(deal.price, deal.currency)} → ${money(deal.deal_price, deal.currency)} with “${deal.label}”${off}`;
+  return `${money(deal.price, deal.currency)} · “${deal.label}”${deal.deal_price != null ? off : ""}`; // a saving already in the price, or a Prime price
 }
 
 function Outside({ data }: { data: Deals }) {

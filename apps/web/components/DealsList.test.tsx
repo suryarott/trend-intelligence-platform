@@ -38,7 +38,8 @@ describe("the deal line", () => {
     expect(dealLine(deal({ kind: "coupon", price: 36, deal_price: 27, pct: 25, label: "You pay $27 with coupon" }))).toBe("$36.00 → $27.00 with “You pay $27 with coupon” (25% off)");
     expect(dealLine(deal({ kind: "prime", deal_price: null, pct: null, label: "Exclusive Prime price" }))).toBe("$33.99 · “Exclusive Prime price”");
     expect(dealLine(deal({ currency: "GBP" }))).toBe("£33.99, was £40.00 (15% off)");
-    expect(dealLine(deal({ currency: "AUD" }))).toBe("33.99 AUD, was 40.00 AUD (15% off)");
+    expect(dealLine(deal({ currency: "AUD" }))).toBe("A$33.99, was A$40.00 (15% off)");
+    expect(dealLine(deal({ kind: "save", price: 249.99, deal_price: 249.99, pct: 7, label: "Save 7%" }))).toBe("$249.99 · “Save 7%” (7% off)"); // already in the price
   });
 });
 

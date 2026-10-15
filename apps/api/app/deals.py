@@ -56,15 +56,24 @@ def _key(offer: dict) -> tuple:
     return (offer.get("listing_id") or offer.get("title"), offer.get("seller"))
 
 
+def _unique(offers: list[dict]) -> dict[tuple, dict]:
+    """{key: offer} for the keys that occur once: two offers from one seller with the same title and no listing id are variants at
+    different prices, and matching either across readings would report a price difference between variants as a cut."""
+    seen: dict[tuple, list[dict]] = {}
+    for offer in offers:
+        seen.setdefault(_key(offer), []).append(offer)
+    return {key: same[0] for key, same in seen.items() if len(same) == 1}
+
+
 def google_discounts(previous: list[dict] | None, latest: list[dict]) -> list[dict]:
     """Discounted comparable offers in the newest Google Shopping reading, deepest first, one per listing and seller."""
     _, kept, currency = usable_offers(latest)
-    before: dict[tuple, dict] = {}
-    for offer in usable_offers(previous or [])[1]:
-        before.setdefault(_key(offer), offer)
+    before = _unique(usable_offers(previous or [])[1])
+    now = _unique(kept)
     found: dict[tuple, dict] = {}
     for offer in kept:
-        price, was, prev = offer["price"], offer.get("was_price"), before.get(_key(offer))
+        price, was = offer["price"], offer.get("was_price")
+        prev = before.get(_key(offer)) if _key(offer) in now else None
         if isinstance(was, (int, float)) and was > price and _pct(was, price) >= MARKDOWN_MIN_PCT:
             kind, pct = "marked_down", _pct(was, price)
             lasting = prev is not None and ((prev.get("was_price") or 0) > prev["price"] or prev["price"] <= price)
@@ -85,12 +94,15 @@ def read_label(label: str, price: float) -> tuple[str, float | None, float | Non
     if m := _PAY.search(label):
         pay = _num(m.group(1))
         return ("coupon", _pct(price, pay), pay) if 0 < pay < price else None
+    coupon = "coupon" in text  # "Save 7% with coupon" comes off at checkout; a bare "Save 7%" may already be in the shown price, so it is
+    # not taken off again (the archive has no list price to tell): the deal price is never lower than what Amazon shows for sure
     if m := _SAVE_PCT.search(label):
         pct = float(m.group(1))
-        return ("save", pct, round(price * (1 - pct / 100), 2)) if 0 < pct < 100 else None
+        return ("save", pct, round(price * (1 - pct / 100), 2) if coupon else price) if 0 < pct < 100 else None
     if m := _SAVE_AMOUNT.search(label):
         amount = _num(m.group(1))
-        return ("save", _pct(price, price - amount), round(price - amount, 2)) if 0 < amount < price else None
+        return ("save", _pct(price, price - amount) if coupon else _pct(price + amount, price), round(price - amount, 2) if coupon else price) \
+            if 0 < amount < price else None
     if "prime" in text:
         return "prime", None, None
     if any(word in text for word in _DEAL_WORDS):
@@ -120,12 +132,22 @@ def amazon_deals(previous: list[dict], latest: list[dict], skip_asins: set[str] 
     return sorted(out, key=lambda d: -(d["pct"] or 0))
 
 
-def action(deals: list[dict], own_price: float | None, own_currency: str | None) -> str:
-    """One line on what the client could do, about the deal that matters most to them: the lowest price after the deal (the deepest
+def _at(deal: dict) -> float:
+    return deal["deal_price"] if deal["deal_price"] is not None else deal["price"]
+
+
+def key_deal(deals: list[dict], own_currency: str | None = None) -> dict:
+    """The deal that matters most to the client: the lowest price after the deal, in their own currency when there is one (the deepest
     percentage off may be on a product priced far above theirs)."""
     same = [d for d in deals if not own_currency or d.get("currency") == own_currency]
-    d = min(same or deals, key=lambda d: d["deal_price"] if d["deal_price"] is not None else d["price"])
-    at = d["deal_price"] if d["deal_price"] is not None else d["price"]
+    return min(same or deals, key=_at)
+
+
+def action(deals: list[dict], own_price: float | None, own_currency: str | None) -> str:
+    """One line on what the client could do about the key deal (key_deal)."""
+    same = [d for d in deals if not own_currency or d.get("currency") == own_currency]
+    d = key_deal(deals, own_currency)
+    at = _at(d)
     if own_price and same and own_price <= at:
         return f"Your price ({money(own_price, d['currency'])}) is at or below every deal here: nothing to change."
     who = f"{d['seller'] or 'An Amazon listing'} at {money(at, d['currency'])}"
@@ -137,11 +159,12 @@ def action(deals: list[dict], own_price: float | None, own_currency: str | None)
 
 
 def discount_event(previous: list[dict] | None, latest: list[dict]) -> list[dict]:
-    """The competitor_discount price event for one reading: the deepest discount that is new (not already there at the reading before)."""
+    """The competitor_discount price event for one reading: of the discounts that are new (not already there at the reading before), the
+    one with the lowest price, the same rule as the advice line (key_deal)."""
     fresh = [d for d in google_discounts(previous, latest) if not d["lasting"]]
     if not fresh:
         return []
-    d = fresh[0]
+    d = key_deal(fresh)
     how = "marked down" if d["kind"] == "marked_down" else "cut"
     return [{
         "kind": "competitor_discount",

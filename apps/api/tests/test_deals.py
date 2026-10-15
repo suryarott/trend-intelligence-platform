@@ -41,6 +41,17 @@ def test_an_accessory_priced_far_below_the_market_is_not_a_deal():
     assert dl.google_discounts(None, filler() + [offer(5, was=12, title="Charger cable")]) == []
 
 
+def test_variants_from_one_seller_with_one_title_and_no_listing_id_are_not_read_as_a_cut():
+    variants = [offer(40, listing=None, title="Yoga mat"), offer(30, listing=None, title="Yoga mat")]
+    assert dl.google_discounts(filler() + variants, filler() + variants) == []
+    assert dl.google_discounts(filler() + variants, filler() + [offer(30, listing=None, title="Yoga mat")]) == []  # ambiguous before
+    assert dl.google_discounts(filler() + [offer(40, listing=None, title="Yoga mat")], filler() + variants) == []  # ambiguous now
+    single = dl.google_discounts(filler() + [offer(40, listing=None, title="Yoga mat")], filler() + [offer(30, listing=None, title="Yoga mat")])
+    assert [(d["kind"], d["pct"]) for d in single] == [("price_cut", 25.0)]  # one offer each time: a real cut
+    marked = dl.google_discounts(None, filler() + [offer(30, listing=None, title="Yoga mat", was=40), offer(35, listing=None, title="Yoga mat")])
+    assert [(d["kind"], d["price"]) for d in marked] == [("marked_down", 30.0)]  # a markdown reads only its own offer
+
+
 def test_a_markdown_already_there_at_the_last_reading_is_lasting():
     already_marked = dl.google_discounts(filler() + [offer(34, was=40)], filler() + [offer(33.99, was=40)])
     already_low = dl.google_discounts(filler() + [offer(33.99)], filler() + [offer(33.99, was=40)])
@@ -58,7 +69,9 @@ def test_one_deal_per_listing_and_seller_the_deepest_and_the_deepest_listing_fir
 
 @pytest.mark.parametrize("label,expected", [
     ("You pay $109.99 with coupon (some sizes/colors)", ("coupon", 21.4, 109.99)),
-    ("Save 7%", ("save", 7.0, 130.19)),
+    ("Save 7%", ("save", 7.0, 139.99)),  # may already be in the shown price: not taken off again
+    ("Save 7% with coupon", ("save", 7.0, 130.19)),
+    ("Save $14.00", ("save", 9.1, 139.99)),  # 14 off 153.99
     ("Save $14.00 with coupon", ("save", 10.0, 125.99)),
     ("Exclusive Prime price", ("prime", None, None)),
     ("Limited time deal", ("deal", None, None)),
@@ -116,6 +129,17 @@ def test_the_action_line_kinds_and_currencies():
     assert dl.action([deal()], 30, "GBP").startswith("Target at $33.99 is new")  # their price is in another currency: not compared
     gbp, usd = deal(currency="GBP", price=20, deal_price=20), deal(price=25, deal_price=25)
     assert dl.action([gbp, usd], 30, "USD").startswith("Target at $25.00")  # the deal in their own currency is the one compared
+
+
+def test_the_alert_names_the_new_discount_with_the_lowest_price_not_the_deepest():
+    latest = filler() + [offer(59.99, seller="Zeera", listing="Z", was=160), offer(33.99, was=40)]
+    [event] = dl.discount_event(filler() + [offer(70, seller="Zeera", listing="Z"), offer(40)], latest)  # both new
+    assert event["details"]["seller"] == "Best Buy"
+
+
+def test_the_key_deal_is_the_lowest_price_in_the_clients_currency():
+    deals = [{"deal_price": 30, "price": 30, "currency": "GBP"}, {"deal_price": None, "price": 35, "currency": "USD"}, {"deal_price": 40, "price": 50, "currency": "USD"}]
+    assert dl.key_deal(deals, "USD")["price"] == 35 and dl.key_deal(deals)["price"] == 30 and dl.key_deal(deals, "EUR")["price"] == 30
 
 
 def test_the_alert_names_the_deepest_new_discount_and_a_lasting_one_raises_nothing():
@@ -241,8 +265,14 @@ async def shop(admin_conn, make_org):
     for day, labels in ((today - timedelta(days=7), ["Save 30%"]), (today, [])):  # S's newest Amazon result has no deal any more
         await admin_conn.execute("INSERT INTO amazon_listing_snapshots (captured_on, phrase, asin, price, title, special_offers) VALUES ($1, $2, $3, 40, 'Chart item', $4)",
                                  day, f"elsewhere {tag}", f"S{tag}", labels)
+    for day, rank in ((today - timedelta(days=7), 40), (today, 12)):
+        await admin_conn.execute("INSERT INTO amazon_bestseller_snapshots (captured_on, marketplace, list_key, list_label, industry, rank, asin, title, price) "
+                                 "VALUES ($1, 'com', $2, 'Kitchen', $3, $4, $5, 'Chart item', 40)", day, key, industry, rank, f"D{tag}")
+    for phrase, labels in ((f"elsewhere {tag}", []), (f"zz elsewhere {tag}", ["Save 15% with coupon"])):  # D: two results on its newest day
+        await admin_conn.execute("INSERT INTO amazon_listing_snapshots (captured_on, phrase, asin, price, title, special_offers) VALUES ($1, $2, $3, 40, 'Chart item', $4)",
+                                 today, phrase, f"D{tag}", labels)
     yield type("S", (), {"org": org, "pid": pid, "tag": tag, "latest": readings[1]})
-    await admin_conn.execute("DELETE FROM amazon_listing_snapshots WHERE phrase = ANY($1)", [idea, other_idea, f"elsewhere {tag}"])
+    await admin_conn.execute("DELETE FROM amazon_listing_snapshots WHERE phrase = ANY($1)", [idea, other_idea, f"elsewhere {tag}", f"zz elsewhere {tag}"])
     await admin_conn.execute("DELETE FROM amazon_bestseller_snapshots WHERE list_key = ANY($1)", [key, f"toys-{tag}"])
     await admin_conn.execute("DELETE FROM price_events WHERE reading_id = ANY($1)", readings)
     await admin_conn.execute("DELETE FROM merchant_search_prices WHERE keyword = $1", phrase)
@@ -271,10 +301,38 @@ async def test_outside_the_catalogue_lists_the_clients_own_idea_and_chart_deals_
     assert (out.ideas_checked, out.charts_checked) == (1, 1)  # the unsearched idea has no Amazon results yet
     assert [(d.source, d.kind, d.pct, d.demand, d.rising) for d in out.outside] == [
         ("best_sellers", "price_cut", 25.0, "Up 16 places to #4 on the Kitchen chart", True),
-        ("amazon", "save", 20.0, "2,000+ bought last month, up from 500", True)]
+        ("amazon", "save", 20.0, "2,000+ bought last month, up from 500", True),
+        ("best_sellers", "save", 15.0, "Up 28 places to #12 on the Kitchen chart", True)]  # D: the labelled one of its two newest results
     assert out.outside[1].where == f"Amazon results for “air fryer {shop.tag}”"
     assert all("secret idea" not in d.where for d in out.outside)  # another client's market idea is never read
-    assert {d.asin for d in out.outside} == {f"C{shop.tag}", f"IAIR{shop.tag}"}  # not the Toys chart (not their industry), not S (its deal is over)
+    assert {d.asin for d in out.outside} == {f"C{shop.tag}", f"IAIR{shop.tag}", f"D{shop.tag}"}  # not the Toys chart (not their industry), not S (its deal is over)
+
+
+async def test_the_deal_the_advice_names_is_on_the_card_even_when_five_deeper_ones_are_priced_higher(shop, admin_conn):
+    deeper = [offer(60, seller=f"Shop{i}", listing=f"D{i}", was=200) for i in range(6)]  # 70% off, but $60
+    cheap = offer(26, seller="Target", listing="T", was=31)  # 16% off, the lowest price (below the Amazon coupon at $27)
+    await admin_conn.execute("UPDATE merchant_search_prices SET offers = $2::jsonb WHERE id = $1", shop.latest, json.dumps(filler() + deeper + [cheap]))
+    async with fresh_worker_session() as db:
+        await set_tenant(db, shop.org)
+        out = await deals_router.deals(CurrentUser(user_id=uuid.uuid4(), organization_id=shop.org, role="client_admin"), db)
+    [product] = out.products
+    assert len(product.deals) == 5 and product.deals[-1].seller == "Target"
+    assert product.action.startswith("Target at $26.00")
+
+
+async def test_two_products_following_one_phrase_each_get_only_their_own_deals(shop, admin_conn):
+    keyword = await admin_conn.fetchval("SELECT keyword FROM product_price_tracking WHERE product_id = $1", shop.pid)
+    second = await admin_conn.fetchval(
+        "INSERT INTO products (organization_id, name, source, status, price, attributes) VALUES ($1, 'Charger two', 'manual', 'active', 39.99, $2::jsonb) RETURNING id",
+        shop.org, json.dumps({"search_query": [f"no amazon results {shop.tag}"]}))
+    await admin_conn.execute(
+        "INSERT INTO product_price_tracking (product_id, organization_id, keyword, location_code, language_code, currency) VALUES ($1, $2, $3, 2840, 'en', 'USD')",
+        second, shop.org, keyword)
+    async with fresh_worker_session() as db:
+        await set_tenant(db, shop.org)
+        out = await deals_router.deals(CurrentUser(user_id=uuid.uuid4(), organization_id=shop.org, role="client_admin"), db)
+    sources = {p.name: sorted(d.source for d in p.deals) for p in out.products}
+    assert sources == {"Charger": ["amazon", "google_shopping", "google_shopping"], "Charger two": ["google_shopping", "google_shopping"]}
 
 
 async def test_a_new_competitor_markdown_is_one_alert_per_reading(shop, admin_conn, monkeypatch):
@@ -284,5 +342,5 @@ async def test_a_new_competitor_markdown_is_one_alert_per_reading(shop, admin_co
     monkeypatch.setattr(events_task, "_attempt_channel_delivery", no_delivery)
     assert (await events_task._evaluate_org(shop.org))[0] >= 1
     row = await admin_conn.fetchrow("SELECT headline, reading_id FROM price_events WHERE organization_id = $1 AND kind = 'competitor_discount'", shop.org)
-    assert row["reading_id"] == shop.latest and row["headline"] == "Target cut “MagSafe charger” 20%: $40.00, was $50.00."  # the deepest new one
+    assert row["reading_id"] == shop.latest and row["headline"] == "Best Buy marked down “MagSafe charger” 15%: $33.99, was $40.00."  # the lowest price
     assert (await events_task._evaluate_org(shop.org))[0] == 0  # the same reading: not again
