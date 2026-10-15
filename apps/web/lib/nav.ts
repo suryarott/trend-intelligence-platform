@@ -1,5 +1,6 @@
 import {
   Activity,
+  BadgePercent,
   BarChart3,
   Bell,
   Building2,
@@ -58,6 +59,7 @@ export const CLIENT_NAVIGATION: NavGroup[] = [
       { name: "Product Catalog", href: "/catalog", icon: Package },
       { name: "Sales Data", href: "/sales", icon: BarChart3 },
       { name: "Pricing", href: "/pricing", icon: Tag },
+      { name: "Deals", href: "/deals", icon: BadgePercent },
     ],
   },
   {

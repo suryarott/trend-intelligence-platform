@@ -26,6 +26,7 @@ from app.routers import (
     auth,
     bestsellers,
     business_profiles,
+    deals,
     demand_events,
     discovery,
     integrations_shopify,
@@ -78,6 +79,7 @@ app.include_router(news.router)
 app.include_router(bestsellers.router)
 app.include_router(discovery.router)
 app.include_router(upside.router)
+app.include_router(deals.router)
 app.include_router(sales.router)
 app.include_router(admin_dashboard.router)
 app.include_router(admin_creators.router)

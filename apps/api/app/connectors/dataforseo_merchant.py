@@ -189,9 +189,9 @@ def parse_search_offers(result: dict) -> list[dict]:
     parse_candidates (the top 6 distinct listings, for matching), this keeps all of them
     (a depth-20 search returned 40 to 61 in the 2026-10-04 data check, each with a seller
     name): organic results plus carousels; ads and rows without a numeric price are skipped;
-    the same listing from the same seller at the same price counts once."""
+    the same listing from the same seller at the same price counts once. A marked-down offer keeps its "was" price."""
     offers: list[dict] = []
-    seen: set[tuple] = set()
+    seen: dict[tuple, dict] = {}
 
     def take(entry: dict) -> None:
         if entry.get("type") in ("google_shopping_paid", "related_searches"):
@@ -201,15 +201,19 @@ def parse_search_offers(result: dict) -> list[dict]:
             return
         seller = _clean(entry.get("seller"))
         key = (entry.get("product_id") or title, seller, price)
-        if key in seen:
+        was = entry.get("old_price")  # the struck-through price of a marked-down offer (8 of 44 in the 2026-10-14 archive)
+        was = float(was) if isinstance(was, (int, float)) and not isinstance(was, bool) and was > price else None
+        if key in seen:  # the same offer shown twice: only one copy may carry the "was" price (4 of the 8 in that archive)
+            seen[key]["was_price"] = seen[key]["was_price"] or was
             return
-        seen.add(key)
         url = entry.get("shopping_url")
-        offers.append({
+        seen[key] = {
             "title": title, "price": float(price), "currency": entry.get("currency"), "seller": seller,
             "listing_id": str(entry["product_id"]) if entry.get("product_id") else None,
             "url": url if isinstance(url, str) and url.startswith("https://") else None,
-        })
+            "was_price": was,
+        }
+        offers.append(seen[key])
 
     for item in result.get("items") or []:
         for entry in (item.get("items") or []) if str(item.get("type", "")).endswith("carousel") else [item]:

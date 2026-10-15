@@ -2547,6 +2547,21 @@ paths:
               schema: {}
       security:
       - HTTPBearer: []
+  /deals:
+    get:
+      tags:
+      - deals
+      summary: Deals
+      operationId: deals_deals_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DealsOut'
+      security:
+      - HTTPBearer: []
   /sales/uploads/{upload_id}:
     get:
       tags:
@@ -5140,6 +5155,105 @@ components:
       - sufficient
       - forecast_outcomes_active
       title: DataSufficiencyRow
+    Deal:
+      properties:
+        source:
+          type: string
+          title: Source
+        kind:
+          type: string
+          title: Kind
+        seller:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Seller
+        title:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Title
+        url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Url
+        price:
+          type: number
+          title: Price
+        was_price:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Was Price
+        deal_price:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Deal Price
+        pct:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Pct
+        label:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Label
+        currency:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Currency
+        lasting:
+          type: boolean
+          title: Lasting
+        seen_on:
+          type: string
+          format: date
+          title: Seen On
+      type: object
+      required:
+      - source
+      - kind
+      - seller
+      - title
+      - url
+      - price
+      - was_price
+      - deal_price
+      - pct
+      - label
+      - currency
+      - lasting
+      - seen_on
+      title: Deal
+    DealsOut:
+      properties:
+        currency:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Currency
+        followed:
+          type: integer
+          title: Followed
+        amazon_checked:
+          type: integer
+          title: Amazon Checked
+        products:
+          items:
+            $ref: '#/components/schemas/ProductDeals'
+          type: array
+          title: Products
+      type: object
+      required:
+      - currency
+      - followed
+      - amazon_checked
+      - products
+      title: DealsOut
     DemandEventOut:
       properties:
         id:
@@ -6922,6 +7036,35 @@ components:
       required:
       - name
       title: ProductCreateRequest
+    ProductDeals:
+      properties:
+        product_id:
+          type: string
+          title: Product Id
+        name:
+          type: string
+          title: Name
+        own_price:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Own Price
+        deals:
+          items:
+            $ref: '#/components/schemas/Deal'
+          type: array
+          title: Deals
+        action:
+          type: string
+          title: Action
+      type: object
+      required:
+      - product_id
+      - name
+      - own_price
+      - deals
+      - action
+      title: ProductDeals
     ProductDemandSignalResponse:
       properties:
         product_id:

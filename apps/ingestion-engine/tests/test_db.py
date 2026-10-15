@@ -94,9 +94,10 @@ def test_amazon_snapshots_are_stored_once_per_day_phrase_and_asin_and_the_newest
     phrase = f"yoga mat {uuid.uuid4().hex[:6]}"
     today = date.today()
     row = lambda day, asin: {"captured_on": day, "phrase": phrase, "asin": asin, "rank": 1, "title": "t", "price": 9.99, "rating": 4.5, "reviews": 10,  # noqa: E731
-                             "bought_past_month": 1000, "best_seller": False, "amazon_choice": False}
+                             "bought_past_month": 1000, "best_seller": False, "amazon_choice": False, "special_offers": ["Save 7%"]}
     try:
         assert asyncio.run(db.insert_amazon_snapshots([row(today - timedelta(days=7), "B1"), row(today, "B1"), row(today, "B2")])) == 3
+        assert _admin("UPDATE amazon_listing_snapshots SET rank = rank WHERE phrase = $1 AND special_offers = $2", phrase, ["Save 7%"]) == "UPDATE 3"  # deal labels kept
         assert asyncio.run(db.insert_amazon_snapshots([row(today, "B1")])) == 0  # a retry adds nothing
         assert asyncio.run(db.amazon_snapshot_dates([phrase, "never searched"])) == {phrase: today}
         assert asyncio.run(db.insert_amazon_snapshots([])) == 0

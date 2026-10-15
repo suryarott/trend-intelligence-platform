@@ -4,7 +4,7 @@
 
 export type AlertTrigger = "opportunity" | "demand_event" | "price_event";
 
-export const PRICE_KINDS = ["undercut", "market_moved", "cheapest_gone", "market_lost", "competitor_out_of_stock"] as const;
+export const PRICE_KINDS = ["undercut", "market_moved", "cheapest_gone", "market_lost", "competitor_out_of_stock", "competitor_discount"] as const;
 export type PriceKind = (typeof PRICE_KINDS)[number];
 export const PRICE_KIND_LABEL: Record<PriceKind, string> = {
   undercut: "A competitor undercuts my price",
@@ -12,6 +12,7 @@ export const PRICE_KIND_LABEL: Record<PriceKind, string> = {
   cheapest_gone: "The cheapest competitor disappears",
   market_lost: "The market can no longer be read",
   competitor_out_of_stock: "A competitor runs out of stock",
+  competitor_discount: "A competitor discounts its offer",
 };
 /** The smallest gap and move that raise a price change at all (apps/api/app/price_events.py): a rule can ask for more, never less. */
 export const MIN_UNDERCUT_PCT = 5;

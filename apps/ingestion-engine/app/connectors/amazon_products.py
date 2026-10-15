@@ -2,6 +2,7 @@
 
 Probed live 2026-10-07 (docs/VIRAL_PRODUCTS_PROBE_2026-10-07.md): $0.003 a search for about 54 listings with title, price, rating and
 review count, Amazon's own rounded "bought in the past month" (on 91% of listings), best-seller and Amazon's-choice flags, and the ASIN.
+Deal labels (special_offers: coupons, "Save 7%", Prime prices) were on 21 of 59 results in the 2026-10-13 archive; kept since 2026-10-15.
 Task based: POST .../task_post (up to 100 searches a call), then GET .../task_get/advanced/{id}; status 40601/40602 means still queued.
 The same ASIN repeats inside one search (sponsored and variation rows): the best-ranked row is kept.
 """
@@ -35,6 +36,13 @@ class AmazonResult:
     cost_usd: float = 0.0
 
 
+def deal_labels(raw) -> list[str]:
+    """Amazon's deal labels on a result ("You pay $109.99  with coupon (some sizes/colors)", "Save 7%", "Exclusive Prime price"), spaces
+    tidied, at most 3, for the Deals page (app/deals.py in the API)."""
+    labels = [" ".join(str(v).split())[:120] for v in raw or [] if isinstance(v, str) and v.strip()]
+    return list(dict.fromkeys(labels))[:3]
+
+
 def parse_listings(phrase: str, captured_on: date, items: list[dict]) -> list[dict]:
     """Snapshot rows for one search: organic Amazon listings only, one row per valid ASIN (its best-ranked), in rank order."""
     best: dict[str, dict] = {}
@@ -51,6 +59,7 @@ def parse_listings(phrase: str, captured_on: date, items: list[dict]) -> list[di
             "price": item.get("price_from"), "rating": rating.get("value"), "reviews": rating.get("votes_count"),
             "bought_past_month": item.get("bought_past_month"),
             "best_seller": bool(item.get("is_best_seller")), "amazon_choice": bool(item.get("is_amazon_choice")),
+            "special_offers": deal_labels(item.get("special_offers")),
         }
     return sorted(best.values(), key=lambda r: r["rank"] or 10**6)
 

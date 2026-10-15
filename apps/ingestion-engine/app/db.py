@@ -100,6 +100,7 @@ amazon_listing_snapshots = Table(
     Column("bought_past_month", Integer, nullable=True),
     Column("best_seller", Boolean, nullable=False, server_default="false"),
     Column("amazon_choice", Boolean, nullable=False, server_default="false"),
+    Column("special_offers", ARRAY(String), nullable=False, server_default="{}"),  # migration 0078
     Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
 )
 # INSERT-only (migration 0068) — Amazon US Best Sellers charts, one row per product per chart per collection, from app/connectors/amazon_bestsellers.py.

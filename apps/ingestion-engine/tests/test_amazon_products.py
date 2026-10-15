@@ -35,6 +35,15 @@ def test_the_response_becomes_one_row_per_asin_with_the_best_rank_and_organic_li
     assert (b2["rating"], b2["reviews"], b2["bought_past_month"], b2["best_seller"]) == (None, None, None, True)  # missing fields stay empty
 
 
+def test_amazon_deal_labels_are_kept_tidied_and_capped():
+    rows = ap.parse_listings("standing desk", DAY, [
+        item("B000000001", 1, special_offers=["You pay $109.99  with coupon (some sizes/colors)", "Save 7%", "Save 7%", "", 5, "Exclusive Prime price", "Fourth"]),
+        item("B000000002", 2, special_offers=None),
+    ])
+    assert rows[0]["special_offers"] == ["You pay $109.99 with coupon (some sizes/colors)", "Save 7%", "Exclusive Prime price"]
+    assert rows[1]["special_offers"] == []
+
+
 def _connector(monkeypatch, handler):
     monkeypatch.setattr(settings, "dataforseo_login", "login")
     monkeypatch.setattr(settings, "dataforseo_password", "secret")

@@ -1822,7 +1822,7 @@ export interface PricingOverview {
   rows: PricingRow[];
 }
 
-export type PriceEventKind = "undercut" | "market_moved" | "cheapest_gone" | "market_lost" | "competitor_out_of_stock";
+export type PriceEventKind = "undercut" | "market_moved" | "cheapest_gone" | "market_lost" | "competitor_out_of_stock" | "competitor_discount";
 
 export interface PriceEvent {
   id: string;
@@ -1947,6 +1947,42 @@ export interface Upside {
 
 export function getUpside(token: string) {
   return request<Upside>("/upside", { token });
+}
+
+/** A competitor offer on a deal (apps/api/app/deals.py): a Google Shopping markdown or cut, or an Amazon coupon, saving, Prime price or cut. */
+export interface Deal {
+  source: "google_shopping" | "amazon";
+  kind: "marked_down" | "price_cut" | "coupon" | "save" | "prime" | "deal";
+  seller: string | null;
+  title: string | null;
+  url: string | null;
+  price: number;
+  was_price: number | null;
+  deal_price: number | null;
+  pct: number | null;
+  label: string | null;
+  currency: string | null;
+  lasting: boolean; // already discounted at the check before
+  seen_on: string;
+}
+
+export interface ProductDeals {
+  product_id: string;
+  name: string;
+  own_price: number | null;
+  deals: Deal[];
+  action: string;
+}
+
+export interface Deals {
+  currency: string | null;
+  followed: number;
+  amazon_checked: number;
+  products: ProductDeals[];
+}
+
+export function getDeals(token: string) {
+  return request<Deals>("/deals", { token });
 }
 
 export async function downloadUpsideCsv(token: string): Promise<void> {

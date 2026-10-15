@@ -1961,6 +1961,7 @@ class AmazonListingSnapshot(Base):
     bought_past_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
     best_seller: Mapped[bool] = mapped_column(nullable=False, server_default="false")
     amazon_choice: Mapped[bool] = mapped_column(nullable=False, server_default="false")
+    special_offers: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False, server_default="{}")  # 0078: Amazon's deal labels
     captured_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 

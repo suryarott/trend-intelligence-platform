@@ -55,6 +55,17 @@ def test_parsing_skips_ads_and_unpriced_rows_flattens_carousels_and_counts_dupli
     assert offers[1]["url"] == "https://google.com/x" and offers[0]["url"] is None
 
 
+def test_a_marked_down_offer_keeps_its_was_price_and_nonsense_was_prices_are_dropped():
+    row = lambda pid, **kw: {"type": "google_shopping_serp", "title": f"Charger {pid}", "price": 33.99, "currency": "USD", "seller": "Best Buy", "product_id": pid, **kw}  # noqa: E731
+    offers = parse_search_offers({"items": [row("1", old_price=40), row("2", old_price=33.99), row("3", old_price=20), row("4", old_price=True),
+                                            row("5", old_price="40"), row("6")]})
+    assert [o["was_price"] for o in offers] == [40.0, None, None, None, None, None]  # only a real number above the price
+    twice = parse_search_offers({"items": [row("7"), {"type": "google_shopping_carousel", "items": [row("7", old_price=40)]}]})
+    assert [(o["price"], o["was_price"]) for o in twice] == [(33.99, 40.0)]  # the copy without the "was" price came first
+    cheap = parse_search_offers({"items": [{**row("8", old_price=True), "price": 0.5}]})
+    assert cheap[0]["was_price"] is None  # True is not a price, even when it would compare above one
+
+
 # --- the market band and the client's position, on a real market --------------------
 
 

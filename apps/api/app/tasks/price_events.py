@@ -26,6 +26,7 @@ from app.jobs import track_job
 from app.market_watchlist import WATCH_STATUS
 from app.models import AlertRule, CompetitorStockCheck, MerchantSearchPrice, Organization, PriceEvent, Product, ProductPriceTracking
 from app.org_status import active_organization_ids
+from app.deals import discount_event
 from app.price_events import detect, rule_wants
 from app.stock_checks import event as stock_event, newly_out, stock_listings
 from app.worker import celery_app
@@ -99,6 +100,7 @@ async def _evaluate_org(organization_id: uuid.UUID) -> tuple[int, int]:
             if len(readings) == 2:
                 own_price = float(product.price) if product.price is not None else None
                 found_events += detect(readings[1].offers or [], latest.offers or [], own_price, org.currency)
+                found_events += discount_event(readings[1].offers or [], latest.offers or [])  # a competitor's new markdown or cut
             for found in found_events:
                 last = await db.scalar(
                     select(func.max(PriceEvent.created_at)).where(PriceEvent.product_id == product.id, PriceEvent.kind == found["kind"])
