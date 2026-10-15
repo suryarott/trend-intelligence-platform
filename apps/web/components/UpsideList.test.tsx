@@ -7,7 +7,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 import { downloadUpsideCsv, getUpside, resetUpsideCost, setUpsideCost, type UpsideChecks, type UpsideItem } from "@/lib/api";
-import { Breakdown, checksLine, returnsLine, salesLine, UpsideList, viralityLine } from "@/components/UpsideList";
+import { Breakdown, checksLine, returnsLine, returnsValue, salesLine, UpsideList, viralityLine } from "@/components/UpsideList";
 
 const item = (over: Partial<UpsideItem> = {}): UpsideItem => ({
   asin: "B000000001", title: "Slow Feeder Dog Bowl", url: "https://www.amazon.com/dp/B000000001", price: 20, chart: "Dog supplies", chart_rank: 5,
@@ -31,13 +31,20 @@ describe("the evidence lines", () => {
     expect(salesLine(item({ bought_before: 4000, chart_change: null, new_on_chart: true, reviews_per_day: 0 }))).toBe("4,000 bought last month, same as 4,000 · #5 in Dog supplies, new on the chart");
     expect(salesLine(item({ bought_past_month: null, chart_rank: null, reviews_per_day: null }))).toBe("No sales figures yet");
     expect(viralityLine(item())).toBe("TikTok posts +12.5% a week · 806,293 video views a day");
-    expect(viralityLine(item({ social_growth_pct: {}, views_per_day: null }))).toBe("No social reading yet (counted as average)");
+    expect(viralityLine(item({ social_growth_pct: {}, views_per_day: null }))).toBe("Virality is the trend-strength formula for “slow feeder bowl”: see how the score is worked out.");
+    expect(viralityLine(item({ virality: null, social_phrase: null, social_growth_pct: {}, views_per_day: null }))).toBe(
+      "No virality score: its title names none of your search phrases, so there is nothing to measure yet (counted as 50).");
+    expect(viralityLine(item({ virality: null, social_growth_pct: {}, views_per_day: 900 }))).toBe(
+      "No virality score: no signals yet for “slow feeder bowl” (counted as 50). Seen: 900 video views a day");
     expect(viralityLine(item({ social_growth_pct: {}, views_per_day: null, creator_mentions: 2, mentioned_by: ["ana", "ben"] }))).toBe("posted by 2 tracked creators (@ana, @ben)");
     expect(viralityLine(item({ social_growth_pct: {}, views_per_day: null, creator_mentions: 1, mentioned_by: ["ana"] }))).toBe("posted by 1 tracked creator (@ana)");
-    expect(viralityLine(item({ social_growth_pct: {}, views_per_day: null, creator_mentions: 0 }))).toBe("No social reading yet (counted as average)");
+    expect(viralityLine(item({ social_growth_pct: {}, views_per_day: null, creator_mentions: 0 }))).toMatch(/^Virality is the trend-strength formula/);
     expect(viralityLine(item({ phrase: null, social_phrase: "cat litter", views_per_day: null }))).toBe("TikTok posts +12.5% a week · for “cat litter”, named in its title");
     expect(returnsLine(item())).toBe("$20.00 − $3.00 referral − $5.50 fulfilment − $6.00 supplier = $5.50 a unit × 4,000 = about $22,000.00 a month");
-    expect(returnsLine(item({ monthly_upside: null }))).toMatch(/monthly sales unknown/);
+    expect(returnsLine(item({ monthly_upside: null }))).toBe("$20.00 − $3.00 referral − $5.50 fulfilment − $6.00 supplier = $5.50 a unit. Amazon shows no monthly sales for this listing, so there is no monthly figure.");
+    expect(returnsValue(item())).toBe("about $22,000.00 a month");
+    expect(returnsValue(item({ monthly_upside: null }))).toBe("$5.50 a unit");
+    expect(returnsValue(item({ monthly_upside: null, unit_margin: null }))).toBe("no price yet");
     expect(returnsLine(item({ price: null, unit_margin: null }))).toBe("No price yet");
   });
 });

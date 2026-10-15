@@ -25,13 +25,23 @@ export function viralityLine(item: UpsideItem): string {
   if (item.views_per_day != null) bits.push(`${n(item.views_per_day)} video views a day`);
   if (bits.length && item.social_phrase && item.social_phrase !== item.phrase) bits.push(`for “${item.social_phrase}”, named in its title`);
   if (item.creator_mentions) bits.push(`posted by ${item.creator_mentions} tracked creator${item.creator_mentions === 1 ? "" : "s"} (${item.mentioned_by.map((h) => `@${h}`).join(", ")})`);
-  return bits.join(" · ") || "No social reading yet (counted as average)";
+  if (item.virality == null) {
+    const why = item.social_phrase ? `no signals yet for “${item.social_phrase}”` : "its title names none of your search phrases, so there is nothing to measure yet";
+    return `No virality score: ${why} (counted as 50).${bits.length ? ` Seen: ${bits.join(" · ")}` : ""}`;
+  }
+  return bits.join(" · ") || `Virality is the trend-strength formula for “${item.social_phrase}”: see how the score is worked out.`;
 }
 
 export function returnsLine(item: UpsideItem): string {
   if (item.price == null || item.unit_margin == null) return "No price yet";
   const unit = `${usd(item.price)} − ${usd(item.referral_fee ?? 0)} referral − ${usd(item.fulfilment_fee ?? 0)} fulfilment − ${usd(item.supplier_cost ?? 0)} supplier = ${usd(item.unit_margin)} a unit`;
-  return item.monthly_upside != null ? `${unit} × ${n(item.bought_past_month ?? 0)} = about ${usd(item.monthly_upside)} a month` : `${unit} (monthly sales unknown: counted as average)`;
+  return item.monthly_upside != null ? `${unit} × ${n(item.bought_past_month ?? 0)} = about ${usd(item.monthly_upside)} a month` : `${unit}. Amazon shows no monthly sales for this listing, so there is no monthly figure.`;
+}
+
+/** The returns figure itself (not a rank: returns are not in the score): a month when Amazon shows monthly sales, else a unit. */
+export function returnsValue(item: UpsideItem): string {
+  if (item.monthly_upside != null) return `about ${usd(item.monthly_upside)} a month`;
+  return item.unit_margin != null ? `${usd(item.unit_margin)} a unit` : "no price yet";
 }
 
 const MEASUREMENT: Record<string, { label: string; format: (v: number) => string }> = {
@@ -194,7 +204,10 @@ export function UpsideList({ token }: { token: string }) {
               <div className="space-y-2.5 border-t border-white/[0.06] pt-3">
                 <Part label="Sales speed" value={item.sales_speed} line={salesLine(item)} />
                 <Part label="Virality" value={item.virality} line={viralityLine(item)} />
-                <Part label="Est. returns (not in the score)" value={item.returns} line={returnsLine(item)} />
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-[11px]"><span className="text-white/55">Est. returns (not in the score)</span><span className="font-mono text-white/80">{returnsValue(item)}</span></div>
+                  <p className="text-[11px] leading-4 text-white/45">{returnsLine(item)}</p>
+                </div>
               </div>
               <details className="group">
                 <summary className="cursor-pointer text-[11px] text-teal-300 hover:text-teal-200">How the score is worked out</summary>
