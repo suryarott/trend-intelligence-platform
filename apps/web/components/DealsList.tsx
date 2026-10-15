@@ -3,19 +3,117 @@
 import React, { useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { GlassCard } from "@/components/GlassCard";
-import { ApiError, Deal, Deals, getDeals, OutsideDeal } from "@/lib/api";
+import { ApiError, Deal, Deals, getDeals, OutsideDeal, ProductDeals } from "@/lib/api";
 import { formatCurrency } from "@/lib/utils";
 
 const money = (value: number, currency: string | null) => formatCurrency(value, currency ?? "USD");
 const SOURCE: Record<Deal["source"], string> = { google_shopping: "Google Shopping", amazon: "Amazon", best_sellers: "Best Sellers" };
 
-/** What the deal is, in one line: "$33.99, was $40.00 (15% off)", "$36.00 → $27.00 with the coupon (25% off)", "Exclusive Prime price". */
+/** What the deal is, in one line (the price cell's tooltip): "$33.99, was $40.00 (15% off)", "$36.00 → $27.00 with “…” (25% off)". */
 export function dealLine(deal: Deal): string {
   const off = deal.pct != null ? ` (${deal.pct}% off)` : "";
   if (deal.kind === "marked_down") return `${money(deal.price, deal.currency)}, was ${money(deal.was_price ?? deal.price, deal.currency)}${off}`;
   if (deal.kind === "price_cut") return `${money(deal.price, deal.currency)}, down from ${money(deal.was_price ?? deal.price, deal.currency)} at the last check${off}`;
   if (deal.deal_price != null && deal.deal_price < deal.price) return `${money(deal.price, deal.currency)} → ${money(deal.deal_price, deal.currency)} with “${deal.label}”${off}`;
   return `${money(deal.price, deal.currency)} · “${deal.label}”${deal.deal_price != null ? off : ""}`; // a saving already in the price, or a Prime price
+}
+
+/** The price a buyer pays with the deal, and the price it is down from (when known). */
+export function prices(deal: Deal): { now: number; before: number | null } {
+  if (deal.kind === "marked_down" || deal.kind === "price_cut") return { now: deal.price, before: deal.was_price };
+  if (deal.deal_price != null && deal.deal_price < deal.price) return { now: deal.deal_price, before: deal.price };
+  return { now: deal.price, before: null };
+}
+
+/** Whether the deal undercuts the client: cheaper than their price, in the same currency. */
+export function belowYou(deal: Deal, ownPrice: number | null, currency: string | null): boolean {
+  return ownPrice != null && (!currency || !deal.currency || deal.currency === currency) && prices(deal).now < ownPrice;
+}
+
+/** Deals below the client's price first, cheapest first; then the rest, deepest first. */
+export function ordered(product: ProductDeals, currency: string | null): Deal[] {
+  const below = product.deals.filter((d) => belowYou(d, product.own_price, currency)).sort((a, b) => prices(a).now - prices(b).now);
+  const rest = product.deals.filter((d) => !belowYou(d, product.own_price, currency)).sort((a, b) => (b.pct ?? 0) - (a.pct ?? 0));
+  return [...below, ...rest];
+}
+
+function Off({ pct, strong }: { pct: number | null; strong: boolean }) {
+  if (pct == null) return <span className="text-white/30">—</span>;
+  return <span className={`inline-block rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold ${strong ? "bg-rose-500/20 text-rose-200" : "bg-white/[0.06] text-white/70"}`}>-{Math.round(pct)}%</span>;
+}
+
+function Price({ deal }: { deal: Deal }) {
+  const { now, before } = prices(deal);
+  return (
+    <div title={dealLine(deal)} className="whitespace-nowrap">
+      <span className="font-mono text-xs font-semibold text-white">{money(now, deal.currency)}</span>
+      {before != null && <s className="ml-1.5 font-mono text-[11px] text-white/35">{money(before, deal.currency)}</s>}
+      {deal.label && <div className="max-w-[12rem] truncate text-[10px] text-white/40" title={deal.label}>{deal.label}</div>}
+    </div>
+  );
+}
+
+function Title({ deal, sub }: { deal: Deal; sub: React.ReactNode }) {
+  return (
+    <div className="min-w-0">
+      {deal.url ? (
+        <a href={deal.url} target="_blank" rel="noopener noreferrer" title={deal.title ?? undefined} className="line-clamp-1 text-xs text-white/90 hover:text-teal-200">{deal.title} <ExternalLink className="inline h-3 w-3" /></a>
+      ) : (
+        <p className="line-clamp-1 text-xs text-white/90" title={deal.title ?? undefined}>{deal.title}</p>
+      )}
+      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-white/40">{sub}</div>
+    </div>
+  );
+}
+
+const TH = "px-3 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-white/40";
+const TD = "px-3 py-2.5 align-top";
+
+function ProductTable({ product, currency }: { product: ProductDeals; currency: string | null }) {
+  const rows = ordered(product, currency);
+  const under = rows.filter((d) => belowYou(d, product.own_price, currency)).length;
+  return (
+    <GlassCard className="p-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-4">
+        <h3 className="min-w-0 truncate text-sm font-semibold text-white" title={product.name}>{product.name}</h3>
+        <div className="flex items-center gap-2 text-[11px]">
+          {product.own_price != null && (
+            <span className={`rounded-full px-2 py-0.5 ${under ? "bg-rose-500/15 text-rose-200" : "bg-white/[0.06] text-white/50"}`}>
+              {under ? `${under} deal${under === 1 ? "" : "s"} below your price` : "No deal below your price"}
+            </span>
+          )}
+          <span className="text-white/45">{product.own_price != null ? `Your price ${money(product.own_price, currency)}` : "No price of yours"}</span>
+        </div>
+      </div>
+      <p className="mx-5 mt-3 rounded-lg border border-teal-400/20 bg-teal-400/[0.06] px-3 py-2 text-xs leading-5 text-teal-100">{product.action}</p>
+      <div className="mt-3 overflow-x-auto">
+        <table className="w-full min-w-[640px] border-t border-white/[0.06]">
+          <thead>
+            <tr><th className={TH}>Source</th><th className={TH}>Competitor</th><th className={TH}>Price</th><th className={TH}>Off</th><th className={TH}><span className="sr-only">Versus your price</span></th></tr>
+          </thead>
+          <tbody>
+            {rows.map((deal, i) => {
+              const below = belowYou(deal, product.own_price, currency);
+              return (
+                <tr key={`${deal.url ?? deal.title}-${i}`} data-below={below} className={`border-t border-white/[0.04] ${below ? "bg-rose-500/[0.04]" : product.own_price != null ? "opacity-60" : ""}`}>
+                  <td className={`${TD} whitespace-nowrap text-[11px] text-white/60`}>{SOURCE[deal.source]}</td>
+                  <td className={`${TD} max-w-0 w-full`}>
+                    <Title deal={deal} sub={<>
+                      <span>{deal.seller ?? "Amazon listing"}</span><span>·</span><span>seen {deal.seen_on}</span>
+                      {deal.lasting && <span className="rounded-full border border-amber-400/30 px-1.5 text-amber-200">two checks in a row</span>}
+                    </>} />
+                  </td>
+                  <td className={TD}><Price deal={deal} /></td>
+                  <td className={TD}><Off pct={deal.pct} strong={below} /></td>
+                  <td className={`${TD} whitespace-nowrap`}>{below && <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-rose-200">Below you</span>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </GlassCard>
+  );
 }
 
 function Outside({ data }: { data: Deals }) {
@@ -36,21 +134,29 @@ function Outside({ data }: { data: Deals }) {
             : "Nothing to check yet: add market ideas on Product Opportunities and choose your industries in your organization settings."}
         </GlassCard>
       ) : (
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {data.outside.map((deal: OutsideDeal) => (
-            <GlassCard key={deal.asin} className="flex flex-col gap-1.5 p-4">
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="rounded-full border border-white/10 px-2 py-0.5 text-[10px] text-white/60">{SOURCE[deal.source]}</span>
-                {deal.rising && <span className="rounded-full border border-emerald-400/30 px-2 py-0.5 text-[10px] text-emerald-200">demand rising</span>}
-                <span className="text-white/40">seen {deal.seen_on}</span>
-              </div>
-              <a href={deal.url ?? undefined} target="_blank" rel="noopener noreferrer" className="line-clamp-2 text-xs font-semibold text-white/90 hover:text-teal-200">{deal.title} <ExternalLink className="inline h-3 w-3" /></a>
-              <p className="font-mono text-[11px] text-white/60">{dealLine(deal)}</p>
-              <p className="text-[11px] text-teal-100">{deal.demand}</p>
-              <p className="text-[10px] text-white/40">{deal.where}</p>
-            </GlassCard>
-          ))}
-        </div>
+        <GlassCard className="overflow-x-auto p-0">
+          <table className="w-full min-w-[640px]">
+            <thead>
+              <tr><th className={TH}>Source</th><th className={TH}>Product</th><th className={TH}>Price</th><th className={TH}>Off</th><th className={TH}>Demand</th></tr>
+            </thead>
+            <tbody>
+              {data.outside.map((deal: OutsideDeal) => (
+                <tr key={deal.asin} className="border-t border-white/[0.04]">
+                  <td className={`${TD} whitespace-nowrap text-[11px] text-white/60`}>{SOURCE[deal.source]}</td>
+                  <td className={`${TD} max-w-0 w-full`}><Title deal={deal} sub={<><span>{deal.where}</span><span>·</span><span>seen {deal.seen_on}</span></>} /></td>
+                  <td className={TD}><Price deal={deal} /></td>
+                  <td className={TD}><Off pct={deal.pct} strong={false} /></td>
+                  <td className={`${TD} min-w-[9rem] text-[11px]`}>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {deal.rising && <span className="rounded-full bg-emerald-500/15 px-1.5 text-[10px] text-emerald-200">rising</span>}
+                      <span className="text-teal-100">{deal.demand}</span>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </GlassCard>
       )}
     </section>
   );
@@ -66,56 +172,31 @@ export function DealsList({ token }: { token: string }) {
 
   return (
     <div className="space-y-10">
-    <section className="space-y-4">
-      <div>
-        <h2 className="text-lg font-bold text-white">Discounts on your products</h2>
-        <p className="mt-1 max-w-3xl text-xs leading-5 text-white/50">
-          Competitor offers on a deal: markdowns and price cuts in the weekly Google Shopping prices of the products you follow, and coupons, savings and price cuts in the
-          Amazon results for your products&apos; search phrases.
-          {data && ` Checked: ${data.followed} followed product${data.followed === 1 ? "" : "s"} on Google Shopping, ${data.amazon_checked} on Amazon.`}
-        </p>
-      </div>
-      {error && <GlassCard className="p-4 text-sm text-rose-300">{error}</GlassCard>}
-      {!data && !error && <GlassCard className="h-40 animate-pulse p-6"><span /></GlassCard>}
-      {data && data.products.length === 0 && (
-        <GlassCard className="p-6 text-sm text-white/55">
-          {data.followed || data.amazon_checked
-            ? "No competitor deals right now. New markdowns show up here after the next weekly price check."
-            : "Nothing to check yet: follow your products on the Pricing screen, and their Amazon results arrive with the weekly Amazon searches."}
-        </GlassCard>
-      )}
-      {data && data.products.length > 0 && (
-        <div className="grid gap-4 lg:grid-cols-2">
-          {data.products.map((product) => (
-            <GlassCard key={product.product_id} className="flex flex-col gap-3 p-5">
-              <div className="flex items-baseline justify-between gap-3">
-                <h3 className="min-w-0 truncate text-sm font-semibold text-white" title={product.name}>{product.name}</h3>
-                <span className="shrink-0 text-[11px] text-white/45">{product.own_price != null ? `Your price ${money(product.own_price, data.currency)}` : "No price of yours"}</span>
-              </div>
-              <p className="rounded-lg border border-teal-400/20 bg-teal-400/[0.06] px-3 py-2 text-xs leading-5 text-teal-100">{product.action}</p>
-              <ul className="space-y-2.5 border-t border-white/[0.06] pt-3">
-                {product.deals.map((deal, i) => (
-                  <li key={`${deal.url ?? deal.title}-${i}`} className="space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <span className="rounded-full border border-white/10 px-2 py-0.5 text-[10px] text-white/60">{SOURCE[deal.source]}</span>
-                      {deal.lasting && <span className="rounded-full border border-amber-400/30 px-2 py-0.5 text-[10px] text-amber-200">two checks in a row</span>}
-                      <span className="text-white/40">{deal.seller ?? "Amazon listing"} · seen {deal.seen_on}</span>
-                    </div>
-                    {deal.url ? (
-                      <a href={deal.url} target="_blank" rel="noopener noreferrer" className="line-clamp-1 text-xs text-white/85 hover:text-teal-200">{deal.title} <ExternalLink className="inline h-3 w-3" /></a>
-                    ) : (
-                      <p className="line-clamp-1 text-xs text-white/85">{deal.title}</p>
-                    )}
-                    <p className="font-mono text-[11px] text-white/60">{dealLine(deal)}</p>
-                  </li>
-                ))}
-              </ul>
-            </GlassCard>
-          ))}
+      <section className="space-y-4">
+        <div>
+          <h2 className="text-lg font-bold text-white">Discounts on your products</h2>
+          <p className="mt-1 max-w-3xl text-xs leading-5 text-white/50">
+            Competitor offers on a deal: markdowns and price cuts in the weekly Google Shopping prices of the products you follow, and coupons, savings and price cuts in the
+            Amazon results for your products&apos; search phrases. Deals below your price come first.
+            {data && ` Checked: ${data.followed} followed product${data.followed === 1 ? "" : "s"} on Google Shopping, ${data.amazon_checked} on Amazon.`}
+          </p>
         </div>
-      )}
-    </section>
-    {data && <Outside data={data} />}
+        {error && <GlassCard className="p-4 text-sm text-rose-300">{error}</GlassCard>}
+        {!data && !error && <GlassCard className="h-40 animate-pulse p-6"><span /></GlassCard>}
+        {data && data.products.length === 0 && (
+          <GlassCard className="p-6 text-sm text-white/55">
+            {data.followed || data.amazon_checked
+              ? "No competitor deals right now. New markdowns show up here after the next weekly price check."
+              : "Nothing to check yet: follow your products on the Pricing screen, and their Amazon results arrive with the weekly Amazon searches."}
+          </GlassCard>
+        )}
+        {data && data.products.length > 0 && (
+          <div className="space-y-4">
+            {data.products.map((product) => <ProductTable key={product.product_id} product={product} currency={data.currency} />)}
+          </div>
+        )}
+      </section>
+      {data && <Outside data={data} />}
     </div>
   );
 }

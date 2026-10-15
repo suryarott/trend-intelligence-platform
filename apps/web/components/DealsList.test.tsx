@@ -7,7 +7,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 import { getDeals, type Deal, type Deals, type OutsideDeal } from "@/lib/api";
-import { dealLine, DealsList } from "@/components/DealsList";
+import { belowYou, dealLine, DealsList, ordered, prices } from "@/components/DealsList";
 
 const deal = (over: Partial<Deal> = {}): Deal => ({
   source: "google_shopping", kind: "marked_down", seller: "Best Buy", title: "Anker MagGo Charger", url: "https://google.com/x", price: 33.99, was_price: 40,
@@ -43,35 +43,65 @@ describe("the deal line", () => {
   });
 });
 
+describe("prices and order", () => {
+  it("shows what a buyer pays and what it is down from", () => {
+    expect(prices(deal())).toEqual({ now: 33.99, before: 40 });
+    expect(prices(deal({ kind: "coupon", price: 36, deal_price: 27 }))).toEqual({ now: 27, before: 36 });
+    expect(prices(deal({ kind: "save", price: 249.99, deal_price: 249.99 }))).toEqual({ now: 249.99, before: null }); // already in the price
+    expect(prices(deal({ kind: "prime", deal_price: null }))).toEqual({ now: 33.99, before: null });
+  });
+
+  it("counts a deal below your price only in your currency", () => {
+    expect(belowYou(deal(), 39.99, "USD")).toBe(true);
+    expect(belowYou(deal(), 33.99, "USD")).toBe(false); // the same price is not below
+    expect(belowYou(deal(), null, "USD")).toBe(false);
+    expect(belowYou(deal({ currency: "GBP" }), 39.99, "USD")).toBe(false);
+  });
+
+  it("puts deals below your price first, cheapest first, then the rest deepest first", () => {
+    const d = (price: number, pct: number) => deal({ price, deal_price: price, was_price: price + 10, pct, title: String(price) });
+    const product = { product_id: "p", name: "P", own_price: 30, action: "", deals: [d(40, 50), d(25, 5), d(35, 60), d(20, 10)] };
+    expect(ordered(product, "USD").map((x) => x.price)).toEqual([20, 25, 35, 40]);
+  });
+});
+
 describe("DealsList", () => {
-  it("shows each product with its price, what to do, and every deal with its source, seller and link", async () => {
-    vi.mocked(getDeals).mockResolvedValue(deals());
-    render(<DealsList token="t" />);
+  it("shows each product as a table: deals below your price first and marked, the rest dimmed, with source, seller, prices and % off", async () => {
+    const above = deal({ seller: "Zeera", title: "5-in-1 stand", url: "https://google.com/z", price: 59.99, was_price: 160, deal_price: 59.99, pct: 62.5 });
+    vi.mocked(getDeals).mockResolvedValue(deals({ products: [{ ...deals().products[0], deals: [above, ...deals().products[0].deals] }] }));
+    const { container } = render(<DealsList token="t" />);
     expect(await screen.findByText("MagSafe Charger")).toBeTruthy();
     expect(screen.getByText("Your price $39.99")).toBeTruthy();
+    expect(screen.getByText("2 deals below your price")).toBeTruthy();
     expect(screen.getByText("New since the last check. Wait for the next check before reacting.")).toBeTruthy();
     expect(screen.getByText(/Checked: 3 followed products on Google Shopping, 5 on Amazon\./)).toBeTruthy();
-    expect(screen.getAllByText("Amazon")).toHaveLength(2); // one deal on the product, one outside the catalog
-    expect(screen.getByText("Google Shopping")).toBeTruthy();
+    const rows = [...container.querySelectorAll("tr[data-below]")];
+    expect(rows.map((r) => [r.getAttribute("data-below"), r.textContent?.includes("Desk charger") ? "A" : r.textContent?.includes("Anker") ? "B" : "Z"])).toEqual([
+      ["true", "A"], ["true", "B"], ["false", "Z"]]); // cheapest below-you deal first; the one above their price last, dimmed
+    expect(rows[2].className).toContain("opacity-60");
+    expect(screen.getAllByText("Below you")).toHaveLength(2);
+    expect(screen.getByText("$27.00")).toBeTruthy(); // the coupon price, with the listed price struck through
+    expect(screen.getByText("$36.00").tagName).toBe("S");
+    expect(rows.map((r) => r.querySelector("td:nth-child(4)")?.textContent)).toEqual(["-25%", "-15%", "-63%"]);
+    expect(screen.getByTitle("$33.99, was $40.00 (15% off)")).toBeTruthy(); // the whole deal in the price cell's tooltip
     expect(screen.getByText("two checks in a row")).toBeTruthy(); // only the lasting Amazon coupon
-    expect(screen.getByText("Amazon listing · seen 2026-10-14")).toBeTruthy();
-    expect(screen.getByText("Best Buy · seen 2026-10-14")).toBeTruthy();
-    expect(screen.getByText("$33.99, was $40.00 (15% off)")).toBeTruthy();
+    expect(screen.getByText("Amazon listing")).toBeTruthy();
+    expect(screen.getByText("Best Buy")).toBeTruthy();
     expect(screen.getByText("Desk charger").closest("a")?.getAttribute("href")).toBe("https://www.amazon.com/dp/A1");
     expect(getDeals).toHaveBeenCalledWith("t");
   });
 
-  it("lists deals outside the catalog with their demand, where they come from and only the rising ones marked", async () => {
+  it("lists deals outside the catalog as a table with their demand, where they come from and only the rising ones marked", async () => {
     vi.mocked(getDeals).mockResolvedValue(deals());
     render(<DealsList token="t" />);
     expect(await screen.findByText("Deals driving demand outside your catalog")).toBeTruthy();
     expect(screen.getByText(/Checked: 2 market ideas, 1 chart\./)).toBeTruthy();
     expect(screen.getByText("Up 16 places to #4 on the Kitchen chart")).toBeTruthy();
-    expect(screen.getByText("$30.00, down from $40.00 at the last check (25% off)")).toBeTruthy();
+    expect(screen.getByTitle("$30.00, down from $40.00 at the last check (25% off)")).toBeTruthy();
     expect(screen.getByText("Kitchen Best Sellers")).toBeTruthy();
     expect(screen.getByText("2,000+ bought last month")).toBeTruthy();
-    expect(screen.getByText("$50.00 → $40.00 with “Save 20%” (20% off)")).toBeTruthy();
-    expect(screen.getAllByText("demand rising")).toHaveLength(1);
+    expect(screen.getByTitle("$50.00 → $40.00 with “Save 20%” (20% off)")).toBeTruthy();
+    expect(screen.getAllByText("rising")).toHaveLength(1);
     expect(screen.getByText("Air fryer").closest("a")?.getAttribute("href")).toBe("https://www.amazon.com/dp/I1");
   });
 
