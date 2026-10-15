@@ -9,8 +9,8 @@ Four kinds of change, each a statement about the offers, never advice to change 
   market_lost     there were enough comparable offers before and there are not now
 
 The plan (docs/COMPETITOR_PRICING_PLAN.md section 8) also lists "the cheapest seller goes out of stock". The search results carry no stock
-status (checked on the saved real responses: price, seller, rating and delivery text only), so that cannot be known; `cheapest_gone` is
-what is observable and says only that the offer disappeared.
+status, so `cheapest_gone` says only that the offer disappeared; the stock itself is read from each competitor listing's own page since
+2026-10-14 (app/stock_checks.py, kind competitor_out_of_stock).
 
 Rules about confidence: a reading with few offers or sellers ("low", app/price_position.py) is not used to claim a change in either direction,
 and nothing is compared across currencies. A change needs a previous reading to compare with, so a product's first reading raises nothing.
@@ -22,7 +22,7 @@ from app.price_position import summarize, usable_offers
 
 UNDERCUT_MIN_PCT = 5.0  # a competitor must be at least this far below the client's price
 MARKET_MOVED_MIN_PCT = 10.0  # the median must move by at least this
-KINDS = ("undercut", "market_moved", "cheapest_gone", "market_lost")
+KINDS = ("undercut", "market_moved", "cheapest_gone", "market_lost", "competitor_out_of_stock")  # the last: app/stock_checks.py
 _SYMBOLS = {"USD": "$", "GBP": "£", "EUR": "€", "INR": "₹"}
 
 

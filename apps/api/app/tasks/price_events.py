@@ -24,9 +24,10 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app.db import fresh_worker_session, set_tenant
 from app.jobs import track_job
 from app.market_watchlist import WATCH_STATUS
-from app.models import AlertRule, MerchantSearchPrice, Organization, PriceEvent, Product, ProductPriceTracking
+from app.models import AlertRule, CompetitorStockCheck, MerchantSearchPrice, Organization, PriceEvent, Product, ProductPriceTracking
 from app.org_status import active_organization_ids
 from app.price_events import detect, rule_wants
+from app.stock_checks import event as stock_event, newly_out, stock_listings
 from app.worker import celery_app
 
 logger = logging.getLogger(__name__)
@@ -91,11 +92,14 @@ async def _evaluate_org(organization_id: uuid.UUID) -> tuple[int, int]:
                     .limit(2)
                 )
             ).scalars().all()
-            if len(readings) < 2 or readings[0].captured_at < now - timedelta(days=NEW_READING_DAYS):
+            if not readings or readings[0].captured_at < now - timedelta(days=NEW_READING_DAYS):
                 continue
-            latest, previous = readings
-            own_price = float(product.price) if product.price is not None else None
-            for found in detect(previous.offers or [], latest.offers or [], own_price, org.currency):
+            latest = readings[0]
+            found_events = await _stockouts(db, latest, tracking)
+            if len(readings) == 2:
+                own_price = float(product.price) if product.price is not None else None
+                found_events += detect(readings[1].offers or [], latest.offers or [], own_price, org.currency)
+            for found in found_events:
                 last = await db.scalar(
                     select(func.max(PriceEvent.created_at)).where(PriceEvent.product_id == product.id, PriceEvent.kind == found["kind"])
                 )
@@ -114,6 +118,21 @@ async def _evaluate_org(organization_id: uuid.UUID) -> tuple[int, int]:
         delivered = await deliver_events(db, organization_id, new_events, products) if new_events else 0
         await db.commit()
         return len(new_events), delivered
+
+
+async def _stockouts(db, latest: MerchantSearchPrice, tracking: ProductPriceTracking) -> list[dict]:
+    """A competitor_out_of_stock event when a seller of one of the cheapest competitor listings of the newest reading was in stock at the
+    listing's previous lookup and is out of stock at its newest (app/stock_checks.py). One event per product and reading at most."""
+    for listing in stock_listings(latest.offers or []):
+        checks = (await db.execute(
+            select(CompetitorStockCheck)
+            .where(CompetitorStockCheck.listing_id == listing["listing_id"], CompetitorStockCheck.location_code == tracking.location_code,
+                   CompetitorStockCheck.status == "done")
+            .order_by(CompetitorStockCheck.captured_at.desc()).limit(2)
+        )).scalars().all()
+        if len(checks) == 2 and (out := newly_out(checks[1].sellers or [], checks[0].sellers or [])):
+            return [stock_event(checks[0].title or listing.get("title"), out, checks[1].captured_at.date().isoformat())]
+    return []
 
 
 async def deliver_events(db, organization_id: uuid.UUID, events: list[PriceEvent], products: dict) -> int:

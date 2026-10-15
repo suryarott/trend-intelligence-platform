@@ -1817,6 +1817,27 @@ class DemandEvent(Base):
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
+class CompetitorStockCheck(Base):
+    """Migration 0075 — one lookup of a competitor listing's own page: each seller and its availability (app/tasks/stock_checks.py).
+    Public market data, shared by every client tracking the phrase. status: pending | done | failed."""
+
+    __tablename__ = "competitor_stock_checks"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    listing_id: Mapped[str] = mapped_column(String, nullable=False)
+    location_code: Mapped[int] = mapped_column(Integer, nullable=False)
+    language_code: Mapped[str] = mapped_column(String, nullable=False)
+    keyword: Mapped[str] = mapped_column(String, nullable=False)
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    task_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    cost_usd: Mapped[float] = mapped_column(Numeric(10, 4), nullable=False, server_default="0")
+    posted_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    captured_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    sellers: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class PriceEvent(Base):
     """Migration 0065 — a change in the market for a product the client follows (app/price_events.py, app/tasks/price_events.py):
     a competitor newly undercuts the client's price, the typical price moved, the cheapest competitor is gone, or the market can no

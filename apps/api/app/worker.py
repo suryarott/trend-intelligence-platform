@@ -135,6 +135,15 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.upside_picks.record_upside_picks_task",
         "schedule": crontab(minute=0, hour=8, day_of_week=1),
     },
+    "plan-stock-checks": {
+        # Competitor stock (app/tasks/stock_checks.py): hourly, posts only the lookups that are due (about weekly per listing).
+        "task": "app.tasks.stock_checks.plan_stock_checks_task",
+        "schedule": crontab(minute=35),
+    },
+    "poll-stock-checks": {
+        "task": "app.tasks.stock_checks.poll_stock_checks_task",
+        "schedule": crontab(minute="*/2"),
+    },
     "compute-phrase-virality": {
         # The trend-strength virality formula for every client phrase (app/tasks/phrase_virality.py), read by the upside list.
         "task": "app.tasks.phrase_virality.compute_phrase_virality_task",
@@ -231,3 +240,4 @@ from app.tasks import shopify_sync  # noqa: E402,F401 — registers sync_shopify
 from app.tasks import sources  # noqa: E402,F401 — registers source_health_check_task
 from app.tasks import upside_picks  # noqa: E402,F401 — registers record_upside_picks_task
 from app.tasks import phrase_virality  # noqa: E402,F401 — registers compute_phrase_virality_task
+from app.tasks import stock_checks  # noqa: E402,F401 — registers plan_stock_checks_task / poll_stock_checks_task

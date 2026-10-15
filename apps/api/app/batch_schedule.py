@@ -49,6 +49,7 @@ SCHEDULE: dict[str, Cadence] = {
     "record_upside_picks": Cadence("weekly", 8 * 24),
     "check_upside_picks": Cadence("daily", 36),
     "compute_phrase_virality": Cadence("daily", 36),
+    "plan_stock_checks": Cadence("every hour", 3),
     # apps/forecasting-engine
     "market_trend_refresh": Cadence("every 6 hours", 14),
     "product_keyword_refresh": Cadence("weekly", 8 * 24),
@@ -72,6 +73,6 @@ SCHEDULE: dict[str, Cadence] = {
 # write a row each time (about 1,400 a day each), which Admin Monitoring and the daily summary leave out unless they fail.
 UNSCHEDULED = {
     "build_client_graph", "market_trend_refresh_for_keywords", "onboarding_pipeline", "retire_unrelated_rising_signals", "regroup_incoherent_trends",
-    "collect_for_client_keywords", "collect_social_for_client_keywords", "collect_apify_creator_roster", "sync_shopify_orders", "poll_price_checks", "poll_product_enrichments",
+    "collect_for_client_keywords", "collect_social_for_client_keywords", "collect_apify_creator_roster", "sync_shopify_orders", "poll_price_checks", "poll_product_enrichments", "poll_stock_checks",
 }
-POLLERS = {"poll_price_checks", "poll_product_enrichments"}
+POLLERS = {"poll_price_checks", "poll_product_enrichments", "poll_stock_checks"}

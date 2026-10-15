@@ -1820,7 +1820,7 @@ export interface PricingOverview {
   rows: PricingRow[];
 }
 
-export type PriceEventKind = "undercut" | "market_moved" | "cheapest_gone" | "market_lost";
+export type PriceEventKind = "undercut" | "market_moved" | "cheapest_gone" | "market_lost" | "competitor_out_of_stock";
 
 export interface PriceEvent {
   id: string;

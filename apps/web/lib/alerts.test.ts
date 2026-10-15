@@ -61,7 +61,7 @@ describe("price change rules", () => {
 
   it("describes a price rule in plain words, with the thresholds it carries", () => {
     expect(describeRule({ metric: "price_event", undercut_pct: 8, market_moved_pct: 15 })).toBe(
-      "For a product I follow: a competitor is at least 8% below my price; the typical price moves by at least 15%; the cheapest competitor disappears; the market can no longer be read",
+      "For a product I follow: a competitor is at least 8% below my price; the typical price moves by at least 15%; the cheapest competitor disappears; the market can no longer be read; a competitor runs out of stock",
     );
     expect(describeRule({ metric: "price_event", kinds: ["cheapest_gone"] })).toBe("For a product I follow: the cheapest competitor disappears");
   });

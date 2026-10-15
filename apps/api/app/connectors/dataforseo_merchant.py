@@ -121,8 +121,10 @@ class MerchantAPI:
         location = {**self._location(), "location_code": location_code, "language_code": language_code}
         return await self._post("products", {"keyword": keyword[:700], "depth": 20}, location)
 
-    async def product_info(self, listing_id: str) -> PostedTask:
-        return await self._post("product_info", {"product_id": listing_id})
+    async def product_info(self, listing_id: str, location_code: int | None = None, language_code: str | None = None) -> PostedTask:
+        """A listing's own page; in a chosen market when given (competitor stock checks), else the default one (catalogue enrichment)."""
+        location = {**self._location(), "location_code": location_code, "language_code": language_code} if location_code else None
+        return await self._post("product_info", {"product_id": listing_id}, location)
 
     async def get_task(self, kind: str, task_id: str) -> TaskResult:
         body = await self._request("GET", f"{API_BASE}/{kind}/task_get/advanced/{task_id}")

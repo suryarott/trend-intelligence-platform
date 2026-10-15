@@ -221,6 +221,10 @@ class Settings(BaseSettings):
     price_tracked_products_per_org: int = 60
     # Hard stop on paid searches per day across all clients (200 = $0.40/day at most).
     price_checks_per_day: int = 200
+    # Competitor stock (app/tasks/stock_checks.py): the 3 cheapest competitor listings of each followed product, looked up about weekly
+    # ($0.002 each, probed 2026-10-14), so about $0.006 a followed product a week. Off with competitor_pricing_enabled too.
+    competitor_stock_checks_enabled: bool = True
+    stock_checks_per_day: int = 300
     # What the clients' catalogues ask the collectors to search (app/tasks/client_keywords.py):
     # at most this many phrases per client, and this many in the shared pool (shared
     # round-robin across clients). The DataForSEO collector takes the whole pool in one
