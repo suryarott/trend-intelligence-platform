@@ -94,3 +94,11 @@ export const ADMIN_NAVIGATION: NavGroup[] = [
 export function navForRole(role: string | undefined): NavGroup[] {
   return role && ADMIN_ROLES.has(role) ? ADMIN_NAVIGATION : CLIENT_NAVIGATION;
 }
+
+/** The one menu item to highlight: the most specific href the path sits under, by whole path segments
+ *  ("/trends/relevant" is Product Opportunities, not also Trends Explorer). Null when none matches. */
+export function activeHref(pathname: string, navigation: NavGroup[]): string | null {
+  const hrefs = navigation.flatMap((group) => group.items.map((item) => item.href));
+  const under = hrefs.filter((href) => pathname === href || (href !== "/" && pathname.startsWith(`${href}/`)));
+  return under.sort((a, b) => b.length - a.length)[0] ?? null;
+}

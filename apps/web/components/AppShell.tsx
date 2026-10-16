@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useClerk } from "@clerk/nextjs";
 import { Menu, X, Search, LogOut } from "lucide-react";
 import { getSession, clearSession, Session } from "@/lib/session";
-import { navForRole, ADMIN_ROLES } from "@/lib/nav";
+import { activeHref, navForRole, ADMIN_ROLES } from "@/lib/nav";
 import { CommandPalette } from "./CommandPalette";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -46,10 +46,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     router.push(isAdmin ? "/admin/login" : "/login");
   };
 
-  const isActive = (href: string) => {
-    if (href === "/" || href === "/admin") return pathname === href;
-    return pathname.startsWith(href);
-  };
+  const current = activeHref(pathname, navigation);
+  const isActive = (href: string) => href === current;
 
   return (
     <div className="min-h-screen bg-[#06080f] text-white flex flex-col antialiased selection:bg-teal-500/30 selection:text-teal-200">
