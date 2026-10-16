@@ -1944,6 +1944,28 @@ class PlatformSwitch(Base):
     updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
 
 
+class KeywordDynamic(Base):
+    """Migration 0080 — one secondary keyword around a client phrase on Google or Amazon, per weekly capture (forecasting engine,
+    app/jobs/keyword_dynamics_refresh.py). Public market data: no organization_id; GET /keywords shows a client only its own phrases."""
+
+    __tablename__ = "keyword_dynamics"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    captured_on: Mapped[date] = mapped_column(Date, nullable=False)
+    phrase: Mapped[str] = mapped_column(String, nullable=False)
+    marketplace: Mapped[str] = mapped_column(String, nullable=False)  # google | amazon
+    keyword: Mapped[str] = mapped_column(String, nullable=False)
+    search_volume: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    monthly: Mapped[list | None] = mapped_column(JSONB, nullable=True)  # Google's last 12 months, oldest first
+    change_3m_pct: Mapped[float | None] = mapped_column(Numeric, nullable=True)
+    intent: Mapped[str | None] = mapped_column(String, nullable=True)
+    difficulty: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cpc: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+    clicks: Mapped[int | None] = mapped_column(Integer, nullable=True)  # Bing search-ad clicks last month
+    impressions: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
 class AmazonListingSnapshot(Base):
     """Migration 0061 — one Amazon US listing as shown for a client phrase on a day, written by apps/ingestion-engine
     (app/connectors/amazon_products.py), read by the Discover page. Public data, no organization_id, no RLS."""

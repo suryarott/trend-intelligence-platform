@@ -2539,6 +2539,48 @@ paths:
                 $ref: '#/components/schemas/DealsOut'
       security:
       - HTTPBearer: []
+  /keywords:
+    get:
+      tags:
+      - keywords
+      summary: Keywords
+      operationId: keywords_keywords_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KeywordsOut'
+      security:
+      - HTTPBearer: []
+  /keywords/listing-copy:
+    post:
+      tags:
+      - keywords
+      summary: Listing Copy
+      operationId: listing_copy_keywords_listing_copy_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CopyIn'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingCopyOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
   /sales/uploads/{upload_id}:
     get:
       tags:
@@ -4506,6 +4548,16 @@ components:
       title: Checks
       description: What happened to this client's past picks 28+ days later (upside_picks,
         check_upside_picks).
+    CopyIn:
+      properties:
+        product_id:
+          type: string
+          format: uuid
+          title: Product Id
+      type: object
+      required:
+      - product_id
+      title: CopyIn
     CreatorAdd:
       properties:
         platform:
@@ -5306,6 +5358,19 @@ components:
       - total_engagement
       - closest_products
       title: ExploreResult
+    Faq:
+      properties:
+        question:
+          type: string
+          title: Question
+        answer:
+          type: string
+          title: Answer
+      type: object
+      required:
+      - question
+      - answer
+      title: Faq
     FastSeller:
       properties:
         asin:
@@ -5596,6 +5661,147 @@ components:
       - status
       - duration_seconds
       title: JobStatusResponse
+    KeywordRow:
+      properties:
+        keyword:
+          type: string
+          title: Keyword
+        marketplace:
+          type: string
+          title: Marketplace
+        search_volume:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Search Volume
+        monthly:
+          anyOf:
+          - items:
+              anyOf:
+              - type: integer
+              - type: 'null'
+            type: array
+          - type: 'null'
+          title: Monthly
+        change_pct:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Change Pct
+        change_basis:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Change Basis
+        intent:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Intent
+        difficulty:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Difficulty
+        cpc:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Cpc
+        clicks:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Clicks
+        impressions:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Impressions
+        ctr_pct:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Ctr Pct
+        surging:
+          type: boolean
+          title: Surging
+      type: object
+      required:
+      - keyword
+      - marketplace
+      - search_volume
+      - monthly
+      - change_pct
+      - change_basis
+      - intent
+      - difficulty
+      - cpc
+      - clicks
+      - impressions
+      - ctr_pct
+      - surging
+      title: KeywordRow
+    KeywordsOut:
+      properties:
+        tracked:
+          type: integer
+          title: Tracked
+        checked:
+          type: integer
+          title: Checked
+        surging:
+          items:
+            $ref: '#/components/schemas/SurgingKeyword'
+          type: array
+          title: Surging
+        phrases:
+          items:
+            $ref: '#/components/schemas/PhraseKeywords'
+          type: array
+          title: Phrases
+      type: object
+      required:
+      - tracked
+      - checked
+      - surging
+      - phrases
+      title: KeywordsOut
+    ListingCopyOut:
+      properties:
+        product:
+          type: string
+          title: Product
+        keywords:
+          items:
+            type: string
+          type: array
+          title: Keywords
+        title:
+          type: string
+          title: Title
+        bullets:
+          items:
+            type: string
+          type: array
+          title: Bullets
+        description:
+          type: string
+          title: Description
+        faqs:
+          items:
+            $ref: '#/components/schemas/Faq'
+          type: array
+          title: Faqs
+      type: object
+      required:
+      - product
+      - keywords
+      - title
+      - bullets
+      - description
+      - faqs
+      title: ListingCopyOut
     LogEntryResponse:
       properties:
         id:
@@ -6475,6 +6681,50 @@ components:
       - currency
       - state
       title: OverviewRow
+    PhraseKeywords:
+      properties:
+        phrase:
+          type: string
+          title: Phrase
+        kind:
+          type: string
+          title: Kind
+        products:
+          items:
+            type: string
+          type: array
+          title: Products
+        product_ids:
+          items:
+            type: string
+          type: array
+          title: Product Ids
+        captured_on:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Captured On
+        google:
+          items:
+            $ref: '#/components/schemas/KeywordRow'
+          type: array
+          title: Google
+        amazon:
+          items:
+            $ref: '#/components/schemas/KeywordRow'
+          type: array
+          title: Amazon
+      type: object
+      required:
+      - phrase
+      - kind
+      - products
+      - product_ids
+      - captured_on
+      - google
+      - amazon
+      title: PhraseKeywords
     PilotActivityResponse:
       properties:
         window_days:
@@ -8186,6 +8436,91 @@ components:
       - end_date
       - note
       title: StockoutOut
+    SurgingKeyword:
+      properties:
+        keyword:
+          type: string
+          title: Keyword
+        marketplace:
+          type: string
+          title: Marketplace
+        search_volume:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Search Volume
+        monthly:
+          anyOf:
+          - items:
+              anyOf:
+              - type: integer
+              - type: 'null'
+            type: array
+          - type: 'null'
+          title: Monthly
+        change_pct:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Change Pct
+        change_basis:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Change Basis
+        intent:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Intent
+        difficulty:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Difficulty
+        cpc:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Cpc
+        clicks:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Clicks
+        impressions:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Impressions
+        ctr_pct:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Ctr Pct
+        surging:
+          type: boolean
+          title: Surging
+        phrase:
+          type: string
+          title: Phrase
+      type: object
+      required:
+      - keyword
+      - marketplace
+      - search_volume
+      - monthly
+      - change_pct
+      - change_basis
+      - intent
+      - difficulty
+      - cpc
+      - clicks
+      - impressions
+      - ctr_pct
+      - surging
+      - phrase
+      title: SurgingKeyword
     SwitchOut:
       properties:
         name:

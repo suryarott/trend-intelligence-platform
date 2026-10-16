@@ -19,6 +19,7 @@ from app.jobs.market_trend_refresh import refresh_market_trends_for_sync, run_ma
 from app.keyword_cache import refresh_search_volume_for
 from app.jobs.product_keyword_refresh import run_product_keyword_refresh_sync
 from app.jobs.seasonal_outlook_refresh import run_seasonal_outlook_refresh_sync
+from app.jobs.keyword_dynamics_refresh import run_keyword_dynamics_refresh_sync
 
 
 @celery_app.task(name="app.tasks.ping")
@@ -53,6 +54,11 @@ def run_product_keyword_refresh() -> dict:
 @celery_app.task(name="app.tasks.run_seasonal_outlook_refresh")
 def run_seasonal_outlook_refresh() -> dict:
     return run_seasonal_outlook_refresh_sync()
+
+
+@celery_app.task(name="app.tasks.run_keyword_dynamics_refresh")
+def run_keyword_dynamics_refresh() -> dict:
+    return run_keyword_dynamics_refresh_sync()
 
 
 @celery_app.task(name="app.tasks.run_category_popularity")

@@ -1935,6 +1935,61 @@ export function getUpside(token: string) {
   return request<Upside>("/upside", { token });
 }
 
+/** A secondary keyword around a client phrase (apps/api/app/routers/keywords.py), on Google or Amazon. */
+export interface KeywordRow {
+  keyword: string;
+  marketplace: "google" | "amazon";
+  search_volume: number | null; // monthly searches on that marketplace
+  monthly: (number | null)[] | null; // Google's last 12 months, oldest first
+  change_pct: number | null; // a percent value (22 = +22%)
+  change_basis: string | null; // "3 months" (Google's own) or "since <date>" (Amazon, against the capture before)
+  intent: string | null;
+  difficulty: number | null; // 0-100
+  cpc: number | null;
+  clicks: number | null; // clicks on Bing search ads last month: the only per-keyword click count any source offers
+  impressions: number | null;
+  ctr_pct: number | null;
+  surging: boolean;
+}
+
+export interface PhraseKeywords {
+  phrase: string;
+  kind: "product" | "idea";
+  products: string[];
+  product_ids: string[];
+  captured_on: string | null;
+  google: KeywordRow[];
+  amazon: KeywordRow[];
+}
+
+export interface SurgingKeyword extends KeywordRow {
+  phrase: string;
+}
+
+export interface Keywords {
+  tracked: number;
+  checked: number;
+  surging: SurgingKeyword[];
+  phrases: PhraseKeywords[];
+}
+
+export function getKeywords(token: string) {
+  return request<Keywords>("/keywords", { token });
+}
+
+export interface ListingCopy {
+  product: string;
+  keywords: string[];
+  title: string;
+  bullets: string[];
+  description: string;
+  faqs: { question: string; answer: string }[];
+}
+
+export function writeListingCopy(token: string, productId: string) {
+  return request<ListingCopy>("/keywords/listing-copy", { method: "POST", token, json: { product_id: productId } });
+}
+
 /** A competitor offer on a deal (apps/api/app/deals.py): a Google Shopping markdown or cut, or an Amazon coupon, saving, Prime price or cut. */
 export interface Deal {
   image_url?: string | null; // the product's image on the seller's own server; ProductImage falls back to a placeholder

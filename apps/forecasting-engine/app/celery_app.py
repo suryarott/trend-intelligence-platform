@@ -59,6 +59,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.run_seasonal_outlook_refresh",
         "schedule": crontab(minute=30, hour=3, day_of_month=16),
     },
+    # Keyword dynamics (app/jobs/keyword_dynamics_refresh.py): Google and Amazon secondary keywords per client phrase, with Bing ad clicks.
+    # Weekly, Monday after the API's hourly phrase list is fresh. About $1.90 a week for 43 phrases; off unless KEYWORD_DYNAMICS_ENABLED.
+    "run-keyword-dynamics-refresh": {
+        "task": "app.tasks.run_keyword_dynamics_refresh",
+        "schedule": crontab(minute=0, hour=4, day_of_week=1),
+    },
     # §3.3/§4 — weekly, matching the plan doc's own "weekly, all products"
     # DataForSEO refresh tier. Monday, not because any day is special, but
     # so a fixed, predictable day is easy to reason about when debugging a

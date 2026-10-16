@@ -41,6 +41,7 @@ from sqlalchemy import (
     Table,
     Text,
     TIMESTAMP,
+    UniqueConstraint,
     func,
     select,
     text,
@@ -268,6 +269,34 @@ keyword_search_volume = Table(
 # --- keyword_market_trends (app_forecasting has SELECT+INSERT+UPDATE) ------
 # Migration 0050 — one Google Trends reading per search keyword, global (no RLS)
 # like keyword_search_volume; apps/api only reads it.
+
+# SELECT-only (migration 0080) — the phrases the API publishes for the collectors: clients' products and market ideas, rank order.
+collector_seed_keywords = Table(
+    "collector_seed_keywords",
+    metadata,
+    Column("keyword", String, primary_key=True),
+    Column("rank", Integer, nullable=False),
+)
+
+# SELECT, INSERT, DELETE (migration 0080) — keyword dynamics per phrase (app/jobs/keyword_dynamics_refresh.py), read by apps/api.
+keyword_dynamics = Table(
+    "keyword_dynamics",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()),
+    Column("captured_on", Date, nullable=False),
+    Column("phrase", String, nullable=False),
+    Column("marketplace", String, nullable=False),
+    Column("keyword", String, nullable=False),
+    Column("search_volume", Integer, nullable=True),
+    Column("monthly", JSONB, nullable=True),
+    Column("change_3m_pct", Numeric, nullable=True),
+    Column("intent", String, nullable=True),
+    Column("difficulty", Integer, nullable=True),
+    Column("cpc", Numeric(10, 2), nullable=True),
+    Column("clicks", Integer, nullable=True),
+    Column("impressions", Integer, nullable=True),
+    UniqueConstraint("captured_on", "phrase", "marketplace", "keyword", name="uq_keyword_dynamics_capture"),
+)
 
 # SELECT-only (migration 0076) — a search phrase for each Best Sellers chart product, written by apps/api.
 market_product_phrases = Table(

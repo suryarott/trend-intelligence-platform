@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     market_trend_daily_dataforseo_calls: int = 100
     market_trend_max_keywords_per_run: int = 400
     market_trend_pytrends_delay_seconds: float = 15.0
+    # Weekly keyword dynamics (app/jobs/keyword_dynamics_refresh.py): Google and Amazon secondary keywords per client phrase, with Bing ad
+    # clicks. About $0.04 a phrase plus $0.09 per 1,000 keywords for the clicks: 43 phrases is about $1.90 a week. Off unless switched on.
+    keyword_dynamics_enabled: bool = False
+    keyword_dynamics_max_phrases: int = 60
     # S3 bucket for the raw data archive (app/raw_archive.py). Empty = off.
     raw_archive_bucket: str = ""
 
