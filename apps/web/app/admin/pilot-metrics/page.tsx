@@ -10,12 +10,10 @@ import { PilotActivity } from "@/components/PilotActivity";
 import { AlertTriangle, Target } from "lucide-react";
 import { AdminPilotMetrics, AdminPilotMetricsRow, ApiError, getPilotMetrics } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
+import { share } from "@/lib/utils";
 
 const WINDOWS = [7, 14, 30, 90];
 
-function pct(value: number | null): string {
-  return value === null ? "—" : `${Math.round(value * 100)}%`;
-}
 
 function TargetBadge({ met }: { met: boolean | null }) {
   if (met === null) return <StatusBadge label="No data" variant="neutral" />;
@@ -63,7 +61,7 @@ export default function AdminPilotMetricsPage() {
       sortable: true,
       render: (r) => (
         <div className="flex items-center gap-2">
-          <span className="font-mono text-sm text-white/80">{pct(r.precision_at_10)}</span>
+          <span className="font-mono text-sm text-white/80">{share(r.precision_at_10)}</span>
           <span className="text-[11px] text-white/40">
             {r.top10_accurate}/{r.top10_rated} rated
           </span>
@@ -81,7 +79,7 @@ export default function AdminPilotMetricsPage() {
       sortable: true,
       render: (r) => (
         <div className="flex items-center gap-2">
-          <span className="font-mono text-sm text-white/80">{pct(r.adoption_rate)}</span>
+          <span className="font-mono text-sm text-white/80">{share(r.adoption_rate)}</span>
           <span className="text-[11px] text-white/40">
             {r.acted}/{r.surfaced} acted
           </span>
@@ -149,7 +147,7 @@ export default function AdminPilotMetricsPage() {
               </GlassCard>
               <GlassCard variant="glow" className="p-5">
                 <p className="text-[11px] font-mono uppercase tracking-wider text-white/40">
-                  Precision@10 on target (≥{pct(report.precision_target)})
+                  Precision@10 on target (≥{share(report.precision_target)})
                 </p>
                 <p className="mt-1 text-2xl font-extrabold text-emerald-400">
                   {withRatings.filter((r) => r.meets_precision_target).length}{" "}
@@ -158,7 +156,7 @@ export default function AdminPilotMetricsPage() {
               </GlassCard>
               <GlassCard className="p-5">
                 <p className="text-[11px] font-mono uppercase tracking-wider text-white/40">
-                  Adoption on target (≥{pct(report.adoption_target)})
+                  Adoption on target (≥{share(report.adoption_target)})
                 </p>
                 <p className="mt-1 text-2xl font-extrabold text-teal-400">
                   {withSurfaced.filter((r) => r.meets_adoption_target).length}{" "}

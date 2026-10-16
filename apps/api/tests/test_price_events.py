@@ -98,7 +98,7 @@ def test_a_low_confidence_reading_never_claims_a_change_in_either_direction():
 
 
 def test_money_is_shown_in_the_markets_currency_symbol_and_other_currencies_by_code():
-    assert money(1254.99, "USD") == "$1,254.99" and money(5, "GBP") == "£5.00" and money(5, "INR") == "₹5.00" and money(5, "CHF") == "5.00 CHF"
+    assert money(1254.99, "USD") == "$1,254.99" and money(5, "GBP") == "£5.00" and money(5, "INR") == "₹5.00" and money(5, "CHF") == "CHF 5.00" and money(5, "AUD") == "A$5.00" and money(5, None) == "5.00"
 
 
 def test_an_alert_rule_can_raise_the_threshold_and_pick_kinds_but_never_lower_it():

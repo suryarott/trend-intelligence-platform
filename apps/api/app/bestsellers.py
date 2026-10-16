@@ -18,6 +18,11 @@ from sqlalchemy.dialects.postgresql import ARRAY
 
 MARKETPLACE = "com"
 
+
+def amazon_url(asin: str) -> str:
+    """The listing's page on Amazon US (every product link the API returns)."""
+    return f"https://www.amazon.com/dp/{asin}"
+
 # The two newest snapshot days of every chart (n = 1 is the latest, n = 2 the one before it), for the chosen industries (none chosen = all).
 _NEWEST_TWO = text(
     """
@@ -85,7 +90,7 @@ def build_charts(rows: list[Mapping[str, Any]], industries: list[str]) -> list[C
                 rank=row["rank"], previous_rank=before, change=None if before is None else before - row["rank"], new_on_chart=compared and before is None,
                 previous_price=_number(prev["price"]) if prev else None,
                 asin=row["asin"], title=row["title"], price=_number(row["price"]), rating=_number(row["rating"]), reviews=row["reviews"],
-                url=f"https://www.amazon.com/dp/{row['asin']}", image_url=row.get("image_url"),
+                url=amazon_url(row["asin"]), image_url=row.get("image_url"),
             ))
         out.append(ChartOut(industry=c["industry"], label=c["label"], list_key=list_key, captured_on=c["latest_on"], previous_on=c["previous_on"], items=items))
     return sorted(out, key=lambda c: (order.get(c.industry, len(order)), c.industry, c.label))

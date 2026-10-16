@@ -8,6 +8,7 @@ import { useRequireSession } from "@/lib/session";
 import {
   addTrackedCreator, ApiError, CreatorPlatform, CreatorStatus, listTrackedCreators, setTrackedCreatorStatus, TrackedCreator,
 } from "@/lib/api";
+import { count } from "@/lib/utils";
 
 const PLATFORMS: CreatorPlatform[] = ["TikTok", "Instagram", "YouTube"];
 const STATUSES: { value: CreatorStatus; label: string }[] = [
@@ -20,7 +21,6 @@ const PLACEHOLDER: Record<CreatorPlatform, string> = {
   Instagram: "https://www.instagram.com/teresalaucar/ or teresalaucar",
   YouTube: "https://www.youtube.com/@SheaWhitney",
 };
-const n = (value: number | null) => (value == null ? "—" : value.toLocaleString("en-US"));
 
 export default function AdminCreatorsPage() {
   const { session, ready } = useRequireSession({ adminOnly: true });
@@ -152,7 +152,7 @@ export default function AdminCreatorsPage() {
                     <a href={c.profile_url} target="_blank" rel="noopener noreferrer" className="font-medium text-white hover:text-teal-200">{c.name} <ExternalLink className="inline h-3 w-3" /></a>
                     <div className="text-[11px] text-white/40">{c.platform} · @{c.handle} · {c.source === "admin" ? "added by an admin" : "found by discovery"}</div>
                   </td>
-                  <td className="px-4 py-3 font-mono text-white/80">{n(c.followers)}</td>
+                  <td className="px-4 py-3 font-mono text-white/80">{count(c.followers)}</td>
                   <td className="px-4 py-3 text-xs text-white/55">{c.selling_signals.join(", ") || "—"}</td>
                   <td className="px-4 py-3 text-xs text-white/45">{c.last_tracked_on ?? "not yet"}</td>
                   <td className="px-4 py-3 text-right">

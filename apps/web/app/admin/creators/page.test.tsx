@@ -25,7 +25,7 @@ describe("Admin -> Creators", () => {
   it("lists the creators waiting for review with their audience and why they sell, and counts each status", async () => {
     render(<AdminCreatorsPage />);
     expect(await screen.findByText("Simply Sal Finds")).toBeTruthy();
-    expect(screen.getByText("3,100,000")).toBeTruthy();
+    expect(screen.getByText("3.1M")).toBeTruthy();
     expect(screen.getByText("shopping words in bio")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Tracked (4)" })).toBeTruthy();
     expect(listTrackedCreators).toHaveBeenCalledWith("tok", { status: "pending", platform: undefined });

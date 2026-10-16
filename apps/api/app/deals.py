@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import re
 
-from app.bestsellers import ChartOut
+from app.bestsellers import ChartOut, amazon_url
 from app.price_events import money
 from app.price_position import usable_offers
 from app.upside import CHART_MOVE  # places climbed that count as a move
@@ -127,7 +127,7 @@ def amazon_deals(previous: list[dict], latest: list[dict], skip_asins: set[str] 
             kind, pct, deal_price, label, was, lasting = "price_cut", _pct(float(prev["price"]), price), price, None, float(prev["price"]), False
         else:
             continue
-        out.append({"source": "amazon", "asin": row["asin"], "kind": kind, "seller": None, "title": row.get("title"), "url": f"https://www.amazon.com/dp/{row['asin']}", "image_url": row.get("image_url"),
+        out.append({"source": "amazon", "asin": row["asin"], "kind": kind, "seller": None, "title": row.get("title"), "url": amazon_url(row["asin"]), "image_url": row.get("image_url"),
                     "price": price, "was_price": was, "deal_price": deal_price, "pct": pct, "label": label, "currency": "USD", "lasting": lasting})
     return sorted(out, key=lambda d: -(d["pct"] or 0))
 

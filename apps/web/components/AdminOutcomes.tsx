@@ -3,9 +3,8 @@
 import React, { useEffect, useState } from "react";
 import { GlassCard } from "./GlassCard";
 import { AdminOutcomes as AdminOutcomesData, ApiError, getAdminOutcomes } from "@/lib/api";
-import { plural } from "@/lib/utils";
+import { plural, share } from "@/lib/utils";
 
-const pct = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${Math.round(v * 100)}%`);
 
 /** How the forecasts and restock recommendations have done across all clients, from the outcome ledger: pooled, per client, and
  *  split by forecast-code version and scoring-rules version, so a change (such as publishing rules v3.1) can be judged on real
@@ -51,17 +50,17 @@ export function AdminOutcomes({ token }: { token: string }) {
             <div>
               <span className="block text-white/30">Typical miss (plain average)</span>
               <span className="text-lg font-bold text-white">
-                {pct(f.wmape)} <span className="text-sm font-medium text-white/40">({pct(f.naive_wmape)})</span>
+                {share(f.wmape)} <span className="text-sm font-medium text-white/40">({share(f.naive_wmape)})</span>
               </span>
             </div>
             <div>
-              <span className="block text-white/30">Range held (target {pct(f.range_target)})</span>
-              <span className="text-lg font-bold text-white">{pct(f.range_coverage)}</span>
+              <span className="block text-white/30">Range held (target {share(f.range_target)})</span>
+              <span className="text-lg font-bold text-white">{share(f.range_coverage)}</span>
             </div>
             <div>
               <span className="block text-white/30">Recommendations about right</span>
               <span className="text-lg font-bold text-white">
-                {pct(r.pct_right)} <span className="text-sm font-medium text-white/40">of {plural(r.scored - r.unclear, "judged", "judged")}</span>
+                {share(r.pct_right)} <span className="text-sm font-medium text-white/40">of {plural(r.scored - r.unclear, "judged", "judged")}</span>
               </span>
             </div>
           </div>
@@ -84,11 +83,11 @@ export function AdminOutcomes({ token }: { token: string }) {
                   <tr key={o.organization_id}>
                     <td className="py-2">{o.organization_name}</td>
                     <td className="py-2 text-right tabular-nums">{o.forecast_weeks_scored}</td>
-                    <td className="py-2 text-right tabular-nums">{pct(o.wmape)}</td>
-                    <td className="py-2 text-right tabular-nums">{pct(o.naive_wmape)}</td>
-                    <td className="py-2 text-right tabular-nums">{pct(o.range_coverage)}</td>
+                    <td className="py-2 text-right tabular-nums">{share(o.wmape)}</td>
+                    <td className="py-2 text-right tabular-nums">{share(o.naive_wmape)}</td>
+                    <td className="py-2 text-right tabular-nums">{share(o.range_coverage)}</td>
                     <td className="py-2 text-right tabular-nums">{o.recommendations_scored}</td>
-                    <td className="py-2 text-right tabular-nums">{pct(o.pct_right)}</td>
+                    <td className="py-2 text-right tabular-nums">{share(o.pct_right)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -100,7 +99,7 @@ export function AdminOutcomes({ token }: { token: string }) {
               <p className="font-semibold text-white">By forecast code version</p>
               {data.by_engine_version.map((v) => (
                 <p key={v.engine_version}>
-                  {v.engine_version}: typical miss {pct(v.wmape)} against {pct(v.naive_wmape)} for the plain average, range held {pct(v.range_coverage)} ({v.scored} weeks)
+                  {v.engine_version}: typical miss {share(v.wmape)} against {share(v.naive_wmape)} for the plain average, range held {share(v.range_coverage)} ({v.scored} weeks)
                 </p>
               ))}
             </div>
@@ -109,7 +108,7 @@ export function AdminOutcomes({ token }: { token: string }) {
               {data.by_rules_version.length === 0 && <p className="text-white/40">No recommendations scored yet.</p>}
               {data.by_rules_version.map((v) => (
                 <p key={v.rules_version}>
-                  {v.rules_version}: {pct(v.pct_right)} about right ({v.scored} scored), short {v.units_short.toLocaleString("en-US")} units, over {v.units_over.toLocaleString("en-US")}
+                  {v.rules_version}: {share(v.pct_right)} about right ({v.scored} scored), short {v.units_short.toLocaleString("en-US")} units, over {v.units_over.toLocaleString("en-US")}
                 </p>
               ))}
               <p className="text-[11px] text-white/40">Compare v3 with v3.1 here before publishing v3.1.</p>

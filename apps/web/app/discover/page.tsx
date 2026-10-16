@@ -6,10 +6,10 @@ import { GlassCard } from "@/components/GlassCard";
 import { ProductImage } from "@/components/ProductImage";
 import { ApiError, CreatorPost, CreatorProductLead, Discovery, followCreator, getCreatorDiscovery, getDiscovery, getViralProducts, unfollowCreator, ViralProduct } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
-import { ArrowUpRight, Bookmark, BookmarkCheck, ExternalLink, Flame, Loader2, PackageSearch, Radio, ShoppingBag, Users, Video } from "lucide-react";
+import { Bookmark, BookmarkCheck, ExternalLink, Flame, Loader2, PackageSearch, Radio, ShoppingBag, Users, Video } from "lucide-react";
+import { count } from "@/lib/utils";
 
 type Section = "products" | "creators" | "following";
-const number = (value: number | null) => value == null ? "—" : new Intl.NumberFormat("en-US", { notation: value >= 1_000_000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(value);
 
 export default function DiscoverPage() {
   const { session, ready } = useRequireSession();
@@ -72,9 +72,6 @@ export default function DiscoverPage() {
       || ((b.product.bought_past_month ?? -1) - (a.product.bought_past_month ?? -1))
       || ((a.product.rank ?? Number.MAX_SAFE_INTEGER) - (b.product.rank ?? Number.MAX_SAFE_INTEGER)))
     .slice(0, 18), [data]);
-  const risingIdeas = useMemo(() => (data?.phrases ?? []).flatMap((phrase) => phrase.searches
-    .filter((search) => !search.in_catalogue && search.shares_words && search.new_words.length > 0)
-    .map((search) => ({ search, phrase }))).slice(0, 12), [data]);
   const visibleCreators = useMemo(() => creators.filter((creator) => section !== "following" || creator.followed)
     .sort((a, b) => Number(b.followed) - Number(a.followed) || (b.followers ?? 0) - (a.followers ?? 0)), [creators, section]);
 
@@ -126,18 +123,12 @@ export default function DiscoverPage() {
             </div>
             {loading ? <LoadingCards /> : productLeads.length ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{productLeads.map(({ product, phrase }) => <GlassCard key={`${product.asin}-${phrase.phrase}`} className="p-4">
               <div className="flex items-start justify-between gap-3"><ProductImage src={product.image_url} category={null} alt="" contain className="h-14 w-14 shrink-0 rounded-lg" iconClassName="h-5 w-5" /><div className="min-w-0 flex-1"><div className="font-semibold leading-5 text-white">{product.title}</div><div className="mt-1 text-xs text-white/40">Matched search: {phrase.phrase}</div></div><div className="flex flex-wrap justify-end gap-1">{product.fast_seller && <span className="rounded-lg bg-teal-400/10 px-2 py-1 text-[10px] font-mono text-teal-200">FAST SELLER</span>}{product.best_seller && <span className="rounded-lg bg-amber-400/10 px-2 py-1 text-[10px] font-mono text-amber-200">BEST SELLER</span>}{product.amazon_choice && <span className="rounded-lg bg-indigo-400/10 px-2 py-1 text-[10px] font-mono text-indigo-200">AMAZON’S CHOICE</span>}</div></div>
-              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-white/[0.06] pt-3 text-xs text-white/55">{product.bought_past_month !== null && <span className="text-teal-200">{number(product.bought_past_month)} bought last month</span>}{product.rank !== null && <span>Search rank #{product.rank}</span>}{product.reviews !== null && <span>{number(product.reviews)} reviews</span>}{product.price !== null && <span>${product.price.toFixed(2)}</span>}<a href={product.url} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 text-white/65 hover:text-teal-200">View listing <ExternalLink className="h-3 w-3" /></a></div>
+              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-white/[0.06] pt-3 text-xs text-white/55">{product.bought_past_month !== null && <span className="text-teal-200">{count(product.bought_past_month)} bought last month</span>}{product.rank !== null && <span>Search rank #{product.rank}</span>}{product.reviews !== null && <span>{count(product.reviews)} reviews</span>}{product.price !== null && <span>${product.price.toFixed(2)}</span>}<a href={product.url} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 text-white/65 hover:text-teal-200">View listing <ExternalLink className="h-3 w-3" /></a></div>
             </GlassCard>)}</div> : <EmptyState>
               No recent Amazon US search results are available for your {data?.tracked ?? 0} catalog {data?.tracked === 1 ? "search phrase" : "search phrases"}. Listings will appear after the marketplace collector has saved a snapshot. The stricter fast-seller badge requires at least 10 listings with both sales and review counts; other matched listings can still appear here without that badge.
             </EmptyState>}
           </section>
 
-          <section className="space-y-3">
-            <div><h2 className="flex items-center gap-2 text-lg font-bold text-white"><ArrowUpRight className="h-4 w-4 text-indigo-300" />Product ideas from rising searches</h2><p className="mt-1 text-sm text-white/45">New attributes shoppers are adding to searches for products like yours.</p></div>
-            {loading ? <LoadingCards /> : risingIdeas.length ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{risingIdeas.map(({ search, phrase }) => <GlassCard key={`${phrase.phrase}-${search.query}`} className="p-4">
-              <div className="text-base font-semibold text-white">{search.query}</div><div className="mt-1 text-xs text-white/40">Rising around “{phrase.phrase}”</div><div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-3 text-xs"><span className="text-white/50">{search.days_seen} recent {search.days_seen === 1 ? "sighting" : "sightings"}</span><span className="font-mono text-teal-200">{search.growth_pct >= 5000 ? "Breakout" : `+${search.growth_pct.toLocaleString()}%`}</span></div>
-            </GlassCard>)}</div> : <EmptyState>Rising product ideas appear here when shoppers add new attributes to searches around your product phrases.</EmptyState>}
-          </section>
         </div>}
 
         {section === "creators" && <div className="space-y-3">
@@ -154,7 +145,7 @@ export default function DiscoverPage() {
             return <GlassCard key={key} className="p-4">
               <div className="flex items-start justify-between gap-3"><div className="flex min-w-0 items-start gap-3"><div className="rounded-xl border border-indigo-300/15 bg-indigo-400/10 p-2.5 text-indigo-200"><Users className="h-4 w-4" /></div><div className="min-w-0"><div className="truncate font-semibold text-white">{creator.creator}</div><div className="mt-1 flex flex-wrap gap-2 text-[11px] text-white/40"><span>{creator.platform}</span>{creator.niche && <span>· {creator.niche}</span>}</div></div></div><button type="button" disabled={working === key} onClick={() => void toggleFollow(creator)} className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition disabled:opacity-50 ${creator.followed ? "border-teal-300/20 bg-teal-400/10 text-teal-200" : "border-white/10 text-white/65 hover:border-indigo-300/30 hover:text-indigo-100"}`}>{working === key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : creator.followed ? <BookmarkCheck className="h-3.5 w-3.5" /> : <Bookmark className="h-3.5 w-3.5" />}{creator.followed ? "Following" : "Follow"}</button></div>
               {creator.products.length > 0 && <div className="mt-3 text-xs text-white/45">Found around: <span className="text-white/70">{creator.products.join(", ")}</span></div>}
-              {creator.posts_seen > 0 && <div className="mt-3 rounded-xl bg-black/20 p-3"><div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-wider text-white/40"><Video className="h-3 w-3" /> Recent sampled post</div><p className="mt-1 line-clamp-3 text-sm leading-5 text-white/80">{creator.post_text}</p><div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-white/40">{creator.followers !== null && <span>{number(creator.followers)} followers</span>}{creator.views !== null && <span>{number(creator.views)} views</span>}{creator.engagement !== null && <span>{number(creator.engagement)} interactions</span>}<span>{creator.posts_seen} posts seen</span></div></div>}
+              {creator.posts_seen > 0 && <div className="mt-3 rounded-xl bg-black/20 p-3"><div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-wider text-white/40"><Video className="h-3 w-3" /> Recent sampled post</div><p className="mt-1 line-clamp-3 text-sm leading-5 text-white/80">{creator.post_text}</p><div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-white/40">{creator.followers !== null && <span>{count(creator.followers)} followers</span>}{creator.views !== null && <span>{count(creator.views)} views</span>}{creator.engagement !== null && <span>{count(creator.engagement)} interactions</span>}<span>{creator.posts_seen} posts seen</span></div></div>}
               <div className="mt-3 flex items-center justify-between gap-3 text-xs"><span className="text-white/35">{creator.seen_at ? `Collected ${new Date(creator.seen_at).toLocaleDateString()}` : creator.followed ? "Waiting for a matching post" : "Recent post found"}</span><div className="flex gap-3">{creator.profile_url && <a href={creator.profile_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-indigo-200 hover:text-white">Profile <ExternalLink className="h-3 w-3" /></a>}{creator.post_url && <a href={creator.post_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-white/60 hover:text-white">Post <ExternalLink className="h-3 w-3" /></a>}</div></div>
             </GlassCard>;
           })}</div> : <EmptyState>{section === "following" ? "Creators you save will stay in your watch list. New posts appear when later roster or product searches return matching creator accounts." : "No verified creator posts have been found yet. TikTok profile links are missing from the source roster, so unrelated keyword hits are intentionally excluded."}</EmptyState>}
@@ -176,7 +167,7 @@ function CreatorProductCard({ lead }: { lead: CreatorProductLead }) {
   const evidence = lead.evidence[0];
   return <GlassCard className="p-4">
     <div className="flex items-start justify-between gap-3"><div className="font-semibold text-white">{lead.product_phrase}</div><span className="shrink-0 rounded-lg bg-rose-400/10 px-2 py-1 text-[10px] font-mono text-rose-200">{lead.mentions} {lead.mentions === 1 ? "mention" : "mentions"}</span></div>
-    {evidence && <><p className="mt-3 line-clamp-3 text-sm leading-5 text-white/65">“{evidence.post_text}”</p><div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-white/[0.06] pt-3 text-[11px] text-white/40"><span>{evidence.creator} · {evidence.platform}</span>{evidence.views !== null && <span>{number(evidence.views)} views</span>}{evidence.seen_at && <span>Seen {new Date(evidence.seen_at).toLocaleDateString()}</span>}<a href={evidence.post_url} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 text-white/65 hover:text-teal-200">Evidence <ExternalLink className="h-3 w-3" /></a></div></>}
+    {evidence && <><p className="mt-3 line-clamp-3 text-sm leading-5 text-white/65">“{evidence.post_text}”</p><div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-white/[0.06] pt-3 text-[11px] text-white/40"><span>{evidence.creator} · {evidence.platform}</span>{evidence.views !== null && <span>{count(evidence.views)} views</span>}{evidence.seen_at && <span>Seen {new Date(evidence.seen_at).toLocaleDateString()}</span>}<a href={evidence.post_url} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 text-white/65 hover:text-teal-200">Evidence <ExternalLink className="h-3 w-3" /></a></div></>}
   </GlassCard>;
 }
 
@@ -192,8 +183,8 @@ function ViralCard({ item }: { item: ViralProduct }) {
     </div>
     <dl className="mt-4 space-y-2 border-t border-white/[0.06] pt-3 text-xs">
       <div className="flex justify-between gap-3"><dt className="text-white/45">Hashtag posts</dt><dd className="text-right text-white/80">{growth.length ? growth.map(([platform, pct]) => `${PLATFORM[platform] ?? platform} ${pct > 0 ? "+" : ""}${pct.toFixed(1)}% / week`).join(" · ") : item.next_count_on ? `second count due ${new Date(item.next_count_on).toLocaleDateString()}` : "not counted yet"}</dd></div>
-      <div className="flex justify-between gap-3"><dt className="text-white/45">Video views a day</dt><dd className="text-right text-white/80">{item.views_per_day == null ? "no recent videos" : `${number(Math.round(item.views_per_day))}${item.reach_rank ? ` · ${item.reach_rank} of ${item.reach_of}` : ""}${item.vs_size ? ` · ${item.vs_size}× its size` : ""}`}</dd></div>
-      <div className="flex justify-between gap-3"><dt className="text-white/45">Amazon</dt><dd className="min-w-0 text-right text-white/80">{amazon ? <a href={amazon.url} target="_blank" rel="noopener noreferrer" className="hover:text-teal-200">{number(amazon.bought_past_month)} bought last month, up from {number(amazon.bought_before)} <ExternalLink className="inline h-3 w-3" /></a> : "no listing selling more yet"}</dd></div>
+      <div className="flex justify-between gap-3"><dt className="text-white/45">Video views a day</dt><dd className="text-right text-white/80">{item.views_per_day == null ? "no recent videos" : `${count(Math.round(item.views_per_day))}${item.reach_rank ? ` · ${item.reach_rank} of ${item.reach_of}` : ""}${item.vs_size ? ` · ${item.vs_size}× its size` : ""}`}</dd></div>
+      <div className="flex justify-between gap-3"><dt className="text-white/45">Amazon</dt><dd className="min-w-0 text-right text-white/80">{amazon ? <a href={amazon.url} target="_blank" rel="noopener noreferrer" className="hover:text-teal-200">{count(amazon.bought_past_month)} bought last month, up from {count(amazon.bought_before)} <ExternalLink className="inline h-3 w-3" /></a> : "no listing selling more yet"}</dd></div>
     </dl>
   </GlassCard>;
 }

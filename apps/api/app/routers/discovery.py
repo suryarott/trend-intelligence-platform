@@ -34,6 +34,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CurrentUser, get_current_user
+from app.bestsellers import amazon_url
 from app.db import get_db
 from app.market_trend import search_keyword
 from app.fast_sellers import pick_fast_sellers
@@ -562,7 +563,7 @@ def _marketplace_products(
                 best_seller=bool(row.best_seller),
                 amazon_choice=bool(row.amazon_choice),
                 fast_seller=row.asin in fast_asins,
-                url=f"https://www.amazon.com/dp/{row.asin}", image_url=row.image_url,
+                url=amazon_url(row.asin), image_url=row.image_url,
             )
             for row in rows[:8]
             if row.title
@@ -586,7 +587,7 @@ async def _buyers(db: AsyncSession, phrases: list[str]) -> dict[str, Buyers]:
         out[phrase] = Buyers(
             reading=words, reviews_read=r.positive + r.negative + r.neutral, positive_pct=positive_pct, negative_pct=negative_pct,
             recent_stars=None if r.avg_stars is None else float(r.avg_stars),
-            praise=list(r.praise or []), complaints=list(r.complaints or []), measured_on=r.measured_on, url=f"https://www.amazon.com/dp/{r.asin}",
+            praise=list(r.praise or []), complaints=list(r.complaints or []), measured_on=r.measured_on, url=amazon_url(r.asin),
         )
     return out
 
@@ -606,7 +607,7 @@ def _fast_sellers(by_phrase: dict[str, dict[date, list]]) -> dict[str, tuple[dat
             images = {r.asin: r.image_url for r in days[newest]}
             out[phrase] = (newest, [
                 FastSeller(asin=p["asin"], title=p["title"], price=p["price"], reviews=p["reviews"], bought_past_month=p["bought"],
-                           bought_before=p["bought_before"], url=f"https://www.amazon.com/dp/{p['asin']}", image_url=images.get(p["asin"]))
+                           bought_before=p["bought_before"], url=amazon_url(p["asin"]), image_url=images.get(p["asin"]))
                 for p in picked
             ])
     return out

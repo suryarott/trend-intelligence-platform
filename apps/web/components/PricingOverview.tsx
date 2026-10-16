@@ -45,7 +45,7 @@ function Move({ pct }: { pct: number | null }) {
 }
 
 function Row({ r }: { r: PricingRow }) {
-  const money = (v: number | null) => (v === null ? "—" : formatCurrency(v, r.currency));
+  const money = (v: number | null) => formatCurrency(v, r.currency);
   return (
     <tr className="border-t border-white/[0.06] align-top">
       <td className="px-3 py-3">

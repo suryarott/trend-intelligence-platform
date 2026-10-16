@@ -18,12 +18,26 @@ export function formatNumber(num: number | null | undefined, options?: Intl.Numb
   return new Intl.NumberFormat("en-US", options).format(num);
 }
 
-export function formatCurrency(amount: number | null | undefined, currency: string = "USD"): string {
-  if (amount === null || amount === undefined || isNaN(amount)) return "$0.00";
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: currency || "USD",
-  }).format(amount);
+/** "$1,234.56", "£33.99", "A$40.00"; "—" when missing; an unknown currency code reads "40.00 XYZ" instead of throwing. */
+export function formatCurrency(amount: number | null | undefined, currency: string | null = "USD"): string {
+  if (amount === null || amount === undefined || isNaN(amount)) return "—";
+  try {
+    return new Intl.NumberFormat("en-US", { style: "currency", currency: currency || "USD" }).format(amount);
+  } catch {
+    return `${amount.toFixed(2)} ${currency}`;
+  }
+}
+
+/** A share as a whole percent: 0.12 → "12%" (signed: "+12%"); `empty` when missing. */
+export function share(value: number | null | undefined, { signed = false, empty = "—" }: { signed?: boolean; empty?: string } = {}): string {
+  if (value === null || value === undefined || isNaN(value)) return empty;
+  return `${signed && value >= 0 ? "+" : ""}${Math.round(value * 100)}%`;
+}
+
+/** A count with thousands separators ("12,400"), compact from a million ("2.5M"); "—" when missing. */
+export function count(value: number | null | undefined): string {
+  if (value === null || value === undefined || isNaN(value)) return "—";
+  return new Intl.NumberFormat("en-US", { notation: value >= 1_000_000 ? "compact" : "standard", maximumFractionDigits: value >= 1_000_000 ? 1 : 0 }).format(value);
 }
 
 export function formatPercent(value: number | null | undefined): string {

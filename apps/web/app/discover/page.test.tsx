@@ -63,14 +63,14 @@ describe("the Discover page", () => {
     expect(screen.getByText("Ring Light")).toBeTruthy();
   });
 
-  it("shows the Amazon listings and rising-search ideas for the client's phrases", async () => {
+  it("shows the Amazon listings for the client's phrases; rising searches are on Trends Explorer, not repeated here", async () => {
     vi.mocked(getDiscovery).mockResolvedValue(discovery);
     vi.mocked(getCreatorDiscovery).mockResolvedValue({ tracked_phrases: 1, creators: [], product_leads: [] });
     render(<DiscoverPage />);
     expect(await screen.findByText("Cork Yoga Mat 6mm")).toBeTruthy();
     expect(screen.getByText("BEST SELLER")).toBeTruthy();
     expect(screen.getByText("3,000 bought last month")).toBeTruthy();
-    expect(screen.getByText("yoga mat for kids")).toBeTruthy();
+    expect(screen.queryByText("yoga mat for kids")).toBeNull();
   });
 
   it("still shows the products when the creator feed fails, and says so", async () => {

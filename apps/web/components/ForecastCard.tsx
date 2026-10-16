@@ -17,18 +17,19 @@ import {
   ProductForecast,
   StockoutSuggestion,
 } from "@/lib/api";
-import { plural } from "@/lib/utils";
+import { plural, share } from "@/lib/utils";
 
 const EDITOR_ROLES = ["client_admin", "client_manager"];
 
 export const shortDate = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 const units = (value: number | null | undefined) => (value === null || value === undefined ? "n/a" : Math.round(value).toLocaleString("en-US"));
-const percent = (value: number | null | undefined) => (value === null || value === undefined ? "n/a" : `${Math.round(value * 100)}%`);
+
+const naShare = (value: number | null | undefined) => share(value, { empty: "n/a" });
 
 /** What the accuracy figures mean, in a sentence a buyer can use. */
 export function accuracySentence(a: NonNullable<ProductForecast["accuracy"]>): string {
   if (a.wmape === null) return "Too little has sold to measure how close the forecast is.";
-  const parts = [`On the last ${a.test_weeks} weeks, which it had not seen, it was typically off by ${percent(a.wmape)}.`];
+  const parts = [`On the last ${a.test_weeks} weeks, which it had not seen, it was typically off by ${naShare(a.wmape)}.`];
   if (a.bias_pct !== null && Math.abs(a.bias_pct) >= 3) parts.push(`It tends to forecast too ${a.bias_pct > 0 ? "high" : "low"} by about ${Math.abs(Math.round(a.bias_pct))}%.`);
   return parts.join(" ");
 }
@@ -342,7 +343,7 @@ export function ForecastCard({ token, productId, role }: { token: string; produc
               <p className="text-xs text-white/60">{accuracySentence(a)}</p>
               {a.wmape !== null && a.naive_wmape !== null && (
                 <p className="text-[11px] text-white/40">
-                  A plain average of the last 4 weeks was off by {percent(a.naive_wmape)} over the same weeks. We only use something fancier when it beats that.
+                  A plain average of the last 4 weeks was off by {naShare(a.naive_wmape)} over the same weeks. We only use something fancier when it beats that.
                 </p>
               )}
             </div>

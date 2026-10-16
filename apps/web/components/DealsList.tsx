@@ -7,16 +7,15 @@ import { ProductImage } from "@/components/ProductImage";
 import { ApiError, Deal, Deals, getDeals, OutsideDeal, ProductDeals } from "@/lib/api";
 import { formatCurrency } from "@/lib/utils";
 
-const money = (value: number, currency: string | null) => formatCurrency(value, currency ?? "USD");
 const SOURCE: Record<Deal["source"], string> = { google_shopping: "Google Shopping", amazon: "Amazon", best_sellers: "Best Sellers" };
 
 /** What the deal is, in one line (the price cell's tooltip): "$33.99, was $40.00 (15% off)", "$36.00 → $27.00 with “…” (25% off)". */
 export function dealLine(deal: Deal): string {
   const off = deal.pct != null ? ` (${deal.pct}% off)` : "";
-  if (deal.kind === "marked_down") return `${money(deal.price, deal.currency)}, was ${money(deal.was_price ?? deal.price, deal.currency)}${off}`;
-  if (deal.kind === "price_cut") return `${money(deal.price, deal.currency)}, down from ${money(deal.was_price ?? deal.price, deal.currency)} at the last check${off}`;
-  if (deal.deal_price != null && deal.deal_price < deal.price) return `${money(deal.price, deal.currency)} → ${money(deal.deal_price, deal.currency)} with “${deal.label}”${off}`;
-  return `${money(deal.price, deal.currency)} · “${deal.label}”${deal.deal_price != null ? off : ""}`; // a saving already in the price, or a Prime price
+  if (deal.kind === "marked_down") return `${formatCurrency(deal.price, deal.currency)}, was ${formatCurrency(deal.was_price ?? deal.price, deal.currency)}${off}`;
+  if (deal.kind === "price_cut") return `${formatCurrency(deal.price, deal.currency)}, down from ${formatCurrency(deal.was_price ?? deal.price, deal.currency)} at the last check${off}`;
+  if (deal.deal_price != null && deal.deal_price < deal.price) return `${formatCurrency(deal.price, deal.currency)} → ${formatCurrency(deal.deal_price, deal.currency)} with “${deal.label}”${off}`;
+  return `${formatCurrency(deal.price, deal.currency)} · “${deal.label}”${deal.deal_price != null ? off : ""}`; // a saving already in the price, or a Prime price
 }
 
 /** The price a buyer pays with the deal, and the price it is down from (when known). */
@@ -47,8 +46,8 @@ function Price({ deal }: { deal: Deal }) {
   const { now, before } = prices(deal);
   return (
     <div title={dealLine(deal)} className="whitespace-nowrap">
-      <span className="font-mono text-xs font-semibold text-white">{money(now, deal.currency)}</span>
-      {before != null && <s className="ml-1.5 font-mono text-[11px] text-white/35">{money(before, deal.currency)}</s>}
+      <span className="font-mono text-xs font-semibold text-white">{formatCurrency(now, deal.currency)}</span>
+      {before != null && <s className="ml-1.5 font-mono text-[11px] text-white/35">{formatCurrency(before, deal.currency)}</s>}
       {deal.label && <div className="max-w-[12rem] truncate text-[10px] text-white/40" title={deal.label}>{deal.label}</div>}
     </div>
   );
@@ -86,7 +85,7 @@ function ProductTable({ product, currency }: { product: ProductDeals; currency: 
               {under ? `${under} deal${under === 1 ? "" : "s"} below your price` : "No deal below your price"}
             </span>
           )}
-          <span className="text-white/45">{product.own_price != null ? `Your price ${money(product.own_price, currency)}` : "No price of yours"}</span>
+          <span className="text-white/45">{product.own_price != null ? `Your price ${formatCurrency(product.own_price, currency)}` : "No price of yours"}</span>
         </div>
       </div>
       <p className="mx-5 mt-3 rounded-lg border border-teal-400/20 bg-teal-400/[0.06] px-3 py-2 text-xs leading-5 text-teal-100">{product.action}</p>

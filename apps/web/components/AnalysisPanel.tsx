@@ -13,19 +13,13 @@ import {
   getPipelineState,
   startPipelineRun,
 } from "@/lib/api";
+import { formatCurrency } from "@/lib/utils";
 
 const EDITOR_ROLES = ["client_admin", "client_manager"];
 const POLL_MS = 3000;
 
 const ACTION_LABEL: Record<string, string> = { ACT_NOW: "Act now", TEST: "Test", MARKET: "Market it", MONITOR: "Watch", IGNORE: "Ignore" };
 
-function money(value: number, currency: string): string {
-  try {
-    return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(value);
-  } catch {
-    return `${value.toFixed(2)} ${currency}`;
-  }
-}
 
 function StepIcon({ status }: { status: PipelineStep["status"] }) {
   if (status === "running") return <Loader2 className="h-4 w-4 animate-spin text-teal-300" aria-label="running" />;
@@ -89,7 +83,7 @@ function priceCell(p: ProductInsight["price"]): React.ReactNode {
   return (
     <div>
       <div className="text-white/80">{where ?? "Market"}</div>
-      <div className="text-[11px] text-white/40">median {money(p.median, p.currency)}</div>
+      <div className="text-[11px] text-white/40">median {formatCurrency(p.median, p.currency)}</div>
       {p.checked_at && <div className="text-[10px] text-white/30">Checked {dateLabel(p.checked_at)}</div>}
     </div>
   );

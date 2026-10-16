@@ -1,31 +1,46 @@
 /** "Emerging around your products" on the Trends page: what is growing around each product, from every source we have, each with one
  *  line of evidence. Sources are not comparable (a search percent is not a sales count), so each is ranked on its own and they take turns. */
 
+import { count } from "@/lib/utils";
+
 export type EmergingSource = "Google" | "Amazon" | "TikTok" | "Instagram";
 export type EmergingItem = { key: string; title: string; source: EmergingSource; related: string; evidence: string; url?: string };
 
 type Rising = { name: string; value: number; product: string };
 type Seller = { asin: string; title: string; bought_past_month: number; bought_before: number | null; url: string };
-type Phrase = { phrase: string; products: string[]; fast_sellers: Seller[] };
+type Search = { query: string; growth_pct: number; days_seen: number; new_words: string[]; in_catalogue: boolean; shares_words: boolean };
+type Phrase = { phrase: string; products: string[]; fast_sellers: Seller[]; searches?: Search[] };
 type Product = { name: string; keyword: string | null; social: { momentum: { growth_pct: Record<string, number> } } | null };
 
 const PLATFORM: Record<string, EmergingSource> = { tiktok: "TikTok", instagram: "Instagram" };
-const n = (value: number) => value.toLocaleString("en-US");
 
-export function emergingItems({ rising, phrases, products, countryLabel, amazon }: {
-  rising: Rising[]; phrases: Phrase[]; products: Product[]; countryLabel: string; amazon: boolean;
+/** `us`: the US-only sources (Amazon, and the daily rising searches under the client's phrases) apply to the chosen market. */
+export function emergingItems({ rising, phrases, products, countryLabel, us }: {
+  rising: Rising[]; phrases: Phrase[]; products: Product[]; countryLabel: string; us: boolean;
 }): EmergingItem[] {
-  const google = [...rising].sort((a, b) => b.value - a.value).map((item): EmergingItem => ({
+  const fromCatalog = [...rising].sort((a, b) => b.value - a.value).map((item): EmergingItem => ({
     key: `google-${item.name}`, title: item.name, source: "Google", related: item.product,
-    evidence: item.value > 0 ? `Google Trends, ${countryLabel}: searches up ${n(item.value)}% on the earlier period` : `Google Trends, ${countryLabel}: a breakout search (over 5,000%)`,
+    evidence: item.value > 0 ? `Google Trends, ${countryLabel}: searches up ${count(item.value)}% on the earlier period` : `Google Trends, ${countryLabel}: a breakout search (over 5,000%)`,
   }));
+  // Rising searches that add something new to a phrase (not a brand, not already in the catalogue), as Discover used to list them.
+  const seen = new Set(fromCatalog.map((item) => item.title.toLowerCase()));
+  const fromPhrases = (us ? phrases.flatMap((phrase) => (phrase.searches ?? [])
+    .filter((s) => !s.in_catalogue && s.shares_words && s.new_words.length > 0)
+    .map((s) => ({ s, phrase }))) : [])
+    .sort((a, b) => b.s.growth_pct - a.s.growth_pct)
+    .filter(({ s }) => !seen.has(s.query.toLowerCase()) && seen.add(s.query.toLowerCase()))
+    .map(({ s, phrase }): EmergingItem => ({
+      key: `rising-${s.query}`, title: s.query, source: "Google", related: phrase.products.join(", ") || phrase.phrase,
+      evidence: `Google, United States: ${s.growth_pct >= 5000 ? "a breakout search (over 5,000%)" : `searches up ${count(s.growth_pct)}%`}, seen on ${s.days_seen} recent day${s.days_seen === 1 ? "" : "s"}`,
+    }));
+  const google = [...fromCatalog, ...fromPhrases];
 
-  const sellers = amazon ? phrases.flatMap((phrase) => phrase.fast_sellers
+  const sellers = us ? phrases.flatMap((phrase) => phrase.fast_sellers
     .filter((s) => s.bought_before && s.bought_past_month > s.bought_before)
     .map((s) => ({ s, phrase, growth: s.bought_past_month / (s.bought_before as number) }))) : [];
   const amazonItems = sellers.sort((a, b) => b.growth - a.growth).map(({ s, phrase }): EmergingItem => ({
     key: `amazon-${s.asin}`, title: s.title, source: "Amazon", related: phrase.products.join(", "), url: s.url,
-    evidence: `Amazon US: ${n(s.bought_past_month)} bought last month, up from ${n(s.bought_before as number)} at least 5 days earlier`,
+    evidence: `Amazon US: ${count(s.bought_past_month)} bought last month, up from ${count(s.bought_before as number)} at least 5 days earlier`,
   }));
 
   const social = products.flatMap((p) => Object.entries(p.social?.momentum.growth_pct ?? {})

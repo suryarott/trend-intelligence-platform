@@ -22,11 +22,12 @@ import {
   setOverride,
 } from "@/lib/api";
 import { shortDate } from "./ForecastCard";
-import { plural } from "@/lib/utils";
+import { plural, share } from "@/lib/utils";
 
 const EDITOR_ROLES = ["client_admin", "client_manager"];
 const num = (v: number | null | undefined) => (v === null || v === undefined ? "n/a" : Math.round(v).toLocaleString("en-US"));
-const pct = (v: number | null | undefined) => (v === null || v === undefined ? "n/a" : `${Math.round(v * 100)}%`);
+
+const naShare = (v: number | null | undefined) => share(v, { empty: "n/a" });
 
 export const URGENCY: Record<Urgency, { label: string; variant: StatusVariant }> = {
   now: { label: "Order now", variant: "rose" },
@@ -271,8 +272,8 @@ export function AccuracyPanel({ token }: { token: string }) {
         ) : (
           <>
             <p className="text-sm text-white/80">
-              Across {plural(p.ready, "product")}, on weeks the forecast had not seen, it was typically off by <span className="font-bold text-white">{pct(p.wmape)}</span>. A plain
-              average of the last 4 weeks was off by {pct(p.naive_wmape)}.
+              Across {plural(p.ready, "product")}, on weeks the forecast had not seen, it was typically off by <span className="font-bold text-white">{naShare(p.wmape)}</span>. A plain
+              average of the last 4 weeks was off by {naShare(p.naive_wmape)}.
               {p.improvement_pct > 0 ? ` That is ${p.improvement_pct}% better.` : " So for now it is no better than the plain average, and we use the plain average."}
             </p>
             {p.bias_pct !== null && Math.abs(p.bias_pct) >= 3 && (
@@ -306,7 +307,7 @@ export function AccuracyPanel({ token }: { token: string }) {
                 ))}
               </tbody>
             </table>
-            {r.wmape !== null && <p className="text-[11px] text-white/40">Typically off by {pct(r.wmape)} across {plural(r.products, "product")}.</p>}
+            {r.wmape !== null && <p className="text-[11px] text-white/40">Typically off by {naShare(r.wmape)} across {plural(r.products, "product")}.</p>}
           </>
         )}
       </GlassCard>
@@ -330,8 +331,8 @@ export function AccuracyPanel({ token }: { token: string }) {
                     <Link href={`/products/${x.product_id}`} className="hover:text-teal-300">{x.product_name}</Link>
                   </td>
                   <td className="px-4 py-3">{x.method}</td>
-                  <td className="px-4 py-3 text-right tabular-nums">{pct(x.wmape)}</td>
-                  <td className="px-4 py-3 text-right tabular-nums">{pct(x.naive_wmape)}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">{naShare(x.wmape)}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">{naShare(x.naive_wmape)}</td>
                   <td className="px-4 py-3 text-right tabular-nums">{x.bias_pct === null || x.bias_pct === undefined ? "n/a" : `${x.bias_pct > 0 ? "+" : ""}${Math.round(x.bias_pct)}%`}</td>
                 </tr>
               ))}
@@ -427,14 +428,14 @@ export function ChangesPanel({ token }: { token: string }) {
 
 /** "Typically off by 12% ... a plain average was off by 20%, so ours is 40% better." */
 export function forecastSentence(f: ForecastScorecard): string {
-  const base = `Typically off by ${pct(f.wmape)} across ${plural(f.scored_weeks, "product-week")} (${plural(f.products, "product")}). A plain average of the last 4 weeks was off by ${pct(f.naive_wmape)}`;
+  const base = `Typically off by ${naShare(f.wmape)} across ${plural(f.scored_weeks, "product-week")} (${plural(f.products, "product")}). A plain average of the last 4 weeks was off by ${naShare(f.naive_wmape)}`;
   return f.improvement_pct > 0 ? `${base}, so ours is ${f.improvement_pct}% better.` : `${base}; ours is no better so far.`;
 }
 
 /** Whether the "likely range" really holds the actual week as often as it claims. */
 export function coverageSentence(f: ForecastScorecard): string {
   if (f.range_coverage === null) return "";
-  const base = `The likely range held the real week ${pct(f.range_coverage)} of the time; it should hold about ${pct(f.range_target)}.`;
+  const base = `The likely range held the real week ${naShare(f.range_coverage)} of the time; it should hold about ${naShare(f.range_target)}.`;
   if (f.range_coverage < f.range_target - 0.1) return `${base} It is too tight.`;
   if (f.range_coverage > f.range_target + 0.12) return `${base} It is wider than it needs to be.`;
   return base;
@@ -442,7 +443,7 @@ export function coverageSentence(f: ForecastScorecard): string {
 
 export function recommendationSentence(r: RecommendationScorecard): string {
   const judged = r.scored - r.unclear;
-  const parts = [`Of ${plural(judged, "recommendation")} that could be judged, ${pct(r.pct_right)} were about right (within 20% of what was needed).`];
+  const parts = [`Of ${plural(judged, "recommendation")} that could be judged, ${naShare(r.pct_right)} were about right (within 20% of what was needed).`];
   parts.push(`Too little: ${r.too_little}. Too much: ${r.too_much}.`);
   if (r.unclear > 0) parts.push(`${plural(r.unclear, "product")} ran out during the period, so ${r.unclear === 1 ? "it" : "they"} could not be judged.`);
   return parts.join(" ");
@@ -500,13 +501,13 @@ export function ScorecardPanel({ token }: { token: string }) {
                     <tr key={g.weeks_ahead}>
                       <td className="py-1.5">{g.weeks_ahead}</td>
                       <td className="py-1.5 text-right tabular-nums">{g.scored}</td>
-                      <td className="py-1.5 text-right tabular-nums">{pct(g.wmape)}</td>
+                      <td className="py-1.5 text-right tabular-nums">{naShare(g.wmape)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
               {f.by_method.length > 1 && (
-                <p className="text-[11px] text-white/40">By method: {f.by_method.map((g) => `${g.method} ${pct(g.wmape)} (${g.scored})`).join(", ")}.</p>
+                <p className="text-[11px] text-white/40">By method: {f.by_method.map((g) => `${g.method} ${naShare(g.wmape)} (${g.scored})`).join(", ")}.</p>
               )}
             </>
           )}
@@ -527,7 +528,7 @@ export function ScorecardPanel({ token }: { token: string }) {
               </p>
               {r.by_rate_source.length > 1 && (
                 <p className="text-[11px] text-white/40">
-                  {r.by_rate_source.map((g) => `${g.rate_source === "sales" ? "From your sales" : "From the rate you entered"}: ${pct(g.pct_right)} right (${g.scored})`).join(" · ")}
+                  {r.by_rate_source.map((g) => `${g.rate_source === "sales" ? "From your sales" : "From the rate you entered"}: ${naShare(g.pct_right)} right (${g.scored})`).join(" · ")}
                 </p>
               )}
             </>

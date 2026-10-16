@@ -6,7 +6,7 @@ import { TrendingUp } from "lucide-react";
 import { GlassCard } from "./GlassCard";
 import { StatusBadge, StatusVariant } from "./StatusBadge";
 import { getProductMarketTrend, MarketTrend } from "@/lib/api";
-import { formatRelativeTime } from "@/lib/utils";
+import { formatRelativeTime, share } from "@/lib/utils";
 
 const DIRECTION: Record<string, { label: string; variant: StatusVariant }> = {
   rising: { label: "Rising", variant: "emerald" },
@@ -14,8 +14,8 @@ const DIRECTION: Record<string, { label: string; variant: StatusVariant }> = {
   steady: { label: "Steady", variant: "neutral" },
 };
 
-const pct = (value: number | null | undefined) =>
-  value === null || value === undefined ? "n/a" : `${value >= 0 ? "+" : ""}${Math.round(value * 100)}%`;
+
+const signedShare = (value: number | null | undefined) => share(value, { signed: true, empty: "n/a" });
 
 /** The product's Google Trends reading: where search interest is heading. It is
  *  what lifts or trims this product's opportunity score and restock size once the
@@ -81,15 +81,15 @@ export function MarketTrendCard({ token, productId }: { token: string; productId
             </div>
             <div>
               <span className="text-white/30 block">Last 4 weeks</span>
-              <span className="text-white/80">{pct(trend.metrics?.momentum_4w)}</span>
+              <span className="text-white/80">{signedShare(trend.metrics?.momentum_4w)}</span>
             </div>
             <div>
               <span className="text-white/30 block">Last 12 weeks</span>
-              <span className="text-white/80">{pct(trend.metrics?.momentum_12w)}</span>
+              <span className="text-white/80">{signedShare(trend.metrics?.momentum_12w)}</span>
             </div>
             <div>
               <span className="text-white/30 block">Vs same weeks last year</span>
-              <span className="text-white/80">{pct(trend.metrics?.yoy)}</span>
+              <span className="text-white/80">{signedShare(trend.metrics?.yoy)}</span>
             </div>
           </div>
 

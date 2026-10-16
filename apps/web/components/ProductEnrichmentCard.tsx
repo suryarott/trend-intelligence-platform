@@ -11,15 +11,8 @@ import {
   selectEnrichmentListing,
   startProductEnrichment,
 } from "@/lib/api";
+import { formatCurrency } from "@/lib/utils";
 
-function money(value: number | null | undefined, currency: string | null | undefined) {
-  if (value === null || value === undefined) return "—";
-  try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency: currency || "USD" }).format(value);
-  } catch {
-    return `${value} ${currency ?? ""}`;
-  }
-}
 
 function safeUrl(url: string | null | undefined): string | undefined {
   return url && url.startsWith("https://") ? url : undefined;
@@ -137,7 +130,7 @@ export function ProductEnrichmentCard({
                     <div className="p-3 space-y-1 flex-1 flex flex-col">
                       <p className="text-xs font-semibold text-white line-clamp-2">{c.title}</p>
                       <p className="text-[11px] text-white/50">
-                        {money(c.price, c.currency)}
+                        {formatCurrency(c.price, c.currency)}
                         {c.seller ? ` · ${c.seller}` : ""}
                         {c.rating ? ` · ★ ${c.rating.value}` : ""}
                       </p>
@@ -167,8 +160,8 @@ export function ProductEnrichmentCard({
               <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
                 <span className="text-white font-semibold">{data.details.title}</span>
                 <span className="text-white/60">
-                  Market price {money(data.details.price_min, data.details.currency)}
-                  {data.details.price_max !== data.details.price_min && ` – ${money(data.details.price_max, data.details.currency)}`} ·{" "}
+                  Market price {formatCurrency(data.details.price_min, data.details.currency)}
+                  {data.details.price_max !== data.details.price_min && ` – ${formatCurrency(data.details.price_max, data.details.currency)}`} ·{" "}
                   {data.details.sellers.length} seller{data.details.sellers.length === 1 ? "" : "s"}
                 </span>
               </div>
@@ -199,7 +192,7 @@ export function ProductEnrichmentCard({
                         {s.availability ? <span className="text-white/40"> · {s.availability.replace(/_/g, " ")}</span> : null}
                       </span>
                       <span className="flex items-center gap-2 text-white/80">
-                        {money(s.price, s.currency)}
+                        {formatCurrency(s.price, s.currency)}
                         {safeUrl(s.url) && (
                           <a href={safeUrl(s.url)} target="_blank" rel="noopener noreferrer nofollow" className="text-teal-300">
                             <ExternalLink className="h-3 w-3" />

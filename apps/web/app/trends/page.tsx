@@ -161,7 +161,7 @@ export default function TrendsExplorerPage() {
 
   const countryLabel = COUNTRIES.find((item) => item.value === country)?.label ?? country;
   const emerging = useMemo(() => emergingItems({
-    rising: emergingQueries, phrases: discovery?.phrases ?? [], products, countryLabel, amazon: country === "US",
+    rising: emergingQueries, phrases: discovery?.phrases ?? [], products, countryLabel, us: country === "US",
   }).slice(0, 12), [emergingQueries, discovery, products, countryLabel, country]);
 
   if (!ready) return null;

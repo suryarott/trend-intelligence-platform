@@ -23,12 +23,13 @@ from app.price_position import summarize, usable_offers
 UNDERCUT_MIN_PCT = 5.0  # a competitor must be at least this far below the client's price
 MARKET_MOVED_MIN_PCT = 10.0  # the median must move by at least this
 KINDS = ("undercut", "market_moved", "cheapest_gone", "market_lost", "competitor_out_of_stock", "competitor_discount")  # the last two: app/stock_checks.py, app/deals.py
-_SYMBOLS = {"USD": "$", "GBP": "£", "EUR": "€", "INR": "₹"}
+_SYMBOLS = {"USD": "$", "GBP": "£", "EUR": "€", "INR": "₹", "AUD": "A$", "CAD": "CA$"}
 
 
 def money(amount: float, currency: str | None) -> str:
+    """The same text the web app shows (lib/utils.ts formatCurrency, en-US): "$1,254.99", "A$5.00", and the code first for the rest ("CHF 5.00")."""
     symbol = _SYMBOLS.get(currency or "")
-    return f"{symbol}{amount:,.2f}" if symbol else f"{amount:,.2f} {currency or ''}".strip()
+    return f"{symbol}{amount:,.2f}" if symbol else f"{currency or ''} {amount:,.2f}".strip()
 
 
 def _cheapest(kept: list[dict]) -> dict:

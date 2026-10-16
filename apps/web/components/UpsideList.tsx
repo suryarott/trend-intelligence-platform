@@ -5,9 +5,8 @@ import { Download, ExternalLink, Loader2, TrendingUp } from "lucide-react";
 import { GlassCard } from "@/components/GlassCard";
 import { ProductImage } from "@/components/ProductImage";
 import { ApiError, downloadUpsideCsv, getUpside, Upside, UpsideChecks, UpsideItem, UpsideMeasurement } from "@/lib/api";
+import { count, formatCurrency } from "@/lib/utils";
 
-const n = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 0 });
-const usd = (value: number) => `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const PLATFORM: Record<string, string> = { tiktok: "TikTok", instagram: "Instagram" };
 const SHOWN = 12;
 
@@ -15,7 +14,7 @@ const SHOWN = 12;
 export function salesLine(item: UpsideItem): string {
   const bits: string[] = [];
   const bought = item.bought_past_month, before = item.bought_before;
-  if (bought != null) bits.push(before ? `${n(bought)} bought last month, ${bought > before ? "up from" : bought < before ? "down from" : "same as"} ${n(before)}` : `${n(bought)} bought last month`);
+  if (bought != null) bits.push(before ? `${count(bought)} bought last month, ${bought > before ? "up from" : bought < before ? "down from" : "same as"} ${count(before)}` : `${count(bought)} bought last month`);
   if (item.reviews_per_day != null && item.reviews_per_day > 0) bits.push(`+${item.reviews_per_day} reviews a day`);
   if (item.chart_rank != null) bits.push(`#${item.chart_rank} in ${item.chart}${item.chart_change ? (item.chart_change > 0 ? `, up ${item.chart_change} places` : `, down ${-item.chart_change} places`) : item.new_on_chart ? ", new on the chart" : ""}`);
   return bits.join(" · ") || "No sales figures yet";
@@ -23,7 +22,7 @@ export function salesLine(item: UpsideItem): string {
 
 export function viralityLine(item: UpsideItem): string {
   const bits = Object.entries(item.social_growth_pct).sort((a, b) => b[1] - a[1]).map(([p, pct]) => `${PLATFORM[p] ?? p} posts ${pct > 0 ? "+" : ""}${pct.toFixed(1)}% a week`);
-  if (item.views_per_day != null) bits.push(`${n(item.views_per_day)} video views a day`);
+  if (item.views_per_day != null) bits.push(`${count(item.views_per_day)} video views a day`);
   if (bits.length && item.social_phrase && item.social_phrase !== item.phrase) bits.push(`for “${item.social_phrase}”, named in its title`);
   if (item.creator_mentions) bits.push(`posted by ${item.creator_mentions} tracked creator${item.creator_mentions === 1 ? "" : "s"} (${item.mentioned_by.map((h) => `@${h}`).join(", ")})`);
   if (item.virality == null) {
@@ -35,18 +34,18 @@ export function viralityLine(item: UpsideItem): string {
 
 export function returnsLine(item: UpsideItem): string {
   if (item.price == null || item.unit_margin == null) return "No price yet";
-  const unit = `${usd(item.price)} − ${usd(item.referral_fee ?? 0)} referral − ${usd(item.fulfilment_fee ?? 0)} fulfilment − ${usd(item.supplier_cost ?? 0)} supplier = ${usd(item.unit_margin)} a unit`;
-  return item.monthly_upside != null ? `${unit} × ${n(item.bought_past_month ?? 0)} = about ${usd(item.monthly_upside)} a month` : `${unit}. Amazon shows no monthly sales for this listing, so there is no monthly figure.`;
+  const unit = `${formatCurrency(item.price)} − ${formatCurrency(item.referral_fee ?? 0)} referral − ${formatCurrency(item.fulfilment_fee ?? 0)} fulfilment − ${formatCurrency(item.supplier_cost ?? 0)} supplier = ${formatCurrency(item.unit_margin)} a unit`;
+  return item.monthly_upside != null ? `${unit} × ${count(item.bought_past_month ?? 0)} = about ${formatCurrency(item.monthly_upside)} a month` : `${unit}. Amazon shows no monthly sales for this listing, so there is no monthly figure.`;
 }
 
 /** The returns figure itself (not a rank: returns are not in the score): a month when Amazon shows monthly sales, else a unit. */
 export function returnsValue(item: UpsideItem): string {
-  if (item.monthly_upside != null) return `about ${usd(item.monthly_upside)} a month`;
-  return item.unit_margin != null ? `${usd(item.unit_margin)} a unit` : "no price yet";
+  if (item.monthly_upside != null) return `about ${formatCurrency(item.monthly_upside)} a month`;
+  return item.unit_margin != null ? `${formatCurrency(item.unit_margin)} a unit` : "no price yet";
 }
 
 const MEASUREMENT: Record<string, { label: string; format: (v: number) => string }> = {
-  bought: { label: "Bought last month (Amazon, rounded)", format: (v) => n(v) },
+  bought: { label: "Bought last month (Amazon, rounded)", format: (v) => count(v) },
   sales_growth: { label: "Change in monthly sales since 5+ days earlier", format: (v) => `${v >= 0 ? "+" : ""}${Math.round(v * 100)}%` },
   reviews_per_day: { label: "Reviews gained a day", format: (v) => `${v}` },
   chart_place: { label: "Best Sellers chart place", format: (v) => `#${-v}` },
@@ -57,7 +56,7 @@ const MEASUREMENT: Record<string, { label: string; format: (v: number) => string
   commercial_intent: { label: "Commercial intent: share with buying language (AI)", format: (v) => v.toFixed(2) },
   novelty: { label: "Novelty: how new the idea is (AI)", format: (v) => v.toFixed(2) },
   volatility_penalty: { label: "Volatility: swings in Google's weekly interest over 8 weeks", format: (v) => v.toFixed(2) },
-  upside: { label: "Estimated monthly upside", format: (v) => usd(v) },
+  upside: { label: "Estimated monthly upside", format: (v) => formatCurrency(v) },
 };
 const PART_LABEL: Record<UpsideMeasurement["part"], string> = { sales_speed: "Sales speed", virality: "Virality", returns: "Est. returns" };
 
@@ -162,7 +161,7 @@ export function UpsideList({ token }: { token: string }) {
                 <ProductImage src={item.image_url} category={null} alt="" contain className="h-16 w-16 shrink-0 rounded-lg" iconClassName="h-6 w-6" />
                 <div className="min-w-0 flex-1">
                   <a href={item.url} target="_blank" rel="noopener noreferrer" title={item.title} className="line-clamp-2 text-sm font-semibold leading-5 text-white hover:text-teal-200">{item.title} <ExternalLink className="inline h-3 w-3" /></a>
-                  <p className="mt-1 text-[11px] text-white/40">{item.phrase ? `Found under “${item.phrase}”` : item.chart ? `On the ${item.chart} Best Sellers chart` : "Amazon US"}{item.price != null ? ` · ${usd(item.price)}` : ""}</p>
+                  <p className="mt-1 text-[11px] text-white/40">{item.phrase ? `Found under “${item.phrase}”` : item.chart ? `On the ${item.chart} Best Sellers chart` : "Amazon US"}{item.price != null ? ` · ${formatCurrency(item.price)}` : ""}</p>
                   <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-white/45">
                     <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${STAGE_STYLE[item.stage]}`}>{item.stage}</span>
                     <span>{item.stage_reason}</span>

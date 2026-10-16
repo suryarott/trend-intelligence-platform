@@ -36,7 +36,7 @@ from datetime import date, datetime, timedelta, timezone
 from pydantic import BaseModel
 from sqlalchemy import or_, select
 
-from app.bestsellers import charts_for
+from app.bestsellers import amazon_url, charts_for
 from app.insights import social_readings
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
@@ -323,7 +323,7 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
         stage, stage_reason = lifecycle(sales_growth=signals[asin]["sales_growth"], chart_change=c["chart_change"], new_on_chart=c["new_on_chart"],
                                         new_in_search=c.pop("new_in_search"), hashtag_growth=signals[asin]["hashtag_growth"],
                                         previous_stage=previous_stage.get(asin))
-        items.append(UpsideItem(**c, url=f"https://www.amazon.com/dp/{asin}", sales_speed=sales, virality=virality, returns=returns,
+        items.append(UpsideItem(**c, url=amazon_url(asin), sales_speed=sales, virality=virality, returns=returns,
                                 score=score, parts_used=len(parts), breakdown=breakdown, stage=stage, stage_reason=stage_reason))
     items.sort(key=lambda i: (-i.score, -i.parts_used, -(i.sales_speed or 0), i.asin))
     # Colour and size variants of one product are separate listings that share the parent's reviews: keep the best-scoring one.
