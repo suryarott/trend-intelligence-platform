@@ -81,7 +81,7 @@ def google_discounts(previous: list[dict] | None, latest: list[dict]) -> list[di
             kind, pct, was, lasting = "price_cut", _pct(prev["price"], price), prev["price"], False
         else:
             continue
-        deal = {"source": "google_shopping", "kind": kind, "seller": offer.get("seller"), "title": offer.get("title"), "url": offer.get("url"),
+        deal = {"source": "google_shopping", "kind": kind, "seller": offer.get("seller"), "title": offer.get("title"), "url": offer.get("url"), "image_url": offer.get("image_url"),
                 "price": price, "was_price": float(was), "deal_price": price, "pct": pct, "label": None, "currency": currency, "lasting": lasting}
         if _key(offer) not in found or pct > found[_key(offer)]["pct"]:
             found[_key(offer)] = deal
@@ -127,7 +127,7 @@ def amazon_deals(previous: list[dict], latest: list[dict], skip_asins: set[str] 
             kind, pct, deal_price, label, was, lasting = "price_cut", _pct(float(prev["price"]), price), price, None, float(prev["price"]), False
         else:
             continue
-        out.append({"source": "amazon", "asin": row["asin"], "kind": kind, "seller": None, "title": row.get("title"), "url": f"https://www.amazon.com/dp/{row['asin']}",
+        out.append({"source": "amazon", "asin": row["asin"], "kind": kind, "seller": None, "title": row.get("title"), "url": f"https://www.amazon.com/dp/{row['asin']}", "image_url": row.get("image_url"),
                     "price": price, "was_price": was, "deal_price": deal_price, "pct": pct, "label": label, "currency": "USD", "lasting": lasting})
     return sorted(out, key=lambda d: -(d["pct"] or 0))
 
@@ -211,7 +211,7 @@ def chart_deals(chart: ChartOut, labels: dict[str, list[str]], skip_asins: set[s
         if deal is None:
             continue
         demand = f"new on the {chart.label} chart at #{item.rank}" if item.new_on_chart else f"up {item.change} places to #{item.rank} on the {chart.label} chart"
-        out.append({"source": "best_sellers", "asin": item.asin, "seller": None, "title": item.title, "url": item.url, "price": item.price,
+        out.append({"source": "best_sellers", "asin": item.asin, "seller": None, "title": item.title, "url": item.url, "image_url": item.image_url, "price": item.price,
                     "currency": "USD", "lasting": False, **deal, "where": f"{chart.label} Best Sellers", "demand": demand[0].upper() + demand[1:], "rising": True})
     return out
 

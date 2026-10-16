@@ -8,8 +8,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Sparkles, ChevronRight } from "lucide-react";
 import { ACTION_STYLES, LIFECYCLE_STYLES, formatAction, formatNumber } from "@/lib/utils";
 import { useRequireSession } from "@/lib/session";
-import { getDiscovery, getRelevantTrends, getYourProductsTrends, DiscoveryPhrase, ProductDemandTrend, RelevantTrend, ApiError } from "@/lib/api";
-import { ProductDemandSection } from "@/components/ProductDemandSection";
+import { getDiscovery, getRelevantTrends, DiscoveryPhrase, RelevantTrend, ApiError } from "@/lib/api";
 import { splitRelevantTrends } from "@/lib/relevantTrends";
 import { UpsideList } from "@/components/UpsideList";
 
@@ -138,21 +137,15 @@ export default function RelevantTrendsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filterAction, setFilterAction] = useState<string>("ALL");
-  const [productDemand, setProductDemand] = useState<ProductDemandTrend[]>([]);
   const [marketIdeas, setMarketIdeas] = useState<DiscoveryPhrase[]>([]);
   const [marketIdeasLoaded, setMarketIdeasLoaded] = useState(false);
   const { additions: expansionItems, catalog: catalogItems, ideas: unlinkedIdeaItems } = splitRelevantTrends(items);
 
-  // The client's own products and where their Google search interest is heading. Independent of the filter below,
-  // and a failure here must not hide the matched trends (it is a supplement), so it is best effort.
+  // Market ideas, independent of the filter below; a failure here must not hide the matched trends, so it is best effort.
+  // (The client's own products' search movement is on Trends Explorer, not repeated here.)
   useEffect(() => {
     if (!ready || !session) return;
     let cancelled = false;
-    getYourProductsTrends(session.accessToken)
-      .then((data) => {
-        if (!cancelled) setProductDemand(data);
-      })
-      .catch(() => undefined);
     getDiscovery(session.accessToken)
       .then((data) => {
         if (!cancelled) setMarketIdeas(data.phrases.filter((phrase) => phrase.kind === "idea"));
@@ -226,7 +219,6 @@ export default function RelevantTrendsPage() {
           </div>
         </div>
 
-        <ProductDemandSection items={productDemand} />
 
         {error ? (
           <GlassCard className="p-8 text-center">

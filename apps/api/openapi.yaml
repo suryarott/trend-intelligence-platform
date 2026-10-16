@@ -1636,29 +1636,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /trends/your-products:
-    get:
-      tags:
-      - trends
-      summary: Get Your Products Trends
-      description: 'The client''s own products with their Google Trends reading, strongest
-        first. Always available once a
-
-        product''s reading exists, unlike /relevant, which waits for an outside trend
-        to match a product.'
-      operationId: get_your_products_trends_trends_your_products_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: '#/components/schemas/ProductDemandTrend'
-                type: array
-                title: Response Get Your Products Trends Trends Your Products Get
-      security:
-      - HTTPBearer: []
   /trends/{trend_id}:
     get:
       tags:
@@ -4461,6 +4438,11 @@ components:
         url:
           type: string
           title: Url
+        image_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Image Url
       type: object
       required:
       - rank
@@ -5183,6 +5165,11 @@ components:
           - type: string
           - type: 'null'
           title: Url
+        image_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Image Url
         price:
           type: number
           title: Price
@@ -5612,6 +5599,11 @@ components:
         url:
           type: string
           title: Url
+        image_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Image Url
       type: object
       required:
       - asin
@@ -6053,6 +6045,11 @@ components:
         url:
           type: string
           title: Url
+        image_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Image Url
       type: object
       required:
       - asin
@@ -6488,6 +6485,11 @@ components:
           - type: string
           - type: 'null'
           title: Url
+        image_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Image Url
         price:
           type: number
           title: Price
@@ -7248,69 +7250,6 @@ components:
         \ bare\nnumber). `signal_level` is the \xA72 cold-start fallback tier that\n\
         actually produced this row \u2014 the frontend labels it honestly rather\n\
         than presenting a category-level estimate as product-specific."
-    ProductDemandTrend:
-      properties:
-        product_id:
-          type: string
-          format: uuid
-          title: Product Id
-        product_name:
-          type: string
-          title: Product Name
-        keyword:
-          type: string
-          title: Keyword
-        read_as:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Read As
-        score:
-          type: number
-          title: Score
-        direction:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Direction
-        momentum_4w:
-          anyOf:
-          - type: number
-          - type: 'null'
-          title: Momentum 4W
-        momentum_12w:
-          anyOf:
-          - type: number
-          - type: 'null'
-          title: Momentum 12W
-        yoy:
-          anyOf:
-          - type: number
-          - type: 'null'
-          title: Yoy
-        fetched_at:
-          type: string
-          format: date-time
-          title: Fetched At
-        curve:
-          items:
-            type: number
-          type: array
-          title: Curve
-      type: object
-      required:
-      - product_id
-      - product_name
-      - keyword
-      - read_as
-      - score
-      - direction
-      - momentum_4w
-      - momentum_12w
-      - yoy
-      - fetched_at
-      - curve
-      title: ProductDemandTrend
     ProductForecastResponse:
       properties:
         product_id:
@@ -8781,6 +8720,11 @@ components:
         url:
           type: string
           title: Url
+        image_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Image Url
         price:
           anyOf:
           - type: number
@@ -8916,6 +8860,7 @@ components:
       - asin
       - title
       - url
+      - image_url
       - price
       - chart
       - chart_rank

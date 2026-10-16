@@ -43,12 +43,14 @@ export function ProductImage({
   alt,
   className = "",
   iconClassName = "h-10 w-10",
+  contain = false,
 }: {
   src: string | null | undefined;
   category: string | null | undefined;
   alt: string;
   className?: string;
   iconClassName?: string;
+  contain?: boolean; // the whole photo on white (marketplace listings), rather than cropped to fill
 }) {
   const [failed, setFailed] = useState(false);
   const style = (category && CATEGORY_STYLE[category]) || FALLBACK;
@@ -65,7 +67,7 @@ export function ProductImage({
         loading="lazy"
         referrerPolicy="no-referrer"
         onError={() => setFailed(true)}
-        className={`object-cover bg-white/[0.03] ${className}`}
+        className={`${contain ? "object-contain bg-white p-0.5" : "object-cover bg-white/[0.03]"} ${className}`}
       />
     );
   }

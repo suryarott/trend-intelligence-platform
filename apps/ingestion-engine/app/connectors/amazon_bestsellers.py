@@ -26,6 +26,7 @@ from datetime import date
 import httpx
 
 from app.config import settings
+from app.connectors.amazon_products import image_link
 from app.connectors.apify_social import POLL_WAIT_SECONDS, _run_actor, check_monthly_budget
 from app.raw_archive import archive
 
@@ -107,6 +108,7 @@ def parse_chart(items: list, chart: Chart, today: date) -> list[dict]:
             "captured_on": today, "marketplace": MARKETPLACE, "list_key": chart.key, "list_label": chart.label, "industry": chart.industry,
             "rank": rank, "asin": asin, "title": title,
             "price": _decimal(item.get("price"), 0.01, 1_000_000), "rating": _decimal(item.get("rating"), 0, 5), "reviews": _int(item.get("reviews_count")),
+            "image_url": image_link(item.get("image_url") or item.get("image")),
         })
     return rows
 

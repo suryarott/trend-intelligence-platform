@@ -150,6 +150,7 @@ class UpsideItem(BaseModel):
     asin: str
     title: str
     url: str
+    image_url: str | None  # Amazon's image of the listing, when collected
     price: float | None
     chart: str | None  # the Best Sellers chart it is on (its best place)
     chart_rank: int | None
@@ -200,8 +201,8 @@ class UpsideOut(BaseModel):
     checks: Checks
 
 
-def _base(asin: str, title: str | None, price) -> dict:
-    return {"asin": asin, "title": title or "Untitled Amazon listing", "price": None if price is None else float(price), "chart": None,
+def _base(asin: str, title: str | None, price, image_url: str | None = None) -> dict:
+    return {"asin": asin, "title": title or "Untitled Amazon listing", "price": None if price is None else float(price), "image_url": image_url, "chart": None,
             "chart_rank": None, "chart_change": None, "new_on_chart": False, "new_in_search": False, "phrase": None, "social_phrase": None, "bought_past_month": None, "bought_before": None,
             "reviews": None, "reviews_per_day": None}
 
@@ -217,7 +218,7 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
     cands: dict[str, dict] = {}
     for chart in (await charts_for(db, industries)) if industries else []:
         for item in chart.items:
-            c = cands.setdefault(item.asin, _base(item.asin, item.title, item.price))
+            c = cands.setdefault(item.asin, _base(item.asin, item.title, item.price, item.image_url))
             if c["chart_rank"] is None or item.rank < c["chart_rank"]:
                 c.update(chart=chart.label, chart_rank=item.rank, chart_change=item.change, new_on_chart=item.new_on_chart)
             if item.reviews is not None:
@@ -242,6 +243,7 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
         c = cands.setdefault(asin, _base(asin, newest.title, newest.price))
         if c["price"] is None and newest.price is not None:
             c["price"] = float(newest.price)
+        c["image_url"] = c["image_url"] or newest.image_url
         c["phrase"] = next((r.phrase for r in sorted(listing, key=lambda r: r.captured_on, reverse=True) if r.phrase in ideas), None)
         c["bought_past_month"] = newest.bought_past_month
         if newest.reviews is not None:

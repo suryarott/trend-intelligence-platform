@@ -50,6 +50,7 @@ def test_a_product_becomes_a_row_with_its_chart_and_clean_numbers():
     assert row == {
         "captured_on": DAY, "marketplace": "com", "list_key": "pet-supplies/2975312011", "list_label": "Dog supplies", "industry": "Pet Supplies",
         "rank": 1, "asin": "B000000001", "title": "Dr. Elsey's Cat Litter", "price": 22.99, "rating": 4.4, "reviews": 5237,
+        "image_url": None,
     }
 
 
@@ -240,3 +241,11 @@ def test_the_task_buys_nothing_when_it_is_off_or_out_of_budget_and_only_says_why
         assert out["reason"]
         if what == "no token":
             assert "apify_api_token" in out["reason"]  # the admin is told what is missing
+
+
+def test_a_chart_product_keeps_its_https_image_from_either_field():
+    rows = ab.parse_chart([item(asin="B000000001", rank=1, image_url="https://images-na.ssl-images-amazon.com/images/I/41Z.jpg"),
+                           item(asin="B000000002", rank=2, image="https://images-na.ssl-images-amazon.com/images/I/42Z.jpg"),
+                           item(asin="B000000003", rank=3, image_url="data:image/png;base64,xx")], DOGS, DAY)
+    assert [r["image_url"] for r in rows] == ["https://images-na.ssl-images-amazon.com/images/I/41Z.jpg",
+                                              "https://images-na.ssl-images-amazon.com/images/I/42Z.jpg", None]

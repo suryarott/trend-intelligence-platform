@@ -207,11 +207,13 @@ def parse_search_offers(result: dict) -> list[dict]:
             seen[key]["was_price"] = seen[key]["was_price"] or was
             return
         url = entry.get("shopping_url")
+        images = [i for i in entry.get("product_images") or [] if isinstance(i, str) and i.startswith("https://")]
         seen[key] = {
             "title": title, "price": float(price), "currency": entry.get("currency"), "seller": seller,
             "listing_id": str(entry["product_id"]) if entry.get("product_id") else None,
             "url": url if isinstance(url, str) and url.startswith("https://") else None,
             "was_price": was,
+            "image_url": images[0] if images else None,
         }
         offers.append(seen[key])
 

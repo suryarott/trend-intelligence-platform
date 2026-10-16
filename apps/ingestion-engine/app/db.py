@@ -101,6 +101,7 @@ amazon_listing_snapshots = Table(
     Column("best_seller", Boolean, nullable=False, server_default="false"),
     Column("amazon_choice", Boolean, nullable=False, server_default="false"),
     Column("special_offers", ARRAY(String), nullable=False, server_default="{}"),  # migration 0078
+    Column("image_url", Text, nullable=True),  # migration 0079
     Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
 )
 # INSERT-only (migration 0068) — Amazon US Best Sellers charts, one row per product per chart per collection, from app/connectors/amazon_bestsellers.py.
@@ -119,6 +120,7 @@ amazon_bestseller_snapshots = Table(
     Column("price", Numeric(10, 2), nullable=True),
     Column("rating", Numeric(3, 1), nullable=True),
     Column("reviews", Integer, nullable=True),
+    Column("image_url", Text, nullable=True),  # migration 0079
     Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
 )
 # SELECT, INSERT (migration 0064) — recent Amazon reviews waiting for the API worker to count them, from app/connectors/amazon_reviews.py.

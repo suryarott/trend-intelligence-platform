@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -89,6 +89,21 @@ describe("DealsList", () => {
     expect(screen.getByText("Best Buy")).toBeTruthy();
     expect(screen.getByText("Desk charger").closest("a")?.getAttribute("href")).toBe("https://www.amazon.com/dp/A1");
     expect(getDeals).toHaveBeenCalledWith("t");
+  });
+
+  it("shows each deal's product image, and a placeholder when there is none or it fails to load", async () => {
+    const pictured = deal({ image_url: "https://m.media-amazon.com/images/I/61k.jpg", title: "Pictured charger" });
+    vi.mocked(getDeals).mockResolvedValue(deals({ outside: [], products: [{ ...deals().products[0], deals: [pictured, deal({ image_url: null, title: "No photo" })] }] }));
+    const { container } = render(<DealsList token="t" />);
+    await screen.findByText("Pictured charger");
+    const img = container.querySelector("img") as HTMLImageElement;
+    expect(img.getAttribute("src")).toBe("https://m.media-amazon.com/images/I/61k.jpg");
+    expect(img.getAttribute("referrerpolicy")).toBe("no-referrer");
+    expect(img.className).toContain("object-contain");
+    expect(container.querySelectorAll('[role="img"]')).toHaveLength(1); // the placeholder for the deal without a photo (the photo itself is decorative: its title sits beside it)
+    fireEvent.error(img);
+    expect(container.querySelector("img")).toBeNull(); // a broken link becomes the placeholder too
+    expect(container.querySelectorAll('[role="img"]')).toHaveLength(2);
   });
 
   it("lists deals outside the catalog as a table with their demand, where they come from and only the rising ones marked", async () => {

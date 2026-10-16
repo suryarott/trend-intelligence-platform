@@ -64,6 +64,13 @@ def test_one_deal_per_listing_and_seller_the_deepest_and_the_deepest_listing_fir
     assert [(d["seller"], d["pct"]) for d in found] == [("Target", 30.0), ("Best Buy", 25.0)]
 
 
+def test_each_deal_carries_its_image_link():
+    [g] = dl.google_discounts(None, filler() + [{**offer(33.99, was=40), "image_url": "https://img/g.jpg"}])
+    [a] = dl.amazon_deals([], market_rows() + [{**listing("A1", 125, ["Save 10% with coupon"]), "image_url": "https://img/a.jpg"}])
+    [c] = dl.chart_deals(chart(("C", 8, 12, 34.0, 40.0)), {})
+    assert (g["image_url"], a["image_url"], c["image_url"]) == ("https://img/g.jpg", "https://img/a.jpg", None)
+
+
 # --- Amazon ------------------------------------------------------------------------------------------------------------------------
 
 

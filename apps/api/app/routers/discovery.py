@@ -79,6 +79,7 @@ class FastSeller(BaseModel):
     bought_past_month: int  # Amazon's own figure, rounded
     bought_before: int | None  # the same listing's figure at least 5 days earlier, if we have it
     url: str
+    image_url: str | None = None
 
 
 class MarketplaceProduct(BaseModel):
@@ -99,6 +100,7 @@ class MarketplaceProduct(BaseModel):
     amazon_choice: bool
     fast_seller: bool
     url: str
+    image_url: str | None = None
 
 
 class Buyers(BaseModel):
@@ -560,7 +562,7 @@ def _marketplace_products(
                 best_seller=bool(row.best_seller),
                 amazon_choice=bool(row.amazon_choice),
                 fast_seller=row.asin in fast_asins,
-                url=f"https://www.amazon.com/dp/{row.asin}",
+                url=f"https://www.amazon.com/dp/{row.asin}", image_url=row.image_url,
             )
             for row in rows[:8]
             if row.title
@@ -601,9 +603,10 @@ def _fast_sellers(by_phrase: dict[str, dict[date, list]]) -> dict[str, tuple[dat
             previous,
         )
         if picked:
+            images = {r.asin: r.image_url for r in days[newest]}
             out[phrase] = (newest, [
                 FastSeller(asin=p["asin"], title=p["title"], price=p["price"], reviews=p["reviews"], bought_past_month=p["bought"],
-                           bought_before=p["bought_before"], url=f"https://www.amazon.com/dp/{p['asin']}")
+                           bought_before=p["bought_before"], url=f"https://www.amazon.com/dp/{p['asin']}", image_url=images.get(p["asin"]))
                 for p in picked
             ])
     return out

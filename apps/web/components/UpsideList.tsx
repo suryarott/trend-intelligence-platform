@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Download, ExternalLink, Loader2, TrendingUp } from "lucide-react";
 import { GlassCard } from "@/components/GlassCard";
+import { ProductImage } from "@/components/ProductImage";
 import { ApiError, downloadUpsideCsv, getUpside, Upside, UpsideChecks, UpsideItem, UpsideMeasurement } from "@/lib/api";
 
 const n = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 0 });
@@ -158,7 +159,8 @@ export function UpsideList({ token }: { token: string }) {
           {items.map((item) => (
             <GlassCard key={item.asin} className="flex flex-col gap-3 p-5">
               <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
+                <ProductImage src={item.image_url} category={null} alt="" contain className="h-16 w-16 shrink-0 rounded-lg" iconClassName="h-6 w-6" />
+                <div className="min-w-0 flex-1">
                   <a href={item.url} target="_blank" rel="noopener noreferrer" title={item.title} className="line-clamp-2 text-sm font-semibold leading-5 text-white hover:text-teal-200">{item.title} <ExternalLink className="inline h-3 w-3" /></a>
                   <p className="mt-1 text-[11px] text-white/40">{item.phrase ? `Found under “${item.phrase}”` : item.chart ? `On the ${item.chart} Best Sellers chart` : "Amazon US"}{item.price != null ? ` · ${usd(item.price)}` : ""}</p>
                   <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-white/45">

@@ -33,6 +33,7 @@ class Deal(BaseModel):
     seller: str | None
     title: str | None
     url: str | None
+    image_url: str | None = None  # shown from the seller's own image server; the page falls back to a placeholder
     price: float
     was_price: float | None
     deal_price: float | None
@@ -90,7 +91,7 @@ async def _amazon(db: AsyncSession, phrases: set[str]) -> dict[str, list[dict]]:
                              )).scalars().all() if phrases else []
     days: dict[str, dict[date, list[dict]]] = defaultdict(lambda: defaultdict(list))
     for r in rows:
-        days[r.phrase][r.captured_on].append({"asin": r.asin, "title": r.title, "price": r.price, "special_offers": r.special_offers,
+        days[r.phrase][r.captured_on].append({"asin": r.asin, "title": r.title, "price": r.price, "special_offers": r.special_offers, "image_url": r.image_url,
                                               "bought_past_month": r.bought_past_month, "best_seller": r.best_seller})
     out = {}
     for phrase, by_day in days.items():

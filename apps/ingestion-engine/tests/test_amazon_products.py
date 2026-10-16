@@ -44,6 +44,14 @@ def test_amazon_deal_labels_are_kept_tidied_and_capped():
     assert rows[1]["special_offers"] == []
 
 
+def test_only_an_https_image_link_is_kept():
+    rows = ap.parse_listings("standing desk", DAY, [
+        item("B000000001", 1, image_url="https://m.media-amazon.com/images/I/61k.jpg"), item("B000000002", 2, image_url="javascript:alert(1)"),
+        item("B000000003", 3, image_url="http://m.media-amazon.com/x.jpg"), item("B000000004", 4, image_url=None), item("B000000005", 5, image_url=7),
+    ])
+    assert [r["image_url"] for r in rows] == ["https://m.media-amazon.com/images/I/61k.jpg", None, None, None, None]
+
+
 def _connector(monkeypatch, handler):
     monkeypatch.setattr(settings, "dataforseo_login", "login")
     monkeypatch.setattr(settings, "dataforseo_password", "secret")

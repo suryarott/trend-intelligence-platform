@@ -66,6 +66,14 @@ def test_a_marked_down_offer_keeps_its_was_price_and_nonsense_was_prices_are_dro
     assert cheap[0]["was_price"] is None  # True is not a price, even when it would compare above one
 
 
+
+def test_an_offer_keeps_its_first_https_image():
+    row = lambda pid, **kw: {"type": "google_shopping_serp", "title": f"Charger {pid}", "price": 33.99, "currency": "USD", "seller": "Best Buy", "product_id": pid, **kw}  # noqa: E731
+    offers = parse_search_offers({"items": [row("1", product_images=["http://x/a.jpg", "https://api.dataforseo.com/cdn/i/1"]), row("2", product_images=None),
+                                            row("3", product_images=[None, "javascript:x"])]})
+    assert [o["image_url"] for o in offers] == ["https://api.dataforseo.com/cdn/i/1", None, None]
+
+
 # --- the market band and the client's position, on a real market --------------------
 
 

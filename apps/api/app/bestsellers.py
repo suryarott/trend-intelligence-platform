@@ -25,7 +25,7 @@ _NEWEST_TWO = text(
         SELECT list_key, captured_on, dense_rank() OVER (PARTITION BY list_key ORDER BY captured_on DESC) AS n
         FROM (SELECT DISTINCT list_key, captured_on FROM amazon_bestseller_snapshots WHERE marketplace = :marketplace) d
     )
-    SELECT s.list_key, s.list_label, s.industry, s.captured_on, d.n, s.rank, s.asin, s.title, s.price, s.rating, s.reviews
+    SELECT s.list_key, s.list_label, s.industry, s.captured_on, d.n, s.rank, s.asin, s.title, s.price, s.rating, s.reviews, s.image_url
     FROM amazon_bestseller_snapshots s
     JOIN days d ON d.list_key = s.list_key AND d.captured_on = s.captured_on
     WHERE d.n <= 2 AND s.marketplace = :marketplace AND (cardinality(:industries) = 0 OR s.industry = ANY(:industries))
@@ -46,6 +46,7 @@ class BestSellerOut(BaseModel):
     rating: float | None
     reviews: int | None
     url: str
+    image_url: str | None = None
 
 
 class ChartOut(BaseModel):
@@ -84,7 +85,7 @@ def build_charts(rows: list[Mapping[str, Any]], industries: list[str]) -> list[C
                 rank=row["rank"], previous_rank=before, change=None if before is None else before - row["rank"], new_on_chart=compared and before is None,
                 previous_price=_number(prev["price"]) if prev else None,
                 asin=row["asin"], title=row["title"], price=_number(row["price"]), rating=_number(row["rating"]), reviews=row["reviews"],
-                url=f"https://www.amazon.com/dp/{row['asin']}",
+                url=f"https://www.amazon.com/dp/{row['asin']}", image_url=row.get("image_url"),
             ))
         out.append(ChartOut(industry=c["industry"], label=c["label"], list_key=list_key, captured_on=c["latest_on"], previous_on=c["previous_on"], items=items))
     return sorted(out, key=lambda c: (order.get(c.industry, len(order)), c.industry, c.label))

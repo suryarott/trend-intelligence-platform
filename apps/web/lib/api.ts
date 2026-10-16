@@ -1171,6 +1171,7 @@ export interface RisingSearch {
 }
 
 export interface FastSeller {
+  image_url?: string | null; // the product's image on the seller's own server; ProductImage falls back to a placeholder
   asin: string;
   title: string;
   price: number | null;
@@ -1181,6 +1182,7 @@ export interface FastSeller {
 }
 
 export interface MarketplaceProduct {
+  image_url?: string | null; // the product's image on the seller's own server; ProductImage falls back to a placeholder
   asin: string;
   title: string;
   rank: number | null;
@@ -1388,23 +1390,6 @@ export function stopPriceTracking(token: string, productId: string) {
 
 // --- the client's own products with their Google Trends reading (apps/api/app/routers/trends.py) ---
 
-export interface ProductDemandTrend {
-  product_id: string;
-  product_name: string;
-  keyword: string;
-  read_as: string | null;
-  score: number; // 0-100, 50 = flat
-  direction: "rising" | "steady" | "falling" | null;
-  momentum_4w: number | null;
-  momentum_12w: number | null;
-  yoy: number | null;
-  fetched_at: string;
-  curve: number[]; // last 26 weekly values, oldest first
-}
-
-export function getYourProductsTrends(token: string) {
-  return request<ProductDemandTrend[]>("/trends/your-products", { token });
-}
 
 
 // --- demand forecast, accuracy and the buy list (apps/api/app/routers/forecasting.py) ---
@@ -1885,6 +1870,7 @@ export function setTrackedCreatorStatus(token: string, id: string, status: Creat
 // --- products with upside in the client's industries (apps/api app/upside.py) ---
 
 export interface UpsideItem {
+  image_url?: string | null; // the product's image on the seller's own server; ProductImage falls back to a placeholder
   asin: string;
   title: string;
   url: string;
@@ -1951,6 +1937,7 @@ export function getUpside(token: string) {
 
 /** A competitor offer on a deal (apps/api/app/deals.py): a Google Shopping markdown or cut, or an Amazon coupon, saving, Prime price or cut. */
 export interface Deal {
+  image_url?: string | null; // the product's image on the seller's own server; ProductImage falls back to a placeholder
   source: "google_shopping" | "amazon" | "best_sellers";
   kind: "marked_down" | "price_cut" | "coupon" | "save" | "prime" | "deal";
   seller: string | null;

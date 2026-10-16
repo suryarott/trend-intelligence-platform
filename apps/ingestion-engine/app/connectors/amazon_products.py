@@ -36,6 +36,11 @@ class AmazonResult:
     cost_usd: float = 0.0
 
 
+def image_link(value) -> str | None:
+    """An https image link, else None: the page shows it as an <img>, so nothing else (http, data:, javascript:) is kept."""
+    return value if isinstance(value, str) and value.startswith("https://") and len(value) <= 1000 else None
+
+
 def deal_labels(raw) -> list[str]:
     """Amazon's deal labels on a result ("You pay $109.99  with coupon (some sizes/colors)", "Save 7%", "Exclusive Prime price"), spaces
     tidied, at most 3, for the Deals page (app/deals.py in the API)."""
@@ -59,7 +64,7 @@ def parse_listings(phrase: str, captured_on: date, items: list[dict]) -> list[di
             "price": item.get("price_from"), "rating": rating.get("value"), "reviews": rating.get("votes_count"),
             "bought_past_month": item.get("bought_past_month"),
             "best_seller": bool(item.get("is_best_seller")), "amazon_choice": bool(item.get("is_amazon_choice")),
-            "special_offers": deal_labels(item.get("special_offers")),
+            "special_offers": deal_labels(item.get("special_offers")), "image_url": image_link(item.get("image_url")),
         }
     return sorted(best.values(), key=lambda r: r["rank"] or 10**6)
 

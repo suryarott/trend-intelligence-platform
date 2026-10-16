@@ -5,15 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/trends/relevant" }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 vi.mock("@/components/AppShell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
-vi.mock("@/components/ProductDemandSection", () => ({ ProductDemandSection: () => null }));
 vi.mock("@/components/UpsideList", () => ({ UpsideList: () => <h2>Products with upside in your industries</h2> }));
 vi.mock("@/lib/session", () => ({ useRequireSession: () => ({ session: { accessToken: "tok", organizationId: "o", role: "client_admin" }, ready: true }) }));
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, getRelevantTrends: vi.fn(), getYourProductsTrends: vi.fn(), getDiscovery: vi.fn() };
+  return { ...actual, getRelevantTrends: vi.fn(), getDiscovery: vi.fn() };
 });
 
-import { getDiscovery, getRelevantTrends, getYourProductsTrends, type RelevantTrend } from "@/lib/api";
+import { getDiscovery, getRelevantTrends, type RelevantTrend } from "@/lib/api";
 import RelevantTrendsPage from "@/app/trends/relevant/page";
 
 const trend = (id: string, name: string, sells: string[], ideas: string[], strength: number): RelevantTrend => ({
@@ -23,7 +22,6 @@ const trend = (id: string, name: string, sells: string[], ideas: string[], stren
 
 function serve(items: RelevantTrend[]) {
   vi.mocked(getRelevantTrends).mockResolvedValue(items);
-  vi.mocked(getYourProductsTrends).mockResolvedValue([]);
   vi.mocked(getDiscovery).mockResolvedValue({ phrases: [] } as never);
 }
 

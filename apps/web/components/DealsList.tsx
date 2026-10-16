@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { GlassCard } from "@/components/GlassCard";
+import { ProductImage } from "@/components/ProductImage";
 import { ApiError, Deal, Deals, getDeals, OutsideDeal, ProductDeals } from "@/lib/api";
 import { formatCurrency } from "@/lib/utils";
 
@@ -55,13 +56,16 @@ function Price({ deal }: { deal: Deal }) {
 
 function Title({ deal, sub }: { deal: Deal; sub: React.ReactNode }) {
   return (
-    <div className="min-w-0">
+    <div className="flex min-w-0 items-center gap-3">
+      <ProductImage src={deal.image_url} category={null} alt="" contain className="h-10 w-10 shrink-0 rounded-md" iconClassName="h-4 w-4" />
+      <div className="min-w-0">
       {deal.url ? (
         <a href={deal.url} target="_blank" rel="noopener noreferrer" title={deal.title ?? undefined} className="line-clamp-1 text-xs text-white/90 hover:text-teal-200">{deal.title} <ExternalLink className="inline h-3 w-3" /></a>
       ) : (
         <p className="line-clamp-1 text-xs text-white/90" title={deal.title ?? undefined}>{deal.title}</p>
       )}
       <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-white/40">{sub}</div>
+      </div>
     </div>
   );
 }
