@@ -12,7 +12,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
@@ -724,6 +724,23 @@ async def update_product(
     _trigger_client_graph_rebuild(current_user.organization_id)
     # No db.refresh() — see create_product() above.
     return ProductResponse.model_validate(product)
+
+
+class CatalogDeleted(BaseModel):
+    deleted: int
+
+
+@router.delete("", response_model=CatalogDeleted)
+async def delete_catalog(
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
+    db: AsyncSession = Depends(get_db),
+) -> CatalogDeleted:
+    """Deletes every product in the client's catalogue (RLS: only its own), with each product's derived data (migration 0081); its
+    market ideas and uploaded sales rows are kept. The page asks the client to confirm first."""
+    result = await db.execute(delete(Product).where(Product.status != WATCH_STATUS))
+    await db.commit()
+    _trigger_client_graph_rebuild(current_user.organization_id)
+    return CatalogDeleted(deleted=result.rowcount or 0)
 
 
 @router.delete("/{product_id}", status_code=status.HTTP_204_NO_CONTENT)

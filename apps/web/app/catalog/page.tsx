@@ -7,10 +7,11 @@ import { AppShell } from "@/components/AppShell";
 import { DataTable, Column } from "@/components/DataTable";
 import { GlassCard } from "@/components/GlassCard";
 import { StatusBadge } from "@/components/StatusBadge";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ProductImage, categoryLabel } from "@/components/ProductImage";
 import { ProductImport } from "@/components/ProductImport";
-import { AlertCircle, ImagePlus, LayoutGrid, List, Loader2, Package, Plus, Search, X } from "lucide-react";
-import { ApiError, Product, listProducts, startEnrichmentBatch } from "@/lib/api";
+import { AlertCircle, ImagePlus, LayoutGrid, List, Loader2, Package, Plus, Search, Trash2, X } from "lucide-react";
+import { ApiError, Product, deleteCatalog, deleteProduct, listProducts, startEnrichmentBatch } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
 
 function statusVariant(status: string): "emerald" | "neutral" | "amber" | "rose" {
@@ -48,6 +49,11 @@ export default function CatalogPage() {
   const [category, setCategory] = useState<string | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchNote, setBatchNote] = useState<string | null>(null);
+  // What the client asked to delete, waiting for them to confirm: one product, or the whole catalog.
+  const [pending, setPending] = useState<{ kind: "one"; product: Product } | { kind: "all" } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const canEdit = EDITOR_ROLES.includes(session?.role ?? "");
 
   async function findPictures() {
     if (!session) return;
@@ -84,6 +90,23 @@ export default function CatalogPage() {
   }, [ready, session, fetchProducts]);
 
   const all = useMemo(() => products ?? [], [products]);
+
+  const askOne = useCallback((product: Product) => { setDeleteError(null); setPending({ kind: "one", product }); }, []);
+  const confirmDelete = async () => {
+    if (!session || !pending) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      if (pending.kind === "one") await deleteProduct(session.accessToken, pending.product.id);
+      else await deleteCatalog(session.accessToken);
+      setPending(null);
+      await fetchProducts();
+    } catch (e) {
+      setDeleteError(e instanceof ApiError ? e.message : "Could not delete. Nothing was changed; try again.");
+    } finally {
+      setDeleting(false);
+    }
+  };
   const categories = useMemo(() => {
     const counts = new Map<string, number>();
     for (const p of all) counts.set(p.category ?? "", (counts.get(p.category ?? "") ?? 0) + 1);
@@ -153,6 +176,7 @@ export default function CatalogPage() {
       sortable: true,
       render: (p) => <StatusBadge label={p.status} variant={statusVariant(p.status)} size="sm" />,
     },
+    ...(canEdit ? [{ key: "actions", header: "", render: (p: Product) => <DeleteButton product={p} onAsk={askOne} /> }] : []),
   ];
 
   return (
@@ -188,6 +212,15 @@ export default function CatalogPage() {
                 <List className="h-4 w-4" />
               </button>
             </div>
+            {canEdit && all.length > 0 && (
+              <button
+                onClick={() => { setDeleteError(null); setPending({ kind: "all" }); }}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl border border-rose-400/30 text-rose-300 text-xs font-medium hover:bg-rose-500/10"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Delete catalog</span>
+              </button>
+            )}
             {all.some((p) => !p.image_url) && (
               <button
                 onClick={findPictures}
@@ -305,7 +338,10 @@ export default function CatalogPage() {
                     onClick={() => router.push(`/products/${p.id}`)}
                     className="overflow-hidden flex flex-col cursor-pointer"
                   >
-                    <ProductImage src={p.image_url} category={p.category} alt={p.name} className="h-36 w-full" />
+                    <div className="relative">
+                      <ProductImage src={p.image_url} category={p.category} alt={p.name} className="h-36 w-full" />
+                      {canEdit && <div className="absolute right-2 top-2"><DeleteButton product={p} onAsk={askOne} /></div>}
+                    </div>
                     <div className="p-4 space-y-2 flex-1 flex flex-col">
                       <div className="flex items-start justify-between gap-2">
                         <h3 className="font-semibold text-white text-sm leading-snug line-clamp-2">{p.name}</h3>
@@ -348,6 +384,35 @@ export default function CatalogPage() {
           </div>
         )}
       </div>
+      <ConfirmDialog
+        open={pending !== null}
+        busy={deleting}
+        error={deleteError}
+        title={pending?.kind === "all" ? (all.length === 1 ? "Delete the 1 product in your catalog?" : `Delete all ${all.length} products?`) : `Delete “${pending?.kind === "one" ? pending.product.name : ""}”?`}
+        message={pending?.kind === "all"
+          ? <>Every product in your catalog will be deleted and <strong>no longer tracked</strong>: no trends, prices, forecasts, buy-list lines or alerts for them. Your market ideas and uploaded sales rows are kept. This cannot be undone.</>
+          : <>This product will be deleted and <strong>no longer tracked</strong>: its trend matches, price checks, forecast, buy-list line and alerts go with it. Uploaded sales rows are kept. This cannot be undone.</>}
+        confirmLabel={pending?.kind === "all" ? "Delete catalog" : "Delete product"}
+        typeToConfirm={pending?.kind === "all" ? "delete" : undefined}
+        onConfirm={confirmDelete}
+        onCancel={() => setPending(null)}
+      />
     </AppShell>
+  );
+}
+
+const EDITOR_ROLES = ["client_admin", "client_manager"];
+
+function DeleteButton({ product, onAsk }: { product: Product; onAsk: (p: Product) => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={`Delete ${product.name}`}
+      title="Delete this product"
+      onClick={(e) => { e.stopPropagation(); onAsk(product); }}
+      className="rounded-lg bg-black/60 p-1.5 text-white/60 hover:bg-rose-500/20 hover:text-rose-200"
+    >
+      <Trash2 className="h-3.5 w-3.5" />
+    </button>
   );
 }

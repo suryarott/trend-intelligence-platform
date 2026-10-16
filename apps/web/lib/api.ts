@@ -188,6 +188,11 @@ export function deleteProduct(token: string, productId: string) {
   return request<void>(`/products/${productId}`, { method: "DELETE", token });
 }
 
+/** Deletes every product in the catalog (not market ideas); returns how many. */
+export function deleteCatalog(token: string) {
+  return request<{ deleted: number }>("/products", { method: "DELETE", token });
+}
+
 export interface CatalogUpload {
   id: string;
   filename: string;

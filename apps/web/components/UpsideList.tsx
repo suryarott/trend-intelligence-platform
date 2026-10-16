@@ -132,12 +132,6 @@ export function UpsideList({ token }: { token: string }) {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="max-w-3xl">
           <h2 className="flex items-center gap-2 text-base font-semibold text-white"><TrendingUp className="h-4 w-4 text-teal-300" />Products with upside in your industries</h2>
-          <p className="text-xs leading-5 text-white/50">
-            Products selling in {data?.industries.length ? data.industries.join(", ") : "your industries"}, whether or not you sell them. The score is two equal parts,
-            sales speed and virality, each ranked against the other products here (virality against every phrase we track); a part with no data counts as average.
-            Estimated returns is shown beside it, not scored.
-            Est. returns assume a supplier cost of 30% of the price; with estimated fees and Amazon&apos;s rounded monthly sales, they are a rough figure. Stages (New, Rising, Peaking, Steady, Fading) come from the change since the week before.
-          </p>
           {data && <p className="mt-1 text-xs leading-5 text-white/60">{checksLine(data.checks)}</p>}
         </div>
         {data && data.items.length > 0 && (

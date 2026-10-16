@@ -301,6 +301,25 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - products
+      summary: Delete Catalog
+      description: 'Deletes every product in the client''s catalogue (RLS: only its
+        own), with each product''s derived data (migration 0081); its
+
+        market ideas and uploaded sales rows are kept. The page asks the client to
+        confirm first.'
+      operationId: delete_catalog_products_delete
+      security:
+      - HTTPBearer: []
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogDeleted'
   /products/catalog/uploads/{upload_id}:
     get:
       tags:
@@ -4430,6 +4449,15 @@ components:
       required:
       - params
       title: CallbackRequest
+    CatalogDeleted:
+      properties:
+        deleted:
+          type: integer
+          title: Deleted
+      type: object
+      required:
+      - deleted
+      title: CatalogDeleted
     CatalogUploadResponse:
       properties:
         id:

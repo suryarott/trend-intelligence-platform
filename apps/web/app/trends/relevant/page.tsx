@@ -12,7 +12,6 @@ import { getDiscovery, getRelevantTrends, DiscoveryPhrase, RelevantTrend, ApiErr
 import { splitRelevantTrends } from "@/lib/relevantTrends";
 import { UpsideList } from "@/components/UpsideList";
 
-const ACTION_OPTIONS = ["ALL", "ACT_NOW", "TEST", "MARKET", "MONITOR", "IGNORE"];
 
 function MarketEvidence({ ideas, productNames, loaded }: { ideas: DiscoveryPhrase[]; productNames: string[]; loaded: boolean }) {
   const evidence = productNames.flatMap((name) => ideas.filter((idea) => idea.products.includes(name)));
@@ -136,7 +135,6 @@ export default function RelevantTrendsPage() {
   const [items, setItems] = useState<RelevantTrend[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [filterAction, setFilterAction] = useState<string>("ALL");
   const [marketIdeas, setMarketIdeas] = useState<DiscoveryPhrase[]>([]);
   const [marketIdeasLoaded, setMarketIdeasLoaded] = useState(false);
   const { additions: expansionItems, catalog: catalogItems, ideas: unlinkedIdeaItems } = splitRelevantTrends(items);
@@ -164,9 +162,7 @@ export default function RelevantTrendsPage() {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    getRelevantTrends(session.accessToken, {
-      action: filterAction !== "ALL" ? filterAction : undefined,
-    })
+    getRelevantTrends(session.accessToken)
       .then((data) => {
         if (!cancelled) setItems(data);
       })
@@ -180,7 +176,7 @@ export default function RelevantTrendsPage() {
     return () => {
       cancelled = true;
     };
-  }, [ready, session, filterAction]);
+  }, [ready, session]);
 
   if (!ready) return null;
 
@@ -202,21 +198,6 @@ export default function RelevantTrendsPage() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            {ACTION_OPTIONS.map((act) => (
-              <button
-                key={act}
-                onClick={() => setFilterAction(act)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-mono font-medium transition-all ${
-                  filterAction === act
-                    ? "bg-teal-500/20 text-teal-300 border border-teal-500/40 shadow-sm"
-                    : "bg-white/[0.03] text-white/50 border border-white/[0.06] hover:text-white"
-                }`}
-              >
-                {act === "ALL" ? "All Recommendations" : formatAction(act)}
-              </button>
-            ))}
-          </div>
         </div>
 
 

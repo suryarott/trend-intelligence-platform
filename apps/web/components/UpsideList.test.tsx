@@ -59,7 +59,7 @@ describe("UpsideList", () => {
     expect(screen.getByText("not yet checked")).toBeTruthy();
     expect(screen.getByRole("progressbar", { name: "Virality part" }).getAttribute("aria-valuenow")).toBe("50"); // no data: drawn as average
     expect(screen.getByText("How the score is worked out")).toBeTruthy();
-    expect(screen.getByText(/Products selling in Pet Supplies/)).toBeTruthy();
+    expect(screen.queryByText(/Products selling in Pet Supplies/)).toBeNull(); // the long explanation was removed (owner, 2026-10-16)
     fireEvent.click(screen.getByRole("button", { name: /Download spreadsheet/ }));
     await waitFor(() => expect(downloadUpsideCsv).toHaveBeenCalledWith("t"));
   });
