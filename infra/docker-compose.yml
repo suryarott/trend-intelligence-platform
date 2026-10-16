@@ -209,25 +209,6 @@ services:
     volumes:
       - ../apps/forecasting-engine:/app
 
-  scraping-engine:
-    # The scraping service (apps/scraping-service, 2026-10-12): fetches pages for keywords and bulk files through rotating proxies and answers
-    # on its own API (README there). Off unless asked for, so it never changes an existing deploy:
-    #   docker compose --profile scraping up -d --build scraping-engine
-    # apps/api reaches it at http://scraping-engine:8100 with SCRAPING_ENGINE_TOKEN (apps/api/.env), which must equal SCRAPING_API_TOKEN in
-    # apps/scraping-service/.env (a gitignored file that also holds SCRAPING_PROXIES; see .env.example there).
-    profiles: ["scraping"]
-    build:
-      context: ../apps/scraping-service
-    env_file:
-      - path: ../apps/scraping-service/.env
-        required: false
-    volumes:
-      - scraping_data:/data
-    ports:
-      - "127.0.0.1:8100:8100"
-    restart: unless-stopped
-
 volumes:
   pgdata:
-  scraping_data:
   ollama_models:

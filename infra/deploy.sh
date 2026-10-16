@@ -28,10 +28,10 @@ after="$(sudo -u ec2-user git -C "$APP_DIR" rev-parse --short HEAD)"
 echo "now at $after"
 
 echo "== check the compose file"
-$COMPOSE -f "$FILE" --profile tls --profile scraping config -q
+$COMPOSE -f "$FILE" --profile tls config -q
 
 echo "== build and start"
-$COMPOSE -f "$FILE" --profile tls --profile scraping up -d --build
+$COMPOSE -f "$FILE" --profile tls up -d --build
 
 echo "== migrations"
 code="$(docker inspect -f '{{.State.ExitCode}}' "$PROJECT-migrate-1")"

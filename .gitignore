@@ -28,6 +28,3 @@ Thumbs.db
 .vscode/
 .idea/
 
-# A full clone of the open-source Scrapling library (BSD-3, github.com/D4Vinci/Scrapling), kept for reference only: 294 MB with its own .git, venv
-# and build output. The scraping service (apps/scraping-service) installs Scrapling from PyPI at a pinned version instead.
-apps/scraping-engine/

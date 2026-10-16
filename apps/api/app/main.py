@@ -17,7 +17,6 @@ from app.routers import (
     admin_organizations,
     admin_outcomes,
     admin_pilot_metrics,
-    admin_scraping,
     admin_scoring_rules,
     admin_sources,
     admin_switches,
@@ -93,7 +92,6 @@ app.include_router(admin_scoring_rules.router)
 app.include_router(admin_forecast_rules.router)
 app.include_router(admin_data_sufficiency.router)
 app.include_router(admin_pilot_metrics.router)
-app.include_router(admin_scraping.router)
 app.include_router(admin_outcomes.router)
 app.include_router(admin_monitoring.router)
 app.include_router(admin_monitoring.audit_router)
