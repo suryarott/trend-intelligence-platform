@@ -390,7 +390,7 @@ def _urgency(days_until_order: int | None) -> str:
     return "later"
 
 
-async def _buy_list(db: AsyncSession, include_all: bool) -> list[dict]:
+async def buy_list_for_client(db: AsyncSession, include_all: bool) -> list[dict]:
     today = today_utc()
     products = {p.id: p for p in (await db.execute(select(Product).where(Product.status != WATCH_STATUS))).scalars().all()}
     inventories = {i.product_id: i for i in (await db.execute(select(ProductInventory))).scalars().all()}
@@ -457,7 +457,7 @@ async def get_buy_list(
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> BuyListResponse:
-    items = await _buy_list(db, include_all)
+    items = await buy_list_for_client(db, include_all)
     counts = {u: sum(1 for i in items if i["urgency"] == u) for u in ("now", "this_week", "this_month", "later")}
     return BuyListResponse(generated_on=today_utc(), items=items, counts={**counts, "total": len(items)})
 
@@ -470,7 +470,7 @@ async def export_buy_list(
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    items = [i for i in await _buy_list(db, False) if i["order_qty"] > 0]
+    items = [i for i in await buy_list_for_client(db, False) if i["order_qty"] > 0]
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["SKU", "Product", "Order quantity", "Recommended quantity", "Order by", "Urgency", "On hand", "Weekly sales rate",

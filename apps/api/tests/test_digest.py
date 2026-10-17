@@ -28,6 +28,19 @@ def test_an_empty_week_says_so_and_has_no_extra_sections():
     assert "Searches rising" not in out and "In the news" not in out
 
 
+def order(name, qty, urgency="this_week", order_by="2026-10-09", why="Routine reorder at your normal rate."):
+    return {"product_name": name, "order_qty": qty, "urgency": urgency, "order_by": order_by, "why": why}
+
+
+def test_this_weeks_orders_lead_the_email_escaped_and_linked_to_the_buy_list():
+    out = reports._render_html(START, END, [], orders=[order("<b>Mat</b>", 1200, urgency="now", order_by="2026-10-01"), order("Block", 40)])
+    assert out.index("Orders to place this week") < out.index("New opportunities")
+    assert "order 1,200 now" in out and "order 40 by 2026-10-09" in out
+    assert "&lt;b&gt;Mat&lt;/b&gt;" in out and "<b>Mat</b>" not in out
+    assert "/buy-list" in out
+    assert "Orders to place" not in reports._render_html(START, END, [])
+
+
 def test_rising_searches_and_news_get_their_own_sections():
     out = reports._render_html(START, END, [],
                                news=[article("Dog beds boom")],
@@ -118,6 +131,8 @@ async def test_a_failing_section_does_not_stop_the_digest(admin_conn, make_org, 
 
     monkeypatch.setattr(reports, "news_for_client", boom)
     monkeypatch.setattr(reports, "discovery_for_client", boom)
+    monkeypatch.setattr(reports, "buy_list_for_client", lambda _db, include_all: boom(_db))
     report = await reports.generate_report_now(org)
     assert "No new opportunities in this period." in report.content
     assert "In the news" not in report.content and "Searches rising" not in report.content
+    assert "Orders to place" not in report.content
