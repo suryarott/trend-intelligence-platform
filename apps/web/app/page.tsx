@@ -127,16 +127,6 @@ export default function DashboardPage() {
           <KPICard title="Alert Deliveries" value={loading ? "—" : alertCount} subtitle="all-time" icon={<Bell className="h-5 w-5 text-indigo-400" />} href="/alerts" />
         </div>
 
-        <GlassCard className="p-5 sm:p-6">
-          <h2 className="text-sm font-semibold text-white">What are tracked trends?</h2>
-          <p className="mt-2 max-w-4xl text-sm leading-relaxed text-white/60">
-            A trend is a group of related market signals collected from the platform’s configured sources. The ingestion service gathers new signals and groups related ones into trends. Open a trend from Product Opportunities to inspect its sources, dates, search queries, engagement data, and evidence links. “Relevant to you” means the trend has been matched to your catalog; other tracked trends are platform-wide discoveries.
-          </p>
-          <Link href="/trends/relevant" className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-teal-400 hover:text-teal-300">
-            See the trends matched to your products <ChevronRight className="h-3.5 w-3.5" />
-          </Link>
-        </GlassCard>
-
         {/* Charts Row */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <ChartCard title="Opportunity Distribution" subtitle="Open opportunities grouped by recommended action" className="lg:col-span-2" height={240}>
