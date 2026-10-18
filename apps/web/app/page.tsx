@@ -109,7 +109,13 @@ export default function DashboardPage() {
 
         {/* Top Metric Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <KPICard title="Tracked Trends" value={loading ? "—" : trends.length} subtitle="all discovered market trends" icon={<TrendingUp className="h-5 w-5" />} />
+          <KPICard
+            title="Tracked Trends"
+            value={loading ? "—" : trends.length}
+            subtitle="all discovered market trends"
+            icon={<TrendingUp className="h-5 w-5" />}
+            href="/trends"
+          />
           <KPICard
             title="Relevant To You"
             value={loading ? "—" : relevantCount}
