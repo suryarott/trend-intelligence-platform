@@ -185,8 +185,6 @@ class Settings(BaseSettings):
     # Shopping" button explains it isn't set up.
     dataforseo_login: str = ""
     dataforseo_password: str = ""
-    dataforseo_merchant_location_code: int = 2840  # United States
-    dataforseo_merchant_language_code: str = "en"
     # 2 = ~1 minute, $0.002/task (seen live); 1 = up to ~45 minutes, half price.
     dataforseo_merchant_priority: int = 2
     # Each enrichment is at most 2 tasks (search + details), so 50/day caps
@@ -217,6 +215,9 @@ class Settings(BaseSettings):
     # Markets switched on, comma separated (app/pricing_markets.py). The phase 0 data check passed
     # in US, UK, IN and DE; the US launches first, the others are switched on one at a time.
     competitor_pricing_markets: str = "US"
+    # The one market this server collects for, US or IN (app/pricing_markets.py HOME): new clients' country and currency,
+    # the Amazon site, the Google Shopping product match and the default research location. The engines have the same setting.
+    market: str = "US"
     # 60 tracked products at the weekly refresh = at most ~$0.12 a week for one org.
     price_tracked_products_per_org: int = 60
     # Hard stop on paid searches per day across all clients (200 = $0.40/day at most).

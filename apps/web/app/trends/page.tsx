@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { GlassCard } from "@/components/GlassCard";
 import { isLowVolume, momentumPercent, searchLevel, socialLines } from "@/lib/marketCard";
+import { MARKET } from "@/lib/market";
 import { ApiError, createResearchReport, Discovery, getDiscovery, getPipelineInsights, getResearchReport, listResearchReports, ProductInsight, ResearchLocation, ResearchReport, ResearchReportSummary } from "@/lib/api";
 import { emergingItems, EmergingSource } from "@/lib/emerging";
 import { useRequireSession } from "@/lib/session";
@@ -33,7 +34,7 @@ const SOURCE_STYLE: Record<EmergingSource, string> = {
 export default function TrendsExplorerPage() {
   const { session, ready } = useRequireSession();
   const token = session?.accessToken;
-  const [country, setCountry] = useState<ResearchLocation>("US");
+  const [country, setCountry] = useState<ResearchLocation>(MARKET.code);
   const [products, setProducts] = useState<ProductInsight[]>([]);
   const [reports, setReports] = useState<ProductReport[]>([]);
   const [recentReports, setRecentReports] = useState<ResearchReportSummary[]>([]);
@@ -124,7 +125,7 @@ export default function TrendsExplorerPage() {
   }, [token, products, country]);
 
   const countryRows = useMemo(() => {
-    if (country === "US") {
+    if (country === MARKET.code) {
       return products.map((product) => ({
         product,
         interest: product.market?.score ?? null,
@@ -161,7 +162,7 @@ export default function TrendsExplorerPage() {
 
   const countryLabel = COUNTRIES.find((item) => item.value === country)?.label ?? country;
   const emerging = useMemo(() => emergingItems({
-    rising: emergingQueries, phrases: discovery?.phrases ?? [], products, countryLabel, us: country === "US",
+    rising: emergingQueries, phrases: discovery?.phrases ?? [], products, countryLabel, home: country === MARKET.code,
   }).slice(0, 12), [emergingQueries, discovery, products, countryLabel, country]);
 
   if (!ready) return null;
@@ -209,7 +210,7 @@ export default function TrendsExplorerPage() {
             </div>
             <Link href="/catalog" className="inline-flex items-center gap-1 text-xs text-teal-300 hover:text-teal-200">Open product catalog <ArrowRight className="h-3.5 w-3.5" /></Link>
           </div>
-          {loading || (country !== "US" && loadingSaved) ? (
+          {loading || (country !== MARKET.code && loadingSaved) ? (
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{Array.from({ length: 6 }).map((_, i) => <div key={i} className="h-40 animate-pulse rounded-2xl border border-white/[0.06] bg-white/[0.03]" />)}</div>
           ) : rankedProducts.length ? (
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -225,11 +226,11 @@ export default function TrendsExplorerPage() {
                       {low ? <div className="rounded-full bg-white/[0.06] px-2 py-1 text-xs font-medium text-white/55">Low volume</div> : <div className={`flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium ${isUp ? "bg-emerald-400/10 text-emerald-300" : isDown ? "bg-rose-400/10 text-rose-300" : "bg-white/[0.06] text-white/55"}`}>
                         {isUp ? <ArrowUpRight className="h-3.5 w-3.5" /> : isDown ? <ArrowDownRight className="h-3.5 w-3.5" /> : <span className="h-1.5 w-1.5 rounded-full bg-current" />}{pct(change)}
                       </div>}
-                      <div className="text-[10px] text-white/35">{low ? "too few searches" : country === "US" ? "vs previous 4 weeks" : "vs earlier period"}</div>
+                      <div className="text-[10px] text-white/35">{low ? "too few searches" : country === MARKET.code ? "vs previous 4 weeks" : "vs earlier period"}</div>
                     </div>
                   </div>
                   <div className="mt-5 flex items-end justify-between gap-2">
-                    <div><div className="text-3xl font-bold tracking-tight text-white">{low ? "—" : interest ?? "—"}<span className="ml-1 text-sm font-normal text-white/35">/100</span></div><div className="mt-1 text-[11px] text-white/40">{low ? `Too few searches to call a trend (averages ${Math.round(level ?? 0)}/100)` : country === "US" ? "Search momentum (50 = flat)" : `${COUNTRIES.find((item) => item.value === country)?.label} search interest`}</div></div>
+                    <div><div className="text-3xl font-bold tracking-tight text-white">{low ? "—" : interest ?? "—"}<span className="ml-1 text-sm font-normal text-white/35">/100</span></div><div className="mt-1 text-[11px] text-white/40">{low ? `Too few searches to call a trend (averages ${Math.round(level ?? 0)}/100)` : country === MARKET.code ? "Search momentum (50 = flat)" : `${COUNTRIES.find((item) => item.value === country)?.label} search interest`}</div></div>
                     <div className="text-right text-xs">{reach == null && !growth ? <div className="text-white/40">No social data yet</div> : <><div className="text-white/65">{reach == null ? "Social reach —" : `${currency.format(reach)} views/day`}</div><div className="mt-1 text-white/40">{!growth ? "Social growth —" : `${growth[0].replaceAll("_", " ")} posts ${pct(growth[1])} / week`}</div></>}</div>
                   </div>
                 </GlassCard>;
@@ -237,7 +238,7 @@ export default function TrendsExplorerPage() {
             </div>
           ) : (
             <GlassCard className="p-6 text-sm text-white/55">
-              {country === "US" ? "No catalog products have search or social signals yet. Run catalog analysis to collect the first readings." : `No ${COUNTRIES.find((item) => item.value === country)?.label} reports are saved yet. Explore this market to collect country-specific search signals.`}
+              {country === MARKET.code ? "No catalog products have search or social signals yet. Run catalog analysis to collect the first readings." : `No ${COUNTRIES.find((item) => item.value === country)?.label} reports are saved yet. Explore this market to collect country-specific search signals.`}
             </GlassCard>
           )}
         </section>

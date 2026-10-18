@@ -85,6 +85,8 @@ def test_each_deal_carries_its_image_link():
     ("Climate Pledge Friendly", None),
     ("You pay $150.00 with coupon", None),  # not below the price
     ("Save 0%", None),
+    ("You pay ₹109.99 with coupon", ("coupon", 21.4, 109.99)),  # amazon.in
+    ("Save Rs. 14 with coupon", ("save", 10.0, 125.99)),
 ])
 def test_amazon_deal_labels(label, expected):
     assert dl.read_label(label, 139.99) == expected

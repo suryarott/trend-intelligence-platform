@@ -15,14 +15,14 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from app.config import settings
+from app.config import MARKET, settings
 from app.db import collector_seed_keywords, keyword_dynamics, session
 from app.jobs import track_job
 from app.keyword_dynamics import amazon_keywords, bing_clicks, google_keywords
 from app.raw_archive import archive
 
 BASE = "https://api.dataforseo.com/v3"
-LOCATION_CODE, LANGUAGE_CODE = 2840, "en"  # United States
+LOCATION_CODE, LANGUAGE_CODE = MARKET.location_code, "en"
 REFRESH_DAYS = 6
 BING_CHUNK = 1000
 SOURCE = "dataforseo_keyword_dynamics"
@@ -72,7 +72,7 @@ async def run_keyword_dynamics_refresh(today: date | None = None) -> dict:
                 rows += [{**r, "phrase": phrase, "marketplace": marketplace, "captured_on": today} for r in found]
         clicks: dict[str, tuple[int, int]] = {}
         keywords = sorted({r["keyword"] for r in rows if len(r["keyword"]) <= 80 and len(r["keyword"].split()) <= 10})
-        for i in range(0, len(keywords), BING_CHUNK):
+        for i in range(0, len(keywords) if MARKET.bing else 0, BING_CHUNK):
             try:
                 result = await _task(client, "keywords_data/bing/keyword_performance/live",
                                      {"keywords": keywords[i : i + BING_CHUNK], "location_code": LOCATION_CODE, "language_code": LANGUAGE_CODE,

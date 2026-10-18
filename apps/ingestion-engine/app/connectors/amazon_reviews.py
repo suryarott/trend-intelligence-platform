@@ -21,7 +21,7 @@ from datetime import date, datetime
 
 import httpx
 
-from app.config import settings
+from app.config import MARKET, settings
 from app.connectors.apify_social import API_BASE, COST_SETTLE_SECONDS, POLL_WAIT_SECONDS, _read, _run_actor, check_monthly_budget
 
 ACTOR = "junglee/amazon-reviews-scraper"
@@ -29,7 +29,7 @@ MAX_BODY = 1500  # characters of a review kept: the labelling call reads the fir
 
 
 def review_input(asin: str, count: int) -> dict:
-    return {"productUrls": [{"url": f"https://www.amazon.com/dp/{asin}"}], "maxReviews": count, "sort": "recent"}
+    return {"productUrls": [{"url": f"https://{MARKET.amazon_domain}/dp/{asin}"}], "maxReviews": count, "sort": "recent"}
 
 
 def _stars(value) -> int | None:

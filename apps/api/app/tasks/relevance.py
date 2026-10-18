@@ -345,8 +345,8 @@ async def _geography_fit_input(db, trend: Trend, profile: BusinessProfile | None
         except Exception:  # noqa: BLE001
             pass
 
-    trend_geo = set(trend.geography or ["US"])  # §12: MVP defaults to US when unknown
-    client_geo = set((profile.geography if profile else None) or ["US"])
+    trend_geo = set(trend.geography or [settings.market])  # §12: the server's market when unknown
+    client_geo = set((profile.geography if profile else None) or [settings.market])
     # Onboarding's "Global Multi-Region" market: a seller everywhere is in
     # every trend's market.
     if "GLOBAL" in client_geo or trend_geo >= client_geo:

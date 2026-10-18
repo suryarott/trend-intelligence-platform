@@ -407,6 +407,8 @@ async def _run_amazon_bestsellers() -> dict:
     switch `amazon_bestsellers` (platform_switches), the daily product budget and the Apify monthly budget are its stops."""
     if not settings.amazon_bestsellers_enabled:
         return {"skipped_disabled": True}
+    if settings.market != "US":  # the chart codes were each checked on amazon.com only
+        return {"skipped_disabled": True, "reason": f"the Best Sellers charts are not set up for {settings.market}"}
     if not settings.apify_api_token:
         return {"skipped_disabled": True, "reason": "amazon_bestsellers_enabled but apify_api_token is not set"}
     if not await switch_is_on("amazon_bestsellers"):

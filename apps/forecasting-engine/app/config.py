@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -51,6 +53,21 @@ class Settings(BaseSettings):
     keyword_dynamics_max_phrases: int = 60
     # S3 bucket for the raw data archive (app/raw_archive.py). Empty = off.
     raw_archive_bucket: str = ""
+    # The one market this server reads search data for (a key of MARKETS below), the same as apps/ingestion-engine's MARKET.
+    market: str = "US"
 
+
+@dataclass(frozen=True)
+class Market:
+    location_code: int  # DataForSEO's code for the country
+    google_geo: str  # Google Trends
+    google_hl: str
+    bing: bool  # DataForSEO's Bing data has no India (its location list, checked 2026-10-17)
+
+
+MARKETS = {"US": Market(2840, "US", "en-US", bing=True), "IN": Market(2356, "IN", "en-IN", bing=False)}
 
 settings = Settings()
+if settings.market not in MARKETS:
+    raise RuntimeError(f"Unknown MARKET {settings.market!r}, valid: {sorted(MARKETS)}")
+MARKET = MARKETS[settings.market]

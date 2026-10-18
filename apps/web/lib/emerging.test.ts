@@ -10,7 +10,7 @@ describe("emergingItems", () => {
   const products = [product("Dog Bed", "dog bed", { tiktok: 12.5, instagram: -2 }), product("Lamp", "desk lamp", { instagram: 3 }), product("Mug", "mug", {})];
 
   it("mixes every source, each strongest first, taking turns", () => {
-    const items = emergingItems({ rising, phrases, products, countryLabel: "United States", us: true });
+    const items = emergingItems({ rising, phrases, products, countryLabel: "United States", home: true });
     expect(items.map((i) => `${i.source}:${i.title}`)).toEqual([
       "Google:cooling dog bed", "Amazon:Listing A", "TikTok:dog bed",
       "Google:dog bed for large dogs", "Amazon:Listing D", "Instagram:desk lamp",
@@ -19,7 +19,7 @@ describe("emergingItems", () => {
   });
 
   it("gives each item one line of evidence, and leaves out what did not grow", () => {
-    const items = emergingItems({ rising, phrases, products, countryLabel: "Canada", us: true });
+    const items = emergingItems({ rising, phrases, products, countryLabel: "Canada", home: true });
     const by = (title: string) => items.find((i) => i.title === title)!;
     expect(by("cooling dog bed").evidence).toBe("Google Trends, Canada: searches up 400% on the earlier period");
     expect(by("calming dog bed").evidence).toBe("Google Trends, Canada: a breakout search (over 5,000%)");
@@ -31,7 +31,7 @@ describe("emergingItems", () => {
   });
 
   it("shows Amazon only where its data is for (the US)", () => {
-    expect(emergingItems({ rising: [], phrases, products: [], countryLabel: "India", us: false })).toEqual([]);
+    expect(emergingItems({ rising: [], phrases, products: [], countryLabel: "India", home: false })).toEqual([]);
   });
 
   it("adds the rising searches under the client's phrases (US only), without brands, catalogue words or repeats", () => {
@@ -41,11 +41,11 @@ describe("emergingItems", () => {
       search("dog bed washable", 400, { in_catalogue: true }), search("dog bed cover", 100, { new_words: [] }), search("Dog Bed Orthopedic", 50),
     ] }];
     const titles = (us: boolean, rising = [] as { name: string; value: number; product: string }[]) =>
-      emergingItems({ rising, phrases: withSearches, products: [], countryLabel: "United States", us }).map((i) => i.title);
+      emergingItems({ rising, phrases: withSearches, products: [], countryLabel: "United States", home: us }).map((i) => i.title);
     expect(titles(true)).toEqual(["dog bed xl", "orthopedic dog bed", "Dog Bed Orthopedic"]);
     expect(titles(true, [{ name: "orthopedic dog bed", value: 120, product: "Dog Bed" }])).toEqual(["orthopedic dog bed", "dog bed xl", "Dog Bed Orthopedic"]); // listed once
     expect(titles(false)).toEqual([]);
-    const [xl] = emergingItems({ rising: [], phrases: withSearches, products: [], countryLabel: "United States", us: true });
+    const [xl] = emergingItems({ rising: [], phrases: withSearches, products: [], countryLabel: "United States", home: true });
     expect(xl.evidence).toBe("Google, United States: a breakout search (over 5,000%), seen on 3 recent days");
     expect(xl.related).toBe("Dog Bed");
   });

@@ -47,7 +47,7 @@ MAX_KEYWORD_LENGTH = 100
 
 class ReportRequest(BaseModel):
     keywords: list[str] = Field(min_length=1, max_length=MAX_KEYWORDS)
-    location: Literal["worldwide", "US", "GB", "CA", "AU", "IN", "DE"] = "US"
+    location: Literal["worldwide", "US", "GB", "CA", "AU", "IN", "DE"] = settings.market
     time_range: Literal["past_90_days", "past_12_months", "past_5_years"] = "past_12_months"
 
     @field_validator("keywords")

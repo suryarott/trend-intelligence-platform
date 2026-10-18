@@ -16,8 +16,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import defaultdict
+from datetime import datetime, timezone
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 
 from app.config import settings
 from app.db import fresh_worker_session, set_tenant
@@ -134,6 +135,39 @@ async def regroup_incoherent_trends(apply: bool = False) -> dict:
         await db.commit()
     summary.update(await _drop_retired_trends_from_clients())
     logger.info("trend regroup: %d signals re-embedded, %d trends retired, %d signals released", len(signals), len(retire), released)
+    return summary
+
+
+@celery_app.task(name="app.tasks.trend_cleanup.retire_previous_market_trends_task")
+def retire_previous_market_trends_task(apply: bool = False, since: str | None = None) -> dict:
+    return asyncio.run(retire_previous_market_trends(apply, since))
+
+
+@track_job("retire_previous_market_trends")
+async def retire_previous_market_trends(apply: bool = False, since: str | None = None) -> dict:
+    """Run once when the server's market changes (settings.market): every live trend that got no signal since `since` (ISO time,
+    default now) was built from the previous market's data, so it is retired (status "merged", the market switch noted on it) and
+    every client's mappings and active opportunities on it go, as in the regroup. Its signals stay attached to it, so they are never
+    grouped again. Dry run unless `apply`: the result lists every trend it would retire. Undo: set status back to "validated" on the
+    trends whose attributes carry the note."""
+    cutoff = datetime.fromisoformat(since) if since else datetime.now(timezone.utc)
+    note = {"retired": f"built from the previous market's data before the switch to {settings.market} on {cutoff.date().isoformat()}"}
+    async with fresh_worker_session() as db:
+        newest = select(RawSignal.trend_id, func.max(RawSignal.ingested_at).label("at")).group_by(RawSignal.trend_id).subquery()
+        rows = (await db.execute(
+            select(Trend, newest.c.at).outerjoin(newest, newest.c.trend_id == Trend.id).where(Trend.status != "merged")
+        )).all()
+        retire = [t for t, at in rows if at is None or at < cutoff]
+        summary = {"apply": apply, "market": settings.market, "since": cutoff.isoformat(), "trends_live": len(rows), "trends_retired": len(retire),
+                   "trends": sorted((t.name for t in retire), key=str.lower)}
+        if not apply:
+            return summary
+        for trend in retire:
+            trend.status = "merged"
+            trend.attributes = {**(trend.attributes or {}), **note}
+        await db.commit()
+    summary.update(await _drop_retired_trends_from_clients())
+    logger.info("market switch to %s: %d of %d trends retired", settings.market, len(retire), len(rows))
     return summary
 
 

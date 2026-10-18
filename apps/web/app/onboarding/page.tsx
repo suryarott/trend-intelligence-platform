@@ -15,6 +15,7 @@ import {
   Target,
   Users,
 } from "lucide-react";
+import { MARKET } from "@/lib/market";
 import { getSession } from "@/lib/session";
 import {
   getBusinessProfile,
@@ -48,8 +49,9 @@ const INDUSTRIES = [
 
 // label -> business_profiles.geography codes read by relevance scoring
 // (apps/api/app/tasks/relevance.py::_geography_fit_input). Trend data is
-// US-focused today, so non-US markets score lower on geography fit.
+// collected for this deployment's market (lib/market.ts), so other markets score lower on geography fit.
 const MARKETS: { label: string; geography: string[] }[] = [
+  ...(MARKET.code === "IN" ? [{ label: "India", geography: ["IN"] }] : []),
   { label: "North America (US & CA)", geography: ["US", "CA"] },
   { label: "European Union & UK", geography: ["EU", "UK"] },
   { label: "Asia-Pacific (APAC)", geography: ["APAC"] },
@@ -350,7 +352,7 @@ export default function OnboardingWizardPage() {
               <StepHeader
                 icon={<Target className="h-5 w-5" />}
                 title="Where you sell"
-                subtitle="Used for geography fit. Trend data is US-focused today."
+                subtitle={`Used for geography fit. Trend data covers ${MARKET.country}.`}
               />
               <div className="space-y-2.5">
                 {MARKETS.map((m) => (

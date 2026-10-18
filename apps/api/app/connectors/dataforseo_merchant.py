@@ -31,6 +31,7 @@ from dataclasses import dataclass
 import httpx
 
 from app.config import settings
+from app.pricing_markets import HOME
 from app.raw_archive import archive
 
 API_BASE = "https://api.dataforseo.com/v3/merchant/google"
@@ -97,8 +98,8 @@ class MerchantAPI:
 
     def _location(self) -> dict:
         return {
-            "location_code": settings.dataforseo_merchant_location_code,
-            "language_code": settings.dataforseo_merchant_language_code,
+            "location_code": HOME.location_code,
+            "language_code": HOME.language_code,
             "priority": settings.dataforseo_merchant_priority,
         }
 

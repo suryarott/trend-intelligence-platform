@@ -21,6 +21,7 @@ import {
 } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
 import { formatRelativeTime } from "@/lib/utils";
+import { MARKET } from "@/lib/market";
 
 const MAX_KEYWORDS = 5;
 const COLORS = ["#2dd4bf", "#818cf8", "#fbbf24", "#fb7185", "#38bdf8"];
@@ -171,7 +172,7 @@ function ResearchScreen() {
 
   const [keywords, setKeywords] = useState<string[]>(() => (prefill ? [prefill.slice(0, 100)] : []));
   const [draft, setDraft] = useState("");
-  const [location, setLocation] = useState<ResearchLocation>("US");
+  const [location, setLocation] = useState<ResearchLocation>(MARKET.code);
   const [range, setRange] = useState<ResearchRange>("past_12_months");
   const [result, setResult] = useState<ResearchReport | null>(null);
   const [recent, setRecent] = useState<ResearchReportSummary[]>([]);

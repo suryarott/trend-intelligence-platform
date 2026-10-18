@@ -175,9 +175,9 @@ PRICE_BAND_TAXONOMY = ["budget", "mid", "premium", "luxury"]
 # client's. Single-item taxonomy on purpose: the product doc's own MVP
 # assumption is US-only, geography=US (§12 edge cases) — this is real
 # infrastructure ready for multi-market expansion, not a workaround, but
-# with only one possible label it will always resolve to ["US"] until
-# that assumption changes.
-GEOGRAPHY_TAXONOMY = ["US"]
+# with only one possible label it always resolves to this server's
+# market (settings.market: US or IN).
+GEOGRAPHY_TAXONOMY = [settings.market]  # the market this server collects for
 
 # §18's commercial_intent — classified per raw_signal, cached on the row
 # (see app/tasks/relevance.py) since it never changes for a given signal.

@@ -206,3 +206,13 @@ async def test_off_unless_switched_on_and_capped(seeds, monkeypatch):
 def test_it_runs_weekly_on_monday():
     entry = celery_app.conf.beat_schedule["run-keyword-dynamics-refresh"]
     assert entry["task"] == "app.tasks.run_keyword_dynamics_refresh" and entry["schedule"] == crontab(minute=0, hour=4, day_of_week=1)
+
+
+async def test_in_india_bing_is_not_asked_and_the_keywords_have_no_clicks(seeds, monkeypatch, admin_conn):
+    from app.config import MARKETS
+
+    monkeypatch.setattr(job, "MARKET", MARKETS["IN"])
+    monkeypatch.setattr(job, "LOCATION_CODE", MARKETS["IN"].location_code)
+    out = await job.run_keyword_dynamics_refresh(DAY)
+    assert out["errors"] == [] and FakeClient.calls and not any("bing" in c[0] for c in FakeClient.calls)  # DataForSEO's Bing data has no India
+    assert await admin_conn.fetchval("SELECT count(*) FROM keyword_dynamics WHERE clicks IS NOT NULL") == 0

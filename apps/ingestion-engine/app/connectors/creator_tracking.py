@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 
+from app.config import MARKET
 from app.connectors.apify_social import _parse_instagram, _parse_tiktok, _parse_youtube
 
 QUERY_SET_VERSION = "creator-tracking-2026-10-14"
@@ -26,6 +27,8 @@ ACTORS = {  # platform -> (Actor, raw_signals source, dollar ceiling per run)
     "Instagram": ("apify/instagram-reel-scraper", "apify_instagram", 1.5),
     "YouTube": ("streamers/youtube-channel-scraper", "apify_youtube", 0.6),
 }
+if not MARKET.tiktok:
+    del ACTORS["TikTok"]
 _PARSERS = {"TikTok": _parse_tiktok, "Instagram": _parse_instagram, "YouTube": _parse_youtube}
 
 

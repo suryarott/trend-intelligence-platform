@@ -16,12 +16,12 @@ from datetime import date
 
 import httpx
 
-from app.config import settings
+from app.config import MARKET, settings
 from app.raw_archive import archive
 
 API_BASE = "https://api.dataforseo.com/v3/merchant/amazon/products"
-LOCATION_CODE = 2840  # United States
-LANGUAGE_CODE = "en_US"
+LOCATION_CODE = MARKET.location_code
+LANGUAGE_CODE = MARKET.amazon_language  # en_US reads amazon.com, en_IN amazon.in
 READY, TASK_CREATED = 20000, 20100
 PENDING = {40601, 40602}  # queued or in progress
 POLL_SECONDS = 6

@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import httpx
 
-from app.config import settings
+from app.config import MARKET, settings
 from app.quota import try_reserve
 from app.raw_archive import archive
 from app.search_history import SOURCE, batches, parse_items
 
 API_URL = "https://api.dataforseo.com/v3/dataforseo_labs/google/historical_search_volume/live"
-LOCATION_CODE = 2840  # United States
+LOCATION_CODE = MARKET.location_code
 LANGUAGE_CODE = "en"
 
 

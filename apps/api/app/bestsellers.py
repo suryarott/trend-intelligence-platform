@@ -16,12 +16,14 @@ from pydantic import BaseModel
 from sqlalchemy import String, bindparam, text
 from sqlalchemy.dialects.postgresql import ARRAY
 
-MARKETPLACE = "com"
+from app.pricing_markets import HOME
+
+MARKETPLACE = HOME.amazon_domain.split("amazon.", 1)[1]  # the snapshots' marketplace: "com", "in"; another market's charts never show
 
 
 def amazon_url(asin: str) -> str:
-    """The listing's page on Amazon US (every product link the API returns)."""
-    return f"https://www.amazon.com/dp/{asin}"
+    """The listing's page on this server's Amazon site (every product link the API returns)."""
+    return f"https://{HOME.amazon_domain}/dp/{asin}"
 
 # The two newest snapshot days of every chart (n = 1 is the latest, n = 2 the one before it), for the chosen industries (none chosen = all).
 _NEWEST_TWO = text(

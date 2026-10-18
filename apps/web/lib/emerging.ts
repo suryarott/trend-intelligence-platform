@@ -2,6 +2,7 @@
  *  line of evidence. Sources are not comparable (a search percent is not a sales count), so each is ranked on its own and they take turns. */
 
 import { count } from "@/lib/utils";
+import { MARKET } from "@/lib/market";
 
 export type EmergingSource = "Google" | "Amazon" | "TikTok" | "Instagram";
 export type EmergingItem = { key: string; title: string; source: EmergingSource; related: string; evidence: string; url?: string };
@@ -14,9 +15,9 @@ type Product = { name: string; keyword: string | null; social: { momentum: { gro
 
 const PLATFORM: Record<string, EmergingSource> = { tiktok: "TikTok", instagram: "Instagram" };
 
-/** `us`: the US-only sources (Amazon, and the daily rising searches under the client's phrases) apply to the chosen market. */
-export function emergingItems({ rising, phrases, products, countryLabel, us }: {
-  rising: Rising[]; phrases: Phrase[]; products: Product[]; countryLabel: string; us: boolean;
+/** `home`: the collectors' own sources (Amazon, and the daily rising searches under the client's phrases) apply: the chosen country is the market's. */
+export function emergingItems({ rising, phrases, products, countryLabel, home }: {
+  rising: Rising[]; phrases: Phrase[]; products: Product[]; countryLabel: string; home: boolean;
 }): EmergingItem[] {
   const fromCatalog = [...rising].sort((a, b) => b.value - a.value).map((item): EmergingItem => ({
     key: `google-${item.name}`, title: item.name, source: "Google", related: item.product,
@@ -24,23 +25,23 @@ export function emergingItems({ rising, phrases, products, countryLabel, us }: {
   }));
   // Rising searches that add something new to a phrase (not a brand, not already in the catalogue), as Discover used to list them.
   const seen = new Set(fromCatalog.map((item) => item.title.toLowerCase()));
-  const fromPhrases = (us ? phrases.flatMap((phrase) => (phrase.searches ?? [])
+  const fromPhrases = (home ? phrases.flatMap((phrase) => (phrase.searches ?? [])
     .filter((s) => !s.in_catalogue && s.shares_words && s.new_words.length > 0)
     .map((s) => ({ s, phrase }))) : [])
     .sort((a, b) => b.s.growth_pct - a.s.growth_pct)
     .filter(({ s }) => !seen.has(s.query.toLowerCase()) && seen.add(s.query.toLowerCase()))
     .map(({ s, phrase }): EmergingItem => ({
       key: `rising-${s.query}`, title: s.query, source: "Google", related: phrase.products.join(", ") || phrase.phrase,
-      evidence: `Google, United States: ${s.growth_pct >= 5000 ? "a breakout search (over 5,000%)" : `searches up ${count(s.growth_pct)}%`}, seen on ${s.days_seen} recent day${s.days_seen === 1 ? "" : "s"}`,
+      evidence: `Google, ${MARKET.country}: ${s.growth_pct >= 5000 ? "a breakout search (over 5,000%)" : `searches up ${count(s.growth_pct)}%`}, seen on ${s.days_seen} recent day${s.days_seen === 1 ? "" : "s"}`,
     }));
   const google = [...fromCatalog, ...fromPhrases];
 
-  const sellers = us ? phrases.flatMap((phrase) => phrase.fast_sellers
+  const sellers = home ? phrases.flatMap((phrase) => phrase.fast_sellers
     .filter((s) => s.bought_before && s.bought_past_month > s.bought_before)
     .map((s) => ({ s, phrase, growth: s.bought_past_month / (s.bought_before as number) }))) : [];
   const amazonItems = sellers.sort((a, b) => b.growth - a.growth).map(({ s, phrase }): EmergingItem => ({
     key: `amazon-${s.asin}`, title: s.title, source: "Amazon", related: phrase.products.join(", "), url: s.url,
-    evidence: `Amazon US: ${count(s.bought_past_month)} bought last month, up from ${count(s.bought_before as number)} at least 5 days earlier`,
+    evidence: `${MARKET.amazon}: ${count(s.bought_past_month)} bought last month, up from ${count(s.bought_before as number)} at least 5 days earlier`,
   }));
 
   const social = products.flatMap((p) => Object.entries(p.social?.momentum.growth_pct ?? {})

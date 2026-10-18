@@ -39,7 +39,7 @@ from datetime import date, timezone, datetime
 
 import httpx
 
-from app.config import settings
+from app.config import MARKET, settings
 from app.query_sets import client_keywords
 from app.quota import done_today, mark_done, try_reserve
 from app.raw_archive import archive
@@ -88,7 +88,7 @@ def _plan(done: set[str]) -> tuple[list[str], list[str]]:
 DFS_URL = "https://api.dataforseo.com/v3/keywords_data/google_trends/explore/live"
 DFS_BUDGET_KEY = "google_trends_dataforseo"
 DONE_KEY = "google_trends"
-LOCATION_CODE = 2840  # United States
+LOCATION_CODE = MARKET.location_code
 
 
 def _is_plausible_rising(seed: str, query: str, growth: int) -> bool:
@@ -149,7 +149,7 @@ class GoogleTrendsConnector:
         pytrends_compat.apply()
         from pytrends.request import TrendReq
 
-        self._client = TrendReq(hl="en-US", tz=360, retries=2, backoff_factor=5)
+        self._client = TrendReq(hl=MARKET.google_hl, tz=MARKET.google_tz, retries=2, backoff_factor=5)
         self.cost_usd = 0.0  # real DataForSEO spend this run
         self.dataforseo_calls = 0
 
@@ -252,7 +252,7 @@ class GoogleTrendsConnector:
         return _build_signals(keyword, today, latest, rising, "dataforseo_trends")
 
     def _fetch_keyword(self, keyword: str, today: date) -> list[dict]:
-        self._client.build_payload([keyword], timeframe="now 7-d", geo="US")
+        self._client.build_payload([keyword], timeframe="now 7-d", geo=MARKET.google_geo)
 
         interest_df = self._client.interest_over_time()
         latest = int(interest_df[keyword].iloc[-1]) if not interest_df.empty else None

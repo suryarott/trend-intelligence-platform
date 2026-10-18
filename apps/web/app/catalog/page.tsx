@@ -13,6 +13,7 @@ import { ProductImport } from "@/components/ProductImport";
 import { AlertCircle, ImagePlus, LayoutGrid, List, Loader2, Package, Plus, Search, Trash2, X } from "lucide-react";
 import { ApiError, Product, deleteCatalog, deleteProduct, listProducts, startEnrichmentBatch } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
+import { formatCurrency } from "@/lib/utils";
 
 function statusVariant(status: string): "emerald" | "neutral" | "amber" | "rose" {
   const s = (status || "").toLowerCase();
@@ -157,7 +158,7 @@ export default function CatalogPage() {
       key: "price",
       header: "Price",
       sortable: true,
-      render: (p) => <span className="font-mono text-xs text-white/70">{p.price != null ? `$${p.price.toFixed(2)}` : "—"}</span>,
+      render: (p) => <span className="font-mono text-xs text-white/70">{formatCurrency(p.price)}</span>,
     },
     {
       key: "category",
@@ -349,7 +350,7 @@ export default function CatalogPage() {
                       </div>
                       <p className="font-mono text-[11px] text-white/50">
                         {p.sku ? `SKU ${p.sku}` : "No SKU"}
-                        {p.price != null && <span className="text-white/70"> · ${p.price.toFixed(2)}</span>}
+                        {p.price != null && <span className="text-white/70"> · {formatCurrency(p.price)}</span>}
                       </p>
                       <p className="text-[11px] text-teal-300/80">
                         {categoryLabel(p.category)}

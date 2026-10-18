@@ -63,7 +63,7 @@ from __future__ import annotations
 
 import httpx
 
-from app.config import settings
+from app.config import MARKET, settings
 from app.raw_archive import archive
 from app.quota import try_reserve
 from app.query_sets import active_keywords
@@ -71,11 +71,11 @@ from app.query_sets import active_keywords
 API_URL = "https://api.dataforseo.com/v3/keywords_data/google_ads/search_volume/live"
 SOURCE_NAME = "dataforseo_keywords"
 
-# location_code 2840 = United States — DataForSEO's own docs confirm
+# location_code 2840 = United States, 2356 = India — DataForSEO's own docs confirm
 # this aligns with Google's geographical targeting IDs, the same
 # numeric ID as keyword_planner.py's geoTargetConstants/2840 (just
 # without that resource-name prefix, a plain int here instead).
-LOCATION_CODE = 2840
+LOCATION_CODE = MARKET.location_code
 LANGUAGE_CODE = "en"  # confirmed against DataForSEO's languages reference, not guessed
 
 RECENT_MONTHS = 3  # same month-over-month comparison as keyword_planner.py — see that module for the reasoning

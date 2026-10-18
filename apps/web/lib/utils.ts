@@ -1,4 +1,5 @@
 import { clsx, type ClassValue } from "clsx";
+import { MARKET } from "@/lib/market";
 
 export function cn(...inputs: ClassValue[]): string {
   return clsx(inputs);
@@ -18,11 +19,11 @@ export function formatNumber(num: number | null | undefined, options?: Intl.Numb
   return new Intl.NumberFormat("en-US", options).format(num);
 }
 
-/** "$1,234.56", "£33.99", "A$40.00"; "—" when missing; an unknown currency code reads "40.00 XYZ" instead of throwing. */
-export function formatCurrency(amount: number | null | undefined, currency: string | null = "USD"): string {
+/** "$1,234.56", "£33.99", "A$40.00"; "—" when missing; an unknown currency code reads "40.00 XYZ" instead of throwing. No currency: the market's. */
+export function formatCurrency(amount: number | null | undefined, currency: string | null = MARKET.currency): string {
   if (amount === null || amount === undefined || isNaN(amount)) return "—";
   try {
-    return new Intl.NumberFormat("en-US", { style: "currency", currency: currency || "USD" }).format(amount);
+    return new Intl.NumberFormat("en-US", { style: "currency", currency: currency || MARKET.currency }).format(amount);
   } catch {
     return `${amount.toFixed(2)} ${currency}`;
   }

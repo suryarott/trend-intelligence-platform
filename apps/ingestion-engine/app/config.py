@@ -1,4 +1,5 @@
 import json
+from dataclasses import dataclass
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -144,6 +145,7 @@ class Settings(BaseSettings):
     # Search Engine Land, RetailWire, E-Commerce Times, and Retail Gazette from 2026-10-08)
     # block automated reads and are deliberately not listed.
     news_connector_enabled: bool = True
+    # The US list; another market reads its own (MARKETS below).
     news_feeds_json: str = json.dumps(
         [
             {"name": "Modern Retail", "url": "https://www.modernretail.co/feed/"},
@@ -156,6 +158,8 @@ class Settings(BaseSettings):
     )
 
     # --- cross-connector ----------------------------------------------------
+    # The one market this server collects for (a key of MARKETS below): every collector's country, language and Amazon site.
+    market: str = "US"
     # Which versioned query sets the social collectors search (app/query_sets.py).
     # CSV of category keys; "generic" = the original six seeds.
     ingestion_query_categories: str = "generic"
@@ -168,7 +172,34 @@ class Settings(BaseSettings):
     raw_archive_bucket: str = ""
 
     def news_feeds(self) -> list[dict]:
-        return json.loads(self.news_feeds_json)
+        return list(MARKET.news_feeds) or json.loads(self.news_feeds_json)
 
+
+@dataclass(frozen=True)
+class Market:
+    location_code: int  # DataForSEO's code for the country
+    google_geo: str  # Google Trends
+    google_hl: str
+    google_tz: int  # pytrends: minutes behind UTC
+    amazon_language: str  # DataForSEO's Amazon language, which also picks the Amazon site
+    amazon_domain: str
+    tiktok: bool  # TikTok is banned in India (since 2020): nothing to collect there
+    news_feeds: tuple[dict, ...] = ()
+
+
+MARKETS = {
+    "US": Market(2840, "US", "en-US", 360, "en_US", "www.amazon.com", tiktok=True),
+    # Each feed read 10+ items on 2026-10-17.
+    "IN": Market(2356, "IN", "en-IN", -330, "en_IN", "www.amazon.in", tiktok=False, news_feeds=(
+        {"name": "ET Retail", "url": "https://retail.economictimes.indiatimes.com/rss/topstories"},
+        {"name": "ET Retail E-commerce", "url": "https://retail.economictimes.indiatimes.com/rss/e-commerce"},
+        {"name": "Inc42", "url": "https://inc42.com/feed/"},
+        {"name": "YourStory", "url": "https://yourstory.com/feed"},
+        {"name": "Entrackr", "url": "https://entrackr.com/rss"},
+    )),
+}
 
 settings = Settings()
+if settings.market not in MARKETS:
+    raise RuntimeError(f"Unknown MARKET {settings.market!r}, valid: {sorted(MARKETS)}")
+MARKET = MARKETS[settings.market]

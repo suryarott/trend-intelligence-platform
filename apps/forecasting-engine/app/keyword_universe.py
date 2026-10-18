@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 
 from app.category_keywords import CATEGORY_KEYWORDS
+from app.config import MARKET
 
 # Seeds per category: the hand-picked set the weekly rollup already uses, plus three or four
 # more product nouns each, so one seed cannot dominate a category.
@@ -40,7 +41,7 @@ SEEDS: dict[str, list[str]] = {c: [*kws, *EXTRA_SEEDS.get(c, [])] for c, kws in 
 BANDS: list[tuple[int, int | None, int]] = [(1000, None, 250), (300, 1000, 250), (100, 300, 250)]
 MIN_VOLUME = 100
 INTENTS = ["commercial", "transactional"]
-LOCATION_CODE = 2840  # United States
+LOCATION_CODE = MARKET.location_code
 LANGUAGE_CODE = "en"
 
 # DataForSEO's price for these Labs endpoints: per task, then per row returned.

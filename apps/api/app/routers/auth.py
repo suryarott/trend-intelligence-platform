@@ -23,6 +23,7 @@ from app.config import settings
 from app.db import get_db, set_current_identity, set_tenant
 from app.models import BusinessProfile, Organization, Role, User
 from app.org_status import SUSPENDED, SUSPENDED_DETAIL
+from app.pricing_markets import HOME
 from app.rate_limit import limiter
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -108,7 +109,7 @@ async def signup(
     if role is None:
         raise HTTPException(status_code=500, detail="client_admin role not seeded — check migrations")
 
-    org = Organization(name=payload.organization_name, status="active")
+    org = Organization(name=payload.organization_name, status="active", country=HOME.country, currency=HOME.currency)
     db.add(org)
     await db.flush()  # assigns org.id, visible to the rest of this transaction
 

@@ -7,7 +7,8 @@ import { ProductImage } from "@/components/ProductImage";
 import { ApiError, CreatorPost, CreatorProductLead, Discovery, followCreator, getCreatorDiscovery, getDiscovery, getViralProducts, unfollowCreator, ViralProduct } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
 import { Bookmark, BookmarkCheck, ExternalLink, Flame, Loader2, PackageSearch, Radio, ShoppingBag, Users, Video } from "lucide-react";
-import { count } from "@/lib/utils";
+import { MARKET } from "@/lib/market";
+import { count, formatCurrency } from "@/lib/utils";
 
 type Section = "products" | "creators" | "following";
 
@@ -119,13 +120,13 @@ export default function DiscoverPage() {
           <section className="space-y-3">
             <div>
               <h2 className="flex items-center gap-2 text-lg font-bold text-white"><ShoppingBag className="h-4 w-4 text-teal-300" />Products appearing in your catalog searches</h2>
-              <p className="mt-1 text-sm text-white/45">Amazon US listings found for searches matched to your catalog. Best-seller labels and Amazon’s rounded monthly sales are source signals, not proof of profit or a recommendation to stock.</p>
+              <p className="mt-1 text-sm text-white/45">{MARKET.amazon} listings found for searches matched to your catalog. Best-seller labels and Amazon’s rounded monthly sales are source signals, not proof of profit or a recommendation to stock.</p>
             </div>
             {loading ? <LoadingCards /> : productLeads.length ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{productLeads.map(({ product, phrase }) => <GlassCard key={`${product.asin}-${phrase.phrase}`} className="p-4">
               <div className="flex items-start justify-between gap-3"><ProductImage src={product.image_url} category={null} alt="" contain className="h-14 w-14 shrink-0 rounded-lg" iconClassName="h-5 w-5" /><div className="min-w-0 flex-1"><div className="font-semibold leading-5 text-white">{product.title}</div><div className="mt-1 text-xs text-white/40">Matched search: {phrase.phrase}</div></div><div className="flex flex-wrap justify-end gap-1">{product.fast_seller && <span className="rounded-lg bg-teal-400/10 px-2 py-1 text-[10px] font-mono text-teal-200">FAST SELLER</span>}{product.best_seller && <span className="rounded-lg bg-amber-400/10 px-2 py-1 text-[10px] font-mono text-amber-200">BEST SELLER</span>}{product.amazon_choice && <span className="rounded-lg bg-indigo-400/10 px-2 py-1 text-[10px] font-mono text-indigo-200">AMAZON’S CHOICE</span>}</div></div>
-              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-white/[0.06] pt-3 text-xs text-white/55">{product.bought_past_month !== null && <span className="text-teal-200">{count(product.bought_past_month)} bought last month</span>}{product.rank !== null && <span>Search rank #{product.rank}</span>}{product.reviews !== null && <span>{count(product.reviews)} reviews</span>}{product.price !== null && <span>${product.price.toFixed(2)}</span>}<a href={product.url} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 text-white/65 hover:text-teal-200">View listing <ExternalLink className="h-3 w-3" /></a></div>
+              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-white/[0.06] pt-3 text-xs text-white/55">{product.bought_past_month !== null && <span className="text-teal-200">{count(product.bought_past_month)} bought last month</span>}{product.rank !== null && <span>Search rank #{product.rank}</span>}{product.reviews !== null && <span>{count(product.reviews)} reviews</span>}{product.price !== null && <span>{formatCurrency(product.price)}</span>}<a href={product.url} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 text-white/65 hover:text-teal-200">View listing <ExternalLink className="h-3 w-3" /></a></div>
             </GlassCard>)}</div> : <EmptyState>
-              No recent Amazon US search results are available for your {data?.tracked ?? 0} catalog {data?.tracked === 1 ? "search phrase" : "search phrases"}. Listings will appear after the marketplace collector has saved a snapshot. The stricter fast-seller badge requires at least 10 listings with both sales and review counts; other matched listings can still appear here without that badge.
+              No recent {MARKET.amazon} search results are available for your {data?.tracked ?? 0} catalog {data?.tracked === 1 ? "search phrase" : "search phrases"}. Listings will appear after the marketplace collector has saved a snapshot. The stricter fast-seller badge requires at least 10 listings with both sales and review counts; other matched listings can still appear here without that badge.
             </EmptyState>}
           </section>
 

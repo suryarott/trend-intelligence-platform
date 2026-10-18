@@ -26,7 +26,7 @@ from datetime import date, datetime, timezone
 
 import httpx
 
-from app.config import settings
+from app.config import MARKET, settings
 from app.connectors.apify_social import (  # noqa: F401 — ApifyBudgetReached is re-exported for callers
     API_BASE, COST_SETTLE_SECONDS, POLL_WAIT_SECONDS, ApifyBudgetReached, _read, _run_actor, check_monthly_budget,
 )
@@ -190,9 +190,9 @@ async def collect(hashtags: list[str], today: date | None = None, include_trendi
         jobs: list[tuple[str, str, dict, int, list[str]]] = []
         for chunk in _chunks(hashtags, IG_CHUNK):
             jobs.append(("instagram", IG_ACTOR, {"hashtags": chunk}, len(chunk), chunk))
-        for chunk in _chunks(hashtags, TIKTOK_CHUNK):
+        for chunk in _chunks(hashtags, TIKTOK_CHUNK) if MARKET.tiktok else ():
             jobs.append(("tiktok", TIKTOK_ACTOR, {"mode": "specificHashtags", "hashtags": chunk, "period": 7, "countryCode": "US", "maxItems": len(chunk)}, len(chunk), chunk))
-        if include_trending:
+        if include_trending and MARKET.tiktok:
             jobs.append(("tiktok_trending", TRENDS_ACTOR, {"countries": ["US"], "periods": ["7"], "scanAllIndustries": True, "maxResults": TRENDING_MAX_ROWS}, TRENDING_MAX_ROWS, []))
 
         semaphore = asyncio.Semaphore(settings.apify_max_concurrent_runs)

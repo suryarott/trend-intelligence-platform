@@ -29,6 +29,7 @@ import re
 from app.bestsellers import ChartOut, amazon_url
 from app.price_events import money
 from app.price_position import usable_offers
+from app.pricing_markets import HOME
 from app.upside import CHART_MOVE  # places climbed that count as a move
 
 MARKDOWN_MIN_PCT = 5.0  # a "was" price only a few cents higher is not a deal
@@ -37,9 +38,10 @@ PER_PRODUCT = 5  # deals shown per product, deepest first
 HIGH_BOUGHT = 1000  # Amazon's "1K+ bought in past month": enough demand on its own
 OUTSIDE_SHOWN = 30
 
-_PAY = re.compile(r"you pay \$\s*([\d,]+(?:\.\d+)?)", re.I)
+_MONEY = r"(?:\$|₹|rs\.?)\s*"  # amazon.com and amazon.in
+_PAY = re.compile(rf"you pay {_MONEY}([\d,]+(?:\.\d+)?)", re.I)
 _SAVE_PCT = re.compile(r"save\s+(\d+(?:\.\d+)?)\s*%", re.I)
-_SAVE_AMOUNT = re.compile(r"save\s+\$\s*([\d,]+(?:\.\d+)?)", re.I)
+_SAVE_AMOUNT = re.compile(rf"save\s+{_MONEY}([\d,]+(?:\.\d+)?)", re.I)
 _DEAL_WORDS = ("deal", "coupon", "% off", "discount", "sale")
 PROMO_KINDS = ("coupon", "save", "prime", "deal")  # promotions that come and go, as opposed to a new list price
 
@@ -114,7 +116,7 @@ def amazon_deals(previous: list[dict], latest: list[dict], skip_asins: set[str] 
     """Discounted comparable listings in the newest Amazon snapshot of a phrase (rows: asin, title, price, special_offers), deepest first.
     `skip_asins` are the client's own listings."""
     priced = [r for r in latest if r.get("price") and r.get("asin") not in skip_asins]
-    _, kept, _ = usable_offers([{**r, "price": float(r["price"]), "currency": "USD"} for r in priced])
+    _, kept, _ = usable_offers([{**r, "price": float(r["price"]), "currency": HOME.currency} for r in priced])
     before = {r["asin"]: r for r in previous}
     out: list[dict] = []
     for row in kept:
@@ -128,7 +130,7 @@ def amazon_deals(previous: list[dict], latest: list[dict], skip_asins: set[str] 
         else:
             continue
         out.append({"source": "amazon", "asin": row["asin"], "kind": kind, "seller": None, "title": row.get("title"), "url": amazon_url(row["asin"]), "image_url": row.get("image_url"),
-                    "price": price, "was_price": was, "deal_price": deal_price, "pct": pct, "label": label, "currency": "USD", "lasting": lasting})
+                    "price": price, "was_price": was, "deal_price": deal_price, "pct": pct, "label": label, "currency": HOME.currency, "lasting": lasting})
     return sorted(out, key=lambda d: -(d["pct"] or 0))
 
 
@@ -212,7 +214,7 @@ def chart_deals(chart: ChartOut, labels: dict[str, list[str]], skip_asins: set[s
             continue
         demand = f"new on the {chart.label} chart at #{item.rank}" if item.new_on_chart else f"up {item.change} places to #{item.rank} on the {chart.label} chart"
         out.append({"source": "best_sellers", "asin": item.asin, "seller": None, "title": item.title, "url": item.url, "image_url": item.image_url, "price": item.price,
-                    "currency": "USD", "lasting": False, **deal, "where": f"{chart.label} Best Sellers", "demand": demand[0].upper() + demand[1:], "rising": True})
+                    "currency": HOME.currency, "lasting": False, **deal, "where": f"{chart.label} Best Sellers", "demand": demand[0].upper() + demand[1:], "rising": True})
     return out
 
 

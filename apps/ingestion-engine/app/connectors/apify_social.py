@@ -52,7 +52,7 @@ from typing import Callable
 
 import httpx
 
-from app.config import settings
+from app.config import MARKET, settings
 from app.db import enabled_in_admin
 from app.query_sets import QUERY_SET_VERSION, active_subreddits, client_keywords, social_hashtags, social_keywords
 from app.quota import try_reserve
@@ -526,6 +526,8 @@ class ApifySocialConnector:
         self.platforms = [PLATFORMS[key] for key in keys]
         if settings.apify_client_keywords_only:
             self.platforms = [p for p in self.platforms if p.client_linked]
+        if not MARKET.tiktok:
+            self.platforms = [p for p in self.platforms if p.key != "tiktok"]
         self.monthly_usage_usd: float | None = None
 
     async def drop_disabled_platforms(self) -> list[str]:

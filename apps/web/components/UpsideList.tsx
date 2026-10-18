@@ -6,6 +6,7 @@ import { GlassCard } from "@/components/GlassCard";
 import { ProductImage } from "@/components/ProductImage";
 import { ApiError, downloadUpsideCsv, getUpside, Upside, UpsideChecks, UpsideItem, UpsideMeasurement } from "@/lib/api";
 import { count, formatCurrency } from "@/lib/utils";
+import { MARKET } from "@/lib/market";
 
 const PLATFORM: Record<string, string> = { tiktok: "TikTok", instagram: "Instagram" };
 const SHOWN = 12;
@@ -155,7 +156,7 @@ export function UpsideList({ token }: { token: string }) {
                 <ProductImage src={item.image_url} category={null} alt="" contain className="h-16 w-16 shrink-0 rounded-lg" iconClassName="h-6 w-6" />
                 <div className="min-w-0 flex-1">
                   <a href={item.url} target="_blank" rel="noopener noreferrer" title={item.title} className="line-clamp-2 text-sm font-semibold leading-5 text-white hover:text-teal-200">{item.title} <ExternalLink className="inline h-3 w-3" /></a>
-                  <p className="mt-1 text-[11px] text-white/40">{item.phrase ? `Found under “${item.phrase}”` : item.chart ? `On the ${item.chart} Best Sellers chart` : "Amazon US"}{item.price != null ? ` · ${formatCurrency(item.price)}` : ""}</p>
+                  <p className="mt-1 text-[11px] text-white/40">{item.phrase ? `Found under “${item.phrase}”` : item.chart ? `On the ${item.chart} Best Sellers chart` : MARKET.amazon}{item.price != null ? ` · ${formatCurrency(item.price)}` : ""}</p>
                   <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-white/45">
                     <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${STAGE_STYLE[item.stage]}`}>{item.stage}</span>
                     <span>{item.stage_reason}</span>

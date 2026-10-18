@@ -27,14 +27,14 @@ from __future__ import annotations
 
 import httpx
 
-from app.config import settings
+from app.config import MARKET, settings
 from app.quota import try_reserve
 from app.raw_archive import archive
 
 API_URL = "https://api.dataforseo.com/v3/keywords_data/clickstream_data/bulk_search_volume/live"
 SOURCE_NAME = "dataforseo_clickstream_bulk"
 
-LOCATION_CODE = 2840  # United States — same code apps/ingestion-engine's connectors use
+LOCATION_CODE = MARKET.location_code
 LANGUAGE_CODE = "en"
 
 # §4's "always request max batch size" — this endpoint's own ceiling.

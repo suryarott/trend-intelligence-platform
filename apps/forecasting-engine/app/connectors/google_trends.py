@@ -24,13 +24,13 @@ from datetime import date
 
 import httpx
 
-from app.config import settings
+from app.config import MARKET, settings
 from app.quota import try_reserve
 from app.raw_archive import archive
 
 URL = "https://api.dataforseo.com/v3/keywords_data/google_trends/explore/live"
 READY = 20000
-LOCATION_CODE = 2840  # United States, like the other connectors
+LOCATION_CODE = MARKET.location_code
 TIME_RANGE = "past_5_years"  # weekly points, same price as 12 months, and gives year-over-year
 
 _last_pytrends_call = 0.0
@@ -87,8 +87,8 @@ def _pytrends_sync(keyword: str) -> tuple[list[tuple[date, int]], list[dict]]:
     pytrends_compat.apply()
     from pytrends.request import TrendReq  # imported here: only the fallback needs pandas/pytrends
 
-    client = TrendReq(hl="en-US", tz=0, timeout=(10, 30))
-    client.build_payload([keyword], timeframe="today 5-y", geo="US")
+    client = TrendReq(hl=MARKET.google_hl, tz=0, timeout=(10, 30))
+    client.build_payload([keyword], timeframe="today 5-y", geo=MARKET.google_geo)
     frame = client.interest_over_time()
     if frame.empty:
         return [], []

@@ -21,17 +21,23 @@ class Market:
     location_code: int
     language_code: str
     currency: str
+    amazon_domain: str
 
 
 MARKETS = {
     m.country: m
     for m in (
-        Market("US", 2840, "en", "USD"),
-        Market("UK", 2826, "en", "GBP"),
-        Market("IN", 2356, "en", "INR"),
-        Market("DE", 2276, "de", "EUR"),
+        Market("US", 2840, "en", "USD", "www.amazon.com"),
+        Market("UK", 2826, "en", "GBP", "www.amazon.co.uk"),
+        Market("IN", 2356, "en", "INR", "www.amazon.in"),
+        Market("DE", 2276, "de", "EUR", "www.amazon.de"),
     )
 }
+
+# The market this server collects for (settings.market). Only US and IN have collectors set up (the engines' MARKETS).
+if settings.market not in ("US", "IN"):
+    raise RuntimeError(f"Unknown MARKET {settings.market!r}, valid: ['IN', 'US']")
+HOME = MARKETS[settings.market]
 
 
 def enabled_markets() -> list[str]:

@@ -47,7 +47,7 @@ function KeywordTable({ rows, google }: { rows: KeywordRow[]; google: boolean })
               <td className={`${TD} text-white/90`}>{row.keyword}{row.surging && <span className="ml-2 rounded-full bg-emerald-500/15 px-1.5 text-[10px] text-emerald-200">surging</span>}</td>
               <td className={`${TD} font-mono`}>{count(row.search_volume)}</td>
               <td className={TD}><Change row={row} /></td>
-              {google && <><td className={TD}>{row.intent ?? "—"}</td><td className={`${TD} font-mono`}>{row.difficulty ?? "—"}</td><td className={`${TD} font-mono`}>{formatCurrency(row.cpc)}</td></>}
+              {google && <><td className={TD}>{row.intent ?? "—"}</td><td className={`${TD} font-mono`}>{row.difficulty ?? "—"}</td><td className={`${TD} font-mono`}>{formatCurrency(row.cpc, "USD")}</td></>}
               <td className={`${TD} whitespace-nowrap`}>{clicksLine(row)}</td>
             </tr>
           ))}

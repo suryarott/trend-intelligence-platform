@@ -33,6 +33,21 @@ prints it) and run the script again. A migration that already ran is not undone 
 `docker restart` does not re-read `apps/*/.env`. After editing an env file run the script (or
 `docker-compose -f docker-compose.aws.yml --profile tls up -d --force-recreate <service>`).
 
+## Switching the market (US or IN)
+
+The server serves one market. To switch:
+
+1. Set `MARKET=IN` in `apps/api/.env`, `apps/ingestion-engine/.env` and `apps/forecasting-engine/.env`, and add `IN` to
+   `COMPETITOR_PRICING_MARKETS` in `apps/api/.env`. Run the script (a recreate is needed, see above).
+2. Retire the trends built from the old market's data, dry run first:
+   `docker exec -w /app trend-intelligence-platform-aws-worker-1 celery -A app.worker:celery_app call app.tasks.trend_cleanup.retire_previous_market_trends_task`,
+   read the result in Admin -> Monitoring, then the same with `--kwargs '{"apply": true}'`.
+3. Set `NEXT_PUBLIC_MARKET=IN` in the Vercel project and redeploy the web app.
+
+Clients signing up afterwards get the market's country and currency; existing clients keep theirs. Cached search figures for a
+phrase refresh within a week (the seasonal flag within 25 days). In India TikTok is not collected and the Amazon Best Sellers
+charts are skipped.
+
 ## Logs and disk
 
 Every container keeps at most 30 MB of logs (3 files of 10 MB). Logs are lost when a container is
