@@ -211,24 +211,36 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
                       </div>
                     </div>
 
-                    {opportunity.status === "active" && (
-                      <div className="flex items-center gap-3 pt-2 border-t border-white/[0.06]">
-                        <button
-                          disabled={actionPending}
-                          onClick={handleAct}
-                          className="px-4 py-2 rounded-xl bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-xs font-semibold hover:bg-emerald-500/25 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-                        >
-                          Act on Opportunity
-                        </button>
-                        <button
-                          disabled={actionPending}
-                          onClick={handleDismiss}
-                          className="px-4 py-2 rounded-xl bg-white/[0.04] text-white/60 border border-white/[0.1] text-xs font-semibold hover:bg-white/[0.08] transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-                        >
-                          Dismiss
-                        </button>
+                    {opportunity.status === "active" ? (
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-white/[0.06]">
+                        <div className="flex items-center gap-3">
+                          <button
+                            disabled={actionPending}
+                            onClick={handleAct}
+                            title="Mark this opportunity as accepted and actively in execution"
+                            className="px-4 py-2 rounded-xl bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-xs font-semibold hover:bg-emerald-500/25 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            Act on Opportunity
+                          </button>
+                          <button
+                            disabled={actionPending}
+                            onClick={handleDismiss}
+                            title="Dismiss this recommendation"
+                            className="px-4 py-2 rounded-xl bg-white/[0.04] text-white/60 border border-white/[0.1] text-xs font-semibold hover:bg-white/[0.08] transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-white/40">
+                          Clicking <strong>Act</strong> confirms your team is executing on this recommendation (testing supply, launching a campaign, or stocking).
+                        </p>
                       </div>
-                    )}
+                    ) : opportunity.status === "acted" ? (
+                      <div className="flex items-center gap-2 pt-2 border-t border-white/[0.06] text-xs text-emerald-300/80">
+                        <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                        <span>This opportunity is marked as <strong>Acted</strong>: accepted into your team's execution workflow.</span>
+                      </div>
+                    ) : null}
 
                     <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-4 border-t border-white/[0.06]">
                       <span className="text-xs text-white/50">
