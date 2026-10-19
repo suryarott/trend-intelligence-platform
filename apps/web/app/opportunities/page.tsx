@@ -128,7 +128,8 @@ export default function OpportunitiesKanbanPage() {
             return (
               <div
                 key={col.action}
-                className="flex flex-col min-w-[260px] rounded-2xl bg-[#0a0e17]/80 border border-white/[0.08] p-3 space-y-3"
+                id={col.action.toLowerCase()}
+                className="flex flex-col min-w-[260px] rounded-2xl bg-[#0a0e17]/80 border border-white/[0.08] p-3 space-y-3 scroll-mt-6"
               >
                 {/* Column Header */}
                 <div className="flex items-center justify-between px-2 py-1.5 border-b border-white/[0.06]">
