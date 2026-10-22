@@ -26,7 +26,10 @@ from sqlalchemy import select
 from app.db import fresh_worker_session, set_tenant
 from app.email import EmailDeliveryError, EmailNotConfiguredError, app_url, org_notification_recipients, send_email
 from app.jobs import track_job
-from app.models import GeneratedReport, Opportunity, ScheduledReport, Trend, TrendRelevanceScore
+from app.market_trend import search_keyword
+from app.market_watchlist import WATCH_STATUS
+from app.models import GeneratedReport, Opportunity, Product, ScheduledReport, Trend, TrendRelevanceScore
+from app.rank_tracking import EMAIL_GAP_DAYS, EMAIL_MOVE, ListingRank, listing_ranks
 from app.org_status import active_organization_ids
 from app.routers.discovery import discovery_for_client
 from app.routers.forecasting import buy_list_for_client
@@ -108,7 +111,8 @@ async def _generate_and_record(organization_id: uuid.UUID | str, scheduled_repor
         news = await _news_section(db, period_start)
         rising = await _rising_section(db)
         orders = await _orders_section(db)
-        content = _render_html(period_start, period_end, rows, news, rising, orders)
+        moves = await _ranks_section(db)
+        content = _render_html(period_start, period_end, rows, news, rising, orders, moves)
         email_status = await _send_report_email(db, org_uuid, content)
         report = GeneratedReport(
             organization_id=org_uuid,
@@ -177,6 +181,30 @@ async def _orders_section(db) -> list[dict]:
     return [i for i in items if i["urgency"] in ("now", "this_week")]
 
 
+async def _ranks_section(db) -> list[tuple[str, ListingRank]]:
+    """(phrase, rank) for the client's Amazon listings that moved EMAIL_MOVE places or more since about a week ago, or dropped out of the
+    results, biggest move first. An extra like the others: a failure leaves it out."""
+    try:
+        async with db.begin_nested():
+            phrases: dict[str, list] = {}
+            for p in (await db.execute(select(Product).where(Product.status != WATCH_STATUS))).scalars().all():
+                if phrase := search_keyword(p):
+                    phrases.setdefault(phrase, []).append(p)
+            found = await listing_ranks(db, phrases, gap_days=EMAIL_GAP_DAYS)
+    except Exception:  # noqa: BLE001
+        logger.exception("digest: rank moves section left out")
+        return []
+    moves = [(ph, r) for ph, ranks in found.items() for r in ranks
+             if (r.change is not None and abs(r.change) >= EMAIL_MOVE) or (r.rank is None and r.rank_before is not None)]
+    return sorted(moves, key=lambda m: -abs(m[1].change if m[1].change is not None else m[1].depth))
+
+
+def _rank_text(r: ListingRank) -> str:
+    if r.rank is None:
+        return f"dropped out of the top {r.depth} (was #{r.rank_before})"
+    return f"{'up' if r.change > 0 else 'down'} {abs(r.change)} places to #{r.rank} (was #{r.rank_before})"
+
+
 def _growth_text(pct: int) -> str:
     return "5,000%+" if pct >= 5000 else f"{pct:,}%"  # Google's "Breakout" is more than 5000%
 
@@ -206,7 +234,7 @@ def _supplier_lines(orders: list[dict]) -> str:
     return f"<p><strong>By supplier</strong></p><ul>{lines}</ul>"
 
 
-def _render_html(period_start: datetime, period_end: datetime, rows: list, news: list = (), rising: list = (), orders: list = ()) -> str:
+def _render_html(period_start: datetime, period_end: datetime, rows: list, news: list = (), rising: list = (), orders: list = (), moves: list = ()) -> str:
     if not rows:
         body = "<p>No new opportunities in this period.</p>"
     else:
@@ -228,6 +256,9 @@ def _render_html(period_start: datetime, period_end: datetime, rows: list, news:
         )
         more = f"<p>…and {len(orders) - _ORDERS_IN_DIGEST} more.</p>" if len(orders) > _ORDERS_IN_DIGEST else ""
         sections += f"<h2>Orders to place this week</h2><ul>{items}</ul>{more}{_supplier_lines(orders)}{_open('/buy-list', 'Open your Buy List')}"
+    if moves:
+        items = "".join(f"<li><strong>{html.escape(r.product)}</strong> under “{html.escape(ph)}”: {_rank_text(r)}</li>" for ph, r in moves)
+        sections += f"<h2>Your Amazon ranks moved</h2><ul>{items}</ul>{_open('/keywords', 'See your ranks on Keywords')}"
     sections += f"<h2>New opportunities</h2>{body}{_open('/opportunities', 'Open your opportunities')}"
     if rising:
         items = "".join(

@@ -1969,6 +1969,20 @@ export interface PhraseKeywords {
   captured_on: string | null;
   google: KeywordRow[];
   amazon: KeywordRow[];
+  ranks: ListingRank[]; // where the client's own Amazon listings rank under this phrase
+}
+
+/** One of the client's listings (matched by ASIN) in the newest Amazon search results for a phrase. */
+export interface ListingRank {
+  product_id: string;
+  product: string;
+  asin: string;
+  captured_on: string;
+  rank: number | null; // null: not in that day's results
+  depth: number; // how many results that day went down to
+  before_on: string | null; // the capture about four weeks earlier
+  rank_before: number | null;
+  change: number | null; // places moved up (positive) or down (negative)
 }
 
 export interface SurgingKeyword extends KeywordRow {

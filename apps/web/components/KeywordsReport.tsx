@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Copy, Loader2, PenLine, TrendingUp } from "lucide-react";
 import { GlassCard } from "@/components/GlassCard";
-import { ApiError, getKeywords, KeywordRow, Keywords, ListingCopy, PhraseKeywords, writeListingCopy } from "@/lib/api";
+import { ApiError, getKeywords, KeywordRow, Keywords, ListingCopy, ListingRank, PhraseKeywords, writeListingCopy } from "@/lib/api";
 import { count, formatCurrency } from "@/lib/utils";
 
 /** 22 → "+22%"; a percent value, not a share. */
@@ -75,6 +75,30 @@ function CopyPanel({ copy }: { copy: ListingCopy }) {
   );
 }
 
+/** "#8 on Amazon, up 22 since Sep 23", or "Not in the top 54" — a listing missing from the results is never rank 0. */
+export function rankLine(r: ListingRank): string {
+  if (r.rank === null) return `Not in the top ${r.depth} on Amazon`;
+  const move = r.change === null || r.before_on === null ? "" : r.change === 0 ? `, same as ${r.before_on}` : `, ${r.change > 0 ? "up" : "down"} ${Math.abs(r.change)} since ${r.before_on}`;
+  return `#${r.rank} on Amazon${move}`;
+}
+
+function Ranks({ ranks }: { ranks: ListingRank[] }) {
+  if (ranks.length === 0) return null;
+  return (
+    <div className="mx-5 mt-3 rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2">
+      <p className="text-[11px] font-medium text-white/55">Your listings in Amazon search <span className="font-normal text-white/35">· read {ranks[0].captured_on}</span></p>
+      <ul className="mt-1 space-y-0.5 text-xs">
+        {ranks.map((r) => (
+          <li key={r.asin} className="flex flex-wrap justify-between gap-x-3">
+            <span className="text-white/75">{r.product} <span className="font-mono text-[10px] text-white/30">{r.asin}</span></span>
+            <span className={`tabular-nums ${r.rank === null ? "text-white/45" : r.change !== null && r.change > 0 ? "text-teal-300" : r.change !== null && r.change < 0 ? "text-rose-300" : "text-white/75"}`}>{rankLine(r)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function PhraseCard({ phrase, token }: { phrase: PhraseKeywords; token: string }) {
   const [copy, setCopy] = useState<ListingCopy | null>(null);
   const [writing, setWriting] = useState(false);
@@ -100,6 +124,7 @@ function PhraseCard({ phrase, token }: { phrase: PhraseKeywords; token: string }
           </button>
         )}
       </div>
+      <Ranks ranks={phrase.ranks ?? []} />
       {writing && <p className="mx-5 mt-3 text-xs text-white/50">Writing… this can take up to a minute.</p>}
       {error && <p className="mx-5 mt-3 text-xs text-rose-300">{error}</p>}
       {phrase.captured_on === null ? (

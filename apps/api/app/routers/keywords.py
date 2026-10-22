@@ -19,6 +19,7 @@ from app.llm import get_llm_client
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.models import KeywordDynamic, Product
+from app.rank_tracking import ListingRank, listing_ranks
 
 router = APIRouter(prefix="/keywords", tags=["keywords"])
 WINDOW_DAYS = 60  # captures older than this are not shown
@@ -52,6 +53,7 @@ class PhraseKeywords(BaseModel):
     captured_on: date | None
     google: list[KeywordRow]
     amazon: list[KeywordRow]
+    ranks: list[ListingRank] = []  # where the client's own Amazon listings rank under this phrase (app/rank_tracking.py)
 
 
 class SurgingKeyword(KeywordRow):
@@ -84,17 +86,20 @@ def keyword_row(r, previous_volume: int | None = None, previous_on: date | None 
 
 
 async def _client_phrases(db: AsyncSession) -> dict[str, dict]:
-    """{phrase: {kind, products, product_ids}} for the client's catalogue products, then its market ideas. Catalogue products come first
-    in each phrase's lists, so the page's "Write listing copy" (product_ids[0]) is always for a product the client sells."""
+    """{phrase: {kind, products, product_ids, own}} for the client's catalogue products, then its market ideas (`own`: the catalogue
+    products themselves). Catalogue products come first in each phrase's lists, so the page's "Write listing copy" (product_ids[0]) is
+    always for a product the client sells."""
     out: dict[str, dict] = {}
     for p in (await db.execute(select(Product).order_by(Product.status == WATCH_STATUS, Product.created_at))).scalars().all():
         phrase = search_keyword(p)
         if not phrase:
             continue
         # catalogue products come first, so a phrase the client sells is a product phrase even if it is also an idea
-        entry = out.setdefault(phrase, {"kind": "idea" if p.status == WATCH_STATUS else "product", "products": [], "product_ids": []})
+        entry = out.setdefault(phrase, {"kind": "idea" if p.status == WATCH_STATUS else "product", "products": [], "product_ids": [], "own": []})
         entry["products"].append(p.name)
         entry["product_ids"].append(str(p.id))
+        if p.status != WATCH_STATUS:
+            entry["own"].append(p)
     return out
 
 
@@ -106,6 +111,7 @@ async def keywords(current_user: CurrentUser = Depends(get_current_user), db: As
     by_phrase: dict[str, dict[date, list]] = defaultdict(lambda: defaultdict(list))
     for r in rows:
         by_phrase[r.phrase][r.captured_on].append(r)
+    ranks = await listing_ranks(db, {ph: info["own"] for ph, info in phrases.items()})
     out: list[PhraseKeywords] = []
     surging: list[SurgingKeyword] = []
     for phrase, info in phrases.items():
@@ -116,7 +122,8 @@ async def keywords(current_user: CurrentUser = Depends(get_current_user), db: As
         made = [keyword_row(r, before.get((r.marketplace, r.keyword)), previous_on) for r in days[newest]] if newest else []
         made.sort(key=lambda row: -(row.search_volume or 0))
         out.append(PhraseKeywords(phrase=phrase, kind=info["kind"], products=info["products"], product_ids=info["product_ids"], captured_on=newest,
-                                  google=[m for m in made if m.marketplace == "google"], amazon=[m for m in made if m.marketplace == "amazon"]))
+                                  google=[m for m in made if m.marketplace == "google"], amazon=[m for m in made if m.marketplace == "amazon"],
+                                  ranks=ranks.get(phrase, [])))
         surging += [SurgingKeyword(**m.model_dump(), phrase=phrase) for m in made if m.surging]
     surging.sort(key=lambda s: (-(s.change_pct or 0), -(s.search_volume or 0)))
     out.sort(key=lambda p: (p.captured_on is None, p.kind != "product", p.phrase))
