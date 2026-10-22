@@ -255,3 +255,22 @@ async def test_an_analysis_that_cannot_start_does_not_fail_the_catalog_import(ad
         assert any(n["severity"] == "warning" and "Analyse again" in n["message"] for n in notes)  # and the client is told
     finally:
         await admin_conn.execute("DELETE FROM catalog_uploads WHERE organization_id = $1", org_id)
+
+
+async def test_the_catalogue_takes_a_supplier_column_and_a_blank_keeps_the_old_one(admin_conn, make_org):
+    from app.catalog_fields import clean_supplier
+
+    assert clean_supplier("  Acme   Sports ") == "Acme Sports" and clean_supplier("") is None and clean_supplier(None) is None
+    with pytest.raises(ValueError):
+        clean_supplier("x" * 121)
+    assert catalog_task.canonical_header("Vendor") == "supplier"
+    org_id = await make_org()
+    try:
+        first = await _upload(admin_conn, "catalog_uploads", org_id, "SKU,Product Name,Vendor\nSUP-1,Cork Yoga Mat,Acme Sports\n", catalog_task._parse_catalog_csv)
+        assert first["success_count"] == 1
+        sql = "SELECT i.supplier FROM products p JOIN product_inventory i ON i.product_id = p.id WHERE p.organization_id = $1 AND p.sku = 'SUP-1'"
+        assert await admin_conn.fetchval(sql, org_id) == "Acme Sports"
+        await _upload(admin_conn, "catalog_uploads", org_id, "SKU,Product Name,Supplier,Current Stock\nSUP-1,Cork Yoga Mat,,40\n", catalog_task._parse_catalog_csv)
+        assert await admin_conn.fetchval(sql, org_id) == "Acme Sports"  # blank = not provided
+    finally:
+        await admin_conn.execute("DELETE FROM catalog_uploads WHERE organization_id = $1", org_id)

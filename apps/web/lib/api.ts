@@ -312,6 +312,7 @@ export interface ProductInventory {
   lead_time_days: number | null;
   safety_stock_days: number;
   moq: number;
+  supplier: string | null;
 }
 
 export function getProductInventory(token: string, productId: string) {
@@ -1521,6 +1522,7 @@ export interface BuyListItem {
   weeks_of_cover: number | null;
   risk_level: "CRITICAL" | "WARNING" | "OK";
   lead_time_days: number | null;
+  supplier: string | null;
   recommended_qty: number;
   order_qty: number;
   order_by: string | null;
@@ -1564,14 +1566,16 @@ export function getOverrides(token: string) {
   return request<{ summary: { total: number; evaluated: number; override_closer: number; recommendation_closer: number; same: number; pending: number }; items: OverrideEntry[] }>("/buy-list/overrides", { token });
 }
 
-/** The buy list as a spreadsheet. A plain link cannot send the sign-in token, so the file is fetched and saved from the page. */
-export async function downloadBuyListCsv(token: string): Promise<void> {
-  const res = await fetch(`${API_URL}/buy-list/export.csv`, { headers: { Authorization: `Bearer ${token}` } });
+/** The buy list as a spreadsheet, or one supplier's orders ("" = the orders with no supplier set). A plain link cannot send the
+ *  sign-in token, so the file is fetched and saved from the page. */
+export async function downloadBuyListCsv(token: string, supplier?: string): Promise<void> {
+  const res = await fetch(`${API_URL}/buy-list/export.csv${supplier === undefined ? "" : `?${new URLSearchParams({ supplier })}`}`, { headers: { Authorization: `Bearer ${token}` } });
   if (!res.ok) throw new ApiError(res.status, res.statusText);
   const url = URL.createObjectURL(await res.blob());
   const a = document.createElement("a");
   a.href = url;
-  a.download = `buy-list-${new Date().toISOString().slice(0, 10)}.csv`;
+  const part = supplier === undefined ? "" : `${supplier.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "no-supplier"}-`;
+  a.download = `buy-list-${part}${new Date().toISOString().slice(0, 10)}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }

@@ -1029,6 +1029,7 @@ class ProductInventory(Base):
     lead_time_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     safety_stock_days: Mapped[int] = mapped_column(Integer, nullable=False, server_default="14")
     moq: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    supplier: Mapped[str | None] = mapped_column(String, nullable=True)  # migration 0082: free text, the Buy List groups by it
     updated_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now()
     )

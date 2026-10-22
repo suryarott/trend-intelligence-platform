@@ -19,7 +19,7 @@ import html
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from sqlalchemy import select
 
@@ -166,14 +166,15 @@ async def _rising_section(db) -> list[tuple]:
 
 async def _orders_section(db) -> list[dict]:
     """The Buy List's orders due now or this week (it is already sorted most urgent first), the same rows the client
-    sees on the page, overrides included. An extra like the others: a failure leaves it out."""
+    sees on the page, overrides included; the email lists the first _ORDERS_IN_DIGEST and totals them all by supplier. An extra like the
+    others: a failure leaves it out."""
     try:
         async with db.begin_nested():
             items = await buy_list_for_client(db, include_all=False)
     except Exception:  # noqa: BLE001
         logger.exception("digest: orders section left out")
         return []
-    return [i for i in items if i["urgency"] in ("now", "this_week")][:_ORDERS_IN_DIGEST]
+    return [i for i in items if i["urgency"] in ("now", "this_week")]
 
 
 def _growth_text(pct: int) -> str:
@@ -188,6 +189,21 @@ def _link(url: str, text: str) -> str:
 
 def _open(path: str, text: str) -> str:
     return f'<p><a href="{html.escape(app_url(path), quote=True)}">{html.escape(text)}</a></p>'
+
+
+def _supplier_lines(orders: list[dict]) -> str:
+    """One line per supplier ("Acme: 4 orders, 1,250 units"), each linked to that supplier's orders; nothing when no order has a supplier."""
+    if not any(o.get("supplier") for o in orders):
+        return ""
+    by: dict[str, list[dict]] = {}
+    for o in orders:
+        by.setdefault(o.get("supplier") or "", []).append(o)
+    lines = "".join(
+        f'<li><a href="{html.escape(app_url("/buy-list?" + urlencode({"supplier": name})), quote=True)}">{html.escape(name or "No supplier set")}</a>: '
+        f"{len(group)} order{'' if len(group) == 1 else 's'}, {sum(o['order_qty'] for o in group):,} units</li>"
+        for name, group in sorted(by.items(), key=lambda kv: (kv[0] == "", kv[0].lower()))
+    )
+    return f"<p><strong>By supplier</strong></p><ul>{lines}</ul>"
 
 
 def _render_html(period_start: datetime, period_end: datetime, rows: list, news: list = (), rising: list = (), orders: list = ()) -> str:
@@ -208,9 +224,10 @@ def _render_html(period_start: datetime, period_end: datetime, rows: list, news:
         items = "".join(
             f"<li><strong>{html.escape(i['product_name'])}</strong> — order {i['order_qty']:,} "
             f"{'now' if i['urgency'] == 'now' else 'by ' + i['order_by']}. <small>{html.escape(i['why'])}</small></li>"
-            for i in orders
+            for i in orders[:_ORDERS_IN_DIGEST]
         )
-        sections += f"<h2>Orders to place this week</h2><ul>{items}</ul>{_open('/buy-list', 'Open your Buy List')}"
+        more = f"<p>…and {len(orders) - _ORDERS_IN_DIGEST} more.</p>" if len(orders) > _ORDERS_IN_DIGEST else ""
+        sections += f"<h2>Orders to place this week</h2><ul>{items}</ul>{more}{_supplier_lines(orders)}{_open('/buy-list', 'Open your Buy List')}"
     sections += f"<h2>New opportunities</h2>{body}{_open('/opportunities', 'Open your opportunities')}"
     if rising:
         items = "".join(

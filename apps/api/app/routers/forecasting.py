@@ -13,6 +13,7 @@ Advisory only: nothing here places an order."""
 
 import csv
 import io
+import re
 import uuid
 from datetime import date, timedelta, timezone
 
@@ -433,7 +434,7 @@ async def buy_list_for_client(db: AsyncSession, include_all: bool) -> list[dict]
             "product_id": str(product_id), "product_name": product.name, "sku": product.sku,
             "on_hand": inv.current_stock, "weekly_rate": round(rate, 1), "rate_source": best.rate_source,
             "trend_multiplier": round(multiplier, 2), "adjusted_weekly": round(adjusted, 1), "weeks_of_cover": weeks_of_cover,
-            "risk_level": best.risk_level, "lead_time_days": inv.lead_time_days, "recommended_qty": best.recommended_qty,
+            "risk_level": best.risk_level, "lead_time_days": inv.lead_time_days, "supplier": inv.supplier, "recommended_qty": best.recommended_qty,
             "order_qty": order_qty, "order_by": order_by.isoformat() if order_by else None, "days_until_order": days_until,
             "urgency": _urgency(days_until) if order_qty > 0 else "none", "why": why, "trend_name": trend_name, "trend_driven": best.trend_driven,
             "override": None if override is None else {
@@ -465,26 +466,39 @@ async def get_buy_list(
 _cell = cell  # app/csv_safe.py: the same protection for every export
 
 
+def _file_part(supplier: str | None) -> str:
+    """The supplier in the download's file name: letters and digits only, so it can never break the header."""
+    if supplier is None:
+        return ""
+    return (re.sub(r"[^A-Za-z0-9]+", "-", supplier).strip("-")[:40] or "no-supplier") + "-"
+
+
+def same_supplier(item: dict, supplier: str) -> bool:
+    """`supplier` as asked for (case ignored); an empty one means the orders with no supplier set."""
+    return (item.get("supplier") or "").casefold() == supplier.strip().casefold()
+
+
 @router.get("/buy-list/export.csv")
 async def export_buy_list(
+    supplier: str | None = Query(None, description="Only this supplier's orders; empty = the orders with no supplier set"),
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    items = [i for i in await buy_list_for_client(db, False) if i["order_qty"] > 0]
+    items = [i for i in await buy_list_for_client(db, False) if i["order_qty"] > 0 and (supplier is None or same_supplier(i, supplier))]
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow(["SKU", "Product", "Order quantity", "Recommended quantity", "Order by", "Urgency", "On hand", "Weekly sales rate",
+    writer.writerow(["Supplier", "SKU", "Product", "Order quantity", "Recommended quantity", "Order by", "Urgency", "On hand", "Weekly sales rate",
                      "Rate from", "Trend uplift", "Weeks of cover", "Lead time (days)", "Risk", "Why", "Changed because"])
     for i in items:
         writer.writerow([_cell(c) for c in [
-            i["sku"], i["product_name"], i["order_qty"], i["recommended_qty"], i["order_by"], i["urgency"].replace("_", " "),
+            i["supplier"] or "", i["sku"], i["product_name"], i["order_qty"], i["recommended_qty"], i["order_by"], i["urgency"].replace("_", " "),
             i["on_hand"], i["weekly_rate"], "your sales" if i["rate_source"] == "sales" else "entered rate", i["trend_multiplier"],
             i["weeks_of_cover"], i["lead_time_days"], i["risk_level"].lower(), i["why"], i["override"]["reason"] if i["override"] else "",
         ]])
     return Response(
         content="﻿" + out.getvalue(),  # the BOM makes Excel read accents correctly
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="buy-list-{today_utc().isoformat()}.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="buy-list-{_file_part(supplier)}{today_utc().isoformat()}.csv"'},
     )
 
 

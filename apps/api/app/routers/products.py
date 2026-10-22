@@ -16,7 +16,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
-from app.catalog_fields import clean_image_url, clean_sku, decode_csv_bytes
+from app.catalog_fields import SUPPLIER_MAX, clean_image_url, clean_sku, clean_supplier, decode_csv_bytes
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.connectors.dataforseo_merchant import MerchantAPI, MerchantNotConfiguredError
@@ -83,6 +83,12 @@ class ProductCreateRequest(BaseModel):
     lead_time_days: int | None = Field(default=None, ge=0)
     safety_stock_days: int | None = Field(default=None, ge=0)
     moq: int | None = Field(default=None, ge=1)
+    supplier: str | None = Field(default=None, max_length=SUPPLIER_MAX)
+
+    @field_validator("supplier")
+    @classmethod
+    def _supplier(cls, v):
+        return clean_supplier(v)
 
     @field_validator("sku")
     @classmethod
@@ -518,6 +524,7 @@ class ProductInventoryResponse(BaseModel):
     lead_time_days: int | None
     safety_stock_days: int
     moq: int
+    supplier: str | None = None
 
     class Config:
         from_attributes = True
@@ -533,6 +540,12 @@ class ProductInventoryUpdateRequest(BaseModel):
     lead_time_days: int | None = Field(default=None, ge=0)
     safety_stock_days: int | None = Field(default=None, ge=0)
     moq: int | None = Field(default=None, ge=0)
+    supplier: str | None = Field(default=None, max_length=SUPPLIER_MAX)
+
+    @field_validator("supplier")
+    @classmethod
+    def _supplier(cls, v):
+        return clean_supplier(v)  # blank clears it
 
 
 @router.get("/{product_id}/inventory", response_model=ProductInventoryResponse)

@@ -18,6 +18,7 @@ import {
   getBuyList,
   getForecastAccuracy,
   getOverrides,
+  downloadBuyListCsv,
   getScorecard,
   setOverride,
 } from "@/lib/api";
@@ -130,7 +131,15 @@ export function BuyListPanel({ token, role }: { token: string; role: string }) {
   const [showAll, setShowAll] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<BuyListItem | null>(null);
+  // null = every supplier, "" = the orders with no supplier set. A link from the Monday email opens on one supplier (?supplier=).
+  const [supplier, setSupplier] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
   const canEdit = EDITOR_ROLES.includes(role);
+
+  useEffect(() => {
+    const asked = new URLSearchParams(window.location.search).get("supplier");
+    if (asked !== null) setSupplier(asked);
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -148,6 +157,21 @@ export function BuyListPanel({ token, role }: { token: string; role: string }) {
   if (error) return <Notice>{error}</Notice>;
   if (!data) return <div className="h-40 rounded-2xl bg-white/[0.04] animate-pulse" />;
 
+  const groups = supplierGroups(data.items);
+  const items = supplier === null ? data.items : data.items.filter((i) => sameSupplier(i, supplier));
+  const chosen = supplier === null ? null : groups.find((g) => sameSupplier({ supplier: g.name }, supplier));
+
+  async function downloadSupplier(name: string) {
+    setDownloading(true);
+    try {
+      await downloadBuyListCsv(token, name);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not download this supplier's order.");
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -162,7 +186,23 @@ export function BuyListPanel({ token, role }: { token: string; role: string }) {
         </label>
       </div>
 
-      {data.items.length === 0 ? (
+      {groups.some((g) => g.name) && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-white/40">Supplier</span>
+          <SupplierChip label="All" active={supplier === null} onClick={() => setSupplier(null)} />
+          {groups.map((g) => (
+            <SupplierChip key={g.name} label={`${g.name || "No supplier set"} (${g.orders})`} active={supplier !== null && sameSupplier({ supplier: g.name }, supplier)} onClick={() => setSupplier(g.name)} />
+          ))}
+          {chosen && chosen.orders > 0 && (
+            <button type="button" onClick={() => downloadSupplier(chosen.name)} disabled={downloading} className="ml-auto flex items-center gap-2 rounded-lg border border-teal-400/30 px-3 py-1.5 text-teal-200 hover:text-white disabled:opacity-50">
+              {downloading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Download {chosen.name || "no-supplier"} order ({num(chosen.units)} units)
+            </button>
+          )}
+        </div>
+      )}
+
+      {items.length === 0 ? (
         <GlassCard className="p-6 text-sm text-white/60 space-y-2">
           <p>Nothing to order right now.</p>
           <p className="text-xs text-white/40">
@@ -188,7 +228,7 @@ export function BuyListPanel({ token, role }: { token: string; role: string }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.05]">
-              {data.items.map((item) => (
+              {items.map((item) => (
                 <tr key={item.product_id} className="align-top text-white/80">
                   <td className="px-4 py-3">
                     <StatusBadge label={URGENCY[item.urgency].label} variant={URGENCY[item.urgency].variant} />
@@ -198,6 +238,7 @@ export function BuyListPanel({ token, role }: { token: string; role: string }) {
                       {item.product_name}
                     </Link>
                     {item.sku && <span className="block font-mono text-[11px] text-white/30">{item.sku}</span>}
+                    {supplier === null && item.supplier && <span className="block text-[11px] text-white/40">from {item.supplier}</span>}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">{num(item.on_hand)}</td>
                   <td className="px-4 py-3 text-right tabular-nums">
@@ -536,6 +577,34 @@ export function ScorecardPanel({ token }: { token: string }) {
         </div>
       </div>
     </GlassCard>
+  );
+}
+
+/** `supplier` as chosen (case ignored); "" means the items with no supplier set. */
+export function sameSupplier(item: Pick<BuyListItem, "supplier">, supplier: string): boolean {
+  return (item.supplier ?? "").toLowerCase() === supplier.trim().toLowerCase();
+}
+
+/** Each supplier with its orders and units to order (orders with a quantity only), named suppliers A-Z and "no supplier" last. */
+export function supplierGroups(items: BuyListItem[]): { name: string; orders: number; units: number }[] {
+  const by = new Map<string, { name: string; orders: number; units: number }>();
+  for (const i of items) {
+    const key = (i.supplier ?? "").toLowerCase();
+    const g = by.get(key) ?? { name: i.supplier ?? "", orders: 0, units: 0 };
+    if (i.order_qty > 0) {
+      g.orders += 1;
+      g.units += i.order_qty;
+    }
+    by.set(key, g);
+  }
+  return [...by.values()].sort((a, b) => (a.name === "" ? 1 : 0) - (b.name === "" ? 1 : 0) || a.name.localeCompare(b.name));
+}
+
+function SupplierChip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
+  return (
+    <button type="button" aria-pressed={active} onClick={onClick} className={`rounded-full border px-3 py-1 ${active ? "border-teal-300/40 bg-teal-400/15 text-teal-100" : "border-white/10 text-white/55 hover:text-white"}`}>
+      {label}
+    </button>
   );
 }
 

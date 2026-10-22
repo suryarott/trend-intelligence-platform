@@ -83,6 +83,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
     lead_time_days: "",
     safety_stock_days: "",
     moq: "",
+    supplier: "",
   });
   const [savingInventory, setSavingInventory] = useState(false);
   const [inventoryError, setInventoryError] = useState<string | null>(null);
@@ -129,6 +130,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
       lead_time_days: inventory?.lead_time_days?.toString() ?? "",
       safety_stock_days: inventory?.safety_stock_days?.toString() ?? "",
       moq: inventory?.moq?.toString() ?? "",
+      supplier: inventory?.supplier ?? "",
     });
     setInventoryError(null);
     setInventoryEditing(true);
@@ -146,6 +148,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
         lead_time_days: toNumOrUndefined(inventoryForm.lead_time_days) ?? null,
         safety_stock_days: toNumOrUndefined(inventoryForm.safety_stock_days) ?? 0,
         moq: toNumOrUndefined(inventoryForm.moq) ?? 0,
+        supplier: inventoryForm.supplier.trim() || null,
       });
       setInventory(updated);
       setInventoryEditing(false);
@@ -463,6 +466,10 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                           <span className="text-white/30 block">MOQ</span>
                           <span className="text-white/70">{inventory.moq}</span>
                         </div>
+                        <div>
+                          <span className="text-white/30 block">Supplier</span>
+                          <span className="text-white/70">{inventory.supplier ?? "—"}</span>
+                        </div>
                       </div>
                     ) : (
                       <p className="text-sm text-white/40 py-6 text-center">
@@ -494,6 +501,20 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                           />
                         </div>
                       ))}
+                      <div>
+                        <label className="text-[11px] font-medium text-white/50 mb-1 block" htmlFor="inventory-supplier">
+                          Supplier
+                        </label>
+                        <input
+                          id="inventory-supplier"
+                          type="text"
+                          maxLength={120}
+                          value={inventoryForm.supplier}
+                          onChange={(e) => setInventoryForm((prev) => ({ ...prev, supplier: e.target.value }))}
+                          placeholder="Who you order this from"
+                          className="w-full rounded-lg bg-white/[0.04] border border-white/[0.08] px-2.5 py-1.5 text-xs text-white focus:border-teal-500/50 focus:outline-none"
+                        />
+                      </div>
                       {inventoryError && (
                         <div className="flex items-center gap-2 text-rose-300 text-xs">
                           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
