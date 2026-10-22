@@ -14,7 +14,7 @@ interface FlatItem {
 
 function flatten(navigation: NavGroup[]): FlatItem[] {
   return navigation.flatMap((group) =>
-    group.items.map((item) => ({ name: item.name, href: item.href, category: group.label, icon: item.icon }))
+    group.items.flatMap((item) => (item.tabs ?? [item]).map((tab) => ({ name: tab.name, href: tab.href, category: group.label, icon: item.icon })))
   );
 }
 

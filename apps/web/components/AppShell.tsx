@@ -1,11 +1,12 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useClerk } from "@clerk/nextjs";
 import { Menu, X, Search, LogOut } from "lucide-react";
 import { getSession, clearSession, Session } from "@/lib/session";
-import { activeHref, navForRole, ADMIN_ROLES } from "@/lib/nav";
+import { activeHref, navForRole, sectionTabs, ADMIN_ROLES } from "@/lib/nav";
 import { CommandPalette } from "./CommandPalette";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -47,6 +48,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   const current = activeHref(pathname, navigation);
+  const tabs = sectionTabs(pathname, navigation);
   const isActive = (href: string) => href === current;
 
   return (
@@ -204,7 +206,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
 
         <main className="flex-1 overflow-y-auto bg-[#06080f] p-4 lg:p-8">
-          <div className="max-w-7xl mx-auto">{children}</div>
+          <div className="max-w-7xl mx-auto">
+            {tabs && (
+              <nav aria-label="Section" className="mb-5 flex gap-1 overflow-x-auto border-b border-white/[0.06]">
+                {tabs.tabs.map((t) => (
+                  <Link key={t.href} href={t.href} aria-current={t.href === tabs.active ? "page" : undefined} className={`whitespace-nowrap px-4 py-2 text-xs font-medium border-b-2 -mb-px ${t.href === tabs.active ? "border-teal-400 text-white" : "border-transparent text-white/50 hover:text-white"}`}>
+                    {t.name}
+                  </Link>
+                ))}
+              </nav>
+            )}
+            {children}
+          </div>
         </main>
       </div>
     </div>
