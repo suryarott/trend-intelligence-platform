@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 
 from app import query_sets
-from app.db import client_seed_keywords, market_phrases
+from app.db import chosen_industries, client_seed_keywords, market_phrases
 
 logger = logging.getLogger(__name__)
 
@@ -34,4 +34,8 @@ async def refresh_client_keywords() -> list[str]:
         logger.warning("could not read client search keywords, using the fixed query sets only: %s", exc)
         keywords = []
     query_sets.set_client_keywords(keywords)
+    try:
+        query_sets.set_chosen_industries(await chosen_industries())
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not read the clients' industries, using INGESTION_QUERY_CATEGORIES only: %s", exc)
     return keywords

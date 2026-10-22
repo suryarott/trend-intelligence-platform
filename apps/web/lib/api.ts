@@ -624,6 +624,7 @@ export function getReport(token: string, reportId: string) {
 export interface AdminOverview {
   active_clients: number;
   trends_tracked: number;
+  trends_multi_source: number; // of them, backed by 2+ distinct sources
   jobs_failing: number;
   avg_score_latency_seconds: number | null;
   signal_volume_last_7d: { day: string; count: number }[];
