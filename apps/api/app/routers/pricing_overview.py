@@ -12,6 +12,7 @@ the market readings are public data shared between clients and are read only for
 
 import csv
 import io
+import logging
 import statistics
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -32,6 +33,8 @@ from app.price_position import MIN_OFFERS, median_change, summarize, usable_offe
 from app.pricing_markets import market_for
 
 router = APIRouter(prefix="/pricing", tags=["pricing"])
+
+logger = logging.getLogger(__name__)
 
 READINGS_PER_PHRASE = 6  # about six weeks of weekly readings: enough for the 30-day move
 EVENT_SHOW_DAYS = 45
@@ -170,6 +173,32 @@ async def build_overview(db: AsyncSession, org: Organization) -> Overview:
     keys = list({(t.keyword, t.location_code, t.language_code) for _, t in followed})
     readings = await _readings(db, keys)
     unfinished = await _unfinished(db, [k for k in keys if k not in readings])
+
+    # Opportunistic poll: if any followed products are still waiting for market readings,
+    # check if their DataForSEO tasks are ready and advance them so the user gets real data immediately.
+    pending_unfinished = [r for r in unfinished.values() if r.status == "pending" and r.task_id]
+    if pending_unfinished:
+        try:
+            from app.connectors.dataforseo_merchant import MerchantAPI
+            from app.tasks.price_checks import advance_reading
+
+            api = MerchantAPI()
+            advanced_any = False
+            for r in pending_unfinished:
+                try:
+                    task = await api.get_task("products", r.task_id)
+                    if task and task.state != "pending":
+                        advance_reading(r, task)
+                        advanced_any = True
+                except Exception as exc:
+                    logger.debug("Opportunistic price poll skipped for %s: %s", r.task_id, exc)
+            if advanced_any:
+                await db.commit()
+                readings = await _readings(db, keys)
+                unfinished = await _unfinished(db, [k for k in keys if k not in readings])
+        except Exception as exc:
+            logger.debug("MerchantAPI unavailable for opportunistic poll: %s", exc)
+
     since = datetime.now(timezone.utc) - timedelta(days=EVENT_SHOW_DAYS)
     new_events = dict((await db.execute(
         select(PriceEvent.product_id, func.count()).where(PriceEvent.acknowledged_at.is_(None), PriceEvent.created_at >= since).group_by(PriceEvent.product_id)
