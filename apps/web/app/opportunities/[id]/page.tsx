@@ -238,7 +238,7 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
                     ) : opportunity.status === "acted" ? (
                       <div className="flex items-center gap-2 pt-2 border-t border-white/[0.06] text-xs text-emerald-300/80">
                         <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                        <span>This opportunity is marked as <strong>Acted</strong>: accepted into your team's execution workflow.</span>
+                        <span>This opportunity is marked as <strong>Acted</strong>: accepted into your team&apos;s execution workflow.</span>
                       </div>
                     ) : null}
 

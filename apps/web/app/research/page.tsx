@@ -10,8 +10,6 @@ import {
   ChevronDown,
   ChevronUp,
   HelpCircle,
-  Info,
-  Layers,
   Lightbulb,
   Loader2,
   Search,
