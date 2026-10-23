@@ -1,12 +1,12 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { GlassCard } from "@/components/GlassCard";
 import { StatusBadge } from "@/components/StatusBadge";
-import { OpportunityExplorer } from "@/components/OpportunityExplorer";
-import { Sparkles, ChevronRight } from "lucide-react";
+import { ArrowRight, ChevronRight, Search, Sparkles, TrendingUp, X } from "lucide-react";
 import { ApiError, listOpportunities, actOnOpportunity, dismissOpportunity, OpportunitySummary } from "@/lib/api";
 import { ACTION_STYLES, formatPercent } from "@/lib/utils";
 import { useRequireSession } from "@/lib/session";
@@ -37,6 +37,17 @@ export default function OpportunitiesKanbanPage() {
   const [error, setError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
+  const [filterQuery, setFilterQuery] = useState("");
+
+  const filteredOpportunities = useMemo(() => {
+    const q = filterQuery.trim().toLowerCase();
+    if (!q) return opportunities;
+    return opportunities.filter(
+      (o) =>
+        o.trend_name.toLowerCase().includes(q) ||
+        (o.lifecycle_stage && o.lifecycle_stage.toLowerCase().includes(q))
+    );
+  }, [opportunities, filterQuery]);
 
   const loadOpportunities = useCallback(async () => {
     if (!session) return;
@@ -111,13 +122,45 @@ export default function OpportunitiesKanbanPage() {
             <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">
               Opportunities Board
             </h1>
-            <p className="text-xs text-white/50">
-              The board below organizes demand signals matched to your catalog. Click <strong>Act</strong> when your team decides to execute (source, test, or launch) an opportunity.
+            <p className="text-xs text-white/50 max-w-2xl">
+              Execution board for demand signals matched directly to your catalog products. Click <strong>Act</strong> when your team decides to execute (source, test, or launch) an opportunity. To search and explore wider consumer trends across global markets, visit the Trends Explorer.
             </p>
           </div>
+          <Link
+            href="/trends"
+            className="flex items-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.04] px-4 py-2 text-xs font-semibold text-white/80 hover:text-white hover:border-teal-500/40 hover:bg-white/[0.07] transition-all shrink-0"
+          >
+            <TrendingUp className="h-3.5 w-3.5 text-teal-400" />
+            <span>Search All Trends</span>
+            <ArrowRight className="h-3 w-3 text-white/40" />
+          </Link>
         </div>
 
-        {session && <OpportunityExplorer token={session.accessToken} />}
+        {/* In-Board Filter */}
+        <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.02] border border-white/[0.06]">
+          <div className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-xs text-white max-w-md w-full">
+            <Search className="h-3.5 w-3.5 text-white/40 shrink-0" />
+            <input
+              value={filterQuery}
+              onChange={(e) => setFilterQuery(e.target.value)}
+              placeholder="Filter board by trend or matched product…"
+              className="bg-transparent flex-1 text-xs text-white placeholder:text-white/30 focus:outline-none"
+            />
+            {filterQuery && (
+              <button
+                type="button"
+                onClick={() => setFilterQuery("")}
+                aria-label="Clear filter"
+                className="text-white/40 hover:text-white"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+          <div className="text-xs text-white/40 font-mono">
+            Showing {filteredOpportunities.length} of {opportunities.length} opportunities
+          </div>
+        </div>
 
         {actionNotice && (
           <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-4 py-3 text-sm text-emerald-300 flex items-center justify-between">
@@ -136,7 +179,7 @@ export default function OpportunitiesKanbanPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 overflow-x-auto pb-4">
           {KANBAN_COLUMNS.map((col) => {
             const style = ACTION_STYLES[col.action];
-            const columnItems = opportunities.filter((o) => o.action === col.action);
+            const columnItems = filteredOpportunities.filter((o) => o.action === col.action);
             return (
               <div
                 key={col.action}
