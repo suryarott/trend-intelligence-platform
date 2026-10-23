@@ -135,48 +135,83 @@ export default function DashboardPage() {
 
         {/* Charts Row */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <ChartCard title="Opportunity Distribution" subtitle="Open opportunities grouped by recommended action" className="lg:col-span-2" height={240}>
+          <ChartCard
+            title="Opportunity Distribution"
+            subtitle="Open opportunities grouped by recommended action"
+            className="lg:col-span-2"
+            height={240}
+            actions={
+              <Link href="/opportunities" className="text-xs text-teal-400 hover:text-teal-300 font-medium flex items-center gap-1">
+                <span>View Kanban</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Link>
+            }
+          >
             {loading ? (
               <div className="h-full animate-pulse rounded-xl bg-white/[0.03]" />
             ) : openOpportunities.length === 0 ? (
               <p className="text-sm text-white/40">No open opportunities yet — check back after the next detection cycle.</p>
             ) : (
-              <div className="space-y-4 pt-1">
+              <div className="space-y-2 pt-1">
                 {actionDistribution.map((d) => (
-                  <div key={d.action} className="space-y-1.5">
+                  <Link
+                    key={d.action}
+                    href={`/opportunities#${d.action.toLowerCase()}`}
+                    className="block space-y-1.5 p-2 -mx-2 rounded-xl transition-all duration-150 hover:bg-white/[0.04] group cursor-pointer"
+                  >
                     <div className="flex justify-between items-center text-xs">
-                      <span className="text-white/80 font-medium">{formatAction(d.action)}</span>
-                      <span className="font-mono text-white/50">{d.count}</span>
+                      <span className="text-white/80 font-medium group-hover:text-teal-300 transition-colors flex items-center gap-1.5">
+                        {formatAction(d.action)}
+                        <ChevronRight className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity text-teal-400" />
+                      </span>
+                      <span className="font-mono text-white/50 group-hover:text-white/80 transition-colors">{d.count}</span>
                     </div>
                     <div className="h-1.5 w-full rounded-full bg-white/[0.05] overflow-hidden">
                       <div
-                        className="h-full rounded-full bg-gradient-to-r from-teal-400 to-indigo-500"
+                        className="h-full rounded-full bg-gradient-to-r from-teal-400 to-indigo-500 group-hover:brightness-125 transition-all"
                         style={{ width: `${(d.count / maxActionCount) * 100}%` }}
                       />
                     </div>
-                  </div>
+                  </Link>
                 ))}
               </div>
             )}
           </ChartCard>
 
-          <ChartCard title="Top Categories" subtitle="Tracked trends by category" height={240}>
+          <ChartCard
+            title="Top Categories"
+            subtitle="Tracked trends by category"
+            height={240}
+            actions={
+              <Link href="/trends" className="text-xs text-teal-400 hover:text-teal-300 font-medium flex items-center gap-1">
+                <span>Explore trends</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Link>
+            }
+          >
             {loading ? (
               <div className="h-full animate-pulse rounded-xl bg-white/[0.03]" />
             ) : topCategories.length === 0 ? (
               <p className="text-sm text-white/40">No categorized trends yet.</p>
             ) : (
-              <div className="space-y-4 pt-1">
+              <div className="space-y-2 pt-1">
                 {topCategories.map(([name, count]) => (
-                  <div key={name} className="space-y-1.5">
+                  <Link
+                    key={name}
+                    href={`/trends?category=${encodeURIComponent(name)}`}
+                    className="block space-y-1.5 p-2 -mx-2 rounded-xl transition-all duration-150 hover:bg-white/[0.04] group cursor-pointer"
+                  >
                     <div className="flex justify-between items-center text-xs">
-                      <span className="text-white/80 font-medium">{name}</span>
-                      <span className="font-mono text-white/50">{count}</span>
+                      <span className="text-white/80 font-medium group-hover:text-teal-300 transition-colors flex items-center gap-1.5 capitalize">
+                        {name.replace(/_/g, " ")}
+                        <ChevronRight className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity text-teal-400" />
+                      </span>
+                      <span className="font-mono text-white/50 group-hover:text-white/80 transition-colors">{count}</span>
                     </div>
                     <div className="h-1.5 w-full rounded-full bg-white/[0.05] overflow-hidden">
-                      <div className="h-full rounded-full bg-gradient-to-r from-teal-400 to-indigo-500" style={{ width: `${(count / maxCategoryCount) * 100}%` }} />
+                      <div className="h-full rounded-full bg-gradient-to-r from-teal-400 to-indigo-500 group-hover:brightness-125 transition-all" style={{ width: `${(count / maxCategoryCount) * 100}%` }} />
                     </div>
-                  </div>
+                  </Link>
                 ))}
               </div>
             )}
