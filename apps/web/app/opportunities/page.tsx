@@ -35,6 +35,7 @@ export default function OpportunitiesKanbanPage() {
   const [opportunities, setOpportunities] = useState<OpportunitySummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
 
   const loadOpportunities = useCallback(async () => {
@@ -73,6 +74,8 @@ export default function OpportunitiesKanbanPage() {
     try {
       const updated = await actOnOpportunity(session.accessToken, id);
       setOpportunities((prev) => prev.map((o) => (o.id === id ? updated : o)));
+      setActionNotice("Opportunity marked as Acted: accepted into execution workflow.");
+      setTimeout(() => setActionNotice(null), 4000);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to act on opportunity.");
     } finally {
@@ -86,6 +89,8 @@ export default function OpportunitiesKanbanPage() {
     try {
       const updated = await dismissOpportunity(session.accessToken, id);
       setOpportunities((prev) => prev.map((o) => (o.id === id ? updated : o)));
+      setActionNotice("Opportunity dismissed.");
+      setTimeout(() => setActionNotice(null), 4000);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to dismiss opportunity.");
     } finally {
@@ -107,12 +112,19 @@ export default function OpportunitiesKanbanPage() {
               Opportunities Board
             </h1>
             <p className="text-xs text-white/50">
-              The board below is built from trends matched to the products you sell. Search to explore anything else.
+              The board below organizes demand signals matched to your catalog. Click <strong>Act</strong> when your team decides to execute (source, test, or launch) an opportunity.
             </p>
           </div>
         </div>
 
         {session && <OpportunityExplorer token={session.accessToken} />}
+
+        {actionNotice && (
+          <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-4 py-3 text-sm text-emerald-300 flex items-center justify-between">
+            <span>{actionNotice}</span>
+            <button onClick={() => setActionNotice(null)} className="text-emerald-400/60 hover:text-emerald-300 text-xs">✕</button>
+          </div>
+        )}
 
         {error && (
           <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-4 py-3 text-sm text-rose-300">
@@ -194,6 +206,7 @@ export default function OpportunitiesKanbanPage() {
                                     e.stopPropagation();
                                     handleAct(opp.id);
                                   }}
+                                  title="Mark as Acted: accept and execute this recommendation in your merchandising workflow"
                                   className="flex-1 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[11px] font-semibold hover:bg-emerald-500/25 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
                                   Act
@@ -204,20 +217,33 @@ export default function OpportunitiesKanbanPage() {
                                     e.stopPropagation();
                                     handleDismiss(opp.id);
                                   }}
+                                  title="Dismiss: mark as not relevant for now"
                                   className="flex-1 py-1.5 rounded-lg bg-white/[0.04] text-white/60 border border-white/[0.1] text-[11px] font-semibold hover:bg-white/[0.08] transition-all disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
                                   Dismiss
                                 </button>
                               </div>
                             ) : (
-                              <StatusBadge
-                                label={opp.status === "acted" ? "Acted" : "Dismissed"}
-                                variant={statusBadgeVariant(opp.status)}
-                              />
+                              <div
+                                className="flex items-center gap-1.5"
+                                title={
+                                  opp.status === "acted"
+                                    ? "Acted: Your team has accepted this recommendation into execution"
+                                    : "Dismissed: Marked as not relevant"
+                                }
+                              >
+                                <StatusBadge
+                                  label={opp.status === "acted" ? "Acted" : "Dismissed"}
+                                  variant={statusBadgeVariant(opp.status)}
+                                />
+                                {opp.status === "acted" && (
+                                  <span className="text-[10px] text-emerald-400/80 font-mono">In Execution</span>
+                                )}
+                              </div>
                             )}
                             <ChevronRight
                               onClick={() => router.push(`/opportunities/${opp.id}`)}
-                              className="h-3.5 w-3.5 text-white/30 shrink-0"
+                              className="h-3.5 w-3.5 text-white/30 shrink-0 hover:text-white cursor-pointer"
                             />
                           </div>
                         </GlassCard>
