@@ -1714,6 +1714,7 @@ export interface ProductInsight {
   sku: string | null;
   category: string | null;
   keyword: string | null;
+  image_url?: string | null;
   market: { score: number; direction: "rising" | "steady" | "falling" | null; momentum_4w: number | null; yoy: number | null; read_as: string | null; curve: number[]; fetched_at?: string } | null;
   volume: { monthly: number | null; growth_pct: number | null; read_as: string | null } | null; // read_as: the broader phrase the number is for
   // The seasonal pattern: how the next three months compared with the last three in each of the last two years. A pattern, not a forecast of sales.
