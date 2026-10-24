@@ -209,6 +209,7 @@ async def get_relevant_trends(
     response: Response,
     action: str | None = Query(None, description="§27.9 Filters: Action[v]"),
     lifecycle_stage: str | None = Query(None, description="§27.9 Filters: Lifecycle[v]"),
+    include_ignored: bool = Query(False, description="Also list the trends rated IGNORE (hidden by default, like the dashboard)"),
     limit: int = Query(200, ge=1, le=1000, description="Page size"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
     current_user: CurrentUser = Depends(get_current_user),
@@ -241,6 +242,10 @@ async def get_relevant_trends(
     )
     if action:
         query = query.where(Opportunity.action == action)
+    elif not include_ignored:
+        # An IGNORE trend is not one to act on: hidden unless asked for (filter action=IGNORE, or include_ignored), like the
+        # dashboard, so it no longer crowds the screen (docs/TECHNICAL_GAPS.md #16).
+        query = query.where(Opportunity.action != "IGNORE")
     if lifecycle_stage:
         query = query.where(TrendRelevanceScore.lifecycle_stage == lifecycle_stage)
 
