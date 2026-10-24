@@ -29,6 +29,8 @@ from app.jobs import track_job
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.models import GeneratedReport, Opportunity, Product, ScheduledReport, Trend, TrendRelevanceScore
+from app.outcome_ledger import scored_rows
+from app.outcomes import accuracy_record
 from app.rank_tracking import EMAIL_GAP_DAYS, EMAIL_MOVE, ListingRank, listing_ranks
 from app.org_status import active_organization_ids
 from app.routers.discovery import discovery_for_client
@@ -112,7 +114,8 @@ async def _generate_and_record(organization_id: uuid.UUID | str, scheduled_repor
         rising = await _rising_section(db)
         orders = await _orders_section(db)
         moves = await _ranks_section(db)
-        content = _render_html(period_start, period_end, rows, news, rising, orders, moves)
+        record = await _record_section(db)
+        content = _render_html(period_start, period_end, rows, news, rising, orders, moves, record)
         email_status = await _send_report_email(db, org_uuid, content)
         report = GeneratedReport(
             organization_id=org_uuid,
@@ -199,6 +202,27 @@ async def _ranks_section(db) -> list[tuple[str, ListingRank]]:
     return sorted(moves, key=lambda m: -abs(m[1].change if m[1].change is not None else m[1].depth))
 
 
+async def _record_section(db) -> dict | None:
+    """The client's own accuracy record (app/outcomes.py accuracy_record), only once it rests on enough orders. An extra like the
+    others: a failure leaves it out."""
+    try:
+        async with db.begin_nested():
+            today = datetime.now(timezone.utc).date()
+            record = accuracy_record(*await scored_rows(db, today - timedelta(weeks=26), today - timedelta(weeks=52)))
+    except Exception:  # noqa: BLE001
+        logger.exception("digest: accuracy record left out")
+        return None
+    return record if record["ready"] else None
+
+
+def _record_text(r: dict) -> str:
+    text = (f"Over the last {r['weeks']} weeks, {r['right_sized']} of the {r['judged']} restock quantities we suggested were about right "
+            f"(within {r['tolerance_pct']}% of what you needed).")
+    if r["improvement_pct"]:
+        text += f" Our sales forecasts missed {r['improvement_pct']}% less than a plain 4-week average."
+    return text
+
+
 def _rank_text(r: ListingRank) -> str:
     if r.rank is None:
         return f"dropped out of the top {r.depth} (was #{r.rank_before})"
@@ -234,7 +258,8 @@ def _supplier_lines(orders: list[dict]) -> str:
     return f"<p><strong>By supplier</strong></p><ul>{lines}</ul>"
 
 
-def _render_html(period_start: datetime, period_end: datetime, rows: list, news: list = (), rising: list = (), orders: list = (), moves: list = ()) -> str:
+def _render_html(period_start: datetime, period_end: datetime, rows: list, news: list = (), rising: list = (), orders: list = (), moves: list = (),
+                 record: dict | None = None) -> str:
     if not rows:
         body = "<p>No new opportunities in this period.</p>"
     else:
@@ -256,6 +281,8 @@ def _render_html(period_start: datetime, period_end: datetime, rows: list, news:
         )
         more = f"<p>…and {len(orders) - _ORDERS_IN_DIGEST} more.</p>" if len(orders) > _ORDERS_IN_DIGEST else ""
         sections += f"<h2>Orders to place this week</h2><ul>{items}</ul>{more}{_supplier_lines(orders)}{_open('/buy-list', 'Open your Buy List')}"
+    if record:
+        sections += f"<p><small>{html.escape(_record_text(record))}</small></p>"
     if moves:
         items = "".join(f"<li><strong>{html.escape(r.product)}</strong> under “{html.escape(ph)}”: {_rank_text(r)}</li>" for ph, r in moves)
         sections += f"<h2>Your Amazon ranks moved</h2><ul>{items}</ul>{_open('/keywords', 'See your ranks on Keywords')}"

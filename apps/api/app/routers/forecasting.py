@@ -42,6 +42,7 @@ from app.models import (
     Trend,
 )
 from app.outcome_ledger import best_recommendation as _best_recommendation
+from app.outcome_ledger import scored_rows
 from app.outcomes import SETTLE_DAYS, forecast_scorecard, needed_units, recommendation_scorecard
 from app.lookalikes import pick_lookalikes
 from app.market_trend import search_keyword
@@ -325,23 +326,8 @@ async def get_scorecard(
     asks how the method would have done on past weeks, this is what we really said at the time."""
     today = today_utc()
     since = today - timedelta(weeks=SCORECARD_WEEKS)
-    o = ForecastWeekOutcome
-    forecast_rows = [
-        {"product_id": r[0], "week_start": r[1], "weeks_ahead": r[2], "method": r[3], "forecast": float(r[4]), "actual": float(r[5]),
-         "abs_error": float(r[6]), "naive_abs_error": None if r[7] is None else float(r[7]), "in_range": r[8]}
-        for r in (await db.execute(
-            select(o.product_id, o.week_start, o.weeks_ahead, o.method, o.forecast, o.actual, o.abs_error, o.naive_abs_error, o.in_range)
-            .where(o.week_start >= since)
-        )).all()
-    ]
-    ro, rs = PurchaseRecommendationOutcome, PurchaseRecommendationSnapshot
-    rec_rows = [
-        {"verdict": r[0], "recommended_qty": r[1], "needed_units": r[2], "rate_source": r[3], "trend_driven": r[4]}
-        for r in (await db.execute(
-            select(ro.verdict, ro.recommended_qty, ro.needed_units, rs.rate_source, rs.trend_driven)
-            .join(rs, rs.id == ro.snapshot_id).where(ro.window_start >= today - timedelta(weeks=52))
-        )).all()
-    ]
+    forecast_rows, rec_rows = await scored_rows(db, since, today - timedelta(weeks=52))
+    o, ro, rs = ForecastWeekOutcome, PurchaseRecommendationOutcome, PurchaseRecommendationSnapshot  # for what is still waiting to be scored
     waiting_forecasts = await db.scalar(
         select(func.count()).select_from(ProductForecast).outerjoin(
             o, (o.product_id == ProductForecast.product_id) & (o.made_on == ProductForecast.made_on) & (o.week_start == ProductForecast.week_start)

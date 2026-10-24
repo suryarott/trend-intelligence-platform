@@ -31,6 +31,30 @@ from app.product_forecasts import load_inputs
 DEFAULT_WINDOW_WEEKS = 8
 
 
+async def scored_rows(db, forecasts_since: date, recommendations_since: date) -> tuple[list[dict], list[dict]]:
+    """(scored forecast weeks, scored recommendations) in the shapes app/outcomes.py pools. Whose rows they are is the session's
+    business: a client's session sees its own (row-level security), the admin session sees every client's."""
+    o = ForecastWeekOutcome
+    forecast_rows = [
+        {"product_id": r[0], "week_start": r[1], "weeks_ahead": r[2], "method": r[3], "forecast": float(r[4]), "actual": float(r[5]),
+         "abs_error": float(r[6]), "naive_abs_error": None if r[7] is None else float(r[7]), "in_range": r[8]}
+        for r in (await db.execute(
+            select(o.product_id, o.week_start, o.weeks_ahead, o.method, o.forecast, o.actual, o.abs_error, o.naive_abs_error, o.in_range)
+            .where(o.week_start >= forecasts_since)
+        )).all()
+    ]
+    ro, rs = PurchaseRecommendationOutcome, PurchaseRecommendationSnapshot
+    rec_rows = [
+        {"verdict": r[0], "recommended_qty": r[1], "needed_units": r[2], "rate_source": r[3], "trend_driven": r[4], "window_start": r[5],
+         "organization_id": r[6]}
+        for r in (await db.execute(
+            select(ro.verdict, ro.recommended_qty, ro.needed_units, rs.rate_source, rs.trend_driven, ro.window_start, ro.organization_id)
+            .join(rs, rs.id == ro.snapshot_id).where(ro.window_start >= recommendations_since)
+        )).all()
+    ]
+    return forecast_rows, rec_rows
+
+
 def best_recommendation(rows: list[PurchaseRecommendation]) -> PurchaseRecommendation | None:
     """The row that asks for the most (a trend-driven one over a routine one on a tie)."""
     return max(rows, key=lambda r: (r.recommended_qty, r.trend_driven), default=None) if rows else None

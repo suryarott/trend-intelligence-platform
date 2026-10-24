@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { GlassCard } from "@/components/GlassCard";
+import { AccuracyRecordCard } from "@/components/AccuracyRecordCard";
 import { StatusBadge } from "@/components/StatusBadge";
 import { DataTable, Column } from "@/components/DataTable";
 import { AdminOutcomes } from "@/components/AdminOutcomes";
@@ -121,6 +122,8 @@ export default function AdminPilotMetricsPage() {
             ))}
           </div>
         </div>
+
+        {session && <AccuracyRecordCard token={session.accessToken} />}
 
         {error && (
           <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">

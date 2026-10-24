@@ -32,6 +32,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CurrentUser, require_role
 from app.db import get_admin_db
+from app.outcome_ledger import scored_rows
+from app.outcomes import accuracy_record
 from app.models import (
     DemandEvent, OnboardingRun, Opportunity, OpportunityFeedback, Organization, PriceEvent, Product, ProductPriceTracking,
     PurchaseOverride, ResearchReport, TrendRelevanceScore,
@@ -206,6 +208,38 @@ async def compute_pilot_activity(admin_db: AsyncSession, window_days: int) -> Pi
             actions=sum(counts.get(org.id, 0) for counts, _ in sources), last_activity_at=max(stamps) if stamps else None,
         ))
     return PilotActivityResponse(window_days=window_days, organizations=rows)
+
+
+class AccuracyRecordResponse(BaseModel):
+    """The pooled, anonymous accuracy record across every client (app/outcomes.py accuracy_record): counts always, shares only
+    once `ready`. No client or product names."""
+    ready: bool
+    weeks: int
+    clients: int
+    judged: int
+    right_sized: int
+    too_little: int
+    too_much: int
+    unclear: int
+    min_weeks: int
+    min_judged: int
+    tolerance_pct: int
+    pct_right: float | None
+    forecast_wmape: float | None
+    naive_wmape: float | None
+    improvement_pct: int | None
+
+
+@router.get("/accuracy", response_model=AccuracyRecordResponse)
+async def get_accuracy_record(
+    current_user: CurrentUser = Depends(require_role(*_ADMIN_ROLES)),
+    admin_db: AsyncSession = Depends(get_admin_db),
+) -> AccuracyRecordResponse:
+    """How often the restock quantities were about right, pooled over every client's scored orders in the last year (forecasts:
+    the last 26 weeks, the client scorecard's window)."""
+    today = datetime.now(timezone.utc).date()
+    forecast_rows, rec_rows = await scored_rows(admin_db, today - timedelta(weeks=26), today - timedelta(weeks=52))
+    return AccuracyRecordResponse(**accuracy_record(forecast_rows, rec_rows))
 
 
 @router.get("/activity", response_model=PilotActivityResponse)

@@ -108,6 +108,32 @@ def forecast_scorecard(rows: list[dict]) -> dict:
     }
 
 
+# The accuracy record is shown only once it rests on this much (docs/IMPROVEMENT_PLAN_2026-10.md item 3): a share computed from a
+# handful of orders proves nothing. Until then the counts are shown, the percentages are not.
+RECORD_MIN_WEEKS = 8
+RECORD_MIN_JUDGED = 30
+
+
+def accuracy_record(forecast_rows: list[dict], rec_rows: list[dict]) -> dict:
+    """The record to show a prospect or a client: how often the restock quantity was about right (within RIGHT_SIZE_TOLERANCE of the
+    need), and the forecast miss against a plain 4-week average. `ready` is False until RECORD_MIN_WEEKS weeks and RECORD_MIN_JUDGED
+    judged orders; the shares are None until then. Orders whose product ran out are left out of the share (the need is unknown)."""
+    counts = {v: sum(1 for r in rec_rows if r["verdict"] == v) for v in VERDICTS}
+    judged = len(rec_rows) - counts["unclear"]
+    weeks = len({r["window_start"] for r in rec_rows})
+    ready = weeks >= RECORD_MIN_WEEKS and judged >= RECORD_MIN_JUDGED
+    forecast = forecast_scorecard(forecast_rows) if forecast_rows else {"wmape": None, "naive_wmape": None, "improvement_pct": 0}
+    return {
+        "ready": ready, "weeks": weeks, "judged": judged, **counts,
+        "clients": len({r["organization_id"] for r in rec_rows if r.get("organization_id")}),
+        "min_weeks": RECORD_MIN_WEEKS, "min_judged": RECORD_MIN_JUDGED, "tolerance_pct": round(RIGHT_SIZE_TOLERANCE * 100),
+        "pct_right": _share(counts["right_sized"], judged) if ready else None,
+        "forecast_wmape": forecast["wmape"] if ready else None,
+        "naive_wmape": forecast["naive_wmape"] if ready else None,
+        "improvement_pct": forecast["improvement_pct"] if ready else None,
+    }
+
+
 def recommendation_scorecard(rows: list[dict]) -> dict:
     """Pools scored recommendations (each: verdict, rate_source, trend_driven, recommended_qty, needed_units)."""
     counts = {v: sum(1 for r in rows if r["verdict"] == v) for v in VERDICTS}
