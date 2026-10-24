@@ -385,6 +385,35 @@ Using it:
     --instance-id i-077f31760dd0f9a4a --query "[Status,StandardOutputContent,StandardErrorContent]" --output text
   ```
 
+## Alarms and 7-day backups (2026-10-06)
+
+`alarms.tf` adds 7 CloudWatch alarms, an SNS topic (`nexsys-alerts`) and an email subscription; `backup_retention_days = 7`
+in `terraform.tfvars` raises database backups from 1 to 7 days (it takes effect in the Sunday 08:30 UTC maintenance window, or
+at once with `aws rds modify-db-instance ... --apply-immediately`).
+
+**`terraform-cli` cannot create SNS topics today.** The first apply on 2026-10-06 raised the backup retention, then failed
+creating the topic with `not authorized to perform: SNS:CreateTopic`; the 7 alarms and the subscription depend on the topic,
+so none were created. CloudWatch alarm permissions are already fine. Before applying, add this inline policy (IAM → Users →
+terraform-cli → Add permissions → Create inline policy → JSON; name it `nexsys-pilot-terraform-alerts`). It covers only
+topics whose name starts with `nexsys-`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Sid": "AlertTopicForAlarms", "Effect": "Allow",
+     "Action": ["sns:CreateTopic", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:SetTopicAttributes",
+                "sns:TagResource", "sns:UntagResource", "sns:ListTagsForResource",
+                "sns:Subscribe", "sns:Unsubscribe", "sns:GetSubscriptionAttributes",
+                "sns:SetSubscriptionAttributes", "sns:ListSubscriptionsByTopic"],
+     "Resource": "arn:aws:sns:us-east-2:875699231251:nexsys-*"}
+  ]
+}
+```
+
+Then `terraform plan` (expect 9 to add, 0 to change once the backups are already at 7), `terraform apply`, and click the
+confirmation link AWS emails to `alarm_email`; until then the alarms notify no one.
+
 ## Hardening (2026-09-27)
 
 What's already on by default:
