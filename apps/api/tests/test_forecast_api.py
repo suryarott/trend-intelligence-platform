@@ -253,6 +253,29 @@ async def test_a_changed_quantity_is_kept_with_its_reason_and_shows_on_the_list(
     assert "Changed my mind" in text
 
 
+async def test_a_changed_quantity_stops_applying_once_the_stock_is_updated(world, admin_conn):
+    org = await world.org()
+    pid = await world.product(org, stock=40, rec_qty=700, risk="CRITICAL")
+    await call(org, api.set_override, pid, api.OverrideIn(qty=400, reason="Supplier minimum is 400 this month"), current_user=await world.real_user(org))
+    await admin_conn.execute("UPDATE product_inventory SET current_stock = 640 WHERE product_id = $1", pid)  # the order arrived
+    row = (await call(org, api.get_buy_list, include_all=True, current_user=world.user(org))).items[0]
+    assert (row["order_qty"], row["override"]) == (700, None)
+    text = (await call(org, api.export_buy_list, supplier=None, current_user=world.user(org))).body.decode("utf-8")
+    assert "Supplier minimum" not in text
+    assert (await call(org, api.get_overrides, current_user=world.user(org))).summary["total"] == 1  # still kept and judged later
+
+
+async def test_a_changed_quantity_stops_applying_once_the_recommendation_moves(world, admin_conn):
+    org = await world.org()
+    pid = await world.product(org, stock=40, rec_qty=700, risk="CRITICAL")
+    await call(org, api.set_override, pid, api.OverrideIn(qty=400, reason="Cash is tight"), current_user=await world.real_user(org))
+    await admin_conn.execute("UPDATE purchase_recommendations SET recommended_qty = 900 WHERE product_id = $1", pid)
+    row = (await call(org, api.get_buy_list, include_all=False, current_user=world.user(org))).items[0]
+    assert (row["recommended_qty"], row["order_qty"], row["override"]) == (900, 900, None)
+    await admin_conn.execute("UPDATE purchase_recommendations SET recommended_qty = 0 WHERE product_id = $1", pid)
+    assert (await call(org, api.get_buy_list, include_all=False, current_user=world.user(org))).items == []  # nothing to order now
+
+
 async def test_an_override_for_a_product_with_no_recommendation_is_refused(world):
     org = await world.org()
     pid = await world.product(org)  # no recommendation row

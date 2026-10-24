@@ -377,6 +377,15 @@ def _urgency(days_until_order: int | None) -> str:
     return "later"
 
 
+def standing_override(override: PurchaseOverride | None, best: PurchaseRecommendation, inv: ProductInventory) -> PurchaseOverride | None:
+    """The client's latest changed quantity, while the recommendation it was made against still stands: the same quantity
+    on the same stock on hand. Once the stock is updated or the recommendation moves, the change no longer applies and the
+    new recommendation shows (the change itself is kept and judged under Your changes)."""
+    if override is None or override.recommended_qty != best.recommended_qty or override.stock_at_decision != inv.current_stock:
+        return None
+    return override
+
+
 async def buy_list_for_client(db: AsyncSession, include_all: bool) -> list[dict]:
     today = today_utc()
     products = {p.id: p for p in (await db.execute(select(Product).where(Product.status != WATCH_STATUS))).scalars().all()}
@@ -395,8 +404,7 @@ async def buy_list_for_client(db: AsyncSession, include_all: bool) -> list[dict]
         best = _best_recommendation(product_recs)
         if product is None or inv is None or best is None:
             continue
-        override = overrides.get(product_id)
-        # An override only stands while the recommendation it was made against has not changed under it.
+        override = standing_override(overrides.get(product_id), best, inv)
         order_qty = override.override_qty if override else best.recommended_qty
         if not include_all and best.recommended_qty == 0 and not (override and override.override_qty > 0):
             continue
