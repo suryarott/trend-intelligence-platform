@@ -34,8 +34,11 @@ from app.config import settings
 from app.connectors import shopify_app
 from app.crypto import decrypt, encrypt
 from app.db import fresh_worker_session, set_tenant
+from app.jobs import track_job
+from app.market_watchlist import WATCH_STATUS
 from app.org_status import active_organization_ids
-from app.models import Organization, Product, SalesHistory, ShopifyConnection
+from app.models import Organization, Product, ProductInventory, SalesHistory, ShopifyConnection
+from app.stock import record_stock
 from app.worker import celery_app
 
 logger = logging.getLogger(__name__)
@@ -51,8 +54,14 @@ def sync_shopify_orders_task() -> dict:
 @celery_app.task(name="app.tasks.shopify_sync.sync_shopify_org_task")
 def sync_shopify_org_task(organization_id: str) -> dict:
     """One org's connected store — the Sales Data screen's "Sync now" and
-    the first sync right after connecting."""
-    return asyncio.run(sync_connection(uuid.UUID(organization_id)))
+    the first sync right after connecting: orders, then stock levels."""
+    org_id = uuid.UUID(organization_id)
+
+    async def both() -> dict:
+        orders = await sync_connection(org_id)
+        return {**orders, "stock": await sync_inventory(org_id)}
+
+    return asyncio.run(both())
 
 
 async def _sync_all() -> dict:
@@ -79,18 +88,7 @@ async def sync_connection(organization_id: uuid.UUID, http_client=None) -> dict:
             return {"no_connection": True}
         shop = conn.shop_domain
         try:
-            access_token = decrypt(conn.access_token_encrypted)
-            if shopify_app.needs_refresh(conn.access_token_expires_at):
-                if not conn.refresh_token_encrypted:
-                    raise shopify_app.ShopifyAuthError("Access token expired and there's no refresh token — reconnect Shopify.")
-                tokens = await shopify_app.refresh(shop, decrypt(conn.refresh_token_encrypted), http_client)
-                conn.access_token_encrypted = encrypt(tokens.access_token)
-                conn.access_token_expires_at = tokens.access_token_expires_at
-                conn.refresh_token_encrypted = encrypt(tokens.refresh_token) if tokens.refresh_token else None
-                conn.refresh_token_expires_at = tokens.refresh_token_expires_at
-                await db.commit()
-                await set_tenant(db, organization_id)
-                access_token = tokens.access_token
+            access_token = await _access_token(db, conn, organization_id, http_client)
 
             cursor: date | None = await db.scalar(
                 select(func.max(SalesHistory.sale_date)).where(
@@ -101,7 +99,8 @@ async def sync_connection(organization_id: uuid.UUID, http_client=None) -> dict:
             inserted, unmatched = await _insert_sales_rows(db, organization_id, rows) if rows else (0, 0)
             await set_tenant(db, organization_id)
             conn = await db.get(ShopifyConnection, conn.id)
-            conn.status, conn.last_error = "active", None
+            # A "reconnect to share stock levels" note stays until the stock sync succeeds: orders working says nothing about it.
+            conn.status, conn.last_error = "active", (INVENTORY_SCOPE_MISSING if conn.last_error == INVENTORY_SCOPE_MISSING else None)
             conn.last_synced_at = datetime.now(timezone.utc)
             await db.commit()
             return {"shop": shop, "initial_sync": cursor is None, "fetched": len(rows), "inserted": inserted,
@@ -116,6 +115,105 @@ async def sync_connection(organization_id: uuid.UUID, http_client=None) -> dict:
                 await db.commit()
             logger.warning("shopify sync failed for org %s: %s", organization_id, exc)
             return {"shop": shop, "error": str(exc)[:500]}
+
+
+async def _access_token(db, conn: ShopifyConnection, organization_id: uuid.UUID, http_client=None) -> str:
+    """The connection's access token, refreshed first if it is about to expire (the new pair is stored at once: Shopify
+    retires the old one)."""
+    access_token = decrypt(conn.access_token_encrypted)
+    if not shopify_app.needs_refresh(conn.access_token_expires_at):
+        return access_token
+    if not conn.refresh_token_encrypted:
+        raise shopify_app.ShopifyAuthError("Access token expired and there's no refresh token — reconnect Shopify.")
+    tokens = await shopify_app.refresh(conn.shop_domain, decrypt(conn.refresh_token_encrypted), http_client)
+    conn.access_token_encrypted = encrypt(tokens.access_token)
+    conn.access_token_expires_at = tokens.access_token_expires_at
+    conn.refresh_token_encrypted = encrypt(tokens.refresh_token) if tokens.refresh_token else None
+    conn.refresh_token_expires_at = tokens.refresh_token_expires_at
+    await db.commit()
+    await set_tenant(db, organization_id)
+    return tokens.access_token
+
+
+# --- stock levels -------------------------------------------------------------------------------------------
+
+INVENTORY_SCOPE_MISSING = "Reconnect Shopify to share stock levels: the store was connected before stock access was asked for."
+
+
+@celery_app.task(name="app.tasks.shopify_sync.sync_shopify_inventory_task")
+def sync_shopify_inventory_task() -> dict:
+    """Daily (app/worker.py): every active client's connected store."""
+    return asyncio.run(sync_all_inventory())
+
+
+@track_job("sync_shopify_inventory")
+async def sync_all_inventory() -> dict:
+    async with fresh_worker_session() as db:
+        org_ids = (await db.execute(active_organization_ids())).scalars().all()
+    stores, failed = {}, 0
+    for org_id in org_ids:
+        result = await sync_inventory(org_id)
+        if result.get("no_connection"):
+            continue
+        stores[str(org_id)] = result
+        failed += "error" in result
+    return {"stores": len(stores), "failed": failed, "results": stores}
+
+
+async def sync_inventory(organization_id: uuid.UUID, http_client=None) -> dict:
+    """Reads units on hand per SKU from the client's store and records each count on the matching product
+    (app/stock.py), creating its inventory row if it has none. SKUs that match no product are counted, not stored. A
+    store connected before read_inventory was asked for is told to reconnect (on the connection, which the Sales Data
+    screen shows); its orders keep syncing. One org's failure never stops the others."""
+    async with fresh_worker_session() as db:
+        await set_tenant(db, organization_id)
+        conn = await db.scalar(select(ShopifyConnection).where(ShopifyConnection.organization_id == organization_id))
+        if conn is None or conn.status == "revoked":
+            return {"no_connection": True}
+        shop = conn.shop_domain
+        try:
+            access_token = await _access_token(db, conn, organization_id, http_client)
+            stock = await shopify_app.fetch_stock(shop, access_token, http_client)
+            products = {
+                sku: product_id
+                for product_id, sku in (
+                    await db.execute(
+                        select(Product.id, Product.sku).where(
+                            Product.organization_id == organization_id, Product.sku.is_not(None), Product.status != WATCH_STATUS,
+                        )
+                    )
+                ).all()
+            }
+            as_of = datetime.now(timezone.utc)
+            recorded = 0
+            for sku, on_hand in stock.items():
+                product_id = products.get(sku)
+                if product_id is None:
+                    continue
+                inventory = await db.get(ProductInventory, product_id)
+                if inventory is None:
+                    inventory = ProductInventory(product_id=product_id, organization_id=organization_id)
+                    db.add(inventory)
+                db.add(record_stock(inventory, on_hand, "shopify", as_of))
+                recorded += 1
+            if conn.last_error == INVENTORY_SCOPE_MISSING:
+                conn.last_error = None  # reconnected with the scope
+            await db.commit()
+            return {"shop": shop, "skus": len(stock), "recorded": recorded, "unmatched_sku_count": len(stock) - recorded}
+        except Exception as exc:  # noqa: BLE001 — recorded on the connection, never crashes the batch
+            await db.rollback()
+            await set_tenant(db, organization_id)
+            conn = await db.scalar(select(ShopifyConnection).where(ShopifyConnection.organization_id == organization_id))
+            message = INVENTORY_SCOPE_MISSING if isinstance(exc, shopify_app.ShopifyScopeError) else f"Stock levels: {exc}"[:500]
+            if conn is not None:
+                # A missing scope is the client's to fix by reconnecting; it does not stop the orders sync, so the
+                # connection keeps its status. Anything else is an error like a failed orders sync.
+                if not isinstance(exc, shopify_app.ShopifyScopeError):
+                    conn.status = "error"
+                conn.last_error = message
+                await db.commit()
+            logger.warning("shopify inventory sync failed for org %s: %s", organization_id, exc)
+            return {"shop": shop, "error": message}
 
 
 async def _sync() -> dict:

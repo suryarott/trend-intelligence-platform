@@ -37,6 +37,7 @@ from app.catalog_fields import (
 from app.db import fresh_worker_session, set_tenant
 from app.llm import get_llm_client
 from app.models import CatalogUpload, Product, ProductInventory
+from app.stock import record_stock
 from app.worker import celery_app
 
 # Only the product name is required. Most product exports have no description; when it is missing the name
@@ -110,9 +111,10 @@ def clean_inventory(row: dict) -> dict:
     return {k: v for k, v in parsed.items() if v is not None}
 
 
-async def save_inventory(db, product_id: uuid.UUID, organization_id: uuid.UUID, fields: dict) -> None:
+async def save_inventory(db, product_id: uuid.UUID, organization_id: uuid.UUID, fields: dict, stock_source: str = "csv") -> None:
     """Create or update a product's inventory row with just these fields.
-    The product must already be flushed (it needs an id)."""
+    The product must already be flushed (it needs an id). A stock count is
+    recorded with its date and source (app/stock.py)."""
     if not fields:
         return
     inventory = await db.get(ProductInventory, product_id)
@@ -120,7 +122,10 @@ async def save_inventory(db, product_id: uuid.UUID, organization_id: uuid.UUID, 
         inventory = ProductInventory(product_id=product_id, organization_id=organization_id)
         db.add(inventory)
     for field, value in fields.items():
-        setattr(inventory, field, value)
+        if field == "current_stock":
+            db.add(record_stock(inventory, value, stock_source))
+        else:
+            setattr(inventory, field, value)
 
 
 @celery_app.task(name="app.tasks.catalog.parse_catalog_csv")

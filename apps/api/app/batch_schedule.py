@@ -51,6 +51,7 @@ SCHEDULE: dict[str, Cadence] = {
     "compute_phrase_virality": Cadence("daily", 36),
     "name_chart_products": Cadence("daily", 36),
     "plan_stock_checks": Cadence("every hour", 3),
+    "sync_shopify_inventory": Cadence("daily", 36),
     # apps/forecasting-engine
     "market_trend_refresh": Cadence("every 6 hours", 14),
     "product_keyword_refresh": Cadence("weekly", 8 * 24),

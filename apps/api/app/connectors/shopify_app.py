@@ -1,6 +1,7 @@
 """Per-client Shopify: our own Shopify app, installed by each client on
 their store through OAuth (authorization code grant), then used to pull
-orders into sales_history. Complements app/connectors/shopify.py, which
+orders into sales_history and, daily, stock levels per SKU into
+product_inventory (scope read_inventory; app/stock.py). Complements app/connectors/shopify.py, which
 remains the single-store, env-configured path for the original pilot.
 
 Current Shopify rules this follows (checked 2026-09-27):
@@ -51,6 +52,10 @@ class ShopifyAppNotConfiguredError(RuntimeError):
 
 class ShopifyAuthError(RuntimeError):
     pass
+
+
+class ShopifyScopeError(RuntimeError):
+    """The store's grant lacks a scope the request needs (a store connected before read_inventory was asked for)."""
 
 
 def require_configured() -> None:
@@ -254,41 +259,96 @@ def order_to_sales_rows(order: dict) -> list[dict]:
     return rows
 
 
-async def fetch_orders(
-    shop: str, access_token: str, created_at_min: str | None = None, client: httpx.AsyncClient | None = None
-) -> list[dict]:
+async def _graphql_pages(shop: str, access_token: str, query: str, variables: dict, connection: str, archive_name: str, client):
+    """Yields each page of a paginated GraphQL connection (`data[connection]`), retrying THROTTLED pages, archiving each."""
     url = f"https://{shop}/admin/api/{settings.shopify_api_version}/graphql.json"
     headers = {"X-Shopify-Access-Token": access_token, "Content-Type": "application/json"}
-    variables: dict = {"first": PAGE_SIZE, "after": None, "query": f"created_at:>={created_at_min}" if created_at_min else None}
-    rows: list[dict] = []
     throttle_retries = 0
+    while True:
+        response = await client.post(url, headers=headers, json={"query": query, "variables": variables})
+        if response.status_code == 401:
+            raise ShopifyAuthError("Shopify rejected the access token (401) — the app may have been uninstalled.")
+        response.raise_for_status()
+        body = response.json()
+        if body.get("errors"):
+            codes = {(e.get("extensions") or {}).get("code") for e in body["errors"]}
+            if "THROTTLED" in codes and throttle_retries < MAX_THROTTLE_RETRIES:
+                # Shopify's cost-based limit refills continuously; wait and retry this page.
+                throttle_retries += 1
+                await asyncio.sleep(2 * throttle_retries)
+                continue
+            if "ACCESS_DENIED" in codes:
+                raise ShopifyScopeError(f"Shopify refused the request for lack of a permission: {str(body['errors'])[:300]}")
+            raise RuntimeError(f"Shopify GraphQL error: {str(body['errors'])[:300]}")
+        throttle_retries = 0
+        await archive("api", archive_name, body, shop=shop)
+        page = body["data"][connection]
+        yield page
+        if not page["pageInfo"]["hasNextPage"]:
+            return
+        variables = {**variables, "after": page["pageInfo"]["endCursor"]}
+
+
+# --- stock levels (GraphQL Admin API, scope read_inventory) -------------------------------------------------
+
+INVENTORY_QUERY = """
+query Variants($first: Int!, $after: String) {
+  productVariants(first: $first, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      sku
+      inventoryQuantity
+      inventoryItem { tracked }
+    }
+  }
+}
+"""
+
+
+def stock_by_sku(variants: list[dict]) -> dict[str, int]:
+    """{SKU: units on hand across all locations} from productVariants nodes. Variants whose stock Shopify does not track
+    say nothing about stock (their quantity is meaningless) and are left out, as are variants with no SKU; variants that
+    share a SKU are added up."""
+    out: dict[str, int] = {}
+    for v in variants:
+        sku = (v.get("sku") or "").strip()
+        if not sku or not (v.get("inventoryItem") or {}).get("tracked") or v.get("inventoryQuantity") is None:
+            continue
+        out[sku] = out.get(sku, 0) + int(v["inventoryQuantity"])
+    return out
+
+
+async def fetch_stock(shop: str, access_token: str, client: httpx.AsyncClient | None = None) -> dict[str, int]:
+    """Units on hand per SKU, summed over the store's locations (`inventoryQuantity`). The query asks only for SKU and
+    quantities, so each page is archived as is."""
+    variants: list[dict] = []
     owns_client = client is None
     client = client or httpx.AsyncClient(timeout=60.0)
     try:
-        while True:
-            response = await client.post(url, headers=headers, json={"query": ORDERS_QUERY, "variables": variables})
-            if response.status_code == 401:
-                raise ShopifyAuthError("Shopify rejected the access token (401) — the app may have been uninstalled.")
-            response.raise_for_status()
-            body = response.json()
-            if body.get("errors"):
-                throttled = any((e.get("extensions") or {}).get("code") == "THROTTLED" for e in body["errors"])
-                if throttled and throttle_retries < MAX_THROTTLE_RETRIES:
-                    # Shopify's cost-based limit refills continuously; wait and retry this page.
-                    throttle_retries += 1
-                    await asyncio.sleep(2 * throttle_retries)
-                    continue
-                raise RuntimeError(f"Shopify GraphQL error: {str(body['errors'])[:300]}")
-            throttle_retries = 0
-            # The query asks only for order id, dates, SKU, quantity and prices (no customer details), so the
-            # whole page is kept as is.
-            await archive("api", "shopify_orders", body, shop=shop)
-            orders = body["data"]["orders"]
-            for edge in orders["edges"]:
-                rows.extend(order_to_sales_rows(edge["node"]))
-            if not orders["pageInfo"]["hasNextPage"]:
-                return rows
-            variables["after"] = orders["pageInfo"]["endCursor"]
+        async for page in _graphql_pages(
+            shop, access_token, INVENTORY_QUERY, {"first": PAGE_SIZE, "after": None}, "productVariants", "shopify_inventory", client,
+        ):
+            variants.extend(page["nodes"])
     finally:
         if owns_client:
             await client.aclose()
+    return stock_by_sku(variants)
+
+
+async def fetch_orders(
+    shop: str, access_token: str, created_at_min: str | None = None, client: httpx.AsyncClient | None = None
+) -> list[dict]:
+    variables: dict = {"first": PAGE_SIZE, "after": None, "query": f"created_at:>={created_at_min}" if created_at_min else None}
+    rows: list[dict] = []
+    owns_client = client is None
+    client = client or httpx.AsyncClient(timeout=60.0)
+    try:
+        # The query asks only for order id, dates, SKU, quantity and prices (no customer details), so each page is
+        # archived as is.
+        async for orders in _graphql_pages(shop, access_token, ORDERS_QUERY, variables, "orders", "shopify_orders", client):
+            for edge in orders["edges"]:
+                rows.extend(order_to_sales_rows(edge["node"]))
+    finally:
+        if owns_client:
+            await client.aclose()
+    return rows

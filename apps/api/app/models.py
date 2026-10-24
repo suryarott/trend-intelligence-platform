@@ -1049,6 +1049,10 @@ class ProductInventory(Base):
     safety_stock_days: Mapped[int] = mapped_column(Integer, nullable=False, server_default="14")
     moq: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     supplier: Mapped[str | None] = mapped_column(String, nullable=True)  # migration 0082: free text, the Buy List groups by it
+    # Migration 0085: when current_stock was counted and where it came from ('csv' | 'manual' | 'shopify'; NULL = from before
+    # 0085, unknown). Written only through app/stock.py::record_stock, which also keeps the count in inventory_snapshots.
+    stock_as_of: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    stock_source: Mapped[str | None] = mapped_column(String, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -1801,6 +1805,22 @@ class ForecastWeekOutcome(Base):
     naive_abs_error: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
     in_range: Mapped[bool] = mapped_column(Boolean, nullable=False)
     scored_on: Mapped[date] = mapped_column(Date, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class InventorySnapshot(Base):
+    """Migration 0085 — one stock count for a product as it arrived (catalogue upload, product page, Shopify), kept so the
+    stock a recommendation really had can be known later. Append-only (the app role cannot update or delete it).
+    Tenant-scoped (RLS)."""
+
+    __tablename__ = "inventory_snapshots"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    on_hand: Mapped[int] = mapped_column(Integer, nullable=False)  # as reported: may be negative for an oversold Shopify variant
+    source: Mapped[str] = mapped_column(String, nullable=False)  # csv | manual | shopify
+    as_of: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 

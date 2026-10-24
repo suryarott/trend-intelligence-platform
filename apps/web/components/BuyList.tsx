@@ -46,6 +46,18 @@ export function orderByText(item: Pick<BuyListItem, "order_by" | "days_until_ord
   return shortDate(item.order_by);
 }
 
+const STOCK_SOURCE: Record<NonNullable<BuyListItem["stock_source"]>, string> = { shopify: "from Shopify", csv: "from your file", manual: "typed in" };
+
+/** "Stock updated today, from Shopify" / "Stock updated 9 days ago, from your file": every quantity rests on this count. */
+export function stockAgeText(item: Pick<BuyListItem, "on_hand" | "stock_age_days" | "stock_source">): string | null {
+  if (item.on_hand === null) return null;
+  const from = item.stock_source ? `, ${STOCK_SOURCE[item.stock_source]}` : "";
+  if (item.stock_age_days === null) return "Stock date unknown";
+  if (item.stock_age_days === 0) return `Stock updated today${from}`;
+  if (item.stock_age_days === 1) return `Stock updated yesterday${from}`;
+  return `Stock updated ${item.stock_age_days} days ago${from}`;
+}
+
 function Notice({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
@@ -202,6 +214,17 @@ export function BuyListPanel({ token, role }: { token: string; role: string }) {
         </div>
       )}
 
+      {items.some((i) => i.stock_stale) && (
+        <div className="flex items-center gap-2 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-xs text-amber-200">
+          <AlertCircle className="h-4 w-4 flex-shrink-0" />
+          <span>
+            {plural(items.filter((i) => i.stock_stale).length, "product's", "products'")} stock was last updated over a week ago, so those quantities may be off.
+            Update stock in the <Link href="/catalog" className="underline hover:text-white">Product Catalog</Link>, or connect Shopify on the{" "}
+            <Link href="/sales" className="underline hover:text-white">Sales Data</Link> page to update it every day.
+          </span>
+        </div>
+      )}
+
       {items.length === 0 ? (
         <GlassCard className="p-6 text-sm text-white/60 space-y-2">
           <p>Nothing to order right now.</p>
@@ -240,7 +263,10 @@ export function BuyListPanel({ token, role }: { token: string; role: string }) {
                     {item.sku && <span className="block font-mono text-[11px] text-white/30">{item.sku}</span>}
                     {supplier === null && item.supplier && <span className="block text-[11px] text-white/40">from {item.supplier}</span>}
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums">{num(item.on_hand)}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">
+                    {num(item.on_hand)}
+                    {stockAgeText(item) && <span className={`block text-[11px] ${item.stock_stale ? "text-amber-300" : "text-white/30"}`}>{stockAgeText(item)}</span>}
+                  </td>
                   <td className="px-4 py-3 text-right tabular-nums">
                     {num(item.adjusted_weekly)}/wk
                     <span className="block text-[11px] text-white/30">{item.rate_source === "sales" ? "from your sales" : "rate you entered"}</span>

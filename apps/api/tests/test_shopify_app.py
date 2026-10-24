@@ -78,7 +78,7 @@ def test_state_binds_org_user_shop_and_expires(monkeypatch):
 def test_authorize_url_requests_offline_scopes():
     url = shopify_app.authorize_url("my-store.myshopify.com", "STATE")
     assert url.startswith("https://my-store.myshopify.com/admin/oauth/authorize?")
-    assert "client_id=test-client-id" in url and "scope=read_orders%2Cread_products" in url and "state=STATE" in url
+    assert "client_id=test-client-id" in url and "scope=read_orders%2Cread_products%2Cread_inventory" in url and "state=STATE" in url
     assert "grant_options" not in url  # per-user (online) tokens would expire with the user's session
 
 
@@ -211,3 +211,115 @@ async def test_sync_failure_is_recorded_not_raised(admin_conn, make_org):
 
 async def _no_sleep(_seconds):
     return None
+
+
+# --- stock levels (read_inventory) -----------------------------------------------------------------------------
+
+
+def _variant(sku, qty, tracked=True):
+    return {"sku": sku, "inventoryQuantity": qty, "inventoryItem": {"tracked": tracked}}
+
+
+def test_stock_is_summed_per_sku_and_untracked_or_skuless_variants_say_nothing():
+    assert shopify_app.stock_by_sku([
+        _variant("A", 5), _variant("A", 3),  # two variants (sizes) sold under one SKU
+        _variant("B", 0),  # tracked and sold out: a real zero
+        _variant("C", 40, tracked=False),  # Shopify does not count it: not a zero
+        _variant("", 9), _variant(None, 9),
+        _variant("D", -2),  # oversold: kept as reported here, made 0 when stored
+        {"sku": "E", "inventoryQuantity": None, "inventoryItem": {"tracked": True}},
+    ]) == {"A": 8, "B": 0, "D": -2}
+
+
+class FakeStockShopify:
+    """Paginated GraphQL productVariants; `denied` answers like a store that never granted read_inventory."""
+
+    def __init__(self, pages, denied=False):
+        self.pages, self.denied, self.calls = pages, denied, []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert request.url.path.endswith("/graphql.json") and "productVariants" in body["query"]
+        self.calls.append(body["variables"]["after"])
+        if self.denied:
+            return httpx.Response(200, json={"errors": [{"message": "Access denied for inventoryItem field.", "extensions": {"code": "ACCESS_DENIED"}}]})
+        index = 0 if body["variables"]["after"] is None else int(body["variables"]["after"])
+        last = index == len(self.pages) - 1
+        return httpx.Response(200, json={"data": {"productVariants": {
+            "pageInfo": {"hasNextPage": not last, "endCursor": None if last else str(index + 1)}, "nodes": self.pages[index]}}})
+
+
+async def _stock_org(admin_conn, make_org):
+    org_id = await make_org()
+    pids = {}
+    for sku, status in (("STK-A", "active"), ("STK-B", "active"), ("STK-IDEA", "watchlist")):
+        pids[sku] = await admin_conn.fetchval(
+            "INSERT INTO products (organization_id, name, sku, source, status) VALUES ($1, $2, $2, 'manual', $3) RETURNING id", org_id, sku, status)
+    await admin_conn.execute(  # A already has an inventory row with a typed count; B has none yet
+        "INSERT INTO product_inventory (product_id, organization_id, current_stock, lead_time_days, stock_as_of, stock_source) VALUES ($1, $2, 999, 21, $3, 'csv')",
+        pids["STK-A"], org_id, datetime.now(timezone.utc) - timedelta(days=40))
+    await admin_conn.execute(
+        "INSERT INTO shopify_connections (organization_id, shop_domain, access_token_encrypted) VALUES ($1, $2, $3)",
+        org_id, f"t{uuid.uuid4().hex[:10]}.myshopify.com", encrypt("tok"))
+    return org_id, pids
+
+
+async def test_the_stock_sync_records_each_skus_count_from_the_store(admin_conn, make_org):
+    org_id, pids = await _stock_org(admin_conn, make_org)
+    try:
+        fake = FakeStockShopify([[_variant("STK-A", 12), _variant("STK-A", 3)], [_variant("STK-B", -1), _variant("STK-IDEA", 50), _variant("NOT-OURS", 7)]])
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as client:
+            result = await shopify_sync.sync_inventory(org_id, client)
+        assert fake.calls == [None, "1"]  # both pages read
+        assert (result["recorded"], result["unmatched_sku_count"]) == (2, 2), result  # a market idea is not the client's stock
+        rows = {r["product_id"]: r for r in await admin_conn.fetch(
+            "SELECT product_id, current_stock, stock_source, stock_as_of, lead_time_days FROM product_inventory WHERE organization_id = $1", org_id)}
+        a, b = rows[pids["STK-A"]], rows[pids["STK-B"]]
+        assert (a["current_stock"], a["stock_source"], a["lead_time_days"]) == (15, "shopify", 21)  # the typed 999 is replaced; lead time kept
+        assert (b["current_stock"], b["stock_source"]) == (0, "shopify")  # created; oversold counts as none on hand
+        assert all(datetime.now(timezone.utc) - r["stock_as_of"] < timedelta(minutes=1) for r in (a, b))
+        assert pids["STK-IDEA"] not in rows
+        snaps = await admin_conn.fetch("SELECT product_id, on_hand, source FROM inventory_snapshots WHERE organization_id = $1", org_id)
+        assert sorted((s["on_hand"], s["source"]) for s in snaps) == [(-1, "shopify"), (15, "shopify")]  # kept as reported
+    finally:
+        await admin_conn.execute("DELETE FROM shopify_connections WHERE organization_id = $1", org_id)
+
+
+async def test_a_store_without_stock_access_is_asked_to_reconnect_and_its_orders_keep_syncing(admin_conn, make_org, monkeypatch):
+    monkeypatch.setattr(shopify_app.asyncio, "sleep", _no_sleep)
+    org_id, pids = await _stock_org(admin_conn, make_org)
+    try:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(FakeStockShopify([], denied=True))) as client:
+            result = await shopify_sync.sync_inventory(org_id, client)
+        assert result["error"] == shopify_sync.INVENTORY_SCOPE_MISSING
+        row = await admin_conn.fetchrow("SELECT status, last_error FROM shopify_connections WHERE organization_id = $1", org_id)
+        assert (row["status"], row["last_error"]) == ("active", shopify_sync.INVENTORY_SCOPE_MISSING)
+        assert await admin_conn.fetchval("SELECT current_stock FROM product_inventory WHERE product_id = $1", pids["STK-A"]) == 999  # untouched
+
+        fake = FakeShopify()  # the orders sync still works, and does not hide the note
+        fake.throttled_once = True
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as client:
+            assert "error" not in await shopify_sync.sync_connection(org_id, client)
+        assert await admin_conn.fetchval("SELECT last_error FROM shopify_connections WHERE organization_id = $1", org_id) == shopify_sync.INVENTORY_SCOPE_MISSING
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(FakeStockShopify([[_variant("STK-A", 4)]]))) as client:  # reconnected
+            assert (await shopify_sync.sync_inventory(org_id, client))["recorded"] == 1
+        assert await admin_conn.fetchval("SELECT last_error FROM shopify_connections WHERE organization_id = $1", org_id) is None
+    finally:
+        await admin_conn.execute("DELETE FROM shopify_connections WHERE organization_id = $1", org_id)
+
+
+async def test_a_failed_stock_sync_is_recorded_not_raised(admin_conn, make_org):
+    org_id, _ = await _stock_org(admin_conn, make_org)
+    try:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(401))) as client:
+            result = await shopify_sync.sync_inventory(org_id, client)
+        assert "uninstalled" in result["error"]
+        row = await admin_conn.fetchrow("SELECT status, last_error FROM shopify_connections WHERE organization_id = $1", org_id)
+        assert row["status"] == "error" and row["last_error"].startswith("Stock levels:")
+    finally:
+        await admin_conn.execute("DELETE FROM shopify_connections WHERE organization_id = $1", org_id)
+
+
+async def test_an_organization_with_no_store_is_skipped(make_org):
+    assert await shopify_sync.sync_inventory(await make_org()) == {"no_connection": True}
