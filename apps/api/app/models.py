@@ -159,6 +159,25 @@ class User(Base):
     role: Mapped["Role"] = relationship()
 
 
+class OrganizationInvite(Base):
+    """Migration 0083 — an invite into a client's organisation (app/routers/team.py). Tenant-scoped (RLS), plus readable by the
+    sign-up that presents the invite's token (app.invite_token_hash). Only the token's SHA-256 is stored."""
+
+    __tablename__ = "organization_invites"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    email: Mapped[str] = mapped_column(String, nullable=False)
+    role: Mapped[str] = mapped_column(String, nullable=False)  # client_admin | client_manager | viewer
+    token_hash: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    invited_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+    accepted_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    accepted_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
 class BusinessProfile(Base):
     """Tenant-scoped — RLS-protected (BR-009). Feeds the Client Knowledge Graph (§16)."""
 

@@ -50,7 +50,7 @@ export interface NavGroup {
  */
 export const ADMIN_ROLES = new Set(["super_admin", "platform_admin"]);
 
-// Grouped by what the client is doing (docs/IMPROVEMENT_PLAN_2026-10.md item 4): 11 entries, not 15. Pages that used to be
+// Grouped by what the client is doing (docs/IMPROVEMENT_PLAN_2026-10.md item 4): 12 entries, not 15. Pages that used to be
 // separate entries are tabs of their section and keep their URLs, so links in old emails still work.
 export const CLIENT_NAVIGATION: NavGroup[] = [
   {
@@ -85,6 +85,7 @@ export const CLIENT_NAVIGATION: NavGroup[] = [
         { name: "Pricing", href: "/pricing" },
         { name: "Deals", href: "/deals" },
       ] },
+      { name: "Team", href: "/team", icon: Users },
     ],
   },
   {

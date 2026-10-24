@@ -25,13 +25,13 @@ describe("the highlighted menu item", () => {
 });
 
 describe("the menu", () => {
-  it("has at most 11 entries in 4 groups and still reaches every page it used to", () => {
+  it("has at most 12 entries in 4 groups and still reaches every page it used to", () => {
     const entries = CLIENT_NAVIGATION.flatMap((g) => g.items);
     expect(CLIENT_NAVIGATION.map((g) => g.label)).toEqual(["This week", "Market", "Your business", "Reports & alerts"]);
-    expect(entries.length).toBeLessThanOrEqual(11);
+    expect(entries.length).toBeLessThanOrEqual(12);
     const reachable = new Set(entries.flatMap((i) => [i.href, ...(i.tabs ?? []).map((t) => t.href)]));
     for (const href of ["/", "/trends", "/trends/relevant", "/research", "/keywords", "/discover", "/news", "/catalog", "/sales", "/pricing", "/deals",
-      "/opportunities", "/buy-list", "/alerts", "/reports"]) {
+      "/opportunities", "/buy-list", "/alerts", "/reports", "/team"]) {
       expect(reachable.has(href)).toBe(true);
     }
   });

@@ -48,8 +48,23 @@ describe("creating the organization", () => {
     await userEvent.type(screen.getByPlaceholderText("Apex Consumer Brands"), "Nexsys Test Co");
     await userEvent.click(screen.getByRole("button", { name: /Create Organization/ }));
     await waitFor(() => expect(push).toHaveBeenCalledWith("/onboarding"));
-    expect(vi.mocked(signup)).toHaveBeenCalledWith("t", "Nexsys Test Co", "owner@example.com");
+    expect(vi.mocked(signup)).toHaveBeenCalledWith("t", "Nexsys Test Co", "owner@example.com", undefined);
     expect(getSession()).toMatchObject({ organizationId: "org-9" });
+  });
+
+  it("joins the inviting team through an invite link, with no organization name to type", async () => {
+    window.history.pushState({}, "", "/signup?invite=tok123");
+    try {
+      vi.mocked(signup).mockResolvedValue({ access_token: "app", organization_id: "org-7", role: "viewer" });
+      render(<SignupPage />);
+      expect(await screen.findByText(/You were invited to join a team/)).toBeTruthy();
+      expect(screen.queryByPlaceholderText("Apex Consumer Brands")).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: /Join team/ }));
+      await waitFor(() => expect(push).toHaveBeenCalledWith("/"));
+      expect(vi.mocked(signup)).toHaveBeenCalledWith("t", null, "owner@example.com", "tok123");
+    } finally {
+      window.history.pushState({}, "", "/");
+    }
   });
 
   it("shows the reason when the email is already registered", async () => {

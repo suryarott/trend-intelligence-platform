@@ -86,11 +86,31 @@ export interface AuthSession {
   role: string;
 }
 
-export function signup(identityToken: string, organizationName: string, email?: string) {
+/** A new organisation (`organizationName`), or joining one through an invite link (`inviteToken`, no name needed). */
+export function signup(identityToken: string, organizationName: string | null, email?: string, inviteToken?: string) {
   return request<AuthSession>("/auth/signup", {
     token: identityToken,
-    json: { organization_name: organizationName, email: email ?? null },
+    json: { organization_name: organizationName, email: email ?? null, invite_token: inviteToken ?? null },
   });
+}
+
+// --- team (apps/api app/routers/team.py) ---
+
+export interface TeamMember { email: string; role: string; status: string; joined_at: string }
+export interface TeamInvite { id: string; email: string; role: string; created_at: string; expires_at: string }
+export interface Team { members: TeamMember[]; invites: TeamInvite[] }
+export interface InviteCreated extends TeamInvite { link: string; emailed: boolean } // the link is shown once
+
+export function getTeam(token: string) {
+  return request<Team>("/team", { token });
+}
+
+export function createInvite(token: string, email: string, role: string) {
+  return request<InviteCreated>("/team/invites", { method: "POST", token, json: { email, role } });
+}
+
+export function revokeInvite(token: string, id: string) {
+  return request<void>(`/team/invites/${id}`, { method: "DELETE", token });
 }
 
 export function login(identityToken: string) {
@@ -985,6 +1005,29 @@ export interface AdminPilotActivityRow {
 export interface AdminPilotActivity {
   window_days: number;
   organizations: AdminPilotActivityRow[];
+}
+
+/** The pooled, anonymous accuracy record across every client (apps/api app/outcomes.py accuracy_record): shares only once ready. */
+export interface AccuracyRecord {
+  ready: boolean;
+  weeks: number;
+  clients: number;
+  judged: number;
+  right_sized: number;
+  too_little: number;
+  too_much: number;
+  unclear: number;
+  min_weeks: number;
+  min_judged: number;
+  tolerance_pct: number;
+  pct_right: number | null; // a fraction, 0.79 = 79%
+  forecast_wmape: number | null;
+  naive_wmape: number | null;
+  improvement_pct: number | null;
+}
+
+export function getAccuracyRecord(token: string) {
+  return request<AccuracyRecord>("/admin/pilot-metrics/accuracy", { token });
 }
 
 export function getPilotActivity(token: string, days = 14) {

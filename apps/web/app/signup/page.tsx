@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { SignUp, useAuth, useUser } from "@clerk/nextjs";
@@ -36,6 +36,11 @@ export default function SignupPage() {
   const { isLoaded, isSignedIn, getToken, signOut } = useAuth();
   const { user } = useUser();
   const [organizationName, setOrganizationName] = useState("");
+  // An invite link (/signup?invite=...) joins the inviting organisation: no organisation name to type.
+  const [inviteToken, setInviteToken] = useState<string | null>(null);
+  useEffect(() => {
+    setInviteToken(new URLSearchParams(window.location.search).get("invite"));
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -55,14 +60,14 @@ export default function SignupPage() {
       const token = await getToken();
       if (!token) throw new Error("Could not get a session token from Clerk");
       const email = user?.primaryEmailAddress?.emailAddress;
-      const session = await signup(token, organizationName, email);
+      const session = await signup(token, inviteToken ? null : organizationName, email, inviteToken ?? undefined);
       setSession({
         accessToken: session.access_token,
         organizationId: session.organization_id,
         role: session.role,
         userEmail: email,
       });
-      router.push("/onboarding");
+      router.push(inviteToken ? "/" : "/onboarding");
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setError(err.message);
@@ -102,7 +107,7 @@ export default function SignupPage() {
             // fires immediately after email verification, unmounting
             // this page before step 2 (the org-name form right below)
             // ever gets a chance to render.
-            <SignUp routing="hash" signInUrl="/login" fallbackRedirectUrl="/signup" appearance={clerkAppearance} />
+            <SignUp routing="hash" signInUrl="/login" fallbackRedirectUrl={inviteToken ? `/signup?invite=${encodeURIComponent(inviteToken)}` : "/signup"} appearance={clerkAppearance} />
           ) : (
             // Step 2 — same identity Clerk just verified, now create this
             // platform's own tenant (org) for it via POST /auth/signup.
@@ -111,6 +116,9 @@ export default function SignupPage() {
                 Signed in as{" "}
                 <span className="text-white/80 font-mono">{user?.primaryEmailAddress?.emailAddress}</span>
               </p>
+              {inviteToken ? (
+                <p className="text-sm text-white/70">You were invited to join a team. Continue to join it with this account.</p>
+              ) : (
               <div>
                 <label className="block text-xs font-mono uppercase tracking-wider text-white/60 mb-2">
                   Organization Name
@@ -127,6 +135,7 @@ export default function SignupPage() {
                   />
                 </div>
               </div>
+              )}
 
               {error && (
                 <div className="flex items-center gap-2 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-300">
@@ -150,7 +159,7 @@ export default function SignupPage() {
                   disabled={submitting}
                   className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-400 to-indigo-500 px-4 py-3 text-sm font-bold text-slate-950 hover:opacity-90 disabled:opacity-50 transition-all shadow-lg shadow-teal-500/20 cursor-pointer"
                 >
-                  <span>{submitting ? "Initializing..." : "Create Organization"}</span>
+                  <span>{submitting ? "Initializing..." : inviteToken ? "Join team" : "Create Organization"}</span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
