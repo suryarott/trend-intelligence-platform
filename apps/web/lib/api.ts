@@ -1559,6 +1559,11 @@ export interface BuyListItem {
   product_name: string;
   sku: string | null;
   on_hand: number | null;
+  /** When the stock count was taken, where it came from (null = before counts were dated), and whether it is over a week old. */
+  stock_as_of: string | null;
+  stock_source: "csv" | "manual" | "shopify" | null;
+  stock_age_days: number | null;
+  stock_stale: boolean;
   weekly_rate: number;
   rate_source: "typed" | "sales";
   trend_multiplier: number;

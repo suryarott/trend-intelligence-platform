@@ -201,6 +201,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.shopify_sync.sync_shopify_orders_task",
         "schedule": crontab(minute=10, hour="*/6"),
     },
+    "sync-shopify-inventory": {
+        # Stock on hand per SKU from each client's connected store (app/stock.py), so the Buy List does not rest on a
+        # number typed once. Daily at 00:15 UTC: before the 00:40 restock run, whose rows the Monday 02:30 snapshot keeps.
+        "task": "app.tasks.shopify_sync.sync_shopify_inventory_task",
+        "schedule": crontab(minute=15, hour=0),
+    },
 }
 
 

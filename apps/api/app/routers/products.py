@@ -35,6 +35,7 @@ from app.models import (
     TrendProductMapping,
     TrendRelevanceScore,
 )
+from app.stock import clear_stock, record_stock
 from app.tasks.catalog import INVENTORY_FIELDS, parse_catalog_csv, save_inventory
 from app.tasks.sales import link_unmatched_sales
 from app.tasks.product_enrichment import (
@@ -202,6 +203,7 @@ async def create_product(
     await save_inventory(
         db, product.id, current_user.organization_id,
         {f: getattr(payload, f) for f in INVENTORY_FIELDS if getattr(payload, f) is not None},
+        stock_source="manual",
     )
     if product.sku:
         # Sales uploaded before this SKU existed get attached to it now.
@@ -525,6 +527,8 @@ class ProductInventoryResponse(BaseModel):
     safety_stock_days: int
     moq: int
     supplier: str | None = None
+    stock_as_of: datetime | None = None  # when current_stock was counted (migration 0085)
+    stock_source: str | None = None  # csv | manual | shopify; None = from before 0085
 
     class Config:
         from_attributes = True
@@ -580,7 +584,12 @@ async def update_product_inventory(
         inventory = ProductInventory(product_id=product_id, organization_id=current_user.organization_id)
         db.add(inventory)
     for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(inventory, field, value)
+        if field != "current_stock":
+            setattr(inventory, field, value)
+        elif value is None:
+            clear_stock(inventory)
+        else:
+            db.add(record_stock(inventory, value, "manual"))
     await db.commit()
     return ProductInventoryResponse.model_validate(inventory)
 

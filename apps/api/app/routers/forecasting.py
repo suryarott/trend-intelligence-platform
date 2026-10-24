@@ -47,6 +47,7 @@ from app.outcomes import SETTLE_DAYS, forecast_scorecard, needed_units, recommen
 from app.lookalikes import pick_lookalikes
 from app.market_trend import search_keyword
 from app.product_forecasts import forecast_product, load_inputs, reconcile, today_utc
+from app.stock import STALE_AFTER_DAYS, stock_age_days
 from app.stockout_detect import suggest_stockouts
 
 router = APIRouter(tags=["forecast"])
@@ -426,7 +427,11 @@ async def buy_list_for_client(db: AsyncSession, include_all: bool) -> list[dict]
             why = "Routine reorder at your normal rate."
         items.append({
             "product_id": str(product_id), "product_name": product.name, "sku": product.sku,
-            "on_hand": inv.current_stock, "weekly_rate": round(rate, 1), "rate_source": best.rate_source,
+            "on_hand": inv.current_stock,
+            # When the stock count was taken: every quantity here rests on it (app/stock.py).
+            "stock_as_of": inv.stock_as_of.isoformat() if inv.stock_as_of else None, "stock_source": inv.stock_source,
+            "stock_age_days": (age := stock_age_days(inv.stock_as_of, today)),
+            "stock_stale": inv.current_stock is not None and (age is None or age > STALE_AFTER_DAYS), "weekly_rate": round(rate, 1), "rate_source": best.rate_source,
             "trend_multiplier": round(multiplier, 2), "adjusted_weekly": round(adjusted, 1), "weeks_of_cover": weeks_of_cover,
             "risk_level": best.risk_level, "lead_time_days": inv.lead_time_days, "supplier": inv.supplier, "recommended_qty": best.recommended_qty,
             "order_qty": order_qty, "order_by": order_by.isoformat() if order_by else None, "days_until_order": days_until,
@@ -481,12 +486,12 @@ async def export_buy_list(
     items = [i for i in await buy_list_for_client(db, False) if i["order_qty"] > 0 and (supplier is None or same_supplier(i, supplier))]
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow(["Supplier", "SKU", "Product", "Order quantity", "Recommended quantity", "Order by", "Urgency", "On hand", "Weekly sales rate",
+    writer.writerow(["Supplier", "SKU", "Product", "Order quantity", "Recommended quantity", "Order by", "Urgency", "On hand", "Stock counted on", "Weekly sales rate",
                      "Rate from", "Trend uplift", "Weeks of cover", "Lead time (days)", "Risk", "Why", "Changed because"])
     for i in items:
         writer.writerow([_cell(c) for c in [
             i["supplier"] or "", i["sku"], i["product_name"], i["order_qty"], i["recommended_qty"], i["order_by"], i["urgency"].replace("_", " "),
-            i["on_hand"], i["weekly_rate"], "your sales" if i["rate_source"] == "sales" else "entered rate", i["trend_multiplier"],
+            i["on_hand"], i["stock_as_of"][:10] if i["stock_as_of"] else "", i["weekly_rate"], "your sales" if i["rate_source"] == "sales" else "entered rate", i["trend_multiplier"],
             i["weeks_of_cover"], i["lead_time_days"], i["risk_level"].lower(), i["why"], i["override"]["reason"] if i["override"] else "",
         ]])
     return Response(

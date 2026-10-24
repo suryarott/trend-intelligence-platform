@@ -8,7 +8,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 import { ApiError, downloadBuyListCsv, getBuyList, getForecastAccuracy, getOverrides, setOverride } from "@/lib/api";
-import { AccuracyPanel, BuyListPanel, ChangesPanel, OverrideDialog, orderByText, supplierGroups } from "@/components/BuyList";
+import { AccuracyPanel, BuyListPanel, ChangesPanel, OverrideDialog, orderByText, stockAgeText, supplierGroups } from "@/components/BuyList";
 
 const buy = vi.mocked(getBuyList);
 const accuracy = vi.mocked(getForecastAccuracy);
@@ -16,7 +16,8 @@ const overrides = vi.mocked(getOverrides);
 const save = vi.mocked(setOverride);
 
 const item = (over: Partial<BuyListItem> = {}): BuyListItem => ({
-  product_id: "p1", product_name: "Kashmir Willow Cricket Bat", sku: "KW-1", on_hand: 40, weekly_rate: 80, rate_source: "sales", trend_multiplier: 1.2,
+  product_id: "p1", product_name: "Kashmir Willow Cricket Bat", sku: "KW-1", on_hand: 40,
+  stock_as_of: "2026-10-05T00:15:00+00:00", stock_source: "shopify", stock_age_days: 0, stock_stale: false, weekly_rate: 80, rate_source: "sales", trend_multiplier: 1.2,
   adjusted_weekly: 96, weeks_of_cover: 0.4, risk_level: "CRITICAL", lead_time_days: 28, recommended_qty: 500, order_qty: 500, order_by: "2026-10-05",
   days_until_order: 0, urgency: "now", why: "Stock covers 0.4 weeks; supplier lead time is 4 weeks.", trend_name: "Cricket bats", trend_driven: true, override: null, supplier: null, ...over,
 });
@@ -34,6 +35,37 @@ describe("orderByText", () => {
     expect(orderByText({ order_by: "2026-10-05", days_until_order: 0 })).toBe("Today");
     expect(orderByText({ order_by: "2026-10-02", days_until_order: -3 })).toBe("Oct 2 (3 days ago)");
     expect(orderByText({ order_by: null, days_until_order: null })).toBe("n/a");
+  });
+});
+
+describe("how old the stock count is", () => {
+  it("says when the count was taken and where it came from", () => {
+    expect(stockAgeText({ on_hand: 40, stock_age_days: 0, stock_source: "shopify" })).toBe("Stock updated today, from Shopify");
+    expect(stockAgeText({ on_hand: 40, stock_age_days: 1, stock_source: "manual" })).toBe("Stock updated yesterday, typed in");
+    expect(stockAgeText({ on_hand: 40, stock_age_days: 9, stock_source: "csv" })).toBe("Stock updated 9 days ago, from your file");
+    expect(stockAgeText({ on_hand: 40, stock_age_days: 30, stock_source: null })).toBe("Stock updated 30 days ago");  // dated before sources were kept
+    expect(stockAgeText({ on_hand: 40, stock_age_days: null, stock_source: null })).toBe("Stock date unknown");
+    expect(stockAgeText({ on_hand: null, stock_age_days: null, stock_source: null })).toBeNull();
+  });
+
+  it("flags old counts on their row and says how to keep stock current", async () => {
+    buy.mockResolvedValue(list([
+      item({ product_id: "a", product_name: "Bat" }),
+      item({ product_id: "b", product_name: "Ball", stock_age_days: 9, stock_source: "csv", stock_stale: true }),
+    ]));
+    render(<BuyListPanel token="t" role="client_admin" />);
+    const old = await screen.findByText("Stock updated 9 days ago, from your file");
+    expect(old.className).toContain("text-amber-300");
+    expect(screen.getByText("Stock updated today, from Shopify").className).not.toContain("text-amber-300");
+    expect(screen.getByText(/1 product's stock was last updated over a week ago/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Sales Data" }).getAttribute("href")).toBe("/sales");
+  });
+
+  it("shows no warning when every count is recent", async () => {
+    buy.mockResolvedValue(list([item()]));
+    render(<BuyListPanel token="t" role="client_admin" />);
+    await screen.findByText("Stock updated today, from Shopify");
+    expect(screen.queryByText(/stock was last updated over a week ago/)).toBeNull();
   });
 });
 
