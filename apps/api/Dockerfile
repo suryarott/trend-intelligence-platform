@@ -23,5 +23,9 @@ RUN --mount=type=cache,target=/root/.cache/pip pip install torch --index-url htt
 # so slow the first time.
 RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
 COPY . .
+# Not root (docs/TECHNICAL_GAPS.md #9). The app user owns /app because celery beat writes its schedule file there; models and
+# caches go to the user's home folder.
+RUN useradd --create-home --uid 10001 app && chown -R app /app
+USER app
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

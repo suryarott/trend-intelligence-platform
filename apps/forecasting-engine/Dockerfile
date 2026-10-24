@@ -9,4 +9,8 @@ COPY requirements.txt .
 # image layer itself.
 RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
 COPY . .
+# Not root (docs/TECHNICAL_GAPS.md #9). The app user owns /app because celery beat writes its schedule file there; models and
+# caches go to the user's home folder.
+RUN useradd --create-home --uid 10001 app && chown -R app /app
+USER app
 CMD ["celery", "-A", "app.celery_app", "worker", "--loglevel=info"]
