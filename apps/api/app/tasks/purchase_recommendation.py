@@ -57,6 +57,7 @@ from sqlalchemy import delete, select
 from app.db import fresh_worker_session, set_tenant
 from app.market_trend import readings_for, restock_multiplier, search_keyword
 from app.product_forecasts import forecast_product, load_inputs
+from app.purchase_orders import counted_on_order, open_orders_by_product
 from app.jobs import track_job
 from app.org_status import active_organization_ids
 from app.models import (
@@ -83,6 +84,29 @@ def compute_purchase_recommendations_task() -> dict:
 async def _compute_all_orgs() -> dict:
     async with fresh_worker_session() as db:
         org_ids = [str(o) for o in (await db.execute(active_organization_ids())).scalars().all()]
+    active_rule, external_adjustment_params = await _active_rules()
+
+    results, failed = {}, 0
+    for org_id in org_ids:
+        try:
+            results[org_id] = await _compute_org(
+                org_id, active_rule.version, active_rule.params_json, external_adjustment_params
+            )
+        except Exception as exc:  # noqa: BLE001 — one org's failure isolated, per §12's job table
+            results[org_id] = {"error": str(exc)}
+            failed += 1
+    return {"organizations": len(org_ids), "failed": failed, "results": results}
+
+
+async def recompute_products(organization_id: uuid.UUID, product_ids: list[uuid.UUID]) -> dict:
+    """These products' recommendations now, not at the next 2-hourly run: after an order is marked placed, received or
+    cancelled the Buy List must show the quantity that follows from it at once."""
+    active_rule, external_adjustment_params = await _active_rules()
+    return await _compute_org(str(organization_id), active_rule.version, active_rule.params_json, external_adjustment_params, product_ids)
+
+
+async def _active_rules() -> tuple[ScoringRule, dict | None]:
+    async with fresh_worker_session() as db:
         active_rule = await db.scalar(select(ScoringRule).where(ScoringRule.active.is_(True)))
         if active_rule is None:
             raise RuntimeError("No active scoring_rules version — BR-018 requires one at all times")
@@ -99,22 +123,14 @@ async def _compute_all_orgs() -> dict:
             if active_forecast_rule
             else None
         )
-
-    results, failed = {}, 0
-    for org_id in org_ids:
-        try:
-            results[org_id] = await _compute_org(
-                org_id, active_rule.version, active_rule.params_json, external_adjustment_params
-            )
-        except Exception as exc:  # noqa: BLE001 — one org's failure isolated, per §12's job table
-            results[org_id] = {"error": str(exc)}
-            failed += 1
-    return {"organizations": len(org_ids), "failed": failed, "results": results}
+    return active_rule, external_adjustment_params
 
 
 async def _compute_org(
     organization_id: str, rules_version: str, params: dict, external_adjustment_params: dict | None,
+    product_ids: list[uuid.UUID] | None = None,
 ) -> dict:
+    """Every product of the organization, or only `product_ids` (recompute_products)."""
     pr_params = params["purchase_recommendation"]
     band_uplift_params = pr_params["band_uplift"]
     lifecycle_adjustment = pr_params["lifecycle_adjustment"]
@@ -133,15 +149,13 @@ async def _compute_org(
         await set_tenant(db, organization_id)
         org_uuid = uuid.UUID(organization_id)
 
-        inventories = (
-            (
-                await db.execute(
-                    select(ProductInventory).where(ProductInventory.organization_id == org_uuid)
-                )
-            )
-            .scalars()
-            .all()
-        )
+        inventory_query = select(ProductInventory).where(ProductInventory.organization_id == org_uuid)
+        if product_ids is not None:
+            inventory_query = inventory_query.where(ProductInventory.product_id.in_(product_ids))
+        inventories = (await db.execute(inventory_query)).scalars().all()
+        # Units already ordered and on the way count toward the stock position (app/purchase_orders.py).
+        open_orders = await open_orders_by_product(db, [i.product_id for i in inventories])
+        today = datetime.now(timezone.utc).date()
 
         # product_id -> Google Trends score, for the products that have a fresh reading.
         market_scores: dict[uuid.UUID, float] = {}
@@ -160,15 +174,12 @@ async def _compute_org(
         # The rows from earlier runs. Any this run neither writes nor keeps is stale (its trend retired or unmapped, the
         # product's stock or rate gone, a routine row once a trend took over) and is deleted below: the buy list takes
         # the biggest ask among a product's rows, so a stale one would keep asking for an old quantity.
-        existing = {
-            (product_id, trend_id): row_id
-            for row_id, product_id, trend_id in (
-                await db.execute(
-                    select(PurchaseRecommendation.id, PurchaseRecommendation.product_id, PurchaseRecommendation.trend_id)
-                    .where(PurchaseRecommendation.organization_id == org_uuid)
-                )
-            ).all()
-        }
+        existing_query = select(PurchaseRecommendation.id, PurchaseRecommendation.product_id, PurchaseRecommendation.trend_id).where(
+            PurchaseRecommendation.organization_id == org_uuid
+        )
+        if product_ids is not None:
+            existing_query = existing_query.where(PurchaseRecommendation.product_id.in_(product_ids))
+        existing = {(product_id, trend_id): row_id for row_id, product_id, trend_id in (await db.execute(existing_query)).all()}
         keep: set[tuple[uuid.UUID, uuid.UUID | None]] = set()
 
         trend_driven_written, routine_written, skipped_incomplete = 0, 0, 0
@@ -183,6 +194,7 @@ async def _compute_org(
                 continue
             # v3.1+: a rate from their sales already carries the lift that has happened; the uplift adds only the rest.
             lift_in_rate = _lift_already_in_sales(forecast) if net_of_sales_lift and rate_source == "sales" else 1.0
+            on_order = counted_on_order(open_orders.get(inv.product_id, []), inv.stock_as_of, today)
 
             mappings = (
                 (
@@ -247,7 +259,7 @@ async def _compute_org(
                 rec = _compute_recommendation(
                     inv, demand_uplift_multiplier=_net_of_lift(demand_uplift_multiplier, lift_in_rate),
                     trend_window_weeks=trend_window_weeks, trend_driven_threshold=trend_driven_threshold,
-                    lead_time_aware=lead_time_aware, weekly_rate=weekly_rate, rate_source=rate_source,
+                    lead_time_aware=lead_time_aware, weekly_rate=weekly_rate, rate_source=rate_source, on_order=on_order,
                 )
                 await _upsert_purchase_recommendation(db, inv.product_id, trend.id, org_uuid, rec, rules_version)
                 keep.add((inv.product_id, trend.id))
@@ -265,7 +277,7 @@ async def _compute_org(
                 rec = _compute_recommendation(
                     inv, demand_uplift_multiplier=_net_of_lift(routine_uplift, lift_in_rate),
                     trend_window_weeks=trend_window_weeks, trend_driven_threshold=trend_driven_threshold,
-                    lead_time_aware=lead_time_aware, weekly_rate=weekly_rate, rate_source=rate_source,
+                    lead_time_aware=lead_time_aware, weekly_rate=weekly_rate, rate_source=rate_source, on_order=on_order,
                 )
                 await _upsert_purchase_recommendation(db, inv.product_id, None, org_uuid, rec, rules_version)
                 keep.add((inv.product_id, None))
@@ -398,13 +410,16 @@ def _choose_rate(typed, forecast: dict | None, prefer_sales: bool) -> tuple[floa
 
 def _compute_recommendation(
     inv: ProductInventory, demand_uplift_multiplier: float, trend_window_weeks: int, trend_driven_threshold: float,
-    lead_time_aware: bool = False, weekly_rate: float | None = None, rate_source: str = "typed",
+    lead_time_aware: bool = False, weekly_rate: float | None = None, rate_source: str = "typed", on_order: int = 0,
 ) -> dict:
     """§42.2 steps 2-4. `inv` supplies current_stock/avg_weekly_sell_through/
     lead_time_days/safety_stock_days/moq — caller already checked the
-    first three are non-null (§42.6).
+    first three are non-null (§42.6). `on_order`: units already ordered and
+    on the way (app/purchase_orders.py); quantity and risk both work from the
+    stock position, on hand plus on order, so an order placed last week is
+    not asked for again.
     """
-    current_stock = inv.current_stock
+    current_stock = inv.current_stock + on_order
     avg_weekly_sell_through = float(weekly_rate if weekly_rate is not None else inv.avg_weekly_sell_through)
     lead_time_weeks = inv.lead_time_days / 7
     safety_stock_units = round((inv.safety_stock_days / 7) * avg_weekly_sell_through)
@@ -438,6 +453,7 @@ def _compute_recommendation(
         "risk_level": risk_level,
         "rate_source": rate_source,
         "weekly_rate": round(avg_weekly_sell_through, 2),
+        "on_order": on_order,
         # BR-019: below-threshold multipliers (including the routine 1.0
         # case) render as a routine reorder, not a trend-driven one.
         "trend_driven": demand_uplift_multiplier >= trend_driven_threshold,
@@ -459,6 +475,7 @@ async def _upsert_purchase_recommendation(
         existing.risk_level = rec["risk_level"]
         existing.rate_source = rec["rate_source"]
         existing.weekly_rate = rec["weekly_rate"]
+        existing.on_order = rec["on_order"]
         existing.trend_driven = rec["trend_driven"]
         existing.scoring_rules_version = rules_version
         existing.computed_at = datetime.now(timezone.utc)

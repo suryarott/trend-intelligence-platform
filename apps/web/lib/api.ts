@@ -1564,6 +1564,8 @@ export interface BuyListItem {
   stock_source: "csv" | "manual" | "shopify" | null;
   stock_age_days: number | null;
   stock_stale: boolean;
+  /** Units already ordered and on the way that the quantity was worked out with (the order is not asked for again). */
+  on_order: number;
   weekly_rate: number;
   rate_source: "typed" | "sales";
   trend_multiplier: number;
@@ -1595,6 +1597,40 @@ export function getBuyList(token: string, includeAll = false) {
 
 export function setOverride(token: string, productId: string, body: { qty: number; reason: string }) {
   return request<{ id: string }>(`/buy-list/${productId}/override`, { method: "POST", token, json: body });
+}
+
+/** An order the client marked placed on the Buy List. `state` (open orders only): not due yet, late with no newer stock
+ *  count (still counted), or due and a stock count since should include it (no longer counted). */
+export interface PurchaseOrder {
+  id: string;
+  product_id: string;
+  product_name: string;
+  sku: string | null;
+  qty: number;
+  supplier: string | null;
+  placed_on: string;
+  expected_on: string;
+  status: "open" | "received" | "cancelled";
+  received_on: string | null;
+  recommended_qty: number | null;
+  state: "on_the_way" | "late" | "in_stock_count" | null;
+  counted: boolean;
+}
+
+export function getPurchaseOrders(token: string, includeClosed = false) {
+  return request<PurchaseOrder[]>(`/purchase-orders${query({ include_closed: includeClosed || undefined })}`, { token });
+}
+
+export function createPurchaseOrder(token: string, body: { product_id: string; qty: number; expected_on?: string; supplier?: string | null }) {
+  return request<PurchaseOrder>("/purchase-orders", { method: "POST", token, json: body });
+}
+
+export function receivePurchaseOrder(token: string, id: string) {
+  return request<PurchaseOrder>(`/purchase-orders/${id}/receive`, { method: "POST", token, json: {} });
+}
+
+export function cancelPurchaseOrder(token: string, id: string) {
+  return request<PurchaseOrder>(`/purchase-orders/${id}/cancel`, { method: "POST", token });
 }
 
 export interface OverrideEntry {

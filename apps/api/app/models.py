@@ -1105,6 +1105,8 @@ class PurchaseRecommendation(Base):
     # (computed from their orders, app/demand_forecast.py) — and the rate used.
     rate_source: Mapped[str] = mapped_column(String, nullable=False, server_default="typed")
     weekly_rate: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    # Migration 0086: units already on the way (open purchase orders, app/purchase_orders.py) the quantity was worked out with.
+    on_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     computed_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
@@ -1721,6 +1723,7 @@ class PurchaseOverride(Base):
     override_qty: Mapped[int] = mapped_column(Integer, nullable=False)
     reason: Mapped[str] = mapped_column(String, nullable=False)
     stock_at_decision: Mapped[int] = mapped_column(Integer, nullable=False)
+    on_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")  # 0086: units on the way then
     safety_stock_units: Mapped[int] = mapped_column(Integer, nullable=False)
     horizon_days: Mapped[int] = mapped_column(Integer, nullable=False)
     decided_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
@@ -1746,6 +1749,7 @@ class PurchaseRecommendationSnapshot(Base):
     weekly_rate: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
     rate_source: Mapped[str] = mapped_column(String, nullable=False)
     stock_at_decision: Mapped[int] = mapped_column(Integer, nullable=False)
+    on_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")  # 0086: units on the way then
     safety_stock_units: Mapped[int] = mapped_column(Integer, nullable=False)
     lead_time_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     moq: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
@@ -1806,6 +1810,28 @@ class ForecastWeekOutcome(Base):
     in_range: Mapped[bool] = mapped_column(Boolean, nullable=False)
     scored_on: Mapped[date] = mapped_column(Date, nullable=False)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class PurchaseOrder(Base):
+    """Migration 0086 — an order the client placed with a supplier and marked on the Buy List, so the units on the way count
+    toward the next quantity instead of being asked for again (app/purchase_orders.py). 'open' until it is marked
+    'received' or 'cancelled'. Tenant-scoped (RLS)."""
+
+    __tablename__ = "purchase_orders"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    supplier: Mapped[str | None] = mapped_column(String, nullable=True)
+    placed_on: Mapped[date] = mapped_column(Date, nullable=False)
+    expected_on: Mapped[date] = mapped_column(Date, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="open")  # open | received | cancelled
+    received_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    recommended_qty: Mapped[int | None] = mapped_column(Integer, nullable=True)  # what the Buy List suggested then
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
 class InventorySnapshot(Base):

@@ -29,9 +29,10 @@ SETTLE_DAYS = 2
 VERDICTS = ("right_sized", "too_little", "too_much", "unclear")
 
 
-def needed_units(sold: int, safety_stock: int, stock_at_decision: int) -> int:
-    """What an order had to be: what sold over the days it covered, plus the safety stock, less what was on hand."""
-    return max(0, sold + safety_stock - stock_at_decision)
+def needed_units(sold: int, safety_stock: int, stock_at_decision: int, on_order: int = 0) -> int:
+    """What an order had to be: what sold over the days it covered, plus the safety stock, less what was on hand and what
+    was already on the way (open purchase orders, migration 0086)."""
+    return max(0, sold + safety_stock - stock_at_decision - on_order)
 
 
 def recommendation_verdict(qty: int, needed: int, moq: int = 1, stockout_days: int = 0) -> str:

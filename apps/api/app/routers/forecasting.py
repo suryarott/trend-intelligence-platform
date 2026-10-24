@@ -384,6 +384,8 @@ def standing_override(override: PurchaseOverride | None, best: PurchaseRecommend
     new recommendation shows (the change itself is kept and judged under Your changes)."""
     if override is None or override.recommended_qty != best.recommended_qty or override.stock_at_decision != inv.current_stock:
         return None
+    if override.on_order != best.on_order:  # an order placed, received or cancelled since
+        return None
     return override
 
 
@@ -412,7 +414,9 @@ async def buy_list_for_client(db: AsyncSession, include_all: bool) -> list[dict]
         rate = float(best.weekly_rate) if best.weekly_rate is not None else float(inv.avg_weekly_sell_through or 0)
         multiplier = float(best.demand_uplift_multiplier)
         adjusted = rate * multiplier
-        weeks_of_cover = round(inv.current_stock / adjusted, 1) if adjusted > 0 and inv.current_stock is not None else None
+        # The stock position: on hand plus units already ordered and on the way (app/purchase_orders.py).
+        position = inv.current_stock + best.on_order if inv.current_stock is not None else None
+        weeks_of_cover = round(position / adjusted, 1) if adjusted > 0 and position is not None else None
         order_by = days_until = None
         if weeks_of_cover is not None and inv.lead_time_days is not None:
             runs_out = today + timedelta(days=round(weeks_of_cover * 7))
@@ -427,7 +431,7 @@ async def buy_list_for_client(db: AsyncSession, include_all: bool) -> list[dict]
             why = "Routine reorder at your normal rate."
         items.append({
             "product_id": str(product_id), "product_name": product.name, "sku": product.sku,
-            "on_hand": inv.current_stock,
+            "on_hand": inv.current_stock, "on_order": best.on_order,
             # When the stock count was taken: every quantity here rests on it (app/stock.py).
             "stock_as_of": inv.stock_as_of.isoformat() if inv.stock_as_of else None, "stock_source": inv.stock_source,
             "stock_age_days": (age := stock_age_days(inv.stock_as_of, today)),
@@ -486,12 +490,12 @@ async def export_buy_list(
     items = [i for i in await buy_list_for_client(db, False) if i["order_qty"] > 0 and (supplier is None or same_supplier(i, supplier))]
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow(["Supplier", "SKU", "Product", "Order quantity", "Recommended quantity", "Order by", "Urgency", "On hand", "Stock counted on", "Weekly sales rate",
+    writer.writerow(["Supplier", "SKU", "Product", "Order quantity", "Recommended quantity", "Order by", "Urgency", "On hand", "On order", "Stock counted on", "Weekly sales rate",
                      "Rate from", "Trend uplift", "Weeks of cover", "Lead time (days)", "Risk", "Why", "Changed because"])
     for i in items:
         writer.writerow([_cell(c) for c in [
             i["supplier"] or "", i["sku"], i["product_name"], i["order_qty"], i["recommended_qty"], i["order_by"], i["urgency"].replace("_", " "),
-            i["on_hand"], i["stock_as_of"][:10] if i["stock_as_of"] else "", i["weekly_rate"], "your sales" if i["rate_source"] == "sales" else "entered rate", i["trend_multiplier"],
+            i["on_hand"], i["on_order"], i["stock_as_of"][:10] if i["stock_as_of"] else "", i["weekly_rate"], "your sales" if i["rate_source"] == "sales" else "entered rate", i["trend_multiplier"],
             i["weeks_of_cover"], i["lead_time_days"], i["risk_level"].lower(), i["why"], i["override"]["reason"] if i["override"] else "",
         ]])
     return Response(
@@ -517,7 +521,7 @@ async def set_override(
     window_weeks = await _active_window_weeks(db)
     row = PurchaseOverride(
         organization_id=current_user.organization_id, product_id=product_id, recommended_qty=best.recommended_qty,
-        override_qty=payload.qty, reason=payload.reason.strip(), stock_at_decision=inv.current_stock,
+        override_qty=payload.qty, reason=payload.reason.strip(), stock_at_decision=inv.current_stock, on_order=best.on_order,
         safety_stock_units=best.safety_stock_units, horizon_days=inv.lead_time_days + window_weeks * 7, decided_by=current_user.user_id,
     )
     db.add(row)
@@ -554,7 +558,7 @@ async def get_overrides(
         }
         if end <= today:  # the covered days [decided, end) are all over
             sold = sum(r["units_sold"] - r["returned_units"] for r in rows.get(o.product_id, []) if decided <= r["sale_date"] < end)
-            needed = needed_units(sold, o.safety_stock_units, o.stock_at_decision)
+            needed = needed_units(sold, o.safety_stock_units, o.stock_at_decision, o.on_order)
             e_rec, e_over = abs(o.recommended_qty - needed), abs(o.override_qty - needed)
             winner = "override" if e_over < e_rec else "recommendation" if e_rec < e_over else "same"
             entry.update(status="evaluated", needed=needed, winner=winner)

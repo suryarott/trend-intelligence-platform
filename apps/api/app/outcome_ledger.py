@@ -86,7 +86,7 @@ async def save_recommendation_snapshots(db, organization_id: uuid.UUID, snapshot
             organization_id=organization_id, product_id=product_id, snapshot_date=snapshot_date, trend_id=best.trend_id,
             recommended_qty=best.recommended_qty, risk_level=best.risk_level, trend_driven=best.trend_driven,
             demand_uplift_multiplier=best.demand_uplift_multiplier, weekly_rate=best.weekly_rate, rate_source=best.rate_source,
-            stock_at_decision=inv.current_stock, safety_stock_units=best.safety_stock_units, lead_time_days=inv.lead_time_days,
+            stock_at_decision=inv.current_stock, on_order=best.on_order, safety_stock_units=best.safety_stock_units, lead_time_days=inv.lead_time_days,
             moq=max(1, inv.moq or 1), horizon_days=(inv.lead_time_days or 0) + window_weeks * 7,
             scoring_rules_version=best.scoring_rules_version or version or "unknown",
             forecast_method=forecast.get("method") if forecast.get("state") == "ready" else None,
@@ -183,7 +183,7 @@ async def _score_recommendations(db, organization_id: uuid.UUID, today: date, co
         start, end = s.snapshot_date, s.snapshot_date + timedelta(days=s.horizon_days)
         sold = _net_units(rows.get(s.product_id, []), start, end)
         out_days = _stockout_days(stockouts.get(s.product_id, []), start, end, today)
-        needed = needed_units(sold, s.safety_stock_units, s.stock_at_decision)
+        needed = needed_units(sold, s.safety_stock_units, s.stock_at_decision, s.on_order)
         result = await db.execute(
             pg_insert(PurchaseRecommendationOutcome).values(
                 organization_id=organization_id, product_id=s.product_id, snapshot_id=s.id, window_start=start, window_end=end,
