@@ -1,0 +1,2 @@
+# Never convert line endings in these: a PDF whose bytes change no longer opens.
+*.pdf binary
