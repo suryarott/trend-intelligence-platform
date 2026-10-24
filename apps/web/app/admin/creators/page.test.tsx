@@ -36,7 +36,10 @@ describe("Admin -> Creators", () => {
     render(<AdminCreatorsPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Track simplysalfinds" }));
     await waitFor(() => expect(setTrackedCreatorStatus).toHaveBeenCalledWith("tok", "c1", "approved"));
-    fireEvent.click(screen.getByRole("button", { name: "Reject simplysalfinds" }));
+    // The buttons stay disabled until the save and the reload finish: a click before then is ignored (flaky on slow CI).
+    const reject = screen.getByRole("button", { name: "Reject simplysalfinds" }) as HTMLButtonElement;
+    await waitFor(() => expect(reject.disabled).toBe(false));
+    fireEvent.click(reject);
     await waitFor(() => expect(setTrackedCreatorStatus).toHaveBeenCalledWith("tok", "c1", "rejected"));
     fireEvent.click(screen.getByRole("button", { name: /Rejected/ }));
     fireEvent.change(screen.getByLabelText("Filter by platform"), { target: { value: "YouTube" } });

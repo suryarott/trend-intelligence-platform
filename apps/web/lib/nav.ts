@@ -1,6 +1,5 @@
 import {
   Activity,
-  BadgePercent,
   BarChart3,
   Bell,
   Building2,
@@ -11,9 +10,7 @@ import {
   KeyRound,
   LineChart,
   Lightbulb,
-  Newspaper,
   Package,
-  Search,
   Settings,
   ShoppingCart,
   Sliders,
@@ -24,11 +21,18 @@ import {
 } from "lucide-react";
 import type { ComponentType } from "react";
 
+export interface NavTab {
+  name: string;
+  href: string;
+}
+
 export interface NavItem {
   name: string;
   href: string;
   icon: ComponentType<{ className?: string }>;
   badge?: string;
+  /** Sibling pages shown as tabs above the page (the item's own page first); each keeps its own URL. */
+  tabs?: NavTab[];
 }
 
 export interface NavGroup {
@@ -46,30 +50,49 @@ export interface NavGroup {
  */
 export const ADMIN_ROLES = new Set(["super_admin", "platform_admin"]);
 
+// Grouped by what the client is doing (docs/IMPROVEMENT_PLAN_2026-10.md item 4): 12 entries, not 15. Pages that used to be
+// separate entries are tabs of their section and keep their URLs, so links in old emails still work.
 export const CLIENT_NAVIGATION: NavGroup[] = [
   {
-    label: "Intelligence",
+    label: "This week",
     items: [
       { name: "Dashboard", href: "/", icon: Activity },
-      { name: "Trends Explorer", href: "/trends", icon: Compass },
-      { name: "Product Opportunities", href: "/trends/relevant", icon: Sparkles },
-      { name: "Market Research", href: "/research", icon: Search },
-      { name: "Keywords", href: "/keywords", icon: KeyRound },
-      { name: "Discover", href: "/discover", icon: Lightbulb },
-      { name: "E-commerce News", href: "/news", icon: Newspaper },
-      { name: "Product Catalog", href: "/catalog", icon: Package },
-      { name: "Sales Data", href: "/sales", icon: BarChart3 },
-      { name: "Pricing", href: "/pricing", icon: Tag },
-      { name: "Deals", href: "/deals", icon: BadgePercent },
+      { name: "Buy List", href: "/buy-list", icon: ShoppingCart },
+      { name: "Opportunities", href: "/opportunities", icon: Sparkles },
     ],
   },
   {
-    label: "Actions & Workflows",
+    label: "Market",
     items: [
-      { name: "Opportunities", href: "/opportunities", icon: Sparkles },
-      { name: "Buy List", href: "/buy-list", icon: ShoppingCart },
-      { name: "Alert Rules", href: "/alerts", icon: Bell },
+      { name: "Trends", href: "/trends", icon: Compass, tabs: [
+        { name: "Trends Explorer", href: "/trends" },
+        { name: "Product Opportunities", href: "/trends/relevant" },
+        { name: "Market Research", href: "/research" },
+      ] },
+      { name: "Discover", href: "/discover", icon: Lightbulb, tabs: [
+        { name: "Discover", href: "/discover" },
+        { name: "E-commerce News", href: "/news" },
+      ] },
+      { name: "Keywords", href: "/keywords", icon: KeyRound },
+    ],
+  },
+  {
+    label: "Your business",
+    items: [
+      { name: "Product Catalog", href: "/catalog", icon: Package },
+      { name: "Sales Data", href: "/sales", icon: BarChart3 },
+      { name: "Pricing", href: "/pricing", icon: Tag, tabs: [
+        { name: "Pricing", href: "/pricing" },
+        { name: "Deals", href: "/deals" },
+      ] },
+      { name: "Team", href: "/team", icon: Users },
+    ],
+  },
+  {
+    label: "Reports & alerts",
+    items: [
       { name: "Intelligence Reports", href: "/reports", icon: FileText },
+      { name: "Alert Rules", href: "/alerts", icon: Bell },
     ],
   },
 ];
@@ -95,10 +118,25 @@ export function navForRole(role: string | undefined): NavGroup[] {
   return role && ADMIN_ROLES.has(role) ? ADMIN_NAVIGATION : CLIENT_NAVIGATION;
 }
 
-/** The one menu item to highlight: the most specific href the path sits under, by whole path segments
- *  ("/trends/relevant" is Product Opportunities, not also Trends Explorer). Null when none matches. */
+function isUnder(pathname: string, href: string): boolean {
+  return pathname === href || (href !== "/" && pathname.startsWith(`${href}/`));
+}
+
+/** The most specific (href, owner) the path sits under, by whole path segments: a tab counts for the menu item it belongs to. */
+function bestMatch(pathname: string, navigation: NavGroup[]): { href: string; item: NavItem } | null {
+  const candidates = navigation.flatMap((group) => group.items.flatMap((item) => [item.href, ...(item.tabs ?? []).map((t) => t.href)].map((href) => ({ href, item }))));
+  return candidates.filter((c) => isUnder(pathname, c.href)).sort((a, b) => b.href.length - a.href.length)[0] ?? null;
+}
+
+/** The one menu item to highlight ("/research" highlights Trends, whose tab it is). Null when none matches. */
 export function activeHref(pathname: string, navigation: NavGroup[]): string | null {
-  const hrefs = navigation.flatMap((group) => group.items.map((item) => item.href));
-  const under = hrefs.filter((href) => pathname === href || (href !== "/" && pathname.startsWith(`${href}/`)));
-  return under.sort((a, b) => b.length - a.length)[0] ?? null;
+  return bestMatch(pathname, navigation)?.item.href ?? null;
+}
+
+/** The tabs to show above the page and the active one, when the path belongs to a menu item with tabs. */
+export function sectionTabs(pathname: string, navigation: NavGroup[]): { tabs: NavTab[]; active: string } | null {
+  const match = bestMatch(pathname, navigation);
+  if (!match?.item.tabs) return null;
+  const active = match.item.tabs.filter((t) => isUnder(pathname, t.href)).sort((a, b) => b.href.length - a.href.length)[0];
+  return active ? { tabs: match.item.tabs, active: active.href } : null;
 }

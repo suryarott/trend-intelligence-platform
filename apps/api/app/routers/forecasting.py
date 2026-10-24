@@ -13,6 +13,7 @@ Advisory only: nothing here places an order."""
 
 import csv
 import io
+import re
 import uuid
 from datetime import date, timedelta, timezone
 
@@ -41,6 +42,7 @@ from app.models import (
     Trend,
 )
 from app.outcome_ledger import best_recommendation as _best_recommendation
+from app.outcome_ledger import scored_rows
 from app.outcomes import SETTLE_DAYS, forecast_scorecard, needed_units, recommendation_scorecard
 from app.lookalikes import pick_lookalikes
 from app.market_trend import search_keyword
@@ -324,23 +326,8 @@ async def get_scorecard(
     asks how the method would have done on past weeks, this is what we really said at the time."""
     today = today_utc()
     since = today - timedelta(weeks=SCORECARD_WEEKS)
-    o = ForecastWeekOutcome
-    forecast_rows = [
-        {"product_id": r[0], "week_start": r[1], "weeks_ahead": r[2], "method": r[3], "forecast": float(r[4]), "actual": float(r[5]),
-         "abs_error": float(r[6]), "naive_abs_error": None if r[7] is None else float(r[7]), "in_range": r[8]}
-        for r in (await db.execute(
-            select(o.product_id, o.week_start, o.weeks_ahead, o.method, o.forecast, o.actual, o.abs_error, o.naive_abs_error, o.in_range)
-            .where(o.week_start >= since)
-        )).all()
-    ]
-    ro, rs = PurchaseRecommendationOutcome, PurchaseRecommendationSnapshot
-    rec_rows = [
-        {"verdict": r[0], "recommended_qty": r[1], "needed_units": r[2], "rate_source": r[3], "trend_driven": r[4]}
-        for r in (await db.execute(
-            select(ro.verdict, ro.recommended_qty, ro.needed_units, rs.rate_source, rs.trend_driven)
-            .join(rs, rs.id == ro.snapshot_id).where(ro.window_start >= today - timedelta(weeks=52))
-        )).all()
-    ]
+    forecast_rows, rec_rows = await scored_rows(db, since, today - timedelta(weeks=52))
+    o, ro, rs = ForecastWeekOutcome, PurchaseRecommendationOutcome, PurchaseRecommendationSnapshot  # for what is still waiting to be scored
     waiting_forecasts = await db.scalar(
         select(func.count()).select_from(ProductForecast).outerjoin(
             o, (o.product_id == ProductForecast.product_id) & (o.made_on == ProductForecast.made_on) & (o.week_start == ProductForecast.week_start)
@@ -390,6 +377,15 @@ def _urgency(days_until_order: int | None) -> str:
     return "later"
 
 
+def standing_override(override: PurchaseOverride | None, best: PurchaseRecommendation, inv: ProductInventory) -> PurchaseOverride | None:
+    """The client's latest changed quantity, while the recommendation it was made against still stands: the same quantity
+    on the same stock on hand. Once the stock is updated or the recommendation moves, the change no longer applies and the
+    new recommendation shows (the change itself is kept and judged under Your changes)."""
+    if override is None or override.recommended_qty != best.recommended_qty or override.stock_at_decision != inv.current_stock:
+        return None
+    return override
+
+
 async def buy_list_for_client(db: AsyncSession, include_all: bool) -> list[dict]:
     today = today_utc()
     products = {p.id: p for p in (await db.execute(select(Product).where(Product.status != WATCH_STATUS))).scalars().all()}
@@ -408,8 +404,7 @@ async def buy_list_for_client(db: AsyncSession, include_all: bool) -> list[dict]
         best = _best_recommendation(product_recs)
         if product is None or inv is None or best is None:
             continue
-        override = overrides.get(product_id)
-        # An override only stands while the recommendation it was made against has not changed under it.
+        override = standing_override(overrides.get(product_id), best, inv)
         order_qty = override.override_qty if override else best.recommended_qty
         if not include_all and best.recommended_qty == 0 and not (override and override.override_qty > 0):
             continue
@@ -433,7 +428,7 @@ async def buy_list_for_client(db: AsyncSession, include_all: bool) -> list[dict]
             "product_id": str(product_id), "product_name": product.name, "sku": product.sku,
             "on_hand": inv.current_stock, "weekly_rate": round(rate, 1), "rate_source": best.rate_source,
             "trend_multiplier": round(multiplier, 2), "adjusted_weekly": round(adjusted, 1), "weeks_of_cover": weeks_of_cover,
-            "risk_level": best.risk_level, "lead_time_days": inv.lead_time_days, "recommended_qty": best.recommended_qty,
+            "risk_level": best.risk_level, "lead_time_days": inv.lead_time_days, "supplier": inv.supplier, "recommended_qty": best.recommended_qty,
             "order_qty": order_qty, "order_by": order_by.isoformat() if order_by else None, "days_until_order": days_until,
             "urgency": _urgency(days_until) if order_qty > 0 else "none", "why": why, "trend_name": trend_name, "trend_driven": best.trend_driven,
             "override": None if override is None else {
@@ -465,26 +460,39 @@ async def get_buy_list(
 _cell = cell  # app/csv_safe.py: the same protection for every export
 
 
+def _file_part(supplier: str | None) -> str:
+    """The supplier in the download's file name: letters and digits only, so it can never break the header."""
+    if supplier is None:
+        return ""
+    return (re.sub(r"[^A-Za-z0-9]+", "-", supplier).strip("-")[:40] or "no-supplier") + "-"
+
+
+def same_supplier(item: dict, supplier: str) -> bool:
+    """`supplier` as asked for (case ignored); an empty one means the orders with no supplier set."""
+    return (item.get("supplier") or "").casefold() == supplier.strip().casefold()
+
+
 @router.get("/buy-list/export.csv")
 async def export_buy_list(
+    supplier: str | None = Query(None, description="Only this supplier's orders; empty = the orders with no supplier set"),
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    items = [i for i in await buy_list_for_client(db, False) if i["order_qty"] > 0]
+    items = [i for i in await buy_list_for_client(db, False) if i["order_qty"] > 0 and (supplier is None or same_supplier(i, supplier))]
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow(["SKU", "Product", "Order quantity", "Recommended quantity", "Order by", "Urgency", "On hand", "Weekly sales rate",
+    writer.writerow(["Supplier", "SKU", "Product", "Order quantity", "Recommended quantity", "Order by", "Urgency", "On hand", "Weekly sales rate",
                      "Rate from", "Trend uplift", "Weeks of cover", "Lead time (days)", "Risk", "Why", "Changed because"])
     for i in items:
         writer.writerow([_cell(c) for c in [
-            i["sku"], i["product_name"], i["order_qty"], i["recommended_qty"], i["order_by"], i["urgency"].replace("_", " "),
+            i["supplier"] or "", i["sku"], i["product_name"], i["order_qty"], i["recommended_qty"], i["order_by"], i["urgency"].replace("_", " "),
             i["on_hand"], i["weekly_rate"], "your sales" if i["rate_source"] == "sales" else "entered rate", i["trend_multiplier"],
             i["weeks_of_cover"], i["lead_time_days"], i["risk_level"].lower(), i["why"], i["override"]["reason"] if i["override"] else "",
         ]])
     return Response(
         content="﻿" + out.getvalue(),  # the BOM makes Excel read accents correctly
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="buy-list-{today_utc().isoformat()}.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="buy-list-{_file_part(supplier)}{today_utc().isoformat()}.csv"'},
     )
 
 

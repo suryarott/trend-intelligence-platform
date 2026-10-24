@@ -1,0 +1,6 @@
+# Settings reach the containers as environment variables (docker-compose env_file); a copy of the
+# file inside the image would carry every key with it (docs/TECHNICAL_GAPS.md #14).
+.env
+.env.*
+__pycache__/
+.pytest_cache/

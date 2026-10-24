@@ -143,6 +143,17 @@ def clean_rate(value, label: str) -> float | None:
 _LEAD_TIME = re.compile(r"^([0-9.]+)\s*(d|day|days|w|wk|wks|week|weeks)?$")
 
 
+SUPPLIER_MAX = 120
+
+
+def clean_supplier(value) -> str | None:
+    """A supplier name as typed, spaces tidied; blank = not set. Too long is a mistake in the file, not a name."""
+    text = " ".join(str(value or "").split())
+    if len(text) > SUPPLIER_MAX:
+        raise ValueError(f"supplier is longer than {SUPPLIER_MAX} characters")
+    return text or None
+
+
 def clean_lead_time_days(value) -> int | None:
     """"21", "21 days", "3 weeks" -> days."""
     text = ("" if value is None else str(value)).strip().lower()

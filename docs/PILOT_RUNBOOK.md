@@ -56,14 +56,11 @@ about *running* the built system, not describing it again.
    start opportunities should appear on first Dashboard load within
    `[ASSUMPTION] 5 minutes` of completing org+profile+catalog. If nothing
    appears, see [Section 3](#3-what-to-check-when-something-looks-wrong).
-4. **Invite additional team members**: **not currently possible** — no
-   Team Management screen/endpoint exists yet (§26 screen 17). Every
-   teammate needs their own signup today, which always creates a *new*
-   organization, not a seat on the existing one. For a pilot, either have
-   only the primary contact use the app, or manually insert additional
-   `users` rows (role `client_manager`/`viewer`, same org) the way
-   `scripts/client_role_matrix_smoke_test.py` does — a real gap, tracked
-   in [Known Gaps](#4-known-gaps--what-a-real-pilot-still-needs).
+4. **Invite additional team members** (built 2026-10-23): the client admin opens **Team**, enters a colleague's
+   email and role (Manager can edit, Viewer reads only, Admin can also invite) and sends the invite. The colleague
+   signs up through the link and lands in the same organization. The link works once and expires after 14 days; it is
+   emailed when email (Resend) is set up, and always shown once to the admin to send by hand. Open invites can be
+   revoked from the same page.
 5. **Alerts** (`/alerts`) — set up at least one rule (e.g. "Opportunity >
    75") so the client doesn't have to remember to check the dashboard.
 6. **Reports** (`/reports`) — schedule a weekly digest. It is an HTML digest shown in the app and sent by email (Resend) to the organization's users; it has no PDF form.
@@ -109,8 +106,9 @@ touched because there's been nowhere to deploy to yet:
   stand-in.
 
 **Product gaps (real scope, not infra):**
-- **Team Management** (§26 screen 17) — no invite flow. See §2 step 4
-  above.
+- **Team Management** (§26 screen 17) — **built 2026-10-23**: invites by one-time link (migration 0083,
+  `app/routers/team.py`, the Team page). See §2 step 4 above. Not built: removing a member or changing a role from
+  the screen (an admin does it in the database for now).
 - **Feedback/outcomes loop — partly built (updated 2026-09-27).**
   - Clients can now rate an opportunity *accurate* or *inaccurate* on its
     detail page. This uses `opportunity_feedback` (migration 0031) and
@@ -124,7 +122,8 @@ touched because there's been nowhere to deploy to yet:
   - Still missing: any use of the outcomes to retune weights. That's Phase
     2 of the forecasting plan, not built.
 - **Real PDF reports** — HTML only today (§2 step 6 above).
-- **Real-time/manual job triggers for clients** — a client still can't
+- **Real-time/manual job triggers for clients** — *partly built since*: uploading a catalogue runs the whole analysis
+  at once (the on-upload pipeline), and it can be run again from the product catalogue. The original note: a client still can't
   force a re-score after editing their catalog; they wait for the next
   scheduled cycle (now a real, running schedule — see README's
   ingestion-unstubbing section — or an admin retries the job for them).

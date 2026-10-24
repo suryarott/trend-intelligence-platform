@@ -27,6 +27,7 @@ from app.catalog_fields import (
     clean_count,
     clean_image_url,
     clean_lead_time_days,
+    clean_supplier,
     clean_price,
     clean_rate,
     clean_sku,
@@ -46,8 +47,8 @@ REQUIRED_COLUMNS = ("name",)
 # category (a CATEGORY_TAXONOMY key, or the client's own label), image_url,
 # price, and the five inventory fields (INVENTORY_FIELDS) that feed the
 # restock recommendation.
-OPTIONAL_COLUMNS = ("sku", "category", "image_url", "price", *("current_stock", "avg_weekly_sell_through", "lead_time_days", "moq", "safety_stock_days"))
-INVENTORY_FIELDS = ("current_stock", "avg_weekly_sell_through", "lead_time_days", "moq", "safety_stock_days")
+INVENTORY_FIELDS = ("current_stock", "avg_weekly_sell_through", "lead_time_days", "moq", "safety_stock_days", "supplier")
+OPTIONAL_COLUMNS = ("sku", "category", "image_url", "price", *INVENTORY_FIELDS)
 
 # Headers are matched ignoring case, spacing and punctuation, so the
 # onboarding sheet's own wording works as-is: "SKU", "Product Name",
@@ -77,6 +78,8 @@ _HEADER_ALIASES = {
     "lead_time": "lead_time_days", "leadtime": "lead_time_days", "lead_time_in_days": "lead_time_days",
     "minimum_order_quantity": "moq", "min_order_quantity": "moq", "min_order_qty": "moq",
     "safety_stock": "safety_stock_days",
+    # supplier
+    "vendor": "supplier", "supplier_name": "supplier", "vendor_name": "supplier",
 }
 
 
@@ -102,6 +105,7 @@ def clean_inventory(row: dict) -> dict:
         "lead_time_days": clean_lead_time_days(row.get("lead_time_days")),
         "moq": clean_count(row.get("moq"), "MOQ", minimum=1),
         "safety_stock_days": clean_count(row.get("safety_stock_days"), "safety stock days"),
+        "supplier": clean_supplier(row.get("supplier")),
     }
     return {k: v for k, v in parsed.items() if v is not None}
 

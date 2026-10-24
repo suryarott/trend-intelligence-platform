@@ -94,7 +94,7 @@ export default function AdminOverviewPage() {
                 title="Trends Tracked"
                 href="/admin/trends"
                 value={overview ? overview.trends_tracked : "—"}
-                subtitle="Signal volume, last 7 days"
+                subtitle={overview ? `${overview.trends_multi_source} from 2+ sources · signal volume, last 7 days` : "Signal volume, last 7 days"}
                 sparklineData={signalSparkline && signalSparkline.length > 1 ? signalSparkline : undefined}
                 icon={<Layers className="h-5 w-5 text-teal-400" />}
               />

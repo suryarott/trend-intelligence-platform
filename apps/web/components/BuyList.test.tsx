@@ -4,11 +4,11 @@ import type { BuyList, BuyListItem, ForecastAccuracyReport, OverrideEntry } from
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, getBuyList: vi.fn(), getForecastAccuracy: vi.fn(), getOverrides: vi.fn(), setOverride: vi.fn() };
+  return { ...actual, getBuyList: vi.fn(), getForecastAccuracy: vi.fn(), getOverrides: vi.fn(), setOverride: vi.fn(), downloadBuyListCsv: vi.fn() };
 });
 
-import { ApiError, getBuyList, getForecastAccuracy, getOverrides, setOverride } from "@/lib/api";
-import { AccuracyPanel, BuyListPanel, ChangesPanel, OverrideDialog, orderByText } from "@/components/BuyList";
+import { ApiError, downloadBuyListCsv, getBuyList, getForecastAccuracy, getOverrides, setOverride } from "@/lib/api";
+import { AccuracyPanel, BuyListPanel, ChangesPanel, OverrideDialog, orderByText, supplierGroups } from "@/components/BuyList";
 
 const buy = vi.mocked(getBuyList);
 const accuracy = vi.mocked(getForecastAccuracy);
@@ -18,7 +18,7 @@ const save = vi.mocked(setOverride);
 const item = (over: Partial<BuyListItem> = {}): BuyListItem => ({
   product_id: "p1", product_name: "Kashmir Willow Cricket Bat", sku: "KW-1", on_hand: 40, weekly_rate: 80, rate_source: "sales", trend_multiplier: 1.2,
   adjusted_weekly: 96, weeks_of_cover: 0.4, risk_level: "CRITICAL", lead_time_days: 28, recommended_qty: 500, order_qty: 500, order_by: "2026-10-05",
-  days_until_order: 0, urgency: "now", why: "Stock covers 0.4 weeks; supplier lead time is 4 weeks.", trend_name: "Cricket bats", trend_driven: true, override: null, ...over,
+  days_until_order: 0, urgency: "now", why: "Stock covers 0.4 weeks; supplier lead time is 4 weeks.", trend_name: "Cricket bats", trend_driven: true, override: null, supplier: null, ...over,
 });
 
 const list = (items: BuyListItem[]): BuyList => ({
@@ -34,6 +34,33 @@ describe("orderByText", () => {
     expect(orderByText({ order_by: "2026-10-05", days_until_order: 0 })).toBe("Today");
     expect(orderByText({ order_by: "2026-10-02", days_until_order: -3 })).toBe("Oct 2 (3 days ago)");
     expect(orderByText({ order_by: null, days_until_order: null })).toBe("n/a");
+  });
+});
+
+describe("suppliers", () => {
+  it("groups orders by supplier, case ignored, named ones A-Z and the unset group last", () => {
+    const groups = supplierGroups([
+      item({ product_id: "a", supplier: "Zeta", order_qty: 10 }), item({ product_id: "b", supplier: "acme", order_qty: 5 }),
+      item({ product_id: "c", supplier: "Acme", order_qty: 7 }), item({ product_id: "d", supplier: null, order_qty: 3 }),
+      item({ product_id: "e", supplier: "Zeta", order_qty: 0 }),
+    ]);
+    expect(groups).toEqual([{ name: "acme", orders: 2, units: 12 }, { name: "Zeta", orders: 1, units: 10 }, { name: "", orders: 1, units: 3 }]);
+  });
+
+  it("filters to one supplier and downloads only that supplier's order", async () => {
+    buy.mockResolvedValue(list([item({ product_id: "a", product_name: "Bat", supplier: "Acme" }), item({ product_id: "b", product_name: "Ball", supplier: "Zeta" })]));
+    render(<BuyListPanel token="t" role="client_admin" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Acme (1)" }));
+    expect(screen.queryByText("Ball")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Download Acme order/ }));
+    await waitFor(() => expect(vi.mocked(downloadBuyListCsv)).toHaveBeenCalledWith("t", "Acme"));
+  });
+
+  it("shows no supplier filter when no product has a supplier", async () => {
+    buy.mockResolvedValue(list([item()]));
+    render(<BuyListPanel token="t" role="client_admin" />);
+    await screen.findByText("Kashmir Willow Cricket Bat");
+    expect(screen.queryByText("Supplier")).toBeNull();
   });
 });
 

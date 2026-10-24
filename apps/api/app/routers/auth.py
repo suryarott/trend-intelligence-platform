@@ -8,11 +8,12 @@ endpoint (see app/auth/dependencies.py) expects as the bearer token.
 """
 
 import uuid
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,10 +22,12 @@ from app.auth.identity import VerifiedIdentity, issue_dev_identity_token, verify
 from app.auth.session import issue_app_token
 from app.config import settings
 from app.db import get_db, set_current_identity, set_tenant
-from app.models import BusinessProfile, Organization, Role, User
+from app.models import BusinessProfile, Organization, OrganizationInvite, Role, User
 from app.org_status import SUSPENDED, SUSPENDED_DETAIL
 from app.pricing_markets import HOME
 from app.rate_limit import limiter
+from app.routers.team import open_invite
+from app.routers.team import token_hash as invite_token_hash
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 bearer_scheme = HTTPBearer()
@@ -66,7 +69,9 @@ def dev_login(request: Request, payload: DevLoginRequest) -> DevLoginResponse:
 
 
 class SignupRequest(BaseModel):
-    organization_name: str
+    # Required unless joining through an invite (app/routers/team.py), which names the organisation itself.
+    organization_name: str | None = None
+    invite_token: str | None = None
     # Real Clerk session tokens don't reliably carry an email claim (no
     # custom JWT template configured) — the frontend already has the real
     # address via Clerk's own useUser() hook, so it's passed explicitly
@@ -105,21 +110,25 @@ async def signup(
     if existing is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account already exists for this sign-in. Please sign in instead.")
 
-    role = await db.scalar(select(Role).where(Role.name == "client_admin"))
-    if role is None:
-        raise HTTPException(status_code=500, detail="client_admin role not seeded — check migrations")
+    if payload.invite_token:
+        org_id, role, invite = await _accept_invite(db, payload.invite_token)
+    else:
+        if not (payload.organization_name or "").strip():
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Enter your organization's name.")
+        role = await db.scalar(select(Role).where(Role.name == "client_admin"))
+        if role is None:
+            raise HTTPException(status_code=500, detail="client_admin role not seeded — check migrations")
+        org = Organization(name=payload.organization_name.strip(), status="active", country=HOME.country, currency=HOME.currency)
+        db.add(org)
+        await db.flush()  # assigns org.id, visible to the rest of this transaction
+        org_id, invite = org.id, None
+        # Now that org.id exists, scope this transaction to it — the users/
+        # business_profiles inserts below are RLS-checked on write (BR-009).
+        await set_tenant(db, org_id)
+        db.add(BusinessProfile(organization_id=org_id))
 
-    org = Organization(name=payload.organization_name, status="active", country=HOME.country, currency=HOME.currency)
-    db.add(org)
-    await db.flush()  # assigns org.id, visible to the rest of this transaction
-
-    # Now that org.id exists, scope this transaction to it — the users/
-    # business_profiles inserts below are RLS-checked on write (BR-009).
-    await set_tenant(db, org.id)
-
-    db.add(BusinessProfile(organization_id=org.id))
     user = User(
-        organization_id=org.id,
+        organization_id=org_id,
         email=payload.email or identity.email or f"{identity.external_auth_id}@unknown.local",
         external_auth_id=identity.external_auth_id,
         role_id=role.id,
@@ -138,10 +147,28 @@ async def signup(
             detail="That email is already registered under a different sign-in. "
             "Sign in the way you did before, or contact support to have it moved.",
         ) from exc
+    if invite is not None:
+        invite.accepted_at, invite.accepted_by = datetime.now(timezone.utc), user.id
     await db.commit()
 
-    token = issue_app_token(user.id, org.id, role.name)
-    return SessionResponse(access_token=token, organization_id=org.id, role=role.name)
+    token = issue_app_token(user.id, org_id, role.name)
+    return SessionResponse(access_token=token, organization_id=org_id, role=role.name)
+
+
+async def _accept_invite(db: AsyncSession, raw_token: str) -> tuple[uuid.UUID, Role, OrganizationInvite]:
+    """The invite this token opens (only its hash is stored, and only a row with that hash becomes visible: migration 0083), checked
+    to be open; the session is then scoped to the invite's organisation. Refused when used, revoked, expired or suspended."""
+    await db.execute(text("SELECT set_config('app.invite_token_hash', :h, true)"), {"h": invite_token_hash(raw_token)})
+    invite = await db.scalar(select(OrganizationInvite).where(OrganizationInvite.token_hash == invite_token_hash(raw_token)))
+    if invite is None or not open_invite(invite, datetime.now(timezone.utc)):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This invite link is no longer valid. Ask your team admin for a new one.")
+    await set_tenant(db, invite.organization_id)
+    if await db.scalar(select(Organization.status).where(Organization.id == invite.organization_id)) == SUSPENDED:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SUSPENDED_DETAIL)
+    role = await db.scalar(select(Role).where(Role.name == invite.role))
+    if role is None:
+        raise HTTPException(status_code=500, detail=f"{invite.role} role not seeded — check migrations")
+    return invite.organization_id, role, invite
 
 
 class AdminSignupRequest(BaseModel):

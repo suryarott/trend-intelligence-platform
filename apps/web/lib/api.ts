@@ -86,11 +86,31 @@ export interface AuthSession {
   role: string;
 }
 
-export function signup(identityToken: string, organizationName: string, email?: string) {
+/** A new organisation (`organizationName`), or joining one through an invite link (`inviteToken`, no name needed). */
+export function signup(identityToken: string, organizationName: string | null, email?: string, inviteToken?: string) {
   return request<AuthSession>("/auth/signup", {
     token: identityToken,
-    json: { organization_name: organizationName, email: email ?? null },
+    json: { organization_name: organizationName, email: email ?? null, invite_token: inviteToken ?? null },
   });
+}
+
+// --- team (apps/api app/routers/team.py) ---
+
+export interface TeamMember { email: string; role: string; status: string; joined_at: string }
+export interface TeamInvite { id: string; email: string; role: string; created_at: string; expires_at: string }
+export interface Team { members: TeamMember[]; invites: TeamInvite[] }
+export interface InviteCreated extends TeamInvite { link: string; emailed: boolean } // the link is shown once
+
+export function getTeam(token: string) {
+  return request<Team>("/team", { token });
+}
+
+export function createInvite(token: string, email: string, role: string) {
+  return request<InviteCreated>("/team/invites", { method: "POST", token, json: { email, role } });
+}
+
+export function revokeInvite(token: string, id: string) {
+  return request<void>(`/team/invites/${id}`, { method: "DELETE", token });
 }
 
 export function login(identityToken: string) {
@@ -312,6 +332,7 @@ export interface ProductInventory {
   lead_time_days: number | null;
   safety_stock_days: number;
   moq: number;
+  supplier: string | null;
 }
 
 export function getProductInventory(token: string, productId: string) {
@@ -623,6 +644,7 @@ export function getReport(token: string, reportId: string) {
 export interface AdminOverview {
   active_clients: number;
   trends_tracked: number;
+  trends_multi_source: number; // of them, backed by 2+ distinct sources
   jobs_failing: number;
   avg_score_latency_seconds: number | null;
   signal_volume_last_7d: { day: string; count: number }[];
@@ -983,6 +1005,29 @@ export interface AdminPilotActivityRow {
 export interface AdminPilotActivity {
   window_days: number;
   organizations: AdminPilotActivityRow[];
+}
+
+/** The pooled, anonymous accuracy record across every client (apps/api app/outcomes.py accuracy_record): shares only once ready. */
+export interface AccuracyRecord {
+  ready: boolean;
+  weeks: number;
+  clients: number;
+  judged: number;
+  right_sized: number;
+  too_little: number;
+  too_much: number;
+  unclear: number;
+  min_weeks: number;
+  min_judged: number;
+  tolerance_pct: number;
+  pct_right: number | null; // a fraction, 0.79 = 79%
+  forecast_wmape: number | null;
+  naive_wmape: number | null;
+  improvement_pct: number | null;
+}
+
+export function getAccuracyRecord(token: string) {
+  return request<AccuracyRecord>("/admin/pilot-metrics/accuracy", { token });
 }
 
 export function getPilotActivity(token: string, days = 14) {
@@ -1521,6 +1566,7 @@ export interface BuyListItem {
   weeks_of_cover: number | null;
   risk_level: "CRITICAL" | "WARNING" | "OK";
   lead_time_days: number | null;
+  supplier: string | null;
   recommended_qty: number;
   order_qty: number;
   order_by: string | null;
@@ -1564,14 +1610,16 @@ export function getOverrides(token: string) {
   return request<{ summary: { total: number; evaluated: number; override_closer: number; recommendation_closer: number; same: number; pending: number }; items: OverrideEntry[] }>("/buy-list/overrides", { token });
 }
 
-/** The buy list as a spreadsheet. A plain link cannot send the sign-in token, so the file is fetched and saved from the page. */
-export async function downloadBuyListCsv(token: string): Promise<void> {
-  const res = await fetch(`${API_URL}/buy-list/export.csv`, { headers: { Authorization: `Bearer ${token}` } });
+/** The buy list as a spreadsheet, or one supplier's orders ("" = the orders with no supplier set). A plain link cannot send the
+ *  sign-in token, so the file is fetched and saved from the page. */
+export async function downloadBuyListCsv(token: string, supplier?: string): Promise<void> {
+  const res = await fetch(`${API_URL}/buy-list/export.csv${supplier === undefined ? "" : `?${new URLSearchParams({ supplier })}`}`, { headers: { Authorization: `Bearer ${token}` } });
   if (!res.ok) throw new ApiError(res.status, res.statusText);
   const url = URL.createObjectURL(await res.blob());
   const a = document.createElement("a");
   a.href = url;
-  a.download = `buy-list-${new Date().toISOString().slice(0, 10)}.csv`;
+  const part = supplier === undefined ? "" : `${supplier.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "no-supplier"}-`;
+  a.download = `buy-list-${part}${new Date().toISOString().slice(0, 10)}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -1709,6 +1757,7 @@ export interface ProductInsight {
   sku: string | null;
   category: string | null;
   keyword: string | null;
+  image_url?: string | null;
   market: { score: number; direction: "rising" | "steady" | "falling" | null; momentum_4w: number | null; yoy: number | null; read_as: string | null; curve: number[]; fetched_at?: string } | null;
   volume: { monthly: number | null; growth_pct: number | null; read_as: string | null } | null; // read_as: the broader phrase the number is for
   // The seasonal pattern: how the next three months compared with the last three in each of the last two years. A pattern, not a forecast of sales.
@@ -1965,6 +2014,20 @@ export interface PhraseKeywords {
   captured_on: string | null;
   google: KeywordRow[];
   amazon: KeywordRow[];
+  ranks: ListingRank[]; // where the client's own Amazon listings rank under this phrase
+}
+
+/** One of the client's listings (matched by ASIN) in the newest Amazon search results for a phrase. */
+export interface ListingRank {
+  product_id: string;
+  product: string;
+  asin: string;
+  captured_on: string;
+  rank: number | null; // null: not in that day's results
+  depth: number; // how many results that day went down to
+  before_on: string | null; // the capture about four weeks earlier
+  rank_before: number | null;
+  change: number | null; // places moved up (positive) or down (negative)
 }
 
 export interface SurgingKeyword extends KeywordRow {

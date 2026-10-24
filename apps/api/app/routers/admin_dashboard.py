@@ -33,6 +33,7 @@ class SignalVolumeDay(BaseModel):
 class AdminOverviewResponse(BaseModel):
     active_clients: int
     trends_tracked: int
+    trends_multi_source: int  # of them, backed by 2+ distinct sources: the pilot's "enough trends" check (improvement plan item 5)
     jobs_failing: int
     avg_score_latency_seconds: float | None
     signal_volume_last_7d: list[SignalVolumeDay]
@@ -47,6 +48,7 @@ async def get_admin_overview(
         select(func.count()).select_from(Organization).where(Organization.status == "active")
     )
     trends_tracked = await db.scalar(select(func.count()).select_from(Trend).where(Trend.status != "merged"))
+    trends_multi_source = await db.scalar(select(func.count()).select_from(Trend).where(Trend.status != "merged", Trend.source_count >= 2))
 
     # "Jobs failing" — distinct job names whose MOST RECENT run failed, not
     # a raw count of failed rows (a job that failed once yesterday and
@@ -87,6 +89,7 @@ async def get_admin_overview(
     return AdminOverviewResponse(
         active_clients=active_clients or 0,
         trends_tracked=trends_tracked or 0,
+        trends_multi_source=trends_multi_source or 0,
         jobs_failing=jobs_failing or 0,
         avg_score_latency_seconds=float(avg_latency) if avg_latency is not None else None,
         signal_volume_last_7d=[SignalVolumeDay(day=str(day), count=count) for day, count in volume_rows],

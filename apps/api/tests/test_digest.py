@@ -28,8 +28,23 @@ def test_an_empty_week_says_so_and_has_no_extra_sections():
     assert "Searches rising" not in out and "In the news" not in out
 
 
-def order(name, qty, urgency="this_week", order_by="2026-10-09", why="Routine reorder at your normal rate."):
-    return {"product_name": name, "order_qty": qty, "urgency": urgency, "order_by": order_by, "why": why}
+def order(name, qty, urgency="this_week", order_by="2026-10-09", why="Routine reorder at your normal rate.", supplier=None):
+    return {"product_name": name, "order_qty": qty, "urgency": urgency, "order_by": order_by, "why": why, "supplier": supplier}
+
+
+def test_orders_are_totalled_by_supplier_and_each_line_opens_that_suppliers_list():
+    orders = [order("Bat", 300, supplier="Acme & Co"), order("Gloves", 50, supplier="Acme & Co"), order("Ball", 1000, supplier="Zeta"), order("Pads", 20)]
+    out = reports._render_html(START, END, [], orders=orders)
+    assert "Acme &amp; Co</a>: 2 orders, 350 units" in out and "Zeta</a>: 1 order, 1,000 units" in out
+    assert "No supplier set</a>: 1 order, 20 units" in out
+    assert out.index("Acme &amp; Co") < out.index("Zeta") < out.index("No supplier set")
+    assert "/buy-list?supplier=Acme+%26+Co" in out
+    assert "By supplier" not in reports._render_html(START, END, [], orders=[order("Bat", 3)])  # no supplier anywhere: no breakdown
+
+
+def test_the_email_lists_ten_orders_and_counts_the_rest():
+    out = reports._render_html(START, END, [], orders=[order(f"P{i}", 1) for i in range(13)])
+    assert "P9" in out and "P10" not in out and "and 3 more" in out
 
 
 def test_this_weeks_orders_lead_the_email_escaped_and_linked_to_the_buy_list():

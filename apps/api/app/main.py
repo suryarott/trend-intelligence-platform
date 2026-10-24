@@ -38,6 +38,7 @@ from app.routers import (
     pricing,
     pricing_overview,
     products,
+    team,
     reports,
     research,
     sales,
@@ -98,6 +99,7 @@ app.include_router(admin_outcomes.router)
 app.include_router(admin_monitoring.router)
 app.include_router(admin_monitoring.audit_router)
 app.include_router(integrations_shopify.router)
+app.include_router(team.router)
 
 
 @app.get("/health")

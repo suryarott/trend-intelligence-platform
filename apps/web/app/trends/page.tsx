@@ -7,9 +7,11 @@ import { GlassCard } from "@/components/GlassCard";
 import { isLowVolume, momentumPercent, searchLevel, socialLines } from "@/lib/marketCard";
 import { MARKET } from "@/lib/market";
 import { ApiError, createResearchReport, Discovery, getDiscovery, getPipelineInsights, getResearchReport, listResearchReports, ProductInsight, ResearchLocation, ResearchReport, ResearchReportSummary } from "@/lib/api";
-import { emergingItems, EmergingSource } from "@/lib/emerging";
+import { emergingGroups } from "@/lib/emerging";
 import { useRequireSession } from "@/lib/session";
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Globe2, Loader2, Radio, RefreshCw, Sparkles, TrendingUp } from "lucide-react";
+import { ArrowRight, Globe2, Hash, Loader2, Radio, RefreshCw, Search, ShoppingBag, Sparkles, TrendingUp } from "lucide-react";
+import { ProductImage } from "@/components/ProductImage";
+import { GrowthBars, MoodChip, moodLine, moodOf, SearchCurve, SellerCard, SummaryTiles } from "@/components/TrendVisuals";
 
 const COUNTRIES: { value: ResearchLocation; label: string }[] = [
   { value: "US", label: "United States" },
@@ -24,12 +26,7 @@ const COUNTRIES: { value: ResearchLocation; label: string }[] = [
 const currency = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const pct = (value: number | null | undefined) => value == null ? "—" : `${value > 0 ? "+" : ""}${Math.round(value)}%`;
 type ProductReport = { product: ProductInsight; report: ResearchReport };
-const SOURCE_STYLE: Record<EmergingSource, string> = {
-  Google: "border-emerald-400/20 bg-emerald-400/10 text-emerald-300",
-  Amazon: "border-amber-400/20 bg-amber-400/10 text-amber-200",
-  TikTok: "border-rose-400/20 bg-rose-400/10 text-rose-200",
-  Instagram: "border-indigo-400/20 bg-indigo-400/10 text-indigo-200",
-};
+const CURVE_LABEL = "26 weeks"; // apps/api app/insights.py CURVE_WEEKS
 
 export default function TrendsExplorerPage() {
   const { session, ready } = useRequireSession();
@@ -143,7 +140,8 @@ export default function TrendsExplorerPage() {
 
   const rankedProducts = useMemo(() => countryRows
     .filter((row) => row.interest !== null || row.product.social?.reach.views_per_day != null)
-    .sort((a, b) => Number(isLowVolume(a.level)) - Number(isLowVolume(b.level)) || (b.change ?? -Infinity) - (a.change ?? -Infinity) || (b.interest ?? 0) - (a.interest ?? 0))
+    // the biggest movers either way first, so the summary's biggest riser and biggest drop are always on the page; low volume last
+    .sort((a, b) => Number(isLowVolume(a.level)) - Number(isLowVolume(b.level)) || Math.abs(b.change ?? 0) - Math.abs(a.change ?? 0) || (b.interest ?? 0) - (a.interest ?? 0))
     .slice(0, 6), [countryRows]);
 
   const emergingQueries = useMemo(() => {
@@ -161,41 +159,50 @@ export default function TrendsExplorerPage() {
   }, [reports]);
 
   const countryLabel = COUNTRIES.find((item) => item.value === country)?.label ?? country;
-  const emerging = useMemo(() => emergingItems({
-    rising: emergingQueries, phrases: discovery?.phrases ?? [], products, countryLabel, home: country === MARKET.code,
-  }).slice(0, 12), [emergingQueries, discovery, products, countryLabel, country]);
+
+  const moods = countryRows.map((row) => ({ ...row, mood: moodOf(row.change, isLowVolume(row.level)) }));
+  const tally = { rising: moods.filter((m) => m.mood === "rising").length, steady: moods.filter((m) => m.mood === "steady").length, falling: moods.filter((m) => m.mood === "falling").length };
+  const read = tally.rising + tally.steady + tally.falling;
+  const topRiser = moods.filter((m) => m.mood === "rising").sort((a, b) => (b.change ?? 0) - (a.change ?? 0))[0];
+  const topFaller = moods.filter((m) => m.mood === "falling").sort((a, b) => (a.change ?? 0) - (b.change ?? 0))[0];
+  const groups = emergingGroups({ rising: emergingQueries, phrases: discovery?.phrases ?? [], products, countryLabel, home: country === MARKET.code });
+  const anyEmerging = groups.google.length + groups.amazon.length + groups.social.length > 0;
+  const phraseCount = Math.min(products.filter((item) => item.keyword?.trim()).length, 10);
 
   if (!ready) return null;
 
   return (
     <AppShell>
       <div className="space-y-7 animate-fade-in pb-12">
-        <section className="relative overflow-hidden rounded-3xl border border-teal-400/20 bg-gradient-to-br from-teal-500/[0.12] via-slate-950 to-indigo-500/[0.10] p-5 sm:p-8">
-          <div className="pointer-events-none absolute -right-12 -top-24 h-64 w-64 rounded-full bg-teal-400/[0.08] blur-3xl" />
-          <div className="relative flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
-            <div className="max-w-2xl">
-              <div className="mb-2 flex items-center gap-2 text-xs font-mono uppercase tracking-[0.18em] text-teal-300"><Radio className="h-4 w-4" /> Market pulse</div>
-              <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-4xl">How searches are moving around your catalog</h1>
-              <p className="mt-2 text-sm leading-6 text-white/60">Discover rising search behavior around the products you already sell, then spot the adjacent ideas gaining attention.</p>
+        <section className="relative overflow-hidden rounded-3xl border border-teal-400/20 bg-gradient-to-br from-teal-500/[0.12] via-slate-950 to-indigo-500/[0.10] p-5 sm:p-7">
+          <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+            <div className="max-w-xl">
+              <div className="mb-2 flex items-center gap-2 text-xs font-mono uppercase tracking-[0.18em] text-teal-300"><Radio className="h-4 w-4" /> Market pulse · last 4 weeks</div>
+              <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">How searches for your products are moving</h1>
+              <p className="mt-2 text-sm leading-6 text-white/65">
+                {loading ? "Reading your catalog…" : read === 0 ? "No search readings for your products yet. They arrive after the catalog analysis runs." : (
+                  <>
+                    Searches for <strong className="text-white">{tally.rising} of your {read}</strong> products are rising.
+                    {topRiser && <> Biggest riser: <strong className="text-emerald-300">{topRiser.product.name}</strong> ({pct(topRiser.change)}).</>}
+                    {topFaller && <> Biggest drop: <strong className="text-rose-300">{topFaller.product.name}</strong> ({pct(topFaller.change)}).</>}
+                  </>
+                )}
+              </p>
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-white">
+                  <Globe2 className="h-4 w-4 text-teal-300" />
+                  <span className="sr-only">Trend country</span>
+                  <select value={country} onChange={(event) => { setCountry(event.target.value as ResearchLocation); setNotice(null); }} className="bg-transparent outline-none">
+                    {COUNTRIES.map((item) => <option key={item.value} value={item.value} className="bg-slate-900">{item.label}</option>)}
+                  </select>
+                </label>
+                <button type="button" onClick={runCountryRefresh} disabled={loading || refreshing || products.length === 0} className="inline-flex items-center gap-2 rounded-xl bg-teal-400 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-teal-300 disabled:cursor-not-allowed disabled:opacity-50">
+                  {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                  {refreshing ? "Checking market…" : `Explore ${countryLabel}`}
+                </button>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/20 px-3 py-2.5 text-sm text-white">
-                <Globe2 className="h-4 w-4 text-teal-300" />
-                <span className="sr-only">Trend country</span>
-                <select value={country} onChange={(event) => { setCountry(event.target.value as ResearchLocation); setNotice(null); }} className="bg-transparent outline-none">
-                  {COUNTRIES.map((item) => <option key={item.value} value={item.value} className="bg-slate-900">{item.label}</option>)}
-                </select>
-              </label>
-              <button type="button" onClick={runCountryRefresh} disabled={loading || refreshing || products.length === 0} className="inline-flex items-center gap-2 rounded-xl bg-teal-400 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-teal-300 disabled:cursor-not-allowed disabled:opacity-50">
-                {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-                {refreshing ? "Checking market…" : `Explore ${COUNTRIES.find((item) => item.value === country)?.label ?? country}`}
-              </button>
-            </div>
-          </div>
-          <div className="relative mt-6 flex flex-wrap gap-x-5 gap-y-2 border-t border-white/[0.08] pt-4 text-xs text-white/45">
-            <span><span className="text-teal-300">Search trend</span> = Google Trends interest and 4-week change</span>
-            <span><span className="text-indigo-300">Social momentum</span> = observed weekly hashtag-post growth</span>
-            <span>Social audience location is not available in the current source data.</span>
+            {!loading && read > 0 && <div className="w-full lg:w-80"><SummaryTiles {...tally} /></div>}
           </div>
         </section>
 
@@ -205,40 +212,48 @@ export default function TrendsExplorerPage() {
         <section className="space-y-3">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-widest text-white/40"><TrendingUp className="h-3.5 w-3.5 text-teal-300" /> Search movement in your catalog</div>
-              <p className="mt-1 text-sm text-white/50">Ranked by search momentum, with social signals shown separately.</p>
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-white"><TrendingUp className="h-4 w-4 text-teal-300" /> Your products</h2>
+              <p className="mt-0.5 text-xs text-white/45">Google search interest over the last {CURVE_LABEL}. The bold end of each line is the last 4 weeks, which the change is measured on.</p>
             </div>
             <Link href="/catalog" className="inline-flex items-center gap-1 text-xs text-teal-300 hover:text-teal-200">Open product catalog <ArrowRight className="h-3.5 w-3.5" /></Link>
           </div>
           {loading || (country !== MARKET.code && loadingSaved) ? (
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{Array.from({ length: 6 }).map((_, i) => <div key={i} className="h-40 animate-pulse rounded-2xl border border-white/[0.06] bg-white/[0.03]" />)}</div>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{Array.from({ length: 6 }).map((_, i) => <div key={i} className="h-44 animate-pulse rounded-2xl border border-white/[0.06] bg-white/[0.03]" />)}</div>
           ) : rankedProducts.length ? (
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {rankedProducts.map(({ product, interest, change, level }) => {
                 const { reach, growth } = socialLines(product.social);
-                const low = isLowVolume(level);
-                const isUp = (change ?? 0) > 0;
-                const isDown = (change ?? 0) < 0;
-                return <GlassCard key={product.product_id} className="group p-4 transition hover:border-teal-400/20 hover:bg-white/[0.04]">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0"><div className="truncate text-base font-semibold text-white">{product.name}</div><div className="mt-1 truncate text-xs text-white/40">Search: “{product.keyword || product.name}”</div></div>
-                    <div className="flex shrink-0 flex-col items-end gap-1">
-                      {low ? <div className="rounded-full bg-white/[0.06] px-2 py-1 text-xs font-medium text-white/55">Low volume</div> : <div className={`flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium ${isUp ? "bg-emerald-400/10 text-emerald-300" : isDown ? "bg-rose-400/10 text-rose-300" : "bg-white/[0.06] text-white/55"}`}>
-                        {isUp ? <ArrowUpRight className="h-3.5 w-3.5" /> : isDown ? <ArrowDownRight className="h-3.5 w-3.5" /> : <span className="h-1.5 w-1.5 rounded-full bg-current" />}{pct(change)}
-                      </div>}
-                      <div className="text-[10px] text-white/35">{low ? "too few searches" : country === MARKET.code ? "vs previous 4 weeks" : "vs earlier period"}</div>
+                const mood = moodOf(change, isLowVolume(level));
+                const curve = country === MARKET.code ? product.market?.curve ?? [] : [];
+                return <GlassCard key={product.product_id} className="flex flex-col p-4 transition hover:border-teal-400/20">
+                  <div className="flex items-start gap-3">
+                    <ProductImage src={product.image_url} category={product.category} alt="" className="h-11 w-11 shrink-0 rounded-lg" iconClassName="h-5 w-5" />
+                    <div className="min-w-0 flex-1">
+                      <Link href={`/products/${product.product_id}`} className="block truncate text-sm font-semibold text-white hover:text-teal-200" title={product.name}>{product.name}</Link>
+                      <div className="truncate text-[11px] text-white/40">“{product.keyword || product.name}”</div>
                     </div>
+                    <MoodChip mood={mood} change={change} />
                   </div>
-                  <div className="mt-5 flex items-end justify-between gap-2">
-                    <div><div className="text-3xl font-bold tracking-tight text-white">{low ? "—" : interest ?? "—"}<span className="ml-1 text-sm font-normal text-white/35">/100</span></div><div className="mt-1 text-[11px] text-white/40">{low ? `Too few searches to call a trend (averages ${Math.round(level ?? 0)}/100)` : country === MARKET.code ? "Search momentum (50 = flat)" : `${COUNTRIES.find((item) => item.value === country)?.label} search interest`}</div></div>
-                    <div className="text-right text-xs">{reach == null && !growth ? <div className="text-white/40">No social data yet</div> : <><div className="text-white/65">{reach == null ? "Social reach —" : `${currency.format(reach)} views/day`}</div><div className="mt-1 text-white/40">{!growth ? "Social growth —" : `${growth[0].replaceAll("_", " ")} posts ${pct(growth[1])} / week`}</div></>}</div>
+                  <div className="mt-3"><SearchCurve curve={curve} mood={mood} title={interest !== null ? `Search momentum ${Math.round(interest)}/100 (50 = flat)` : undefined} /></div>
+                  <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-medium text-white/80">{moodLine(mood, change)}</span>
+                    {curve.length > 1 && <span className="text-white/30">{curve.length} wk ago → now</span>}
+                  </div>
+                  <div className="mt-3 border-t border-white/[0.06] pt-2.5 text-[11px] text-white/50">
+                    {reach == null && !growth ? "No social data yet" : (
+                      <>
+                        {reach != null && <span className="text-white/70">{currency.format(reach)} views a day</span>}
+                        {reach != null && growth && " · "}
+                        {growth && <span>{growth[0].replaceAll("_", " ")} posts <span className={growth[1] > 0 ? "text-emerald-300" : growth[1] < 0 ? "text-rose-300" : ""}>{pct(growth[1])}</span> a week</span>}
+                      </>
+                    )}
                   </div>
                 </GlassCard>;
               })}
             </div>
           ) : (
             <GlassCard className="p-6 text-sm text-white/55">
-              {country === MARKET.code ? "No catalog products have search or social signals yet. Run catalog analysis to collect the first readings." : `No ${COUNTRIES.find((item) => item.value === country)?.label} reports are saved yet. Explore this market to collect country-specific search signals.`}
+              {country === MARKET.code ? "No catalog products have search or social signals yet. Run catalog analysis to collect the first readings." : `No ${countryLabel} reports are saved yet. Explore this market to collect country-specific search signals.`}
             </GlassCard>
           )}
         </section>
@@ -246,22 +261,29 @@ export default function TrendsExplorerPage() {
         <section className="space-y-3">
           <div className="flex items-end justify-between gap-3">
             <div>
-              <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-widest text-white/40"><Sparkles className="h-3.5 w-3.5 text-indigo-300" /> Emerging around your products</div>
-              <p className="mt-1 text-sm text-white/50">What is growing next to your products: rising Google searches, Amazon listings selling more, and hashtags with more posts. Each shows the measurement it rests on.</p>
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-white"><Sparkles className="h-4 w-4 text-indigo-300" /> Growing next to your products</h2>
+              <p className="mt-0.5 text-xs text-white/45">Three separate signals, each ranked on its own. They measure different things, so they are not added up.</p>
             </div>
             <Link href="/research" className="hidden items-center gap-1 text-xs text-white/45 hover:text-white sm:inline-flex">Market research <ArrowRight className="h-3.5 w-3.5" /></Link>
           </div>
-          {emerging.length ? (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {emerging.map((item) => <GlassCard key={item.key} className="flex flex-col p-4">
-                <div className="flex items-start justify-between gap-3"><div className="line-clamp-2 font-semibold leading-5 text-white" title={item.title}>{item.url ? <a href={item.url} target="_blank" rel="noopener noreferrer" className="hover:text-teal-200">{item.title}</a> : item.title}</div><span className={`shrink-0 rounded-full border px-2 py-1 text-[10px] font-mono uppercase ${SOURCE_STYLE[item.source]}`}>{item.source}</span></div>
-                <p className="mt-2 text-xs leading-5 text-white/65">{item.evidence}</p>
-                <div className="mt-auto truncate border-t border-white/[0.06] pt-3 text-xs text-white/40">Related to {item.related}</div>
-              </GlassCard>)}
+          {anyEmerging ? (
+            <div className="grid gap-3 lg:grid-cols-3">
+              <GlassCard className="p-4">
+                <SignalHeading icon={<Search className="h-4 w-4" />} title="Rising Google searches" note={`${countryLabel}, versus the period before`} className="text-emerald-300" />
+                {groups.google.length ? <GrowthBars items={groups.google.slice(0, 8)} color="linear-gradient(90deg, rgba(52,211,153,0.5), #34d399)" /> : <EmptySignal>No rising searches next to your phrases yet.</EmptySignal>}
+              </GlassCard>
+              <GlassCard className="p-4">
+                <SignalHeading icon={<ShoppingBag className="h-4 w-4" />} title="Selling faster on Amazon" note="units bought a month, earlier and now" className="text-amber-200" />
+                {groups.amazon.length ? <div className="space-y-2">{groups.amazon.slice(0, 4).map((item) => <SellerCard key={item.key} item={item} />)}</div> : <EmptySignal>{country === MARKET.code ? "No listing next to your products is selling more than a few days ago." : `Amazon data is for ${MARKET.country} only.`}</EmptySignal>}
+              </GlassCard>
+              <GlassCard className="p-4">
+                <SignalHeading icon={<Hash className="h-4 w-4" />} title="More social posts" note="posts under the hashtag, change in a week" className="text-indigo-300" />
+                {groups.social.length ? <GrowthBars items={groups.social.slice(0, 8).map((i) => ({ ...i, title: `#${i.title.replaceAll(" ", "")} · ${i.source}` }))} color="linear-gradient(90deg, rgba(129,140,248,0.5), #818cf8)" /> : <EmptySignal>No hashtag next to your products grew this week.</EmptySignal>}
+              </GlassCard>
             </div>
           ) : (
             <GlassCard className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
-              <p className="max-w-2xl text-sm leading-6 text-white/55">{reports.length ? "Nothing is growing around these phrases yet: no rising Google searches, no Amazon listing selling more and no hashtag with more posts." : `Run an exploration to collect rising searches for up to ${Math.min(products.filter((item) => item.keyword?.trim()).length, 10)} catalog phrases in ${COUNTRIES.find((item) => item.value === country)?.label ?? country}.`}</p>
+              <p className="max-w-2xl text-sm leading-6 text-white/55">{reports.length ? "Nothing is growing around these phrases yet: no rising Google searches, no Amazon listing selling more and no hashtag with more posts." : `Run an exploration to collect rising searches for up to ${phraseCount} catalog phrases in ${countryLabel}.`}</p>
               <button type="button" onClick={runCountryRefresh} disabled={loading || refreshing || products.length === 0} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-indigo-300/20 bg-indigo-400/10 px-3.5 py-2.5 text-xs font-medium text-indigo-200 hover:bg-indigo-400/15 disabled:opacity-50">
                 {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} Explore rising searches
               </button>
@@ -269,8 +291,21 @@ export default function TrendsExplorerPage() {
           )}
         </section>
 
-        <p className="text-[11px] leading-5 text-white/35">Search data is Google Trends relative interest (0–100), not sales volume. Social reach and hashtag growth are separate observed signals; they are not a blended virality score. A refresh can create up to {Math.min(products.filter((item) => item.keyword?.trim()).length, 10)} research reports at $0.011 each; existing reports are reused from the 24-hour cache.</p>
+        <p className="text-[11px] leading-5 text-white/35">Search data is Google Trends relative interest (0–100), not sales volume; “Breakout” is Google’s label for a rise above 5,000%. Social reach and hashtag growth are separate observed signals, not a blended virality score; social audience location is not in the source data. A refresh can create up to {phraseCount} research reports at $0.011 each; existing reports are reused from the 24-hour cache.</p>
       </div>
     </AppShell>
   );
+}
+
+function SignalHeading({ icon, title, note, className }: { icon: React.ReactNode; title: string; note: string; className: string }) {
+  return (
+    <div className="mb-3">
+      <h3 className={`flex items-center gap-2 text-sm font-semibold ${className}`}>{icon}{title}</h3>
+      <p className="text-[10px] text-white/35">{note}</p>
+    </div>
+  );
+}
+
+function EmptySignal({ children }: { children: React.ReactNode }) {
+  return <p className="py-6 text-center text-xs text-white/40">{children}</p>;
 }

@@ -19,14 +19,19 @@ import html
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from sqlalchemy import select
 
 from app.db import fresh_worker_session, set_tenant
 from app.email import EmailDeliveryError, EmailNotConfiguredError, app_url, org_notification_recipients, send_email
 from app.jobs import track_job
-from app.models import GeneratedReport, Opportunity, ScheduledReport, Trend, TrendRelevanceScore
+from app.market_trend import search_keyword
+from app.market_watchlist import WATCH_STATUS
+from app.models import GeneratedReport, Opportunity, Product, ScheduledReport, Trend, TrendRelevanceScore
+from app.outcome_ledger import scored_rows
+from app.outcomes import accuracy_record
+from app.rank_tracking import EMAIL_GAP_DAYS, EMAIL_MOVE, ListingRank, listing_ranks
 from app.org_status import active_organization_ids
 from app.routers.discovery import discovery_for_client
 from app.routers.forecasting import buy_list_for_client
@@ -108,7 +113,9 @@ async def _generate_and_record(organization_id: uuid.UUID | str, scheduled_repor
         news = await _news_section(db, period_start)
         rising = await _rising_section(db)
         orders = await _orders_section(db)
-        content = _render_html(period_start, period_end, rows, news, rising, orders)
+        moves = await _ranks_section(db)
+        record = await _record_section(db)
+        content = _render_html(period_start, period_end, rows, news, rising, orders, moves, record)
         email_status = await _send_report_email(db, org_uuid, content)
         report = GeneratedReport(
             organization_id=org_uuid,
@@ -166,14 +173,60 @@ async def _rising_section(db) -> list[tuple]:
 
 async def _orders_section(db) -> list[dict]:
     """The Buy List's orders due now or this week (it is already sorted most urgent first), the same rows the client
-    sees on the page, overrides included. An extra like the others: a failure leaves it out."""
+    sees on the page, overrides included; the email lists the first _ORDERS_IN_DIGEST and totals them all by supplier. An extra like the
+    others: a failure leaves it out."""
     try:
         async with db.begin_nested():
             items = await buy_list_for_client(db, include_all=False)
     except Exception:  # noqa: BLE001
         logger.exception("digest: orders section left out")
         return []
-    return [i for i in items if i["urgency"] in ("now", "this_week")][:_ORDERS_IN_DIGEST]
+    return [i for i in items if i["urgency"] in ("now", "this_week")]
+
+
+async def _ranks_section(db) -> list[tuple[str, ListingRank]]:
+    """(phrase, rank) for the client's Amazon listings that moved EMAIL_MOVE places or more since about a week ago, or dropped out of the
+    results, biggest move first. An extra like the others: a failure leaves it out."""
+    try:
+        async with db.begin_nested():
+            phrases: dict[str, list] = {}
+            for p in (await db.execute(select(Product).where(Product.status != WATCH_STATUS))).scalars().all():
+                if phrase := search_keyword(p):
+                    phrases.setdefault(phrase, []).append(p)
+            found = await listing_ranks(db, phrases, gap_days=EMAIL_GAP_DAYS)
+    except Exception:  # noqa: BLE001
+        logger.exception("digest: rank moves section left out")
+        return []
+    moves = [(ph, r) for ph, ranks in found.items() for r in ranks
+             if (r.change is not None and abs(r.change) >= EMAIL_MOVE) or (r.rank is None and r.rank_before is not None)]
+    return sorted(moves, key=lambda m: -abs(m[1].change if m[1].change is not None else m[1].depth))
+
+
+async def _record_section(db) -> dict | None:
+    """The client's own accuracy record (app/outcomes.py accuracy_record), only once it rests on enough orders. An extra like the
+    others: a failure leaves it out."""
+    try:
+        async with db.begin_nested():
+            today = datetime.now(timezone.utc).date()
+            record = accuracy_record(*await scored_rows(db, today - timedelta(weeks=26), today - timedelta(weeks=52)))
+    except Exception:  # noqa: BLE001
+        logger.exception("digest: accuracy record left out")
+        return None
+    return record if record["ready"] else None
+
+
+def _record_text(r: dict) -> str:
+    text = (f"Over the last {r['weeks']} weeks, {r['right_sized']} of the {r['judged']} restock quantities we suggested were about right "
+            f"(within {r['tolerance_pct']}% of what you needed).")
+    if r["improvement_pct"]:
+        text += f" Our sales forecasts missed {r['improvement_pct']}% less than a plain 4-week average."
+    return text
+
+
+def _rank_text(r: ListingRank) -> str:
+    if r.rank is None:
+        return f"dropped out of the top {r.depth} (was #{r.rank_before})"
+    return f"{'up' if r.change > 0 else 'down'} {abs(r.change)} places to #{r.rank} (was #{r.rank_before})"
 
 
 def _growth_text(pct: int) -> str:
@@ -190,7 +243,23 @@ def _open(path: str, text: str) -> str:
     return f'<p><a href="{html.escape(app_url(path), quote=True)}">{html.escape(text)}</a></p>'
 
 
-def _render_html(period_start: datetime, period_end: datetime, rows: list, news: list = (), rising: list = (), orders: list = ()) -> str:
+def _supplier_lines(orders: list[dict]) -> str:
+    """One line per supplier ("Acme: 4 orders, 1,250 units"), each linked to that supplier's orders; nothing when no order has a supplier."""
+    if not any(o.get("supplier") for o in orders):
+        return ""
+    by: dict[str, list[dict]] = {}
+    for o in orders:
+        by.setdefault(o.get("supplier") or "", []).append(o)
+    lines = "".join(
+        f'<li><a href="{html.escape(app_url("/buy-list?" + urlencode({"supplier": name})), quote=True)}">{html.escape(name or "No supplier set")}</a>: '
+        f"{len(group)} order{'' if len(group) == 1 else 's'}, {sum(o['order_qty'] for o in group):,} units</li>"
+        for name, group in sorted(by.items(), key=lambda kv: (kv[0] == "", kv[0].lower()))
+    )
+    return f"<p><strong>By supplier</strong></p><ul>{lines}</ul>"
+
+
+def _render_html(period_start: datetime, period_end: datetime, rows: list, news: list = (), rising: list = (), orders: list = (), moves: list = (),
+                 record: dict | None = None) -> str:
     if not rows:
         body = "<p>No new opportunities in this period.</p>"
     else:
@@ -208,9 +277,15 @@ def _render_html(period_start: datetime, period_end: datetime, rows: list, news:
         items = "".join(
             f"<li><strong>{html.escape(i['product_name'])}</strong> — order {i['order_qty']:,} "
             f"{'now' if i['urgency'] == 'now' else 'by ' + i['order_by']}. <small>{html.escape(i['why'])}</small></li>"
-            for i in orders
+            for i in orders[:_ORDERS_IN_DIGEST]
         )
-        sections += f"<h2>Orders to place this week</h2><ul>{items}</ul>{_open('/buy-list', 'Open your Buy List')}"
+        more = f"<p>…and {len(orders) - _ORDERS_IN_DIGEST} more.</p>" if len(orders) > _ORDERS_IN_DIGEST else ""
+        sections += f"<h2>Orders to place this week</h2><ul>{items}</ul>{more}{_supplier_lines(orders)}{_open('/buy-list', 'Open your Buy List')}"
+    if record:
+        sections += f"<p><small>{html.escape(_record_text(record))}</small></p>"
+    if moves:
+        items = "".join(f"<li><strong>{html.escape(r.product)}</strong> under “{html.escape(ph)}”: {_rank_text(r)}</li>" for ph, r in moves)
+        sections += f"<h2>Your Amazon ranks moved</h2><ul>{items}</ul>{_open('/keywords', 'See your ranks on Keywords')}"
     sections += f"<h2>New opportunities</h2>{body}{_open('/opportunities', 'Open your opportunities')}"
     if rising:
         items = "".join(

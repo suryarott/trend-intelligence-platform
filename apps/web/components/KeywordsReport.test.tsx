@@ -6,12 +6,16 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return { ...actual, getKeywords: vi.fn(), writeListingCopy: vi.fn() };
 });
 
-import { ApiError, getKeywords, writeListingCopy, type KeywordRow, type Keywords, type ListingCopy } from "@/lib/api";
-import { change, clicksLine, copyText, KeywordsReport } from "@/components/KeywordsReport";
+import { ApiError, getKeywords, writeListingCopy, type KeywordRow, type Keywords, type ListingCopy, type ListingRank } from "@/lib/api";
+import { change, clicksLine, copyText, KeywordsReport, rankLine } from "@/components/KeywordsReport";
 
 const row = (over: Partial<KeywordRow> = {}): KeywordRow => ({
   keyword: "orthopedic dog bed", marketplace: "google", search_volume: 40500, monthly: [30000, 40500], change_pct: 50, change_basis: "3 months",
   intent: "transactional", difficulty: 18, cpc: 3.43, clicks: 38, impressions: 503, ctr_pct: 7.6, surging: true, ...over,
+});
+
+const rank = (over: Partial<ListingRank> = {}): ListingRank => ({
+  product_id: "p1", product: "Orthopedic Dog Bed", asin: "B0DOGBED01", captured_on: "2026-10-20", rank: 8, depth: 54, before_on: "2026-09-22", rank_before: 30, change: 22, ...over,
 });
 
 const keywords = (over: Partial<Keywords> = {}): Keywords => ({
@@ -20,8 +24,9 @@ const keywords = (over: Partial<Keywords> = {}): Keywords => ({
   phrases: [
     { phrase: "dog bed", kind: "product", products: ["Orthopedic Dog Bed"], product_ids: ["p1"], captured_on: "2026-10-19",
       google: [row({ keyword: "dog bed", search_volume: 110000, change_pct: 22, surging: true }), row({ keyword: "cooled dog bed", search_volume: 12100, change_pct: -55, surging: false, clicks: null, impressions: null, ctr_pct: null })],
-      amazon: [row({ keyword: "dog beds for large dogs", marketplace: "amazon", search_volume: 7180, change_pct: null, change_basis: null, intent: null, difficulty: null, cpc: null, surging: false })] },
-    { phrase: "air fryer", kind: "idea", products: ["Air fryer idea"], product_ids: ["p2"], captured_on: null, google: [], amazon: [] },
+      amazon: [row({ keyword: "dog beds for large dogs", marketplace: "amazon", search_volume: 7180, change_pct: null, change_basis: null, intent: null, difficulty: null, cpc: null, surging: false })],
+      ranks: [rank()] },
+    { phrase: "air fryer", kind: "idea", products: ["Air fryer idea"], product_ids: ["p2"], captured_on: null, google: [], amazon: [], ranks: [] },
   ],
   ...over,
 });
@@ -41,6 +46,23 @@ describe("the lines", () => {
     expect(clicksLine(row({ clicks: null }))).toBe("—");
     expect(clicksLine(row({ clicks: 1, impressions: 9, ctr_pct: 11.1 }))).toBe("1 click · 11.1% of 9 ad views");
     expect(copyText(copy)).toBe("Title: Orthopedic Dog Bed with Washable Cover\n\nBullets:\n- Memory foam\n- Washable\n- Non-slip\n- Large\n- Supportive\n\nDescription:\nA soft bed.\n\nFAQs:\nQ: Is it washable?\nA: Yes, the cover is.");
+  });
+});
+
+describe("ranks", () => {
+  it("say where the listing is, how it moved, and never call a missing listing rank 0", () => {
+    expect(rankLine(rank())).toBe("#8 on Amazon, up 22 since 2026-09-22");
+    expect(rankLine(rank({ rank: 40, change: -10, rank_before: 30 }))).toBe("#40 on Amazon, down 10 since 2026-09-22");
+    expect(rankLine(rank({ change: 0 }))).toBe("#8 on Amazon, same as 2026-09-22");
+    expect(rankLine(rank({ rank_before: null, change: null, before_on: null }))).toBe("#8 on Amazon");
+    expect(rankLine(rank({ rank: null, change: null }))).toBe("Not in the top 54 on Amazon");
+  });
+
+  it("shows the client's listings on the phrase card", async () => {
+    vi.mocked(getKeywords).mockResolvedValue(keywords());
+    render(<KeywordsReport token="t" />);
+    expect(await screen.findByText("#8 on Amazon, up 22 since 2026-09-22")).toBeTruthy();
+    expect(screen.getByText("B0DOGBED01")).toBeTruthy();
   });
 });
 

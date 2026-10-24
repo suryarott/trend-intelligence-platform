@@ -27,9 +27,13 @@ that org's data).
     -> skipped entirely, no row written (mirrors BR-014's pattern).
   - opportunity exists but demand_uplift_multiplier < trend_driven_threshold
     -> still written, trend_driven=False, "routine reorder" framing.
-  - no active mapping at all -> one routine row, trend_id NULL.
+  - no active mapping at all (or only retired trends) -> one routine row,
+    trend_id NULL.
   - MOQ larger than projected demand -> recommended_qty still rounds up
     to one full MOQ (BR-020), never silently reduced.
+  - a row this run neither writes nor keeps (trend retired or unmapped,
+    inventory incomplete, routine row superseded by a trend) -> deleted, so
+    the buy list's "biggest ask" never picks up an old quantity.
 
 Sprint 12 (docs/FORECASTING_ENGINE_PLAN.md) adds one more input, applied
 after the §42.2 multiplier above: apps/forecasting-engine's
@@ -48,7 +52,7 @@ import math
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.db import fresh_worker_session, set_tenant
 from app.market_trend import readings_for, restock_multiplier, search_keyword
@@ -122,6 +126,8 @@ async def _compute_org(
     market_trend_params = pr_params.get("market_trend")
     # v3.1+: with both a typed rate and enough sales history, use what they really sell (see _choose_rate).
     prefer_sales_rate = bool(pr_params.get("prefer_sales_rate", False))
+    # v3.1+: don't multiply a sales rate by a lift it already shows (see _lift_already_in_sales).
+    net_of_sales_lift = bool(pr_params.get("net_of_sales_lift", False))
 
     async with fresh_worker_session() as db:
         await set_tenant(db, organization_id)
@@ -151,17 +157,32 @@ async def _compute_org(
         # What each product really sells, from the client's own orders (app/demand_forecast.py): loaded once.
         sales_rows, stockouts = await load_inputs(db, [i.product_id for i in inventories])
 
+        # The rows from earlier runs. Any this run neither writes nor keeps is stale (its trend retired or unmapped, the
+        # product's stock or rate gone, a routine row once a trend took over) and is deleted below: the buy list takes
+        # the biggest ask among a product's rows, so a stale one would keep asking for an old quantity.
+        existing = {
+            (product_id, trend_id): row_id
+            for row_id, product_id, trend_id in (
+                await db.execute(
+                    select(PurchaseRecommendation.id, PurchaseRecommendation.product_id, PurchaseRecommendation.trend_id)
+                    .where(PurchaseRecommendation.organization_id == org_uuid)
+                )
+            ).all()
+        }
+        keep: set[tuple[uuid.UUID, uuid.UUID | None]] = set()
+
         trend_driven_written, routine_written, skipped_incomplete = 0, 0, 0
         for inv in inventories:
             # §42.1: current_stock, a weekly sales rate and lead_time_days are the three "Required" inputs — missing
             # any one means this product's purchase panel stays hidden this cycle (§42.6). The rate is the typed
             # avg_weekly_sell_through or, when there is none (or the rule prefers it), computed from their sales.
-            weekly_rate, rate_source = _choose_rate(
-                inv.avg_weekly_sell_through, forecast_product(sales_rows, stockouts, inv.product_id), prefer_sales_rate
-            )
+            forecast = forecast_product(sales_rows, stockouts, inv.product_id)
+            weekly_rate, rate_source = _choose_rate(inv.avg_weekly_sell_through, forecast, prefer_sales_rate)
             if inv.current_stock is None or weekly_rate is None or inv.lead_time_days is None:
                 skipped_incomplete += 1
                 continue
+            # v3.1+: a rate from their sales already carries the lift that has happened; the uplift adds only the rest.
+            lift_in_rate = _lift_already_in_sales(forecast) if net_of_sales_lift and rate_source == "sales" else 1.0
 
             mappings = (
                 (
@@ -176,23 +197,7 @@ async def _compute_org(
                 .all()
             )
 
-            if not mappings:
-                # §42.5/§42.6: "no active opportunity for a product at all
-                # -> routine baseline reorder logic only, with no trend
-                # attribution."
-                routine_uplift = 1.0
-                if market_trend_params and inv.product_id in market_scores:
-                    # No detected trend, but the product's own search interest still counts.
-                    routine_uplift = max(1.0, restock_multiplier(market_scores[inv.product_id], market_trend_params))
-                rec = _compute_recommendation(
-                    inv, demand_uplift_multiplier=routine_uplift, trend_window_weeks=trend_window_weeks,
-                    trend_driven_threshold=trend_driven_threshold, lead_time_aware=lead_time_aware,
-                    weekly_rate=weekly_rate, rate_source=rate_source,
-                )
-                await _upsert_purchase_recommendation(db, inv.product_id, None, org_uuid, rec, rules_version)
-                routine_written += 1
-                continue
-
+            trend_rows = 0
             for mapping in mappings:
                 trend = await db.get(Trend, mapping.trend_id)
                 if trend is None or trend.status == "merged":
@@ -209,7 +214,9 @@ async def _compute_org(
                 )
                 if score_row is None or score_row.opportunity is None:
                     # Not scored yet this cycle (e.g. mapping created after
-                    # score_opportunities already ran) — pick it up next run.
+                    # score_opportunities already ran) — pick it up next run;
+                    # its row from an earlier run, if any, stands until then.
+                    keep.add((inv.product_id, trend.id))
                     continue
 
                 demand_uplift_multiplier = _demand_uplift_multiplier(
@@ -238,18 +245,42 @@ async def _compute_org(
                     )
 
                 rec = _compute_recommendation(
-                    inv, demand_uplift_multiplier=demand_uplift_multiplier,
+                    inv, demand_uplift_multiplier=_net_of_lift(demand_uplift_multiplier, lift_in_rate),
                     trend_window_weeks=trend_window_weeks, trend_driven_threshold=trend_driven_threshold,
                     lead_time_aware=lead_time_aware, weekly_rate=weekly_rate, rate_source=rate_source,
                 )
                 await _upsert_purchase_recommendation(db, inv.product_id, trend.id, org_uuid, rec, rules_version)
+                keep.add((inv.product_id, trend.id))
                 trend_driven_written += 1
+                trend_rows += 1
+
+            if trend_rows == 0:
+                # §42.5/§42.6: "no active opportunity for a product at all
+                # -> routine baseline reorder logic only, with no trend
+                # attribution." Also when every mapped trend was retired.
+                routine_uplift = 1.0
+                if market_trend_params and inv.product_id in market_scores:
+                    # No detected trend, but the product's own search interest still counts.
+                    routine_uplift = max(1.0, restock_multiplier(market_scores[inv.product_id], market_trend_params))
+                rec = _compute_recommendation(
+                    inv, demand_uplift_multiplier=_net_of_lift(routine_uplift, lift_in_rate),
+                    trend_window_weeks=trend_window_weeks, trend_driven_threshold=trend_driven_threshold,
+                    lead_time_aware=lead_time_aware, weekly_rate=weekly_rate, rate_source=rate_source,
+                )
+                await _upsert_purchase_recommendation(db, inv.product_id, None, org_uuid, rec, rules_version)
+                keep.add((inv.product_id, None))
+                routine_written += 1
+
+        stale_ids = [row_id for key, row_id in existing.items() if key not in keep]
+        if stale_ids:
+            await db.execute(delete(PurchaseRecommendation).where(PurchaseRecommendation.id.in_(stale_ids)))
 
         await db.commit()
         return {
             "trend_driven_recommendations": trend_driven_written,
             "routine_recommendations": routine_written,
             "skipped_incomplete_inventory": skipped_incomplete,
+            "stale_recommendations_removed": len(stale_ids),
             "scoring_rules_version": rules_version,
         }
 
@@ -323,6 +354,33 @@ def _apply_external_market_adjustment(
     adjustment = max(params["min_multiplier"], min(params["max_multiplier"], raw_adjustment))
 
     return max(1.0, demand_uplift_multiplier * adjustment)
+
+
+# A sales rate's lift is measured against the clean weeks before its latest LIFT_RECENT_WEEKS, up to LIFT_REFERENCE_WEEKS of them.
+LIFT_RECENT_WEEKS = 4
+LIFT_REFERENCE_WEEKS = 12
+
+
+def _lift_already_in_sales(forecast: dict | None) -> float:
+    """How far a rate taken from sales (the forecast's baseline_weekly) already runs above the product's earlier level:
+    1.0 when it does not, or when there is too little history to tell. A trend or a search surge that has already lifted
+    sales is in that rate, so multiplying the rate by the full uplift would count the same demand twice."""
+    if not forecast or forecast.get("state") != "ready":
+        return 1.0
+    clean = [float(h["clean"]) for h in forecast.get("history", [])]
+    reference = clean[-(LIFT_RECENT_WEEKS + LIFT_REFERENCE_WEEKS):-LIFT_RECENT_WEEKS]
+    if len(reference) < LIFT_RECENT_WEEKS:
+        return 1.0
+    level = sum(reference) / len(reference)
+    if level <= 0:
+        return 1.0
+    return max(1.0, float(forecast["baseline_weekly"]) / level)
+
+
+def _net_of_lift(multiplier: float, lift_in_rate: float) -> float:
+    """The uplift left once the lift already in the rate is taken out, never below 1.0 (§42.2: never buy less because of a
+    trend). 1.6 on a rate already running 1.25x its earlier level becomes 1.28; on one running 2x it becomes 1.0."""
+    return max(1.0, multiplier / max(1.0, lift_in_rate))
 
 
 def _choose_rate(typed, forecast: dict | None, prefer_sales: bool) -> tuple[float | None, str | None]:

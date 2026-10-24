@@ -83,12 +83,35 @@ QUERY_SETS: dict[str, QuerySet] = {
 }
 
 
+# Onboarding industries (apps/api app/market_ideas.py INDUSTRIES) -> the query sets that cover them. Industries with no set of their own
+# (toys, baby, automotive, office, travel, tools, crafts) still reach the collectors through their market ideas (collector_seed_keywords).
+INDUSTRY_SETS: dict[str, tuple[str, ...]] = {
+    "Fitness & Gym Equipment": ("fitness_wellness",),
+    "Health & Nutritional Supplements": ("fitness_wellness",),
+    "Outdoor & Sporting Equipment": ("outdoor",),
+    "Apparel & Footwear": ("apparel", "footwear"),
+    "Consumer Electronics": ("tech_accessories",),
+    "Home Goods & Furniture": ("home",),
+    "Beauty & Personal Care": ("beauty_personal_care",),
+    "Pet Supplies": ("pet_supplies",),
+    "Food & Beverage": ("food_beverage",),
+    "Jewelry & Accessories": ("accessories",),
+}
+_industry_keys: list[str] = []  # refreshed from the clients' chosen industries at the start of each run (app/client_keywords.py)
+
+
+def set_chosen_industries(industries) -> None:
+    global _industry_keys
+    _industry_keys = _dedupe(k for i in sorted(industries) for k in INDUSTRY_SETS.get(i, ()))
+
+
 def _active() -> list[QuerySet]:
+    """INGESTION_QUERY_CATEGORIES (default generic), then the sets of the industries some client chose."""
     keys = [k.strip() for k in settings.ingestion_query_categories.split(",") if k.strip()] or ["generic"]
     unknown = [k for k in keys if k not in QUERY_SETS]
     if unknown:
         raise RuntimeError(f"Unknown INGESTION_QUERY_CATEGORIES {unknown} — valid: {sorted(QUERY_SETS)}")
-    return [QUERY_SETS[k] for k in keys]
+    return [QUERY_SETS[k] for k in _dedupe([*keys, *_industry_keys])]
 
 
 def _dedupe(values) -> list[str]:

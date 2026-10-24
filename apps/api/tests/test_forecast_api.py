@@ -204,15 +204,38 @@ async def test_the_csv_is_the_buy_list_as_a_spreadsheet_and_cannot_run_formulas(
     await world.product(org, name='=HYPERLINK("http://evil.example","click")', stock=40, rec_qty=700, risk="CRITICAL")
     await world.product(org, name="Plain Mug", stock=40, rec_qty=300, risk="WARNING")
     await world.product(org, name="No order", stock=9000, rec_qty=0, risk="OK")
-    response = await call(org, api.export_buy_list, current_user=world.user(org))
+    response = await call(org, api.export_buy_list, supplier=None, current_user=world.user(org))
     assert response.media_type.startswith("text/csv") and "buy-list-" in response.headers["content-disposition"]
     text = response.body.decode("utf-8")
     assert text.startswith("﻿")
     rows = list(csv.reader(io.StringIO(text.lstrip("﻿"))))
-    assert rows[0][:5] == ["SKU", "Product", "Order quantity", "Recommended quantity", "Order by"]
+    assert rows[0][:6] == ["Supplier", "SKU", "Product", "Order quantity", "Recommended quantity", "Order by"]
     assert len(rows) == 3  # header + the two products that need an order
-    names = {r[1] for r in rows[1:]}
+    names = {r[2] for r in rows[1:]}
     assert "'=HYPERLINK(\"http://evil.example\",\"click\")" in names and "Plain Mug" in names  # the formula is neutralised
+
+
+async def test_one_suppliers_order_is_its_own_spreadsheet(world, admin_conn):
+    org = await world.org()
+    acme = [await world.product(org, name=n, stock=40, rec_qty=300, risk="CRITICAL") for n in ("Bat", "Gloves")]
+    zeta = await world.product(org, name="Ball", stock=40, rec_qty=200, risk="CRITICAL")
+    await world.product(org, name="Pads", stock=40, rec_qty=100, risk="CRITICAL")  # no supplier set
+    for pid, name in ((acme[0], "Acme Sports"), (acme[1], "acme sports"), (zeta, "Zeta")):
+        await admin_conn.execute("UPDATE product_inventory SET supplier = $2 WHERE product_id = $1", pid, name)
+
+    listing = await call(org, api.get_buy_list, include_all=False, current_user=world.user(org))
+    assert {i["product_name"]: i["supplier"] for i in listing.items} == {"Bat": "Acme Sports", "Gloves": "acme sports", "Ball": "Zeta", "Pads": None}
+
+    def rows(response):
+        return list(csv.reader(io.StringIO(response.body.decode("utf-8").lstrip("﻿"))))[1:]
+
+    only_acme = await call(org, api.export_buy_list, supplier="ACME SPORTS", current_user=world.user(org))  # case ignored
+    assert sorted(r[2] for r in rows(only_acme)) == ["Bat", "Gloves"]
+    assert 'filename="buy-list-ACME-SPORTS-' in only_acme.headers["content-disposition"]
+    unset = await call(org, api.export_buy_list, supplier="", current_user=world.user(org))
+    assert [r[2] for r in rows(unset)] == ["Pads"] and "buy-list-no-supplier-" in unset.headers["content-disposition"]
+    everyone = await call(org, api.export_buy_list, supplier=None, current_user=world.user(org))
+    assert len(rows(everyone)) == 4
 
 
 async def test_a_changed_quantity_is_kept_with_its_reason_and_shows_on_the_list(world):
@@ -226,8 +249,31 @@ async def test_a_changed_quantity_is_kept_with_its_reason_and_shows_on_the_list(
     assert row["override"]["reason"] == "Supplier minimum is 400 this month" and row["override"]["was"] == 700
     await call(org, api.set_override, pid, api.OverrideIn(qty=500, reason="Changed my mind"), current_user=me)  # the latest stands
     assert (await call(org, api.get_buy_list, include_all=False, current_user=world.user(org))).items[0]["order_qty"] == 500
-    text = (await call(org, api.export_buy_list, current_user=world.user(org))).body.decode("utf-8")
+    text = (await call(org, api.export_buy_list, supplier=None, current_user=world.user(org))).body.decode("utf-8")
     assert "Changed my mind" in text
+
+
+async def test_a_changed_quantity_stops_applying_once_the_stock_is_updated(world, admin_conn):
+    org = await world.org()
+    pid = await world.product(org, stock=40, rec_qty=700, risk="CRITICAL")
+    await call(org, api.set_override, pid, api.OverrideIn(qty=400, reason="Supplier minimum is 400 this month"), current_user=await world.real_user(org))
+    await admin_conn.execute("UPDATE product_inventory SET current_stock = 640 WHERE product_id = $1", pid)  # the order arrived
+    row = (await call(org, api.get_buy_list, include_all=True, current_user=world.user(org))).items[0]
+    assert (row["order_qty"], row["override"]) == (700, None)
+    text = (await call(org, api.export_buy_list, supplier=None, current_user=world.user(org))).body.decode("utf-8")
+    assert "Supplier minimum" not in text
+    assert (await call(org, api.get_overrides, current_user=world.user(org))).summary["total"] == 1  # still kept and judged later
+
+
+async def test_a_changed_quantity_stops_applying_once_the_recommendation_moves(world, admin_conn):
+    org = await world.org()
+    pid = await world.product(org, stock=40, rec_qty=700, risk="CRITICAL")
+    await call(org, api.set_override, pid, api.OverrideIn(qty=400, reason="Cash is tight"), current_user=await world.real_user(org))
+    await admin_conn.execute("UPDATE purchase_recommendations SET recommended_qty = 900 WHERE product_id = $1", pid)
+    row = (await call(org, api.get_buy_list, include_all=False, current_user=world.user(org))).items[0]
+    assert (row["recommended_qty"], row["order_qty"], row["override"]) == (900, 900, None)
+    await admin_conn.execute("UPDATE purchase_recommendations SET recommended_qty = 0 WHERE product_id = $1", pid)
+    assert (await call(org, api.get_buy_list, include_all=False, current_user=world.user(org))).items == []  # nothing to order now
 
 
 async def test_an_override_for_a_product_with_no_recommendation_is_refused(world):

@@ -175,7 +175,7 @@ async def test_changing_industries_retires_the_old_markets_opportunities_at_once
         await set_tenant(db, org_id)
         board = await opportunities_router.list_opportunities(Response(), True, 50, 0, user, db)
         everything = await opportunities_router.list_opportunities(Response(), False, 50, 0, user, db)
-        relevant = await trends_router.get_relevant_trends(Response(), None, None, 200, 0, user, db)
+        relevant = await trends_router.get_relevant_trends(Response(), None, None, include_ignored=True, limit=200, offset=0, current_user=user, db=db)
     assert [o.id for o in board + everything] == [] and [r.opportunity_id for r in relevant] == []  # hidden everywhere
 
 
@@ -203,3 +203,21 @@ async def test_expired_opportunities_do_not_count_against_pilot_metrics(admin_co
     await _opportunity(admin_conn, org_id, retired, status="expired")
     row = next(r for r in (await compute_pilot_metrics(admin_db, 30)).organizations if r.organization_id == org_id)
     assert (row.surfaced, row.acted, row.adoption_rate) == (1, 1, 1.0)  # not 1 of 2
+
+
+async def test_product_opportunities_hide_ignore_trends_unless_asked(admin_conn, make_org, make_trend):
+    org_id = await make_org()
+    act, ignore = await make_trend(f"act {uuid.uuid4().hex[:5]}"), await make_trend(f"ignore {uuid.uuid4().hex[:5]}")
+    kept, hidden = await _opportunity(admin_conn, org_id, act), await _opportunity(admin_conn, org_id, ignore)
+    await admin_conn.execute("UPDATE opportunities SET action = 'IGNORE' WHERE id = $1", hidden)
+    user = CurrentUser(user_id=uuid.uuid4(), organization_id=org_id, role="client_admin")
+
+    async def ids(**kw):
+        async with fresh_worker_session() as db:
+            await set_tenant(db, org_id)
+            args = {"action": None, "lifecycle_stage": None, "include_ignored": False, "limit": 200, "offset": 0, **kw}
+            return [r.opportunity_id for r in await trends_router.get_relevant_trends(Response(), current_user=user, db=db, **args)]
+
+    assert await ids() == [kept]
+    assert set(await ids(include_ignored=True)) == {kept, hidden}
+    assert await ids(action="IGNORE") == [hidden]  # filtering on IGNORE still shows them
