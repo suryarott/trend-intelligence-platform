@@ -12,6 +12,7 @@ import {
   ForecastAccuracyReport,
   ForecastScorecard,
   OverrideEntry,
+  PurchaseOrder,
   RecommendationScorecard,
   Scorecard,
   Urgency,
@@ -21,6 +22,10 @@ import {
   downloadBuyListCsv,
   getScorecard,
   setOverride,
+  cancelPurchaseOrder,
+  createPurchaseOrder,
+  getPurchaseOrders,
+  receivePurchaseOrder,
 } from "@/lib/api";
 import { shortDate } from "./ForecastCard";
 import { plural, share } from "@/lib/utils";
@@ -138,11 +143,134 @@ export function OverrideDialog({ token, item, onClose, onSaved }: { token: strin
   );
 }
 
+/** The date `days` from today, in UTC as the server counts days (YYYY-MM-DD). */
+function utcDatePlus(days: number): string {
+  return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** "Mark as ordered": the order counts as on the way, so the list stops asking for it until it arrives. */
+export function MarkOrderedDialog({ token, item, onClose, onSaved }: { token: string; item: BuyListItem; onClose: () => void; onSaved: () => void }) {
+  const [qty, setQty] = useState(String(item.order_qty));
+  const [expected, setExpected] = useState(utcDatePlus(item.lead_time_days ?? 0));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const parsed = Number(qty);
+  const valid = Number.isInteger(parsed) && parsed > 0 && expected >= utcDatePlus(0);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (!valid) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await createPurchaseOrder(token, { product_id: item.product_id, qty: parsed, expected_on: expected });
+      onSaved();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not save the order.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div role="dialog" aria-modal="true" aria-label={`Mark the order for ${item.product_name} as placed`} className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+      <GlassCard className="w-full max-w-md p-6 space-y-4">
+        <div>
+          <h3 className="text-base font-semibold text-white">Mark {item.product_name} as ordered</h3>
+          <p className="mt-1 text-xs text-white/50">
+            Once you have placed the order{item.supplier ? ` with ${item.supplier}` : ""}, record it here. Its units count as on the way, so the list stops
+            asking for them until the order arrives.
+          </p>
+        </div>
+        <form onSubmit={save} className="space-y-3">
+          <label className="block text-xs text-white/60">
+            Units ordered
+            <input type="number" min={1} step={1} value={qty} onChange={(e) => setQty(e.target.value)}
+              className="mt-1 block w-full rounded-lg bg-white/[0.04] border border-white/[0.1] px-3 py-2 text-sm text-white" />
+          </label>
+          <label className="block text-xs text-white/60">
+            Expected to arrive
+            <input type="date" min={utcDatePlus(0)} value={expected} onChange={(e) => setExpected(e.target.value)}
+              className="mt-1 block w-full rounded-lg bg-white/[0.04] border border-white/[0.1] px-3 py-2 text-sm text-white" />
+          </label>
+          {error && <p className="text-xs text-rose-400">{error}</p>}
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={onClose} className="rounded-lg border border-white/[0.1] px-4 py-2 text-xs text-white/70 hover:text-white">Cancel</button>
+            <button type="submit" disabled={!valid || busy} className="rounded-lg bg-teal-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-teal-300 disabled:opacity-50">
+              {busy ? "Saving…" : "Save order"}
+            </button>
+          </div>
+        </form>
+      </GlassCard>
+    </div>
+  );
+}
+
+/** "Due Oct 30" / "Late: was due Oct 20" / "Due Oct 20: your latest stock count should include it". */
+export function orderStateText(order: Pick<PurchaseOrder, "state" | "expected_on">): string {
+  if (order.state === "late") return `Late: was due ${shortDate(order.expected_on)}`;
+  if (order.state === "in_stock_count") return `Due ${shortDate(order.expected_on)}: your latest stock count should include it. Mark it received`;
+  return `Due ${shortDate(order.expected_on)}`;
+}
+
+/** Open orders: what is on the way, and the buttons to say it arrived or was called off. */
+export function OnOrderPanel({ token, orders, canEdit, onChanged }: { token: string; orders: PurchaseOrder[]; canEdit: boolean; onChanged: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (orders.length === 0) return null;
+
+  async function act(order: PurchaseOrder, action: "receive" | "cancel") {
+    setBusy(order.id);
+    setError(null);
+    try {
+      await (action === "receive" ? receivePurchaseOrder(token, order.id) : cancelPurchaseOrder(token, order.id));
+      onChanged();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not update the order.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <GlassCard className="p-4 space-y-3">
+      <div>
+        <h3 className="text-sm font-semibold text-white">On order ({orders.length})</h3>
+        <p className="text-[11px] text-white/40">
+          Orders you marked as placed. Their units count toward your stock until they arrive. Marking one received adds its units to your stock figure,
+          unless Shopify keeps your stock.
+        </p>
+      </div>
+      {error && <p className="text-xs text-rose-400">{error}</p>}
+      <ul className="divide-y divide-white/[0.05] text-xs">
+        {orders.map((o) => (
+          <li key={o.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <div>
+              <span className="font-medium text-white">{o.product_name}</span>
+              <span className="text-white/60">: {num(o.qty)} units{o.supplier ? ` from ${o.supplier}` : ""}</span>
+              <span className={`block text-[11px] ${o.state === "on_the_way" ? "text-white/40" : "text-amber-300"}`}>{orderStateText(o)}</span>
+            </div>
+            {canEdit && (
+              <div className="flex gap-2">
+                <button type="button" disabled={busy === o.id} onClick={() => act(o, "receive")} aria-label={`Received ${o.product_name}`}
+                  className="rounded-lg border border-teal-400/30 px-3 py-1.5 text-[11px] text-teal-200 hover:text-white disabled:opacity-50">Received</button>
+                <button type="button" disabled={busy === o.id} onClick={() => act(o, "cancel")} aria-label={`Cancel order for ${o.product_name}`}
+                  className="rounded-lg border border-white/[0.1] px-3 py-1.5 text-[11px] text-white/60 hover:text-white disabled:opacity-50">Cancel order</button>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </GlassCard>
+  );
+}
+
 export function BuyListPanel({ token, role }: { token: string; role: string }) {
   const [data, setData] = useState<BuyListData | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<BuyListItem | null>(null);
+  const [ordering, setOrdering] = useState<BuyListItem | null>(null);
+  const [orders, setOrders] = useState<PurchaseOrder[]>([]);
   // null = every supplier, "" = the orders with no supplier set. A link from the Monday email opens on one supplier (?supplier=).
   const [supplier, setSupplier] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
@@ -155,7 +283,9 @@ export function BuyListPanel({ token, role }: { token: string; role: string }) {
 
   const load = useCallback(async () => {
     try {
-      setData(await getBuyList(token, showAll));
+      const [list, open] = await Promise.all([getBuyList(token, showAll), getPurchaseOrders(token)]);
+      setData(list);
+      setOrders(open);
       setError(null);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't load the buy list.");
@@ -265,6 +395,7 @@ export function BuyListPanel({ token, role }: { token: string; role: string }) {
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
                     {num(item.on_hand)}
+                    {item.on_order > 0 && <span className="block text-[11px] text-teal-300">+{num(item.on_order)} on order</span>}
                     {stockAgeText(item) && <span className={`block text-[11px] ${item.stock_stale ? "text-amber-300" : "text-white/30"}`}>{stockAgeText(item)}</span>}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
@@ -282,7 +413,13 @@ export function BuyListPanel({ token, role }: { token: string; role: string }) {
                     {item.override && <span className="block text-[11px] text-white/40">Your reason: {item.override.reason}</span>}
                   </td>
                   {canEdit && (
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
+                      {item.order_qty > 0 && (
+                        <button type="button" onClick={() => setOrdering(item)} aria-label={`Mark ${item.product_name} as ordered`}
+                          className="rounded-lg bg-teal-400/90 px-3 py-1.5 text-[11px] font-semibold text-slate-950 hover:bg-teal-300">
+                          Mark as ordered
+                        </button>
+                      )}
                       <button type="button" onClick={() => setEditing(item)} className="rounded-lg border border-white/[0.1] px-3 py-1.5 text-[11px] text-white/70 hover:text-white">
                         Change
                       </button>
@@ -294,7 +431,20 @@ export function BuyListPanel({ token, role }: { token: string; role: string }) {
           </table>
         </GlassCard>
       )}
+      <OnOrderPanel token={token} orders={orders} canEdit={canEdit} onChanged={load} />
       <p className="text-[11px] text-white/30">Suggestions only: nothing here places an order. Dates are the last day to order so stock arrives before it runs out.</p>
+
+      {ordering && (
+        <MarkOrderedDialog
+          token={token}
+          item={ordering}
+          onClose={() => setOrdering(null)}
+          onSaved={() => {
+            setOrdering(null);
+            load();
+          }}
+        />
+      )}
 
       {editing && (
         <OverrideDialog

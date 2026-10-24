@@ -25,7 +25,7 @@ Deleting a product still removes its rows (foreign keys cascade).
 
 ## How a recommendation is judged
 
-`needed = max(0, sold over the covered days + safety stock − stock on hand then)` (the same formula the override scoring uses,
+`needed = max(0, sold over the covered days + safety stock − stock on hand then − units already on order then)` (on order since migration 0086) (the same formula the override scoring uses,
 `app/outcomes.py::needed_units`). Verdict (`recommendation_verdict`):
 
 - `too_little`: the quantity was more than 20% short of the need (true even if the product also ran out);

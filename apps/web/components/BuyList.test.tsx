@@ -1,14 +1,20 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BuyList, BuyListItem, ForecastAccuracyReport, OverrideEntry } from "@/lib/api";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BuyList, BuyListItem, ForecastAccuracyReport, OverrideEntry, PurchaseOrder } from "@/lib/api";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, getBuyList: vi.fn(), getForecastAccuracy: vi.fn(), getOverrides: vi.fn(), setOverride: vi.fn(), downloadBuyListCsv: vi.fn() };
+  return {
+    ...actual, getBuyList: vi.fn(), getForecastAccuracy: vi.fn(), getOverrides: vi.fn(), setOverride: vi.fn(), downloadBuyListCsv: vi.fn(),
+    getPurchaseOrders: vi.fn(), createPurchaseOrder: vi.fn(), receivePurchaseOrder: vi.fn(), cancelPurchaseOrder: vi.fn(),
+  };
 });
 
-import { ApiError, downloadBuyListCsv, getBuyList, getForecastAccuracy, getOverrides, setOverride } from "@/lib/api";
-import { AccuracyPanel, BuyListPanel, ChangesPanel, OverrideDialog, orderByText, stockAgeText, supplierGroups } from "@/components/BuyList";
+import {
+  ApiError, cancelPurchaseOrder, createPurchaseOrder, downloadBuyListCsv, getBuyList, getForecastAccuracy, getOverrides, getPurchaseOrders,
+  receivePurchaseOrder, setOverride,
+} from "@/lib/api";
+import { AccuracyPanel, BuyListPanel, ChangesPanel, OverrideDialog, orderByText, orderStateText, stockAgeText, supplierGroups } from "@/components/BuyList";
 
 const buy = vi.mocked(getBuyList);
 const accuracy = vi.mocked(getForecastAccuracy);
@@ -17,7 +23,7 @@ const save = vi.mocked(setOverride);
 
 const item = (over: Partial<BuyListItem> = {}): BuyListItem => ({
   product_id: "p1", product_name: "Kashmir Willow Cricket Bat", sku: "KW-1", on_hand: 40,
-  stock_as_of: "2026-10-05T00:15:00+00:00", stock_source: "shopify", stock_age_days: 0, stock_stale: false, weekly_rate: 80, rate_source: "sales", trend_multiplier: 1.2,
+  stock_as_of: "2026-10-05T00:15:00+00:00", stock_source: "shopify", stock_age_days: 0, stock_stale: false, on_order: 0, weekly_rate: 80, rate_source: "sales", trend_multiplier: 1.2,
   adjusted_weekly: 96, weeks_of_cover: 0.4, risk_level: "CRITICAL", lead_time_days: 28, recommended_qty: 500, order_qty: 500, order_by: "2026-10-05",
   days_until_order: 0, urgency: "now", why: "Stock covers 0.4 weeks; supplier lead time is 4 weeks.", trend_name: "Cricket bats", trend_driven: true, override: null, supplier: null, ...over,
 });
@@ -27,7 +33,88 @@ const list = (items: BuyListItem[]): BuyList => ({
   counts: { now: items.filter((i) => i.urgency === "now").length, this_week: items.filter((i) => i.urgency === "this_week").length, this_month: 0, later: 0, total: items.length },
 });
 
+const order = (over: Partial<PurchaseOrder> = {}): PurchaseOrder => ({
+  id: "o1", product_id: "p1", product_name: "Kashmir Willow Cricket Bat", sku: "KW-1", qty: 300, supplier: "Acme", placed_on: "2026-10-05",
+  expected_on: "2026-11-02", status: "open", received_on: null, recommended_qty: 500, state: "on_the_way", counted: true, ...over,
+});
+
+beforeEach(() => vi.mocked(getPurchaseOrders).mockResolvedValue([]));
 afterEach(() => vi.clearAllMocks());
+
+describe("orders on the way", () => {
+  it("says when an order is due, late, or should already be in the stock count", () => {
+    expect(orderStateText(order())).toBe("Due Nov 2");
+    expect(orderStateText(order({ state: "late", expected_on: "2026-10-20" }))).toBe("Late: was due Oct 20");
+    expect(orderStateText(order({ state: "in_stock_count", expected_on: "2026-10-20" }))).toBe("Due Oct 20: your latest stock count should include it. Mark it received");
+  });
+
+  it("shows what is on order beside the stock on hand", async () => {
+    buy.mockResolvedValue(list([item({ on_order: 300 })]));
+    render(<BuyListPanel token="t" role="client_admin" />);
+    const row = (await screen.findByRole("link", { name: "Kashmir Willow Cricket Bat" })).closest("tr")!;
+    expect(within(row).getByText("+300 on order")).toBeTruthy();
+  });
+
+  it("marks an order as placed with the suggested quantity and the lead time as the default arrival", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-05T12:00:00Z"));
+    try {
+      buy.mockResolvedValue(list([item({ order_qty: 500, lead_time_days: 28, supplier: "Acme" })]));
+      vi.mocked(createPurchaseOrder).mockResolvedValue(order({ qty: 450 }));
+      render(<BuyListPanel token="t" role="client_admin" />);
+      fireEvent.click(await screen.findByRole("button", { name: "Mark Kashmir Willow Cricket Bat as ordered" }));
+      const dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByText(/with Acme/)).toBeTruthy();
+      expect((within(dialog).getByLabelText("Expected to arrive") as HTMLInputElement).value).toBe("2026-11-02");
+      fireEvent.change(within(dialog).getByLabelText("Units ordered"), { target: { value: "450" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save order" }));
+      await waitFor(() => expect(createPurchaseOrder).toHaveBeenCalledWith("t", { product_id: "p1", qty: 450, expected_on: "2026-11-02" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(buy).toHaveBeenCalledTimes(2);  // reloaded: the list now works from stock plus this order
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers no order button when nothing needs ordering, and none to a viewer", async () => {
+    buy.mockResolvedValue(list([item({ product_id: "a", product_name: "Bat", order_qty: 0 })]));
+    const { unmount } = render(<BuyListPanel token="t" role="client_admin" />);
+    await screen.findByRole("link", { name: "Bat" });
+    expect(screen.queryByRole("button", { name: /as ordered/ })).toBeNull();
+    unmount();
+    buy.mockResolvedValue(list([item()]));
+    render(<BuyListPanel token="t" role="viewer" />);
+    await screen.findByRole("link", { name: "Kashmir Willow Cricket Bat" });
+    expect(screen.queryByRole("button", { name: /as ordered/ })).toBeNull();
+  });
+
+  it("lists open orders and marks one received or cancelled", async () => {
+    buy.mockResolvedValue(list([]));
+    vi.mocked(getPurchaseOrders).mockResolvedValue([order(), order({ id: "o2", product_name: "Ball", state: "late", expected_on: "2026-10-01" })]);
+    vi.mocked(receivePurchaseOrder).mockResolvedValue(order({ status: "received" }));
+    vi.mocked(cancelPurchaseOrder).mockResolvedValue(order({ id: "o2", status: "cancelled" }));
+    render(<BuyListPanel token="t" role="client_manager" />);
+    expect(await screen.findByText("On order (2)")).toBeTruthy();
+    expect(screen.getByText("Late: was due Oct 1").className).toContain("text-amber-300");
+    fireEvent.click(screen.getByRole("button", { name: "Received Kashmir Willow Cricket Bat" }));
+    await waitFor(() => expect(receivePurchaseOrder).toHaveBeenCalledWith("t", "o1"));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel order for Ball" }));
+    await waitFor(() => expect(cancelPurchaseOrder).toHaveBeenCalledWith("t", "o2"));
+  });
+
+  it("shows a viewer the open orders without the buttons, and nothing when none are open", async () => {
+    buy.mockResolvedValue(list([]));
+    vi.mocked(getPurchaseOrders).mockResolvedValue([order()]);
+    const { unmount } = render(<BuyListPanel token="t" role="viewer" />);
+    expect(await screen.findByText("On order (1)")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Received/ })).toBeNull();
+    unmount();
+    vi.mocked(getPurchaseOrders).mockResolvedValue([]);
+    render(<BuyListPanel token="t" role="client_admin" />);
+    await screen.findByText("Nothing to order right now.");
+    expect(screen.queryByText(/On order \(/)).toBeNull();
+  });
+});
 
 describe("orderByText", () => {
   it("reads naturally whether the date is ahead, today or already past", () => {
