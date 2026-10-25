@@ -6,7 +6,7 @@
 > |---|---|
 > | B1 session secret | **Fixed and live** (PR #13): random `APP_JWT_SECRET` on the server, the settings refuse the default outside local; a token signed with the old secret gets 401 |
 > | H1 email links | **Fixed and live**: `WEB_APP_URL=https://app.trendintel.org`; the API and both workers build links to it |
-> | H3 PR #2 | Reviewed, **not merged**: its pricing change calls DataForSEO inside the page-load request for every pending reading, one after another, while the page refreshes every 6 s; the minute poller already does this. Owner to decide |
+> | H3 PR #2 | **Fixed, merged and deployed** (2026-10-25, merge `0d41214`): rebased on `main` keeping its merge commits (its 8 files byte-identical to before); the DataForSEO poll inside `GET /pricing/overview` removed (it called DataForSEO for every pending reading inside the page request while the page re-reads every 6 s; the minute poller already does that), so the refresh only reads our database; tests added for the refresh. Server `34a6957 -> 0d41214`, Vercel deployed, CI on `main` green. Its 8 `fix/*` branches were deleted |
 > | H4, H6 logs and disk snapshot | Built (PR #15, draft). **Blocked**: `terraform-cli` may not create IAM roles or log groups; the policy to add is in `infra/terraform/README.md`. Secrets stay in `.env` for the pilot (owner's decision); the 3 `.env.bak` files were deleted |
 > | H5 restore drill | **Done**: the 07:05 snapshot restored to a temporary instance matched production and passed the RLS audit; deleted afterwards |
 > | M1 trend names | **Corrected** (the junk trend was already retired) and **fixed** for new trends (PR #16) |
@@ -16,7 +16,7 @@
 > | M7 LLM cap | **Done** (PR #16): 2,000 hosted calls a UTC day |
 > | L1, L3 | ECS agent disabled; `EBAY_CONNECTOR_ENABLED` removed |
 > | Doc drift (section 5) | Updated in the docs PR of 2026-10-25 |
-> | Still open, owner | B2 Clerk production instance, H2 Vercel plan, M8 Apify limit, M5 GitHub plan for branch protection, L4, L5, the IAM grant for PR #15, the PR #2 decision |
+> | Still open, owner | B2 Clerk production instance, H2 Vercel plan, M8 Apify limit, M5 GitHub plan for branch protection, L4, L5, the IAM grant for PR #15 |
 >
 > | M9 digest end to end | **Done**: one digest generated for "Sporting Goods" and emailed (`email_status` sent) with 4 links to `https://app.trendintel.org` and none to localhost; the inbox itself was not opened by Claude |
 >
@@ -250,7 +250,7 @@ Severity: **Blocker** = must close before a pilot brand signs in; **High** = clo
 | B2 | Production sign-in runs on a Clerk development instance (100-user cap, "Development mode" banner, not supported for live use) | Server `CLERK_ISSUER=https://relaxing-impala-1613.clerk.accounts.dev`, `CLERK_SECRET_KEY` starts `sk_test`; `app.trendintel.org/login` loads `pk_test` | `docs/PILOT_RELEASE_CHECKLIST.md` §2: production instance, DNS CNAMEs, Google OAuth client, Vercel and server keys, redeploy | owner (Clerk, DNS, Google Cloud), then engineering | half a day + DNS wait |
 | H1 | Links in the Monday digest and admin alert emails point to `http://localhost:3000` | `app/email.py:35-38` uses `WEB_APP_URL`, else the first CORS origin. `WEB_APP_URL` is not set; compose sets `CORS_ALLOWED_ORIGINS` only for `api` (`docker-compose.aws.yml:96`). SSM: worker and beat `cors=http://localhost:3000`, `web_app_url_set=False`. Digests and alerts are sent by the worker | Set `WEB_APP_URL=https://app.trendintel.org` in `apps/api/.env`, recreate | engineering | 15 min |
 | H2 | Vercel plan may be Hobby (non-commercial use only) | `infra/terraform/README.md:452-456` says move to Pro before clients log in. **Unverified**: the Vercel team plan was not checked | Confirm the plan in the Vercel dashboard; upgrade to Pro. Also remove the duplicate project if unused (`trend-intelligence-platform` and `-5bvx` both deploy) | owner | 15 min |
-| H3 | PR #2 unreviewed (8 UI fixes the owner asked for) | `gh pr view 2`: 0 reviews, merges cleanly, 34 behind `main` | Review, rebase, run web tests, merge, deploy; then delete the 8 `fix/*` branches and the two stale branches | engineering + owner review | 2-3 h |
+| H3 | PR #2 unreviewed (8 UI fixes the owner asked for). *Fixed, merged and deployed 2026-10-25 (see the update at the top)* | `gh pr view 2`: 0 reviews, merges cleanly, 34 behind `main` | Review, rebase, run web tests, merge, deploy; then delete the 8 `fix/*` branches and the two stale branches | engineering + owner review | 2-3 h |
 | H4 | No error tracking; logs are lost when a container is recreated | compose uses the `json-file` driver only; no Sentry or CloudWatch Logs in any requirements file (`grep`) | Ship container logs to CloudWatch Logs (compose `awslogs` driver) and add error tracking | owner picks the tool, engineering | 1 day |
 | H5 | Backups never restored | `docs/FEATURE_REGISTER.md` "RDS deletion protection" row: next gate "Run the restore drill". No record of a drill. **Unverified** | Restore the latest snapshot to a temporary instance, run `rls_audit` and row counts, delete it | engineering | 2 h |
 | H6 | App secrets live only in `.env` files on one server; three `.env.bak-*` copies sit beside them; no EBS snapshot | Secrets Manager holds only the RDS master secret (`list-secrets`); `ec2 describe-snapshots` = 0; SSM `git status` shows the `.bak` files | Put the app keys in Secrets Manager or SSM Parameter Store, fetched at deploy; delete the `.bak` files; enable a weekly EBS snapshot | engineering | half a day |
@@ -275,7 +275,7 @@ Severity: **Blocker** = must close before a pilot brand signs in; **High** = clo
 |---|---|
 | Production sign-in on a Clerk development instance | **Still true** (B2) |
 | `RESEND_API_KEY` on the server | **Set**, with `EMAIL_FROM_ADDRESS=alerts@trendintel.org`; admin emails are being sent. Email links are broken (H1) |
-| PR #2 unreviewed | **Still open, 0 reviews**, merges cleanly (H3) |
+| PR #2 unreviewed | **Still open, 0 reviews**, merges cleanly (H3). *Fixed, merged and deployed later the same day: see the update at the top* |
 | Gemini → OpenRouter fallback | Code: `_FallbackLLMClient` (`app/llm.py:1098-1120`). Production: OpenRouter answered 12, 6 and 7 calls on 2026-10-23/24/25 against 889, 892 and 722 Gemini calls (S3 object counts). Gemini answers about 99% of calls; the "fails on every classify" note is out of date |
 | Weak trend names | **Still present** (4 live names, M1); no junk name is live (corrected 2026-10-25) |
 | `INGESTION_QUERY_CATEGORIES`, `AMAZON_BESTSELLERS_ENABLED` | Server: `INGESTION_QUERY_CATEGORIES=home,tech_accessories,pet_supplies,fitness_wellness`; `AMAZON_BESTSELLERS_ENABLED=true` and the Admin switch `amazon_bestsellers` on. Code defaults are `generic` and `false` (`apps/ingestion-engine/app/config.py:135,165`) |
@@ -365,7 +365,7 @@ The code and production win. Each line: where, what it says, what is true.
 - [ ] A digest email reaches a real inbox and its links open `https://app.trendintel.org`.
 - [ ] `rls_audit` passes on production after the last deploy.
 - [ ] Vercel plan allows commercial use.
-- [ ] PR #2 merged or explicitly deferred.
+- [x] PR #2 merged or explicitly deferred. (Merged and deployed 2026-10-25.)
 - [ ] Junk trend retired; trend count in the chosen categories reviewed.
 - [ ] Apify limit covers the plan; Admin → Sources switches match the plan.
 - [ ] Restore drill done once.
