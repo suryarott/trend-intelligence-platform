@@ -169,9 +169,32 @@ def accuracy_record(forecast_rows: list[dict], rec_rows: list[dict]) -> dict:
     }
 
 
+def uplift_check(rows: list[dict]) -> list[dict]:
+    """Did the uplift come true? For each scored recommendation: the rate it was worked out from (weekly_rate, before the
+    uplift), the uplift it applied (multiplier), and what really sold per week over the days it covered. Pooled by units:
+      trend-driven  the uplift we predicted (average) against the lift sales really showed over the rate
+      routine       the same lift, where we predicted none: how far off the base rate itself was, the yardstick for the above
+    Left out: a product that ran out (sales understate demand), rows without a rate, and the repeats and stale-stock rows
+    judged_decisions sets aside. A lift is None while nothing is left to pool."""
+    kept, _ = judged_decisions(rows)
+    out = []
+    for driven in (True, False):
+        part = [r for r in kept if bool(r.get("trend_driven")) is driven and r.get("verdict") != "unclear"
+                and r.get("weekly_rate") and r.get("units_sold") is not None and r.get("window_end") and r.get("window_start")]
+        rate = sum(r["weekly_rate"] for r in part)
+        sold = sum(r["units_sold"] / max(1, (r["window_end"] - r["window_start"]).days) * 7 for r in part)
+        out.append({
+            "trend_driven": driven, "orders": len(part),
+            "predicted_lift_pct": round((sum(r.get("multiplier", 1.0) for r in part) / len(part) - 1) * 100, 1) if part else None,
+            "actual_lift_pct": round((sold / rate - 1) * 100, 1) if rate > 0 else None,
+        })
+    return out
+
+
 def recommendation_scorecard(rows: list[dict]) -> dict:
     """Pools scored recommendations (each: verdict, rate_source, trend_driven, recommended_qty, needed_units; and, to count
     each decision once and leave out stale stock, product_id, window_start, window_end, stock_as_of: see judged_decisions)."""
+    original = rows
     rows, set_aside = judged_decisions(rows)
     counts = {v: sum(1 for r in rows if r["verdict"] == v) for v in VERDICTS}
     judged = len(rows) - counts["unclear"]
@@ -197,4 +220,5 @@ def recommendation_scorecard(rows: list[dict]) -> dict:
         "units_short": sum(max(0, r["needed_units"] - r["recommended_qty"]) for r in rows),
         "by_rate_source": group(lambda r: r["rate_source"], "rate_source"),
         "by_trend_driven": group(lambda r: bool(r["trend_driven"]), "trend_driven"),
+        "uplift_check": uplift_check(original),
     }

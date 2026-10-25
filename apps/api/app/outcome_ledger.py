@@ -52,10 +52,11 @@ async def scored_rows(db, forecasts_since: date, recommendations_since: date) ->
     ro, rs = PurchaseRecommendationOutcome, PurchaseRecommendationSnapshot
     rec_rows = [
         {"verdict": r[0], "recommended_qty": r[1], "needed_units": r[2], "rate_source": r[3], "trend_driven": r[4], "window_start": r[5],
-         "organization_id": r[6], "product_id": r[7], "window_end": r[8], "stock_as_of": r[9]}
+         "organization_id": r[6], "product_id": r[7], "window_end": r[8], "stock_as_of": r[9], "units_sold": r[10],
+         "weekly_rate": None if r[11] is None else float(r[11]), "multiplier": float(r[12])}
         for r in (await db.execute(
             select(ro.verdict, ro.recommended_qty, ro.needed_units, rs.rate_source, rs.trend_driven, ro.window_start, ro.organization_id,
-                   ro.product_id, ro.window_end, rs.stock_as_of)
+                   ro.product_id, ro.window_end, rs.stock_as_of, ro.units_sold, rs.weekly_rate, rs.demand_uplift_multiplier)
             .join(rs, rs.id == ro.snapshot_id).where(ro.window_start >= recommendations_since)
         )).all()
     ]
