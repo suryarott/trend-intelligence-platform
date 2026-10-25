@@ -1,4 +1,9 @@
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# The app session secret's local-dev default. It is in this file, so anyone who has read the code could sign a session token for any
+# organization and role with it: outside ENVIRONMENT=local the settings refuse to load with it (2026-10-25, production ran on it).
+DEV_APP_JWT_SECRET = "local-dev-app-jwt-secret-change-me"
 
 
 class Settings(BaseSettings):
@@ -112,8 +117,8 @@ class Settings(BaseSettings):
     clerk_issuer: str = ""
     # Signs our own short-lived app session token (org_id + role claims),
     # issued after a Clerk/dev identity is verified — see app/auth/session.py.
-    # Local-dev value only; a real deployment gets this from Secrets Manager.
-    app_jwt_secret: str = "local-dev-app-jwt-secret-change-me"
+    # Local-dev value only; any other environment must set APP_JWT_SECRET (see _refuse_dev_secret_outside_local).
+    app_jwt_secret: str = DEV_APP_JWT_SECRET
     app_jwt_ttl_seconds: int = 86400
     environment: str = "local"
 
@@ -315,6 +320,15 @@ class Settings(BaseSettings):
     # those sources indirectly, through what shows up staged. A documented
     # default, not a spec'd number.
     trend_source_max_consecutive_failures: int = 3
+
+    @model_validator(mode="after")
+    def _refuse_dev_secret_outside_local(self) -> "Settings":
+        if self.environment != "local" and self.app_jwt_secret in ("", DEV_APP_JWT_SECRET):
+            raise ValueError(
+                f"APP_JWT_SECRET must be set to a random secret when ENVIRONMENT={self.environment!r}; "
+                "the built-in default is public and would let anyone sign a session token"
+            )
+        return self
 
 
 settings = Settings()
