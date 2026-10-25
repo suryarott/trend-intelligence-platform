@@ -4,6 +4,8 @@ next weekly review. Three kinds of event, each tied to one of the client's produ
                 product that always bounces around)
   search_surge  Google search interest for it is climbing fast, and not just because it is that time of year again
   trend_surge   a trend matched to it has raised the restock plan, or raised it further since the last time we said so
+  stockout_risk it will run out before an order placed today could arrive, even counting what is already on order
+  overstock_risk far more stock (on hand plus on order) than the coming weeks need, sooner when a matched trend is fading
 
 Pure rules on plain values (no database), tested in tests/test_demand_sensing.py. The job that reads the data and stores
 the events is app/tasks/demand_sensing.py. Every threshold is an [ASSUMPTION] in the sense the rest of this codebase uses:
@@ -14,6 +16,8 @@ from __future__ import annotations
 
 import math
 from datetime import date, timedelta
+
+from app.price_events import money  # the email's and the web's money format
 
 # --- selling faster than normal ---
 MIN_WEEKS = 8  # history needed to know what normal is
@@ -36,9 +40,17 @@ TREND_MIN_MULTIPLIER = 1.25
 TREND_STEP = 0.15
 TREND_MEMORY_DAYS = 90  # an older trend_surge is forgotten: a trend that faded and came back is news again
 
-COOLDOWN_DAYS = 28  # the same kind of event on the same product is not raised again within this many days
+# --- running out, or too much ---
+# Too much: more weeks of cover than lead time + the cover window + this, or than lead time + the cover window alone when a
+# matched trend is DECLINING or DORMANT (the demand the stock was bought for is leaving).
+OVERSTOCK_EXTRA_WEEKS = 8
+FADING_STAGES = ("DECLINING", "DORMANT")
 
-KINDS = ("sales_surge", "search_surge", "trend_surge")
+COOLDOWN_DAYS = 28  # the same kind of event on the same product is not raised again within this many days
+# Running out is urgent and changes week to week: said again after a week, not a month.
+KIND_COOLDOWN_DAYS = {"stockout_risk": 7}
+
+KINDS = ("sales_surge", "search_surge", "trend_surge", "stockout_risk", "overstock_risk")
 
 
 def _mean(values: list[float]) -> float:
@@ -107,6 +119,64 @@ def detect_trend_surge(multiplier: float | None, trend_driven: bool, trend_name:
     }
 
 
-def within_cooldown(last_period_start: date | None, period_start: date) -> bool:
+def detect_stockout_risk(on_hand: int | None, on_order: int, weekly_rate: float | None, multiplier: float, lead_time_days: int | None) -> dict | None:
+    """Runs out before an order placed today could arrive: the stock position (on hand plus what is on order) lasts fewer days
+    at the expected rate (the restock's own weekly rate times its trend uplift) than the supplier's lead time."""
+    if on_hand is None or lead_time_days is None or not weekly_rate or weekly_rate <= 0:
+        return None
+    rate = weekly_rate * max(1.0, multiplier)
+    days_left = (on_hand + on_order) / rate * 7
+    if days_left >= lead_time_days:
+        return None
+    coming = f" even with the {on_order:,} on order" if on_order else ""
+    return {
+        "kind": "stockout_risk",
+        "headline": f"Will run out in about {max(0, round(days_left))} days{coming}, before an order placed today could arrive ({lead_time_days} days).",
+        "details": {"days_left": round(days_left, 1), "lead_time_days": lead_time_days, "on_hand": on_hand, "on_order": on_order, "weekly_rate": round(rate, 2)},
+    }
+
+
+def detect_overstock(
+    on_hand: int | None, on_order: int, weekly_rate: float | None, multiplier: float, lead_time_days: int | None, window_weeks: int,
+    rate_source: str | None, unit_cost: float | None = None, currency: str | None = None, fading_trend: str | None = None,
+) -> dict | None:
+    """Far more stock than the coming weeks need: the stock position covers more than lead time + the cover window +
+    OVERSTOCK_EXTRA_WEEKS at the expected rate (only lead time + the window when `fading_trend` names a matched trend that is
+    declining). A product whose own sales say it sells nothing, with stock, is not selling at all. `unit_cost` puts a value
+    on the extra units."""
+    if on_hand is None or lead_time_days is None:
+        return None
+    position = on_hand + on_order
+    if position <= 0:
+        return None
+    worth = lambda units: f" (about {money(units * unit_cost, currency)} at cost)" if unit_cost is not None and currency else ""  # noqa: E731
+    if not weekly_rate or weekly_rate <= 0:
+        if rate_source != "sales":
+            return None  # a typed rate of 0 is a guess; sales that show nothing are a fact
+        return {
+            "kind": "overstock_risk",
+            "headline": f"Not selling: {position:,} units on hand or on order and no recent sales{worth(position)}.",
+            "details": {"weeks_of_cover": None, "position": position, "need_weeks": round(lead_time_days / 7 + window_weeks, 1), "excess_units": position,
+                        "excess_value": None if unit_cost is None else round(position * unit_cost, 2)},
+        }
+    rate = weekly_rate * max(1.0, multiplier)
+    need_weeks = lead_time_days / 7 + window_weeks
+    limit = need_weeks if fading_trend else need_weeks + OVERSTOCK_EXTRA_WEEKS
+    weeks = position / rate
+    if weeks <= limit:
+        return None
+    excess = position - math.ceil(rate * need_weeks)
+    fading = f", and “{fading_trend}” is fading" if fading_trend else ""
+    return {
+        "kind": "overstock_risk",
+        "headline": f"About {round(weeks)} weeks of stock: {excess:,} units more than the next {round(need_weeks)} weeks need{worth(excess)}{fading}.",
+        "details": {
+            "weeks_of_cover": round(weeks, 1), "position": position, "need_weeks": round(need_weeks, 1), "excess_units": excess,
+            "excess_value": None if unit_cost is None else round(excess * unit_cost, 2), "fading_trend": fading_trend,
+        },
+    }
+
+
+def within_cooldown(last_period_start: date | None, period_start: date, days: int = COOLDOWN_DAYS) -> bool:
     """True when the same kind of event was already raised for the product recently enough to stay quiet."""
-    return last_period_start is not None and (period_start - last_period_start).days < COOLDOWN_DAYS
+    return last_period_start is not None and (period_start - last_period_start).days < days

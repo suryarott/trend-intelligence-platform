@@ -28,6 +28,7 @@ import {
   receivePurchaseOrder,
 } from "@/lib/api";
 import { shortDate } from "./ForecastCard";
+import { KIND_LABEL } from "./DemandEvents";
 import { formatCurrency, plural, share } from "@/lib/utils";
 
 const EDITOR_ROLES = ["client_admin", "client_manager"];
@@ -755,7 +756,29 @@ export function ScorecardPanel({ token }: { token: string }) {
           )}
         </div>
       </div>
+      <WarningOutcomes rows={data.warnings ?? []} />
     </GlassCard>
+  );
+}
+
+/** Did the warnings come true? Only kinds that were raised; a kind not yet judgeable says how many are waiting. */
+export function WarningOutcomes({ rows }: { rows: Scorecard["warnings"] }) {
+  const raised = rows.filter((w) => w.raised > 0);
+  if (raised.length === 0) return null;
+  return (
+    <div className="space-y-2 rounded-xl bg-white/[0.03] border border-white/[0.06] p-4">
+      <p className="text-xs font-semibold text-white">Did the warnings come true?</p>
+      <ul className="space-y-1 text-xs text-white/70">
+        {raised.map((w) => (
+          <li key={w.kind}>
+            <span className="text-white">{KIND_LABEL[w.kind]}</span>:{" "}
+            {w.judged === 0
+              ? `${plural(w.raised, "warning")}, too recent to judge yet`
+              : `${w.came_true} of ${w.judged} came true (${naShare(w.pct_true)})${w.raised > w.judged ? `, ${w.raised - w.judged} still too recent` : ""}`}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

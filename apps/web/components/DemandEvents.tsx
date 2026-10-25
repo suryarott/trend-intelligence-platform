@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Radar, Search, Sparkles, TrendingUp } from "lucide-react";
+import { AlertTriangle, Package, Radar, Search, Sparkles, TrendingUp } from "lucide-react";
 import { GlassCard } from "./GlassCard";
 import { acknowledgeDemandEvent, DemandEvent, DemandEventKind, getDemandEvents } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/utils";
@@ -12,17 +12,22 @@ const EDITOR_ROLES = ["client_admin", "client_manager"];
 export const KIND_LABEL: Record<DemandEventKind, string> = {
   sales_surge: "Selling faster",
   search_surge: "Searches rising",
-  trend_surge: "Trend accelerating",
+  trend_surge: "Trend lifting demand",
+  stockout_risk: "Running out",
+  overstock_risk: "Too much stock",
 };
 
 const KIND_ICON: Record<DemandEventKind, React.ComponentType<{ className?: string }>> = {
   sales_surge: TrendingUp,
   search_surge: Search,
   trend_surge: Sparkles,
+  stockout_risk: AlertTriangle,
+  overstock_risk: Package,
 };
 
 /** Early signs, on the client's own products, that one needs attention before the next weekly review: it sold much more than
- *  usual, searches for it are climbing, or a matched trend is accelerating. Shows nothing at all when there are none. */
+ *  usual, searches for it are climbing, a matched trend is lifting demand, it will run out before an order could arrive, or it
+ *  has far more stock than the coming weeks need. Shows nothing at all when there are none. */
 export function DemandEvents({ token, role, productId }: { token: string; role: string; productId?: string }) {
   const [events, setEvents] = useState<DemandEvent[]>([]);
   const [busy, setBusy] = useState<string | null>(null);

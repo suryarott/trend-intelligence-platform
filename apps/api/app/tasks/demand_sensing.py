@@ -20,15 +20,17 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app.db import fresh_worker_session, set_tenant
 from app.demand_forecast import PROMO_DAYS, build_weeks, clean_series
 from app.demand_sensing import (
-    MIN_WEEKS, TREND_MEMORY_DAYS, detect_sales_surge, detect_search_surge, detect_trend_surge, within_cooldown,
+    COOLDOWN_DAYS, FADING_STAGES, KIND_COOLDOWN_DAYS, MIN_WEEKS, TREND_MEMORY_DAYS, detect_overstock, detect_sales_surge,
+    detect_search_surge, detect_stockout_risk, detect_trend_surge, within_cooldown,
 )
 from app.jobs import track_job
 from app.market_trend import readings_for, search_keyword
 from app.market_watchlist import WATCH_STATUS
-from app.models import AlertRule, DemandEvent, Product, PurchaseRecommendation, Trend
+from app.models import AlertRule, DemandEvent, Product, ProductInventory, PurchaseRecommendation, Trend, TrendProductMapping
 from app.org_status import active_organization_ids
-from app.outcome_ledger import best_recommendation
+from app.outcome_ledger import active_window_weeks, best_recommendation
 from app.product_forecasts import load_inputs, today_utc
+from app.routers.forecasting import org_currency
 from app.worker import celery_app
 
 logger = logging.getLogger(__name__)
@@ -85,6 +87,18 @@ async def sense_org(db, organization_id: uuid.UUID, today: date) -> list[DemandE
         recs.setdefault(rec.product_id, []).append(rec)
     trend_ids = {r.trend_id for rs in recs.values() for r in rs if r.trend_id}
     trend_names = {t.id: t.name for t in (await db.execute(select(Trend).where(Trend.id.in_(trend_ids)))).scalars().all()} if trend_ids else {}
+    # Running out or too much stock: the product's stock, the cover window the rule plans for, a matched trend that is fading,
+    # and the currency to put a value on extra stock.
+    inventories = {i.product_id: i for i in (await db.execute(select(ProductInventory))).scalars().all()}
+    _, window_weeks = await active_window_weeks(db)
+    fading: dict[uuid.UUID, str] = {
+        pid: name
+        for pid, name in (await db.execute(
+            select(TrendProductMapping.product_id, Trend.name).join(Trend, Trend.id == TrendProductMapping.trend_id)
+            .where(Trend.lifecycle_stage.in_(FADING_STAGES), Trend.status != "merged")
+        )).all()
+    }
+    currency = await org_currency(db, organization_id)
     last_raised = {
         (pid, kind): last
         for pid, kind, last in (await db.execute(select(DemandEvent.product_id, DemandEvent.kind, func.max(DemandEvent.period_start)).group_by(DemandEvent.product_id, DemandEvent.kind))).all()
@@ -111,13 +125,22 @@ async def sense_org(db, organization_id: uuid.UUID, today: date) -> list[DemandE
             metrics = reading.metrics or {}
             found.append(detect_search_surge(float(reading.score), reading.direction, metrics.get("momentum_4w"), metrics.get("yoy")))
         best = best_recommendation(recs.get(product.id, []))
+        inv = inventories.get(product.id)
+        if best is not None and inv is not None and best.weekly_rate is not None:
+            rate, multiplier = float(best.weekly_rate), float(best.demand_uplift_multiplier)
+            found.append(detect_stockout_risk(inv.current_stock, best.on_order, rate, multiplier, inv.lead_time_days))
+            found.append(detect_overstock(
+                inv.current_stock, best.on_order, rate, multiplier, inv.lead_time_days, window_weeks, best.rate_source,
+                None if inv.unit_cost is None else float(inv.unit_cost), currency, fading.get(product.id),
+            ))
         if best is not None:
             found.append(detect_trend_surge(
                 float(best.demand_uplift_multiplier), best.trend_driven, trend_names.get(best.trend_id), last_trend_multiplier.get(product.id),
             ))
         for event in filter(None, found):
             # A trend surge has its own rule against repeats (it must have grown since the last one); the others go quiet a while.
-            if event["kind"] != "trend_surge" and within_cooldown(last_raised.get((product.id, event["kind"])), period_start):
+            quiet = KIND_COOLDOWN_DAYS.get(event["kind"], COOLDOWN_DAYS)
+            if event["kind"] != "trend_surge" and within_cooldown(last_raised.get((product.id, event["kind"])), period_start, quiet):
                 continue
             inserted = (await db.execute(
                 pg_insert(DemandEvent).values(
