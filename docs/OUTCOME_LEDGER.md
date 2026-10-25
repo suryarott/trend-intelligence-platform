@@ -12,12 +12,13 @@ Every Monday the platform keeps, **exactly as given**, two things for each clien
 Once what they were about has happened, each is **scored once** against what really sold. Scores are never revised (a later
 upload or a changed rule cannot rewrite history). The app role can only read and insert these tables: `UPDATE` and `DELETE`
 are revoked (`tests/test_outcome_ledger.py` proves it; migration 0057 explains why a plain `GRANT` is not enough here).
-Deleting a product still removes its rows (foreign keys cascade).
+Deleting a product keeps its rows with the product link cleared (migration 0087; before, they cascaded away, so a client could clean the
+Scorecard by deleting the products we were wrong about). Unlinked rows that were not scored yet are never scored and are not counted as waiting.
 
 | Table | Written | Scored when | Holds |
 |---|---|---|---|
 | `product_forecasts` (existing, +4 columns) | Monday job | n/a | the forecast weeks, `naive_units` (plain average), `engine_version`, `basis` (`own` or `early`), `step` (weeks after the data) |
-| `forecast_week_outcomes` | daily job | the week is over, its sales have settled (2 days) **and** the client's data reaches the end of the week | forecast, range, plain-average forecast, actual, miss, in range? |
+| `forecast_week_outcomes` | daily job | the week is over, its sales have settled (2 days) **and** the client's data reaches the end of the week (every sales source still in use: a CSV that stops on Wednesday holds back a Shopify feed that runs to today; a source silent for 42 days has stopped and is ignored) | forecast, range, plain-average forecast, actual, miss, in range? |
 | `purchase_recommendation_snapshots` | Monday job | n/a | the recommendation and everything it was based on |
 | `purchase_recommendation_outcomes` | daily job | the days the order had to cover are over (lead time + cover window, so about 12 weeks) | units sold, units needed, verdict |
 
@@ -33,7 +34,16 @@ Deleting a product still removes its rows (foreign keys cascade).
 - `too_much`: above the need by more than 20% **and** more than one MOQ (quantities are rounded up to the MOQ);
 - `right_sized`: otherwise.
 
-The share "about right" leaves `unclear` ones out. A quantity of 0 with no need is right-sized; 0 with a need is too little.
+The share "about right" leaves `unclear` ones out, and two more kinds are set aside when pooling (the ledger keeps every row;
+`app/outcomes.py::judged_decisions`, reported as `repeats` and `stale_stock`):
+
+- **repeats:** each Monday restates the advice, but the client places one order, not twelve. Per product, a Monday whose days start
+  before an earlier counted one's days are over is the same decision again, so it is not counted a second time.
+- **stale stock:** a recommendation made on a stock count more than 7 days old (`stock_as_of` kept on the snapshot since migration
+  0087) is judged against a number that was already wrong, so it gets no verdict. Older snapshots with no date are kept.
+
+Forecast weeks the product was out of stock on 5 or more days are left out of the pooled forecast figures, reading the stockouts as
+they are now, so one the client enters after the week was scored still counts. A quantity of 0 with no need is right-sized; 0 with a need is too little.
 
 ## What reads it
 

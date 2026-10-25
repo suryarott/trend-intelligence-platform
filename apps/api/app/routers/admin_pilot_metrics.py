@@ -221,6 +221,8 @@ class AccuracyRecordResponse(BaseModel):
     too_little: int
     too_much: int
     unclear: int
+    repeats: int = 0  # the same product's advice again while an earlier one's days were not over: not a separate decision
+    stale_stock: int = 0  # made on a stock count over a week old: no verdict
     min_weeks: int
     min_judged: int
     tolerance_pct: int

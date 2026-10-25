@@ -17,6 +17,9 @@ pilot outcomes should confirm or change, kept in one place.
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import timezone
+
+from app.stock import STALE_AFTER_DAYS
 
 # A recommendation is "right-sized" when it is within this share of what turned out to be needed.
 RIGHT_SIZE_TOLERANCE = 0.20
@@ -51,6 +54,36 @@ def recommendation_verdict(qty: int, needed: int, moq: int = 1, stockout_days: i
     if qty > needed + max(tolerance, max(moq, 1)):
         return "too_much"
     return "right_sized"
+
+
+def judged_decisions(rows: list[dict]) -> tuple[list[dict], dict]:
+    """The scored recommendations that count as separate decisions on a known stock figure, and how many were set aside:
+      stale_stock  made on a stock count more than STALE_AFTER_DAYS old (app/stock.py): what was "needed" rests on a
+                   number that was already wrong, so the verdict says nothing about the recommendation. Rows from before
+                   counts were dated (no stock_as_of) are kept.
+      repeat       the same product's advice again while the days an earlier counted one covered were not over. Each
+                   Monday re-states the advice, and the client places one order, not twelve; pooling every Monday would
+                   count one decision a dozen times and let a single product carry the record. The first counted one of
+                   each run stands; rows whose product was deleted (no product_id) cannot be told apart and are kept.
+    Rows without these fields (callers that do not pass them) are all kept."""
+    fresh, stale = [], 0
+    for r in rows:
+        as_of = r.get("stock_as_of")
+        if as_of is not None and (r["window_start"] - as_of.astimezone(timezone.utc).date()).days > STALE_AFTER_DAYS:
+            stale += 1
+        else:
+            fresh.append(r)
+    kept: list[dict] = []
+    repeats, covered_until = 0, {}
+    for r in sorted(fresh, key=lambda r: (str(r.get("product_id")), r.get("window_start"))):
+        product, end = r.get("product_id"), r.get("window_end")
+        if product is not None and end is not None and product in covered_until and r["window_start"] < covered_until[product]:
+            repeats += 1
+            continue
+        if product is not None and end is not None:
+            covered_until[product] = end
+        kept.append(r)
+    return kept, {"repeats": repeats, "stale_stock": stale}
 
 
 def score_forecast_week(forecast: float, low: float, high: float, naive: float | None, actual: float) -> dict:
@@ -119,13 +152,14 @@ def accuracy_record(forecast_rows: list[dict], rec_rows: list[dict]) -> dict:
     """The record to show a prospect or a client: how often the restock quantity was about right (within RIGHT_SIZE_TOLERANCE of the
     need), and the forecast miss against a plain 4-week average. `ready` is False until RECORD_MIN_WEEKS weeks and RECORD_MIN_JUDGED
     judged orders; the shares are None until then. Orders whose product ran out are left out of the share (the need is unknown)."""
+    rec_rows, set_aside = judged_decisions(rec_rows)
     counts = {v: sum(1 for r in rec_rows if r["verdict"] == v) for v in VERDICTS}
     judged = len(rec_rows) - counts["unclear"]
     weeks = len({r["window_start"] for r in rec_rows})
     ready = weeks >= RECORD_MIN_WEEKS and judged >= RECORD_MIN_JUDGED
     forecast = forecast_scorecard(forecast_rows) if forecast_rows else {"wmape": None, "naive_wmape": None, "improvement_pct": 0}
     return {
-        "ready": ready, "weeks": weeks, "judged": judged, **counts,
+        "ready": ready, "weeks": weeks, "judged": judged, **counts, **set_aside,
         "clients": len({r["organization_id"] for r in rec_rows if r.get("organization_id")}),
         "min_weeks": RECORD_MIN_WEEKS, "min_judged": RECORD_MIN_JUDGED, "tolerance_pct": round(RIGHT_SIZE_TOLERANCE * 100),
         "pct_right": _share(counts["right_sized"], judged) if ready else None,
@@ -136,7 +170,9 @@ def accuracy_record(forecast_rows: list[dict], rec_rows: list[dict]) -> dict:
 
 
 def recommendation_scorecard(rows: list[dict]) -> dict:
-    """Pools scored recommendations (each: verdict, rate_source, trend_driven, recommended_qty, needed_units)."""
+    """Pools scored recommendations (each: verdict, rate_source, trend_driven, recommended_qty, needed_units; and, to count
+    each decision once and leave out stale stock, product_id, window_start, window_end, stock_as_of: see judged_decisions)."""
+    rows, set_aside = judged_decisions(rows)
     counts = {v: sum(1 for r in rows if r["verdict"] == v) for v in VERDICTS}
     judged = len(rows) - counts["unclear"]
 
@@ -155,6 +191,7 @@ def recommendation_scorecard(rows: list[dict]) -> dict:
     return {
         "scored": len(rows),
         **counts,
+        **set_aside,
         "pct_right": _share(counts["right_sized"], judged),
         "units_over": sum(max(0, r["recommended_qty"] - r["needed_units"]) for r in rows if r["verdict"] != "unclear"),
         "units_short": sum(max(0, r["needed_units"] - r["recommended_qty"]) for r in rows),

@@ -3,7 +3,7 @@ next weekly review. Three kinds of event, each tied to one of the client's produ
   sales_surge   it sold much more last week than its recent normal (not a promotion week, not just a one-week blip in a
                 product that always bounces around)
   search_surge  Google search interest for it is climbing fast, and not just because it is that time of year again
-  trend_surge   a trend matched to it is accelerating and the restock plan has been raised for it
+  trend_surge   a trend matched to it has raised the restock plan, or raised it further since the last time we said so
 
 Pure rules on plain values (no database), tested in tests/test_demand_sensing.py. The job that reads the data and stores
 the events is app/tasks/demand_sensing.py. Every threshold is an [ASSUMPTION] in the sense the rest of this codebase uses:
@@ -31,6 +31,10 @@ SEARCH_MIN_YOY = 0.10  # and ahead of the same weeks last year, so a yearly peak
 
 # --- a matched trend ---
 TREND_MIN_MULTIPLIER = 1.25
+# Said again only when the uplift has grown this much since the last trend_surge for the product. Before 2026-10-25 it was
+# said again every COOLDOWN_DAYS for as long as the uplift stayed above the minimum: the same news, re-announced monthly.
+TREND_STEP = 0.15
+TREND_MEMORY_DAYS = 90  # an older trend_surge is forgotten: a trend that faded and came back is news again
 
 COOLDOWN_DAYS = 28  # the same kind of event on the same product is not raised again within this many days
 
@@ -86,14 +90,19 @@ def detect_search_surge(score: float | None, direction: str | None, momentum_4w:
     }
 
 
-def detect_trend_surge(multiplier: float | None, trend_driven: bool, trend_name: str | None) -> dict | None:
+def detect_trend_surge(multiplier: float | None, trend_driven: bool, trend_name: str | None, last_multiplier: float | None = None) -> dict | None:
+    """`last_multiplier`: the uplift the last trend_surge for this product reported, if one was raised in the last
+    TREND_MEMORY_DAYS. A surge is news when the uplift first passes TREND_MIN_MULTIPLIER, or grows by TREND_STEP since."""
     if not trend_driven or multiplier is None or multiplier < TREND_MIN_MULTIPLIER:
+        return None
+    if last_multiplier is not None and multiplier < last_multiplier + TREND_STEP:
         return None
     pct = round((multiplier - 1) * 100)
     what = f"“{trend_name}”" if trend_name else "A trend that matches this product"
+    verb = "is lifting demand further" if last_multiplier is not None else "is lifting demand"
     return {
         "kind": "trend_surge",
-        "headline": f"{what} is accelerating: the restock plan for this product is raised about {pct}%.",
+        "headline": f"{what} {verb}: the restock plan for this product is raised about {pct}%.",
         "details": {"multiplier": round(multiplier, 2), "trend_name": trend_name, "pct": pct},
     }
 

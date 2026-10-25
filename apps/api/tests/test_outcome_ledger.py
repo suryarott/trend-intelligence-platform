@@ -224,7 +224,9 @@ async def test_the_app_role_can_read_but_not_change_or_delete_a_ledger_row(world
                 await db.execute(text(statement))
 
 
-async def test_deleting_a_product_still_removes_its_ledger_rows(world, admin_conn):
+async def test_deleting_a_product_keeps_its_scored_ledger_rows_unlinked(world, admin_conn):
+    """Since migration 0087 deleting a product no longer erases what we said about it and how that turned out: a client could
+    otherwise clean the Scorecard by deleting the products we were wrong about. The rows stay, without the product."""
     org = await world.org()
     pid = await world.product(org, weekly=70, weeks=0)  # no sales rows, which would otherwise block the delete
     snap = await world.snapshot_row(org, pid, THIS_MONDAY - timedelta(weeks=12), qty=240)
@@ -237,8 +239,11 @@ async def test_deleting_a_product_still_removes_its_ledger_rows(world, admin_con
         await set_tenant(db, org)
         await db.execute(text("DELETE FROM products WHERE id = :id"), {"id": pid})  # as the app role, which has no DELETE right on the ledger
         await db.commit()
-    assert await admin_conn.fetchval("SELECT count(*) FROM purchase_recommendation_snapshots WHERE product_id = $1", pid) == 0
-    assert await admin_conn.fetchval("SELECT count(*) FROM purchase_recommendation_outcomes WHERE product_id = $1", pid) == 0
+    assert await admin_conn.fetchval("SELECT count(*) FROM products WHERE id = $1", pid) == 0  # the product is gone
+    kept = await admin_conn.fetchrow("SELECT product_id, recommended_qty FROM purchase_recommendation_snapshots WHERE id = $1", snap)
+    assert (kept["product_id"], kept["recommended_qty"]) == (None, 240)  # the record stays, unlinked
+    outcome = await admin_conn.fetchrow("SELECT product_id, verdict FROM purchase_recommendation_outcomes WHERE snapshot_id = $1", snap)
+    assert (outcome["product_id"], outcome["verdict"]) == (None, "right_sized")
 
 
 async def test_one_client_never_sees_anothers_ledger(world, admin_conn):

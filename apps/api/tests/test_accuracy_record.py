@@ -66,11 +66,11 @@ async def test_the_admin_record_pools_every_client_and_names_none(admin_conn, ma
                 "INSERT INTO purchase_recommendation_snapshots (organization_id, product_id, snapshot_date, recommended_qty, risk_level, trend_driven, "
                 "rate_source, horizon_days, stock_at_decision, safety_stock_units, demand_uplift_multiplier, moq, scoring_rules_version) "
                 "VALUES ($1, $2, $3, 10, 'OK', false, 'sales', 70, 5, 2, 1.0, 1, 'v3') RETURNING id",
-                org, pid[org], today - timedelta(weeks=12 + w))
+                org, pid[org], today - timedelta(weeks=12 + 11 * w))  # 11 weeks apart: two separate decisions, not one repeated
             await admin_conn.execute(
                 "INSERT INTO purchase_recommendation_outcomes (organization_id, product_id, snapshot_id, window_start, window_end, units_sold, needed_units, "
                 "recommended_qty, verdict, scored_on) VALUES ($1, $2, $3, $4, $5, 9, 10, 10, 'right_sized', $6)",
-                org, pid[org], snap, today - timedelta(weeks=12 + w), today - timedelta(weeks=2 + w), today)
+                org, pid[org], snap, today - timedelta(weeks=12 + 11 * w), today - timedelta(weeks=2 + 11 * w), today)
     engine = create_async_engine(settings.database_url_platform_admin)  # its own pool: the app's shared one is bound to another loop
     try:
         async with AsyncSession(engine) as db:
