@@ -26,13 +26,18 @@
 
 name: trend-intelligence-platform-aws
 
-# Docker's default json-file log driver has no size limit, so on this single small server logs
-# grow until the disk is full. Every service keeps at most 3 files of 10 MB (30 MB per container).
+# Every container's log goes to CloudWatch Logs (log group from infra/terraform/ops.tf, kept 30 days, one stream per container),
+# so it survives a recreate (docs/PILOT_READINESS_REPORT.md H4). `docker logs` still works: Docker keeps a local copy (dual logging).
+# non-blocking: a CloudWatch hiccup drops log lines from a 4 MB buffer rather than stalling the app.
+# Needs the instance role's container-logs-write policy (ops.tf) applied BEFORE this is deployed, or containers fail to start.
 x-logging: &default-logging
-  driver: json-file
+  driver: awslogs
   options:
-    max-size: "10m"
-    max-file: "3"
+    awslogs-region: us-east-2
+    awslogs-group: /nexsys/pilot/containers
+    tag: "{{.Name}}"
+    mode: non-blocking
+    max-buffer-size: 4m
 
 services:
   redis:
