@@ -60,7 +60,9 @@ about *running* the built system, not describing it again.
    email and role (Manager can edit, Viewer reads only, Admin can also invite) and sends the invite. The colleague
    signs up through the link and lands in the same organization. The link works once and expires after 14 days; it is
    emailed when email (Resend) is set up, and always shown once to the admin to send by hand. Open invites can be
-   revoked from the same page.
+   revoked from the same page. Since 2026-10-25 the admin can also change a member's role, remove a member (they can no longer
+   sign in; what they did stays under their name) and restore them, from the same page. An admin cannot change their own access,
+   and the organisation always keeps one admin. Changes apply at the member's next click.
 5. **Alerts** (`/alerts`) — set up at least one rule (e.g. "Opportunity >
    75") so the client doesn't have to remember to check the dashboard.
 6. **Reports** (`/reports`) — schedule a weekly digest. It is an HTML digest shown in the app and sent by email (Resend) to the organization's users; it has no PDF form.
@@ -76,7 +78,7 @@ about *running* the built system, not describing it again.
 | A trend seems duplicated | `GET /admin/trends/review-queue` — dedup_trends queues anything under the auto-merge bar (0.90 similarity + matching category) for human review; check there before assuming it's a bug. |
 | A recommendation seems off | Open the Opportunity Detail screen — every recommendation carries evidence links, affected products, lifecycle, confidence, and risks by construction (§22, verified by `scripts/opportunity_smoke_test.py`). If confidence is low, that's the system saying so, not withholding information. |
 | Suspected cross-tenant leak | This should be structurally impossible — `scripts/rls_audit.py` and `scripts/cross_tenant_isolation_smoke_test.py` both prove it at the DB and HTTP layers respectively. Run both against the real environment if you ever doubt it; don't just eyeball a screen. |
-| A source looks unhealthy | `GET /admin/sources` — `[Retry]`/`[Disable]` are real actions for all five sources now. `STUB` status for Google Trends/Reddit/web scraping means either the operator hasn't set that source's credential/ToS-acceptance flag in `apps/ingestion-engine/.env` yet, or it has but `app/tasks/staged_ingestion.py` hasn't observed a successful pickup yet — check `GET /admin/ingestion` for what's actually been staged. `DOWN` after that means a real pickup actually failed. |
+| A source looks unhealthy | `GET /admin/sources` — `[Retry]`/`[Disable]` are real actions. (2026-10-25: Reddit and the web scraper were removed in October; the rest of this cell is from before.) `STUB` status for Google Trends/Reddit/web scraping means either the operator hasn't set that source's credential/ToS-acceptance flag in `apps/ingestion-engine/.env` yet, or it has but `app/tasks/staged_ingestion.py` hasn't observed a successful pickup yet — check `GET /admin/ingestion` for what's actually been staged. `DOWN` after that means a real pickup actually failed. |
 | "Who did this?" | `GET /admin/audit-logs` — every admin mutation is recorded immutably (migration `0015_audit_logs`, `app_user` has no UPDATE/DELETE grant on that table — proven, not just documented, in `scripts/admin_smoke_test.py`). |
 
 ## 4. Known gaps — what a real pilot still needs
@@ -107,8 +109,8 @@ touched because there's been nowhere to deploy to yet:
 
 **Product gaps (real scope, not infra):**
 - **Team Management** (§26 screen 17) — **built 2026-10-23**: invites by one-time link (migration 0083,
-  `app/routers/team.py`, the Team page). See §2 step 4 above. Not built: removing a member or changing a role from
-  the screen (an admin does it in the database for now).
+  `app/routers/team.py`, the Team page). See §2 step 4 above. Removing a member and changing a role from the screen were
+  built on 2026-10-25.
 - **Feedback/outcomes loop — partly built (updated 2026-09-27).**
   - Clients can now rate an opportunity *accurate* or *inaccurate* on its
     detail page. This uses `opportunity_feedback` (migration 0031) and
@@ -137,7 +139,9 @@ touched because there's been nowhere to deploy to yet:
   Trends/Reddit are turned on and real scrape targets are added, trend
   coverage during the pilot is limited to the two curated seed-list
   feeds plus whatever the default scrape targets produce.
-- **Shopify/WooCommerce connector** — written but disabled
+- **Shopify/WooCommerce connector** — *superseded*: the Shopify app connection (OAuth, orders and daily stock sync,
+  `app/connectors/shopify_app.py`) is built and its app credentials are on the server (2026-10-25). Whether any client store is
+  connected is not checked here. The note below is from the early sprint: written but disabled
   (`shopify_connector_enabled=False`), pending a Partner account +
   API access that hasn't been obtained. Catalog onboarding during the
   pilot is CSV/manual only.

@@ -1,5 +1,9 @@
 # Pilot plan: 3 to 5 small brands, 14 days each
 
+> **Updated 2026-10-25** (`docs/PILOT_READINESS_REPORT.md`): production now holds **46 live trends** (not 3), the alarm email
+> subscription is **confirmed**, and **team invites are built** (with role changes and removal on the Team page). Open before day 0:
+> the Clerk production instance, the Apify limit, and the categories and brands (section 10).
+
 Written 2026-10-09. It replaces the success targets in `docs/PILOT_RUNBOOK.md` (which stays as the operator's troubleshooting guide) because production
 cannot measure them yet. Status: **ready to start the day the open items in section 9 are closed.** The decisions that are yours are in section 10.
 
@@ -98,15 +102,15 @@ Tell each brand this on the first call, in writing, and that the pilot is free a
 | Item | Status |
 |---|---|
 | Production healthy, on the newest release | **Done 2026-10-09**: server and web on `e8250ab` (phase 2 pricing, buyer sentiment, OpenRouter fix), migrations 0064 and 0065 applied, CI green |
-| Real sign-in (Clerk), `ENVIRONMENT=production`, dev logins closed | **Done**: `POST /auth/dev-login` returns 404 on production |
+| Real sign-in (Clerk), `ENVIRONMENT=production`, dev logins closed | Dev logins closed (an empty `POST /auth/dev-login` answers 422, the handler 404s). **Open: sign-in still runs on a Clerk development instance** (`docs/PILOT_RELEASE_CHECKLIST.md` §2) |
 | Interactive API docs closed in production | **Done and live**: `/docs`, `/redoc` and `/openapi.json` return 404 (they listed all 102 routes) |
 | Paid model and backup | **Done**: Gemini answers; OpenRouter answered HTTP 200 |
 | Email delivery (alert and digest emails) | **Done**: the first batch alert was emailed |
 | One active scoring rule | **Done**: v3 |
-| Database backups and server alarms | Backups 7 days **done**; 7 alarms exist and are healthy; **the alarm email subscription is still "PendingConfirmation"**: click the AWS confirmation link, otherwise no alarm reaches anyone |
+| Database backups and server alarms | **Done**: backups 7 days (restore drill passed 2026-10-25), 7 alarms healthy, email subscription confirmed |
 | Apify limit raised to the budget | **Open (yours)**: $19 limit, $5.91 used |
 | Real brand sign-ups end to end | **Open**: one dry run with a new sign-up on production before day 0 |
-| Team invites | **Not built**: one named person per brand (each extra sign-up creates a new organization) |
+| Team invites | **Built** (2026-10-23): invites by one-time link; since 2026-10-25 admins can also change roles, remove and restore members |
 
 ## 10. What I need from you
 

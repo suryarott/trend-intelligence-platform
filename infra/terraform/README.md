@@ -385,7 +385,44 @@ Using it:
     --instance-id i-077f31760dd0f9a4a --query "[Status,StandardOutputContent,StandardErrorContent]" --output text
   ```
 
+## Container logs and weekly disk snapshot (2026-10-25, `ops.tf`, not applied yet)
+
+`ops.tf` adds a CloudWatch log group `/nexsys/pilot/containers` (30 days) with a write-only policy on the server's role, and a Data
+Lifecycle Manager policy that snapshots the server's disk every Sunday 04:00 UTC and keeps 4 (readiness report H4, H6). The compose
+file's awslogs driver (PR #15) depends on the log group and the policy: **apply this before deploying that compose change**, or the
+containers fail to start. The first apply was refused (`terraform-cli` may not create IAM roles or log groups). Add this inline policy
+to `terraform-cli` (name it `nexsys-pilot-terraform-ops`), then `terraform plan` (expect 5 to add, 0 to change, 0 to destroy) and
+`terraform apply`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Sid": "DlmServiceRole", "Effect": "Allow",
+     "Action": ["iam:CreateRole", "iam:GetRole", "iam:DeleteRole", "iam:TagRole", "iam:ListRolePolicies",
+                "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:AttachRolePolicy",
+                "iam:DetachRolePolicy", "iam:PassRole"],
+     "Resource": "arn:aws:iam::875699231251:role/nexsys-pilot-dlm"},
+    {"Sid": "AppRoleInlinePolicy", "Effect": "Allow",
+     "Action": ["iam:PutRolePolicy", "iam:GetRolePolicy", "iam:DeleteRolePolicy"],
+     "Resource": "arn:aws:iam::875699231251:role/nexsys-pilot-app"},
+    {"Sid": "LifecyclePolicy", "Effect": "Allow",
+     "Action": ["dlm:CreateLifecyclePolicy", "dlm:GetLifecyclePolicy", "dlm:GetLifecyclePolicies", "dlm:UpdateLifecyclePolicy",
+                "dlm:DeleteLifecyclePolicy", "dlm:TagResource", "dlm:ListTagsForResource"],
+     "Resource": "*"},
+    {"Sid": "ContainerLogGroup", "Effect": "Allow",
+     "Action": ["logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:TagResource", "logs:TagLogGroup",
+                "logs:ListTagsForResource", "logs:ListTagsLogGroup"],
+     "Resource": "arn:aws:logs:us-east-2:875699231251:log-group:/nexsys/pilot/containers*"},
+    {"Sid": "DescribeLogGroups", "Effect": "Allow", "Action": "logs:DescribeLogGroups", "Resource": "*"}
+  ]
+}
+```
+
 ## Alarms and 7-day backups (2026-10-06)
+
+> **Status 2026-10-25:** applied; the topic exists, all 7 alarms are OK and the email subscription is confirmed. The permission note
+> below is history.
 
 `alarms.tf` adds 7 CloudWatch alarms, an SNS topic (`nexsys-alerts`) and an email subscription; `backup_retention_days = 7`
 in `terraform.tfvars` raises database backups from 1 to 7 days (it takes effect in the Sunday 08:30 UTC maintenance window, or

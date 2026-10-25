@@ -3,7 +3,11 @@
 Written 2026-10-24. What stands between today's code and pilot brands using the app. Everything not listed here is
 built and running, or tracked in TECHNICAL_GAPS.md and PILOT_RUNBOOK.md.
 
-## 1. Deploy what is built (owner says "push and deploy")
+> **Updated 2026-10-25** from `docs/PILOT_READINESS_REPORT.md`. Section 1 is done: the server and the web app run `main`
+> (migration 0090), the images carry no `.env` and run as `app`. The session secret is no longer the code default (it was until
+> 2026-10-25). Best Sellers is on and `RESEND_API_KEY` / `EMAIL_FROM_ADDRESS` are set. **Section 2 (Clerk production) is still open.**
+
+## 1. Deploy what is built (owner says "push and deploy") — done
 
 Local commits since the last deploy (05dbb32), all tested (API 831 passed, web 235 passed):
 
@@ -43,10 +47,11 @@ box shows "Development mode"). Clerk caps a development instance at 100 users an
 
 - Pilot categories and brands: the collectors now follow the industries each client picks at onboarding, so this is
   mostly "which brands do we onboard first".
-- Best Sellers collector: on or off (about $2 a week).
+- Best Sellers collector: on or off (about $2 a week). **On** since before 2026-10-25 (`AMAZON_BESTSELLERS_ENABLED=true`, Admin switch on).
 - Google rank tracking (paid half of rank tracking): yes or no (about $0.04 a week for 60 phrases).
 - Email: confirm `RESEND_API_KEY` and `EMAIL_FROM_ADDRESS` are set on the server, so invites and the Monday email are
-  sent (invites still work without it: the admin copies the link).
+  sent (invites still work without it: the admin copies the link). **Both set** (checked 2026-10-25); admin alert emails are delivered.
+  `WEB_APP_URL=https://app.trendintel.org` set the same day, so links in the digest and alert emails no longer point to localhost.
 
 ## 4. Onboarding a brand (PILOT_RUNBOOK.md §2)
 

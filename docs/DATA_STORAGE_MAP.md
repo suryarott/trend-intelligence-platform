@@ -12,7 +12,7 @@ Two places hold data from the APIs we call:
 Secrets are never saved: API keys, passwords and OAuth tokens travel in request headers, which are not
 part of what is archived, and the Shopify token exchange is deliberately not archived at all.
 
-Updated 2026-10-04 (audit: only some calls were saved; now every data call is, see "Not saved" at the end).
+Updated 2026-10-04 (audit: only some calls were saved; now every data call is, see "Not saved" at the end). Checked 2026-10-25: the bucket also holds `api/dataforseo_amazon/`, `api/dataforseo_keyword_dynamics/`, `api/dataforseo_keyword_suggestions/` and `api/dataforseo_keyword_suggestions_audit/`, not listed per source below.
 
 ## Per source
 
@@ -26,10 +26,10 @@ Updated 2026-10-04 (audit: only some calls were saved; now every data call is, s
 | **Google Trends via pytrends** (free route) | Backup for the two Trends jobs | `ingestion/pytrends/` and `forecasting/pytrends/` the rows Google returned; **refused attempts recorded too**; `staged-signals/google_trends/` the signals derived | `raw_signals`; `keyword_market_trends` |
 | **Apify** (Reddit, Instagram, TikTok, X, YouTube, Pinterest, Threads) | Social trend signals | `staged-signals/apify_<platform>/` the rows we kept (a ~200-character snippet each, by policy) | `staged_raw_signals` then `raw_signals` |
 | **Apify Amazon reviews** (buyer sentiment, off until an admin switches it on) | What buyers say about a kind of product | **Nothing in S3 on purpose** (rules 2 and 5: no full third-party text). The review text waits in `amazon_review_samples` until the API worker has counted it (at most 3 days), then is deleted | `phrase_sentiment` (counts, average stars, up to 3 praise and 3 complaint phrases) |
-| **Apify Amazon Best Sellers** (off until `AMAZON_BESTSELLERS_ENABLED`) | What sells across the market, per Amazon department | `api/apify_amazon_bestsellers/` the whole response of each chart read, empty or failed runs too | `amazon_bestseller_snapshots` (rank, ASIN, title, price, rating, reviews per chart per day) |
-| **Scraping service** (`apps/scraping-service`, off until its compose profile is started) | Pages fetched for keywords and bulk files by an admin | **Nothing in S3 on purpose** (rules 2 and 5: it keeps short values only, at most 300 characters each, never a page's text). Jobs and their rows live in SQLite on the `scraping_data` volume (`/data/scraping.db`), deleted 30 days after a job finishes; the API keeps only an audit entry per job (`audit_logs`, hosts and counts) | the volume, not RDS |
+| **Apify Amazon Best Sellers** (on: `AMAZON_BESTSELLERS_ENABLED=true` since before 2026-10-25) | What sells across the market, per Amazon department | `api/apify_amazon_bestsellers/` the whole response of each chart read, empty or failed runs too | `amazon_bestseller_snapshots` (rank, ASIN, title, price, rating, reviews per chart per day) |
+| **Scraping service** (moved to its own repository on 2026-10-15; no longer part of this deployment) | Pages fetched for keywords and bulk files by an admin | **Nothing in S3 on purpose** (rules 2 and 5: it keeps short values only, at most 300 characters each, never a page's text). Jobs and their rows live in SQLite on the `scraping_data` volume (`/data/scraping.db`), deleted 30 days after a job finishes; the API keeps only an audit entry per job (`audit_logs`, hosts and counts) | the volume, not RDS |
 | **Publisher RSS feeds** (News page) | E-commerce news | `staged-news/news_rss/` | `news_articles` |
-| **AI models** (Gemini, OpenRouter backup, Ollama, Anthropic) | Categorising, naming trends, attributes, explanations | **`api/llm_<provider>/` every call: prompt, answer or error, model, time taken** (new) | The results: product `attributes`, trend names, explanations |
+| **AI models** (Gemini, OpenRouter backup, Ollama; the Anthropic client was removed 2026-10-08) | Categorising, naming trends, attributes, explanations | **`api/llm_<provider>/` every call: prompt, answer or error, model, time taken** (new) | The results: product `attributes`, trend names, explanations |
 | **Shopify** (client orders) | Sales history for forecasting | **`api/shopify_orders/` every page of orders** (new). The query asks only for order id, date, SKU, quantity, price and discount: no customer details exist in it | `sales_history` |
 
 ## Where to look
