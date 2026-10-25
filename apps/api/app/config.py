@@ -109,6 +109,10 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.8-flash"
     # Hidden "thinking" tokens allowed per call (billed). 0 = off: right for short structured extraction.
     gemini_thinking_budget: int = 0
+    # Hosted model calls (Gemini, and the OpenRouter backup) allowed per UTC day across the API, worker and beat; past it the call
+    # is refused and the caller degrades as for a failed call (app/llm.py::_check_daily_limit). 0 = no limit. Production made about
+    # 720-890 a day in October 2026; 2,000 was the owner's choice (2026-10-25).
+    llm_daily_call_limit: int = 2000
     clerk_secret_key: str = ""
     # Clerk Frontend API URL (e.g. https://your-app.clerk.accounts.dev) — used
     # to build the JWKS endpoint for verifying real Clerk session tokens.
