@@ -29,7 +29,7 @@ const recs = (over: Partial<RecommendationScorecard> = {}): RecommendationScorec
 });
 
 const none = { forecast_weeks: 36, first_forecast_week_to_score: "2026-10-12", recommendations: 12, next_recommendation_verdict_on: "2027-01-04" };
-const card = (over: Partial<Scorecard> = {}): Scorecard => ({ forecasts: forecasts(), recommendations: recs(), waiting: { ...none }, ...over });
+const card = (over: Partial<Scorecard> = {}): Scorecard => ({ forecasts: forecasts(), recommendations: recs(), waiting: { ...none }, warnings: [], ...over });
 
 afterEach(() => vi.clearAllMocks());
 
@@ -91,6 +91,26 @@ describe("ScorecardPanel", () => {
     render(<ScorecardPanel token="t" />);
     expect(await screen.findByText(/exactly as we gave it/)).toBeTruthy();
     expect(screen.getByText(/Nothing here is revised afterwards/)).toBeTruthy();
+  });
+
+  it("says whether the warnings came true, and which are still too recent to judge", async () => {
+    get.mockResolvedValue(card({ warnings: [
+      { kind: "sales_surge", raised: 5, judged: 4, came_true: 3, pct_true: 0.75 },
+      { kind: "stockout_risk", raised: 2, judged: 0, came_true: 0, pct_true: null },
+      { kind: "overstock_risk", raised: 0, judged: 0, came_true: 0, pct_true: null },
+    ] }));
+    render(<ScorecardPanel token="t" />);
+    expect(await screen.findByText("Did the warnings come true?")).toBeTruthy();
+    expect(screen.getByText(/3 of 4 came true \(75%\), 1 still too recent/)).toBeTruthy();
+    expect(screen.getByText(/2 warnings, too recent to judge yet/)).toBeTruthy();
+    expect(screen.queryByText(/Too much stock/)).toBeNull();  // never raised: not listed
+  });
+
+  it("says nothing about warnings when none were raised", async () => {
+    get.mockResolvedValue(card());
+    render(<ScorecardPanel token="t" />);
+    await screen.findByText(/Scorecard: what we actually said/);
+    expect(screen.queryByText("Did the warnings come true?")).toBeNull();
   });
 
   it("shows why the scorecard could not be loaded", async () => {

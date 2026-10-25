@@ -1878,7 +1878,7 @@ class DemandEvent(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
     product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
-    kind: Mapped[str] = mapped_column(String, nullable=False)  # sales_surge | search_surge | trend_surge
+    kind: Mapped[str] = mapped_column(String, nullable=False)  # sales_surge | search_surge | trend_surge | stockout_risk | overstock_risk
     period_start: Mapped[date] = mapped_column(Date, nullable=False)
     headline: Mapped[str] = mapped_column(String, nullable=False)
     details: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")

@@ -28,7 +28,9 @@ from app.csv_safe import cell
 from app.db import get_db
 from app.market_watchlist import WATCH_STATUS
 from app.models import (
+    DemandEvent,
     ForecastWeekOutcome,
+    InventorySnapshot,
     Organization,
     Product,
     ProductForecast,
@@ -47,10 +49,11 @@ from app.outcome_ledger import scored_rows
 from app.outcomes import SETTLE_DAYS, forecast_scorecard, needed_units, recommendation_scorecard
 from app.lookalikes import pick_lookalikes
 from app.market_trend import search_keyword
-from app.product_forecasts import forecast_product, load_inputs, reconcile, today_utc
+from app.product_forecasts import forecast_product, load_inputs, reconcile, sales_coverage, today_utc
 from app.purchase_orders import counted_on_order, open_orders_by_product
 from app.stock import STALE_AFTER_DAYS, stock_age_days
 from app.stockout_detect import suggest_stockouts
+from app.warning_outcomes import judge, warning_scorecard
 
 router = APIRouter(tags=["forecast"])
 
@@ -317,6 +320,7 @@ class ScorecardResponse(BaseModel):
     forecasts: dict
     recommendations: dict
     waiting: dict
+    warnings: list[dict] = []  # per demand-event kind: raised, judged, came true (app/warning_outcomes.py)
 
 
 @router.get("/outcomes/scorecard", response_model=ScorecardResponse)
@@ -344,6 +348,7 @@ async def get_scorecard(
         o, (o.product_id == ProductForecast.product_id) & (o.made_on == ProductForecast.made_on) & (o.week_start == ProductForecast.week_start)
     ).where(o.id.is_(None), ProductForecast.product_id.is_not(None)))
     return ScorecardResponse(
+        warnings=await _warning_outcomes(db, since, today),
         forecasts=forecast_scorecard(forecast_rows),
         recommendations=recommendation_scorecard(rec_rows),
         waiting={
@@ -353,6 +358,29 @@ async def get_scorecard(
             "next_recommendation_verdict_on": None if next_verdict is None else next_verdict.isoformat(),
         },
     )
+
+
+async def _warning_outcomes(db: AsyncSession, since: date, today: date) -> list[dict]:
+    """Whether the demand events of the last SCORECARD_WEEKS came true (app/warning_outcomes.py)."""
+    events = (await db.execute(select(DemandEvent).where(DemandEvent.period_start >= since))).scalars().all()
+    ids = list({e.product_id for e in events})
+    if not ids:
+        return warning_scorecard([])
+    rows, stockouts = await load_inputs(db, ids)
+    daily = {pid: {r["sale_date"]: r["units_sold"] - r["returned_units"] for r in rs} for pid, rs in rows.items()}
+    out_days: dict[uuid.UUID, set[date]] = {}
+    for pid, periods in stockouts.items():
+        for start, end in periods:
+            out_days.setdefault(pid, set()).update(start + timedelta(days=i) for i in range(((end or today) - start).days + 1))
+    for pid, as_of in (await db.execute(
+        select(InventorySnapshot.product_id, InventorySnapshot.as_of).where(InventorySnapshot.product_id.in_(ids), InventorySnapshot.on_hand <= 0)
+    )).all():
+        out_days.setdefault(pid, set()).add(as_of.astimezone(timezone.utc).date())
+    coverage = await sales_coverage(db, today)
+    return warning_scorecard([
+        (e.kind, judge(e.kind, e.period_start, e.details or {}, daily.get(e.product_id, {}), coverage, out_days.get(e.product_id, set())))
+        for e in events
+    ])
 
 
 # --- the buy list ---------------------------------------------------------------------------------------------

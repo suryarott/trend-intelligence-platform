@@ -362,8 +362,9 @@ export default function AlertsPage() {
                   </select>
                   {trigger === "demand_event" && (
                     <p className="mt-1 text-[11px] text-white/40">
-                      A demand signal is one of your products selling much faster than usual, searches for it climbing, or a matching trend accelerating. They also
-                      appear on your Buy List and product pages whether or not you set up an alert.
+                      A demand signal is one of your products selling much faster than usual, searches for it climbing, a matching trend lifting demand, the
+                      product about to run out before an order could arrive, or far more stock than the coming weeks need. They also appear on your Buy List and
+                      product pages whether or not you set up an alert.
                     </p>
                   )}
                 </div>

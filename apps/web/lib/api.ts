@@ -1728,6 +1728,8 @@ export interface Scorecard {
     recommendations: number;
     next_recommendation_verdict_on: string | null;
   };
+  /** Per warning kind: raised in the last 26 weeks, how many can be judged yet, and how many came true. */
+  warnings: { kind: DemandEventKind; raised: number; judged: number; came_true: number; pct_true: number | null }[];
 }
 
 export function getScorecard(token: string) {
@@ -1736,7 +1738,7 @@ export function getScorecard(token: string) {
 
 // --- demand-sensing events on the client's own products ---
 
-export type DemandEventKind = "sales_surge" | "search_surge" | "trend_surge";
+export type DemandEventKind = "sales_surge" | "search_surge" | "trend_surge" | "stockout_risk" | "overstock_risk";
 
 export interface DemandEvent {
   id: string;
