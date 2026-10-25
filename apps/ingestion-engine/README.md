@@ -86,7 +86,8 @@ every request failing) shows up as a failed job in Admin → Monitoring.
   of the active query sets (`INGESTION_QUERY_CATEGORIES`, default
   `generic`: six keywords, about $0.09 a run).
 - **Apify social** (Reddit, Instagram, TikTok, X, YouTube, Pinterest,
-  Threads): see "Apify social setup" below — read it before flipping this
+  Threads; production runs only `APIFY_PLATFORMS=instagram,tiktok,youtube`, on the clients' own phrases, checked 2026-10-25):
+  see "Apify social setup" below — read it before flipping this
   on, it's a materially different risk category from every connector
   above it.
 

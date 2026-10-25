@@ -17,7 +17,11 @@ directly, through a role scoped to exactly the tables it needs (see
 
 ## What runs today (updated 2026-09-27)
 
-Weekly Celery Beat jobs (`app/celery_app.py`), all on Mondays, UTC:
+> **Updated 2026-10-25:** not all on Mondays any more. `app/celery_app.py` also runs the market-trend refresh every 6 hours
+> (01/07/13/19:00), keyword dynamics on Mondays at 04:00, the seasonal outlook on the 16th at 03:30, and a ping every 5 minutes.
+> The table below lists the Monday jobs.
+
+Weekly Celery Beat jobs (`app/celery_app.py`), on Mondays, UTC:
 
 | Time | Job | Writes |
 |---|---|---|

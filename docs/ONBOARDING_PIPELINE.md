@@ -110,4 +110,4 @@ A repeat run (a second upload, "Analyse again") does not pay twice: hashtags alr
 
 ## Not built
 
-Sentiment is planned, not built: `docs/SENTIMENT_PLAN.md`.
+Sentiment was built after this document (2026-10-08): buyer sentiment from Amazon reviews, off until an admin turns on the `amazon_reviews` switch (`docs/FEATURE_REGISTER.md`, "Buyer sentiment"). It is not a step of this run.

@@ -1,24 +1,30 @@
-# Nexsys Trend Intelligence — Frontend (`trend-intelligence-ui`)
+# Nexsys Trend Intelligence — web app (`apps/web`)
 
-Enterprise-grade Next.js 15 Web Application for the **Nexsys Trend Intelligence** platform.
+The client app and the admin console of the **Nexsys Trend Intelligence** platform: Next.js 16.4 (React 19, Tailwind CSS 4,
+Clerk sign-in, TanStack Query, Recharts), deployed on Vercel from `main` (app.trendintel.org). Tests: Vitest and Testing Library
+(`npm test`), plus `npm run typecheck` and `npm run lint`, all run in CI. Updated 2026-10-25; the old feature list here described an
+earlier standalone UI (Next.js 15, Framer Motion, admin ingestion/targets/quarantine/agents screens that no longer exist).
 
-## Key Features
+## Pages
 
-- **Hyper-Modern Obsidian Glass Design**: Custom design system built with Tailwind CSS v4, dynamic glassmorphism (`backdrop-blur-xl`), and neon accents.
-- **Micro-Animations & Visualizations**: Recharts sparklines, velocity trends, category distributions, and Framer Motion transitions.
-- **Fast Navigation & Command Palette**: Press **`⌘K` / `Ctrl+K`** anywhere to search screens, routes, and pipeline tools.
-- **Full Route Coverage (22 Routes)**:
-  - **Intelligence**: Executive Dashboard (`/`), Trends Explorer (`/trends`), Trend Detail (`/trends/[id]`), Relevant Trends (`/trends/relevant`).
-  - **Product Catalog**: Catalog grid/list with CSV upload (`/catalog`), Product Detail (`/products/[id]`).
-  - **Workflows**: Opportunities Kanban (`/opportunities`), Opportunity Detail (`/opportunities/[id]`), Alert Rules (`/alerts`), Reports Hub (`/reports`).
-  - **P1 Ingestion Console**: Pipeline Health Dashboard (`/admin/ingestion`), Target Registry CRUD (`/admin/targets`), Target Detail (`/admin/targets/[id]`), Quarantine Review Queue (`/admin/quarantine`), Agent Activity Audit Trail (`/admin/agents`).
-  - **Platform Admin**: Admin Overview (`/admin`), Organizations (`/admin/clients`), Sources (`/admin/sources`), Scoring Weights Simulator (`/admin/scoring-rules`), Queue Telemetry (`/admin/monitoring`).
+The menu is defined in `lib/nav.ts`; `Ctrl+K` / `⌘K` opens a command palette (`components/CommandPalette.tsx`).
+
+- **This week**: Dashboard (`/`), Buy List (`/buy-list`), Opportunities (`/opportunities`).
+- **Market**: Trends (`/trends`, with Product Opportunities `/trends/relevant` and Market Research `/research` as tabs), Discover
+  (`/discover`, with E-commerce News `/news`), Keywords (`/keywords`).
+- **Your business**: Product Catalog (`/catalog`, product pages `/products/[id]`), Sales Data (`/sales`), Pricing (`/pricing`, with
+  Deals `/deals`), Team (`/team`).
+- **Reports & alerts**: Intelligence Reports (`/reports`), Alert Rules (`/alerts`).
+- Sign-in `/login`, sign-up `/signup`, onboarding `/onboarding`, Shopify connection `/integrations`.
+- **Platform admin** (separate menu): Overview (`/admin`), Organizations, Trend Review Queue, Sources, Creators, Scoring & Forecast
+  Rules, Data Sufficiency, Pilot Metrics, Telemetry & Jobs (`/admin/...`).
 
 ## Getting Started
 
 ### Prerequisites
 - Node.js 20+
 - npm
+- The API running locally (`npm run dev` forwards `/backend-api` to it, `next.config.ts`)
 
 ### Development
 ```bash

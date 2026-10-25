@@ -1,5 +1,10 @@
 # Improvement plan, October 2026
 
+> **Status 2026-10-25:** items 1 to 4 are built and live (supplier on the buy list, migration 0082; Amazon rank of the client's own
+> listings, `app/rank_tracking.py`; the pooled accuracy record, `app/routers/admin_pilot_metrics.py`; the menu in groups, 12 entries,
+> `apps/web/lib/nav.ts`). Item 5: Best Sellers is on and `INGESTION_QUERY_CATEGORIES` is set; 46 live trends on production. Items 6 and 7
+> are not started. The "Today" sections below describe 2026-10-21.
+
 This plan comes from a comparison with Helium 10 on 2026-10-20. Each item lists what exists today (checked in the code on
 2026-10-21), what to build, which files change, when it counts as done, what it costs, and what the owner has to decide.
 

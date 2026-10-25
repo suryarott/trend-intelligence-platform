@@ -1,5 +1,10 @@
 # Which market comes next (audit of 2026-10-08)
 
+> **Updated 2026-10-25:** the collectors no longer hard-code the United States. They read a market profile (US or IN: location,
+> Google region and language, Amazon site, whether TikTok is collected) from `MARKET` (`apps/ingestion-engine/app/config.py`), and
+> `infra/DEPLOY.md` "Switching the market" describes moving a server. A server still serves ONE market, and the tables below are
+> still keyed by phrase without a market column, so the data-model point in this document stands.
+
 We sell to US clients today. India and the UK have been planned since the beginning. This is what the code and the data providers support, what a second market costs,
 and a recommendation. The decision (and the order) is the product owner's; the facts below are checked, not assumed.
 

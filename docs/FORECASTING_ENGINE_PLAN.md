@@ -1,6 +1,6 @@
 # Forecasting Engine — Gap Analysis, Approach, and Sprint Plan
 
-**Status:** Planning draft. Nothing in this doc is built yet — it defines `apps/forecasting-engine`,
+**Status (2026-10-25):** the forecasting engine described here is built and runs 8 scheduled jobs on production (`apps/forecasting-engine/app/celery_app.py`); per-product forecasts live in the API (`apps/api/app/demand_forecast.py`). The plan below is kept as written. **Original status:** Planning draft. Nothing in this doc is built yet — it defines `apps/forecasting-engine`,
 a new service, and the sprint sequence to get there. Written in response to two source
 documents the client shared (the platform's own Product Development Document, §1–43, and a
 research thread proposing an "AI E-commerce Business Copilot" with SKU/category demand

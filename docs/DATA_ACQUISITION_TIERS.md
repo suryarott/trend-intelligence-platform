@@ -4,6 +4,11 @@ Source: a Gemini conversation the user brought in (PDF: "Ecommerce Data Ingestio
 
 **2026-09-09**: Amazon/TikTok (omkarcloud-hosted vendor APIs) and the Botasaurus anti-detect fetch tier were both removed the same day — see "What changed 2026-09-09" below. The mapping table and every other section already reflects this; anything below referring to Amazon/TikTok/Botasaurus in the present tense is describing history, not current state.
 
+**2026-10-25 — status check** (`docs/PILOT_READINESS_REPORT.md`): the scraping service described in the next two notes moved to its own
+repository on 2026-10-15 (`infra/DEPLOY.md`) and no longer runs on the app server. DataForSEO's Merchant and Amazon APIs, which the
+DataForSEO Keywords row below says were "held back", are in use: Google Shopping prices and listing enrichment, and Amazon search
+snapshots (fast sellers, deals, rank) and their raw answers are in S3 under `api/dataforseo_merchant_*` and `api/dataforseo_amazon`.
+
 **2026-10-12 — rule change, the owner's decision: direct scraping comes back, through a proxy pool.** Paid data is too expensive for the pilot, so the platform
 may fetch public, logged-out pages itself (Tier 2, direct) with IP rotation and proxies, through `apps/scraping-service` (Scrapling's plain fetcher, a new
 container with its own API; `apps/scraping-service/README.md`). What this changes and what it does not:
