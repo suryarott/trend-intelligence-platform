@@ -16,7 +16,7 @@ const deal = (over: Partial<Deal> = {}): Deal => ({
 
 const outside = (over: Partial<OutsideDeal> = {}): OutsideDeal => ({
   ...deal({ source: "best_sellers", kind: "price_cut", seller: null, title: "Chart kettle", url: "https://www.amazon.com/dp/C1", price: 30, was_price: 40, deal_price: 30, pct: 25 }),
-  asin: "C1", where: "Kitchen Best Sellers", demand: "Up 16 places to #4 on the Kitchen chart", rising: true, ...over,
+  asin: "C1", where: "Kitchen Best Sellers", demand: "Up 16 places to #4 on the Kitchen chart", rising: true, category: "Home & Kitchen", ...over,
 });
 
 const deals = (over: Partial<Deals> = {}): Deals => ({
@@ -106,11 +106,16 @@ describe("DealsList", () => {
     expect(container.querySelectorAll('[role="img"]')).toHaveLength(2);
   });
 
-  it("lists deals outside the catalog as a table with their demand, where they come from and only the rising ones marked", async () => {
-    vi.mocked(getDeals).mockResolvedValue(deals());
-    render(<DealsList token="t" />);
+  it("lists deals outside the catalog as picture cards with their price, % off, demand, where they come from and only the rising ones marked", async () => {
+    vi.mocked(getDeals).mockResolvedValue(deals({ outside: [outside({ image_url: "https://m.media-amazon.com/images/I/k.jpg" }), deals().outside[1]] }));
+    const { container } = render(<DealsList token="t" />);
     expect(await screen.findByText("Deals driving demand outside your catalog")).toBeTruthy();
     expect(screen.getByText(/Checked: 2 market ideas, 1 chart\./)).toBeTruthy();
+    const cards = [...container.querySelectorAll("[data-deal]")];
+    expect(cards.map((c) => c.getAttribute("data-deal"))).toEqual(["C1", "I1"]); // in the API's order: rising first
+    expect(cards[0].querySelector("img")?.getAttribute("src")).toBe("https://m.media-amazon.com/images/I/k.jpg");
+    expect(cards[1].querySelector('[role="img"]')).toBeTruthy(); // no photo: the placeholder
+    expect(cards.map((c) => c.textContent?.match(/-\d+%/)?.[0])).toEqual(["-25%", "-20%"]);
     expect(screen.getByText("Up 16 places to #4 on the Kitchen chart")).toBeTruthy();
     expect(screen.getByTitle("$30.00, down from $40.00 at the last check (25% off)")).toBeTruthy();
     expect(screen.getByText("Kitchen Best Sellers")).toBeTruthy();
@@ -118,6 +123,25 @@ describe("DealsList", () => {
     expect(screen.getByTitle("$50.00 → $40.00 with “Save 20%” (20% off)")).toBeTruthy();
     expect(screen.getAllByText("rising")).toHaveLength(1);
     expect(screen.getByText("Air fryer").closest("a")?.getAttribute("href")).toBe("https://www.amazon.com/dp/I1");
+    expect(screen.queryByRole("group", { name: "Category" })).toBeNull(); // one category: no chips
+  });
+
+  it("filters the outside cards by category chip, with counts, and puts deals with no category under Other", async () => {
+    const pet = (asin: string) => outside({ asin, title: `Pet ${asin}`, url: `https://www.amazon.com/dp/${asin}`, category: "Pet Supplies" });
+    vi.mocked(getDeals).mockResolvedValue(deals({ outside: [pet("P1"), outside(), pet("P2"), outside({ asin: "N1", title: "Orphan", category: null })] }));
+    const { container } = render(<DealsList token="t" />);
+    await screen.findByText("Deals driving demand outside your catalog");
+    const ids = () => [...container.querySelectorAll("[data-deal]")].map((c) => c.getAttribute("data-deal"));
+    const chips = [...screen.getByRole("group", { name: "Category" }).querySelectorAll("button")];
+    expect(chips.map((b) => b.textContent)).toEqual(["All (4)", "Pet Supplies (2)", "Home & Kitchen (1)", "Other (1)"]); // first-ranked category first
+    expect(chips[0].getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(chips[1]);
+    expect(ids()).toEqual(["P1", "P2"]);
+    expect(chips[1].getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByText("Other (1)"));
+    expect(ids()).toEqual(["N1"]);
+    fireEvent.click(screen.getByText("All (4)"));
+    expect(ids()).toEqual(["P1", "C1", "P2", "N1"]);
   });
 
   it("explains an empty outside list: nothing on a deal, or no ideas and industries yet", async () => {
