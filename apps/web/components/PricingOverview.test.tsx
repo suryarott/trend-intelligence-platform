@@ -169,4 +169,36 @@ describe("PricingOverview", () => {
     render(<PricingOverview token="t" role="client_admin" />);
     expect(await screen.findByText("boom")).toBeTruthy();
   });
+
+  it("re-reads every 6 seconds while a product is waiting for its first market reading, and stops once none is", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const waiting = row({ product_id: "w", name: "Waiting Bat", state: "waiting", message: "Reading the market.", checked_at: null, position: null });
+      overview.mockResolvedValueOnce(data({ rows: [waiting] })).mockResolvedValueOnce(data({ rows: [waiting] })).mockResolvedValue(data());
+      events.mockResolvedValue([]);
+      render(<PricingOverview token="t" role="client_admin" />);
+      expect(await screen.findByText("Reading Google Shopping market prices")).toBeTruthy();
+      expect(screen.getByText("In progress")).toBeTruthy();
+      expect(overview).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(overview).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(overview).toHaveBeenCalledTimes(3); // this answer has no waiting row
+      await waitFor(() => expect(screen.queryByText("Reading Google Shopping market prices")).toBeNull());
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(overview).toHaveBeenCalledTimes(3); // nothing waiting: no more re-reads
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("re-reads at once when Refresh now is pressed", async () => {
+    overview.mockResolvedValue(data({ rows: [row({ state: "waiting", message: "Reading the market.", position: null })] }));
+    events.mockResolvedValue([]);
+    render(<PricingOverview token="t" role="client_admin" />);
+    await screen.findByText("Reading Google Shopping market prices");
+    const calls = overview.mock.calls.length;
+    fireEvent.click(screen.getAllByRole("button", { name: /Refresh/ })[0]);
+    await waitFor(() => expect(overview.mock.calls.length).toBe(calls + 1));
+  });
 });
