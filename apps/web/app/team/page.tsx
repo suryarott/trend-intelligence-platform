@@ -3,13 +3,14 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { GlassCard } from "@/components/GlassCard";
-import { ApiError, createInvite, getTeam, InviteCreated, revokeInvite, Team } from "@/lib/api";
+import { ApiError, changeMemberRole, createInvite, getTeam, InviteCreated, removeMember, restoreMember, revokeInvite, Team, TeamMember } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
 import { Copy, Loader2, UserPlus, Users } from "lucide-react";
 
 const ROLE_LABEL: Record<string, string> = { client_admin: "Admin", client_manager: "Manager", viewer: "Viewer" };
 
-/** Who is in the organisation, and invites for colleagues (an invite is a one-time link; admins only). */
+/** Who is in the organisation, and invites for colleagues (an invite is a one-time link; admins only). Admins can also change a member's
+ *  role, remove a member (kept as "removed", so what they did keeps its author) and restore them; never themselves. */
 export default function TeamPage() {
   const { session, ready } = useRequireSession();
   const [team, setTeam] = useState<Team | null>(null);
@@ -19,7 +20,12 @@ export default function TeamPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const isAdmin = session?.role === "client_admin";
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null); // a removal asks for a second click
+  const [working, setWorking] = useState<string | null>(null);
+  // The role the API has for this user now (it may have changed since sign-in); the session's until the team has loaded.
+  const isAdmin = (team?.members.find((m) => m.you)?.role ?? session?.role) === "client_admin";
+  const active = team?.members.filter((m) => m.status !== "removed") ?? [];
+  const removed = team?.members.filter((m) => m.status === "removed") ?? [];
 
   const load = useCallback(async () => {
     if (!session) return;
@@ -48,6 +54,20 @@ export default function TeamPage() {
       setError(err instanceof ApiError ? err.message : "Could not create the invite.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function act(member: TeamMember, run: () => Promise<unknown>, failure: string) {
+    setWorking(member.id);
+    setError(null);
+    try {
+      await run();
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : failure);
+    } finally {
+      setWorking(null);
+      setConfirmRemove(null);
     }
   }
 
@@ -112,15 +132,49 @@ export default function TeamPage() {
           <h2 className="mb-3 text-sm font-semibold text-white">Members</h2>
           {!team ? <div className="h-16 animate-pulse rounded-lg bg-white/[0.04]" /> : (
             <ul className="divide-y divide-white/[0.05] text-sm">
-              {team.members.map((m) => (
-                <li key={m.email} className="flex flex-wrap justify-between gap-2 py-2">
-                  <span className="text-white/85">{m.email}</span>
-                  <span className="text-xs text-white/45">{ROLE_LABEL[m.role] ?? m.role}{m.status !== "active" ? ` · ${m.status}` : ""}</span>
+              {active.map((m) => (
+                <li key={m.id} data-member={m.email} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <span className="text-white/85">{m.email}{m.you && <span className="ml-1.5 text-xs text-white/40">(you)</span>}</span>
+                  {isAdmin && !m.you ? (
+                    <span className="flex items-center gap-2">
+                      <select aria-label={`Role of ${m.email}`} value={m.role} disabled={working === m.id}
+                        onChange={(e) => act(m, () => changeMemberRole(session.accessToken, m.id, e.target.value), "Could not change the role.")}
+                        className="rounded-lg border border-white/[0.1] bg-white/[0.04] px-2 py-1 text-xs text-white">
+                        {Object.entries(ROLE_LABEL).map(([value, label]) => <option key={value} value={value} className="bg-slate-900">{label}</option>)}
+                      </select>
+                      {confirmRemove === m.id ? (
+                        <button type="button" disabled={working === m.id} onClick={() => act(m, () => removeMember(session.accessToken, m.id), "Could not remove the member.")}
+                          className="rounded border border-rose-400/40 bg-rose-500/15 px-2 py-1 text-xs text-rose-200">Confirm remove</button>
+                      ) : (
+                        <button type="button" onClick={() => setConfirmRemove(m.id)} className="rounded border border-white/10 px-2 py-1 text-xs text-white/60 hover:text-rose-300">Remove</button>
+                      )}
+                    </span>
+                  ) : (
+                    <span className="text-xs text-white/45">{ROLE_LABEL[m.role] ?? m.role}</span>
+                  )}
                 </li>
               ))}
             </ul>
           )}
         </GlassCard>
+
+        {removed.length > 0 && (
+          <GlassCard className="p-5">
+            <h2 className="mb-1 text-sm font-semibold text-white">Removed</h2>
+            <p className="mb-3 text-xs text-white/45">They can no longer sign in. What they did stays recorded under their name.</p>
+            <ul className="divide-y divide-white/[0.05] text-sm">
+              {removed.map((m) => (
+                <li key={m.id} data-member={m.email} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <span className="text-white/50">{m.email} <span className="text-xs text-white/35">· {ROLE_LABEL[m.role] ?? m.role}</span></span>
+                  {isAdmin && (
+                    <button type="button" disabled={working === m.id} onClick={() => act(m, () => restoreMember(session.accessToken, m.id), "Could not restore the member.")}
+                      className="rounded border border-white/10 px-2 py-1 text-xs text-white/60 hover:text-teal-300">Restore</button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </GlassCard>
+        )}
 
         {team && team.invites.length > 0 && (
           <GlassCard className="p-5">

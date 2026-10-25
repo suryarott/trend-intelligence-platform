@@ -13,8 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.session import decode_app_token
 from app.db import get_db, set_tenant
-from app.models import Organization
-from app.org_status import SUSPENDED, SUSPENDED_DETAIL
+from app.models import Organization, Role, User
+from app.org_status import ACTIVE_USER, REMOVED_DETAIL, SUSPENDED, SUSPENDED_DETAIL
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -39,16 +39,24 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED, detail=f"Invalid or expired session token: {exc}"
         ) from exc
 
-    user = CurrentUser(
-        user_id=uuid.UUID(claims["sub"]),
-        organization_id=uuid.UUID(claims["org_id"]),
-        role=claims["role"],
-    )
-    await set_tenant(db, user.organization_id)
+    user_id, organization_id = uuid.UUID(claims["sub"]), uuid.UUID(claims["org_id"])
+    await set_tenant(db, organization_id)
+    # The user's current status and role are read here, not taken from the token, so a member removed or given another role on
+    # the Team page is affected at their next request rather than when their session (up to 24 hours) runs out.
     # ponytail: one primary-key read per request; add a short cache if it ever shows in profiles.
-    if await db.scalar(select(Organization.status).where(Organization.id == user.organization_id)) == SUSPENDED:
+    row = (await db.execute(
+        select(Organization.status, User.status, Role.name)
+        .join(User, User.organization_id == Organization.id).join(Role, Role.id == User.role_id)
+        .where(Organization.id == organization_id, User.id == user_id)
+    )).first()
+    if row is None:  # the user no longer exists in this organisation
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid session: no such user")
+    org_status, user_status, role = row
+    if org_status == SUSPENDED:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SUSPENDED_DETAIL)
-    return user
+    if user_status != ACTIVE_USER:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=REMOVED_DETAIL)
+    return CurrentUser(user_id=user_id, organization_id=organization_id, role=role)
 
 
 def require_role(*allowed_roles: str):

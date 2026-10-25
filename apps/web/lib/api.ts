@@ -11,8 +11,9 @@ import { clearSession } from "@/lib/session";
 const API_URL = process.env.NODE_ENV === "development"
   ? "/backend-api"
   : process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
-// Start of the API's SUSPENDED_DETAIL (apps/api/app/org_status.py).
+// Start of the API's SUSPENDED_DETAIL and REMOVED_DETAIL (apps/api/app/org_status.py).
 const SUSPENDED_MESSAGE = "This organization is suspended";
+const REMOVED_MESSAGE = "This account was removed";
 
 export class ApiError extends Error {
   status: number;
@@ -63,9 +64,10 @@ async function handleResponse<T>(res: Response): Promise<T> {
     } catch {
       // body wasn't JSON — fall back to statusText above
     }
-    // An admin suspended this organization while the user was signed in: end the session and
-    // go to sign-in, which shows the same message when Clerk signs them straight back in.
-    if (res.status === 403 && typeof detail === "string" && detail.startsWith(SUSPENDED_MESSAGE) && typeof window !== "undefined") {
+    // An admin suspended this organization, or removed this member from it, while the user was signed in: end the session
+    // and go to sign-in, which shows the same message when Clerk signs them straight back in.
+    if (res.status === 403 && typeof detail === "string" && (detail.startsWith(SUSPENDED_MESSAGE) || detail.startsWith(REMOVED_MESSAGE))
+        && typeof window !== "undefined") {
       clearSession();
       // A full reload on purpose (this module has no router): it resets every page's state.
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination
@@ -96,7 +98,7 @@ export function signup(identityToken: string, organizationName: string | null, e
 
 // --- team (apps/api app/routers/team.py) ---
 
-export interface TeamMember { email: string; role: string; status: string; joined_at: string }
+export interface TeamMember { id: string; email: string; role: string; status: string; joined_at: string; you: boolean } // status: active | removed
 export interface TeamInvite { id: string; email: string; role: string; created_at: string; expires_at: string }
 export interface Team { members: TeamMember[]; invites: TeamInvite[] }
 export interface InviteCreated extends TeamInvite { link: string; emailed: boolean } // the link is shown once
@@ -111,6 +113,18 @@ export function createInvite(token: string, email: string, role: string) {
 
 export function revokeInvite(token: string, id: string) {
   return request<void>(`/team/invites/${id}`, { method: "DELETE", token });
+}
+
+export function changeMemberRole(token: string, id: string, role: string) {
+  return request<TeamMember>(`/team/members/${id}`, { method: "PATCH", token, json: { role } });
+}
+
+export function removeMember(token: string, id: string) {
+  return request<TeamMember>(`/team/members/${id}`, { method: "DELETE", token });
+}
+
+export function restoreMember(token: string, id: string) {
+  return request<TeamMember>(`/team/members/${id}/restore`, { method: "POST", token });
 }
 
 export function login(identityToken: string) {
