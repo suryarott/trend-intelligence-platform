@@ -7,7 +7,9 @@ team, **Low** = tidy up. "Fixed in code" means the change is committed but not l
 
 > **Updated 2026-10-25** from `docs/PILOT_READINESS_REPORT.md`, which re-checked every row on production. New and fixed that day:
 > **#17** (production signed session tokens with the code's default secret: fixed and deployed), **#18** (no cap on model calls: fixed),
-> and **#19** (container logs, server disk snapshot: built, waiting for IAM permissions).
+> and **#19** (container logs, server disk snapshot: built, waiting for IAM permissions). PR #2 (eight UI fixes) was reviewed, fixed
+> (its DataForSEO calls inside the pricing page request removed, so the page's 6-second refresh only reads our database), merged
+> and deployed the same day (merge `0d41214`).
 
 ## High
 
