@@ -85,6 +85,7 @@ class ProductCreateRequest(BaseModel):
     safety_stock_days: int | None = Field(default=None, ge=0)
     moq: int | None = Field(default=None, ge=1)
     supplier: str | None = Field(default=None, max_length=SUPPLIER_MAX)
+    unit_cost: float | None = Field(default=None, ge=0, le=10_000_000)  # what one unit costs the client to buy
 
     @field_validator("supplier")
     @classmethod
@@ -527,6 +528,7 @@ class ProductInventoryResponse(BaseModel):
     safety_stock_days: int
     moq: int
     supplier: str | None = None
+    unit_cost: float | None = None  # what one unit costs the client to buy, in the organization's currency (0088)
     stock_as_of: datetime | None = None  # when current_stock was counted (migration 0085)
     stock_source: str | None = None  # csv | manual | shopify; None = from before 0085
 
@@ -545,6 +547,7 @@ class ProductInventoryUpdateRequest(BaseModel):
     safety_stock_days: int | None = Field(default=None, ge=0)
     moq: int | None = Field(default=None, ge=0)
     supplier: str | None = Field(default=None, max_length=SUPPLIER_MAX)
+    unit_cost: float | None = Field(default=None, ge=0, le=10_000_000)  # None clears it
 
     @field_validator("supplier")
     @classmethod

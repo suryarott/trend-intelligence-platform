@@ -195,6 +195,7 @@ export function createProduct(
     avg_weekly_sell_through?: number;
     lead_time_days?: number;
     moq?: number;
+    unit_cost?: number;
   },
 ) {
   return request<Product>("/products", { method: "POST", token, json: payload });
@@ -333,6 +334,8 @@ export interface ProductInventory {
   safety_stock_days: number;
   moq: number;
   supplier: string | null;
+  /** What one unit costs the client to buy, in the organization's currency; null = not known. */
+  unit_cost: number | null;
 }
 
 export function getProductInventory(token: string, productId: string) {
@@ -1566,6 +1569,11 @@ export interface BuyListItem {
   stock_stale: boolean;
   /** Units already ordered and on the way that the quantity was worked out with (the order is not asked for again). */
   on_order: number;
+  /** At the client's unit cost (null when the cost is not known): a unit, this order, the stock on hand, what is on order. */
+  unit_cost: number | null;
+  order_value: number | null;
+  stock_value: number | null;
+  on_order_value: number | null;
   weekly_rate: number;
   rate_source: "typed" | "sales";
   trend_multiplier: number;
@@ -1589,6 +1597,13 @@ export interface BuyList {
   generated_on: string;
   items: BuyListItem[];
   counts: { now: number; this_week: number; this_month: number; later: number; total: number };
+  /** The organization's currency: every value is in it. */
+  currency: string;
+  /** The orders listed, and all stock (not only listed products), at cost; the "without cost" counts are not valued. */
+  values: {
+    orders: number; order_value: number; orders_without_cost: number;
+    stock_value: number; on_order_value: number; stock_without_cost: number;
+  };
 }
 
 export function getBuyList(token: string, includeAll = false) {

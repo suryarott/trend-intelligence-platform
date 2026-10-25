@@ -29,6 +29,7 @@ from app.db import get_db
 from app.market_watchlist import WATCH_STATUS
 from app.models import (
     ForecastWeekOutcome,
+    Organization,
     Product,
     ProductForecast,
     ProductInventory,
@@ -47,6 +48,7 @@ from app.outcomes import SETTLE_DAYS, forecast_scorecard, needed_units, recommen
 from app.lookalikes import pick_lookalikes
 from app.market_trend import search_keyword
 from app.product_forecasts import forecast_product, load_inputs, reconcile, today_utc
+from app.purchase_orders import counted_on_order, open_orders_by_product
 from app.stock import STALE_AFTER_DAYS, stock_age_days
 from app.stockout_detect import suggest_stockouts
 
@@ -389,6 +391,43 @@ def standing_override(override: PurchaseOverride | None, best: PurchaseRecommend
     return override
 
 
+def _value(units: int | None, unit_cost: float | None) -> float | None:
+    """Units at cost, to the cent; None when either is not known (an unknown cost is never counted as free)."""
+    return None if units is None or unit_cost is None else round(units * unit_cost, 2)
+
+
+def order_totals(items: list[dict]) -> dict:
+    """What the orders on the list cost at the client's unit costs, and how many orders have no cost (so the total is a floor)."""
+    ordering = [i for i in items if i["order_qty"] > 0]
+    priced = [i["order_value"] for i in ordering if i["order_value"] is not None]
+    return {"orders": len(ordering), "order_value": round(sum(priced), 2), "orders_without_cost": len(ordering) - len(priced)}
+
+
+async def stock_worth(db: AsyncSession, today: date) -> dict:
+    """Cash tied up in stock at cost, across every product with a stock figure (not only those on the list): on the shelf, and
+    already ordered and on the way (open orders that still count, app/purchase_orders.py). Products with stock but no unit
+    cost are counted, not valued."""
+    rows = (await db.execute(
+        select(ProductInventory).join(Product, Product.id == ProductInventory.product_id).where(Product.status != WATCH_STATUS)
+    )).scalars().all()
+    orders = await open_orders_by_product(db, [r.product_id for r in rows])
+    stock_value = on_order_value = 0.0
+    without_cost = 0
+    for inv in rows:
+        on_order = counted_on_order(orders.get(inv.product_id, []), inv.stock_as_of, today)
+        if inv.unit_cost is None:
+            without_cost += 1 if (inv.current_stock or on_order) else 0
+            continue
+        stock_value += (inv.current_stock or 0) * float(inv.unit_cost)
+        on_order_value += on_order * float(inv.unit_cost)
+    return {"stock_value": round(stock_value, 2), "on_order_value": round(on_order_value, 2), "stock_without_cost": without_cost}
+
+
+async def org_currency(db: AsyncSession, organization_id: uuid.UUID) -> str:
+    org = await db.get(Organization, organization_id)
+    return org.currency if org is not None and org.currency else "USD"
+
+
 async def buy_list_for_client(db: AsyncSession, include_all: bool) -> list[dict]:
     today = today_utc()
     products = {p.id: p for p in (await db.execute(select(Product).where(Product.status != WATCH_STATUS))).scalars().all()}
@@ -417,6 +456,7 @@ async def buy_list_for_client(db: AsyncSession, include_all: bool) -> list[dict]
         # The stock position: on hand plus units already ordered and on the way (app/purchase_orders.py).
         position = inv.current_stock + best.on_order if inv.current_stock is not None else None
         weeks_of_cover = round(position / adjusted, 1) if adjusted > 0 and position is not None else None
+        cost = float(inv.unit_cost) if inv.unit_cost is not None else None  # what a unit costs the client (0088); None = not known
         order_by = days_until = None
         if weeks_of_cover is not None and inv.lead_time_days is not None:
             runs_out = today + timedelta(days=round(weeks_of_cover * 7))
@@ -437,6 +477,8 @@ async def buy_list_for_client(db: AsyncSession, include_all: bool) -> list[dict]
             "stock_age_days": (age := stock_age_days(inv.stock_as_of, today)),
             "stock_stale": inv.current_stock is not None and (age is None or age > STALE_AFTER_DAYS), "weekly_rate": round(rate, 1), "rate_source": best.rate_source,
             "trend_multiplier": round(multiplier, 2), "adjusted_weekly": round(adjusted, 1), "weeks_of_cover": weeks_of_cover,
+            "unit_cost": cost, "order_value": _value(order_qty, cost), "stock_value": _value(inv.current_stock, cost),
+            "on_order_value": _value(best.on_order, cost),
             "risk_level": best.risk_level, "lead_time_days": inv.lead_time_days, "supplier": inv.supplier, "recommended_qty": best.recommended_qty,
             "order_qty": order_qty, "order_by": order_by.isoformat() if order_by else None, "days_until_order": days_until,
             "urgency": _urgency(days_until) if order_qty > 0 else "none", "why": why, "trend_name": trend_name, "trend_driven": best.trend_driven,
@@ -453,6 +495,9 @@ class BuyListResponse(BaseModel):
     generated_on: date
     items: list[dict]
     counts: dict
+    currency: str = "USD"  # the organization's: every value here is in it
+    # order_value / orders_without_cost (the orders listed), stock_value / on_order_value / stock_without_cost (all stock)
+    values: dict = {}
 
 
 @router.get("/buy-list", response_model=BuyListResponse)
@@ -463,7 +508,11 @@ async def get_buy_list(
 ) -> BuyListResponse:
     items = await buy_list_for_client(db, include_all)
     counts = {u: sum(1 for i in items if i["urgency"] == u) for u in ("now", "this_week", "this_month", "later")}
-    return BuyListResponse(generated_on=today_utc(), items=items, counts={**counts, "total": len(items)})
+    today = today_utc()
+    return BuyListResponse(
+        generated_on=today, items=items, counts={**counts, "total": len(items)},
+        currency=await org_currency(db, current_user.organization_id), values={**order_totals(items), **await stock_worth(db, today)},
+    )
 
 
 _cell = cell  # app/csv_safe.py: the same protection for every export
@@ -491,12 +540,13 @@ async def export_buy_list(
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["Supplier", "SKU", "Product", "Order quantity", "Recommended quantity", "Order by", "Urgency", "On hand", "On order", "Stock counted on", "Weekly sales rate",
-                     "Rate from", "Trend uplift", "Weeks of cover", "Lead time (days)", "Risk", "Why", "Changed because"])
+                     "Rate from", "Trend uplift", "Weeks of cover", "Lead time (days)", "Risk", "Why", "Changed because", "Unit cost", "Order value"])
     for i in items:
         writer.writerow([_cell(c) for c in [
             i["supplier"] or "", i["sku"], i["product_name"], i["order_qty"], i["recommended_qty"], i["order_by"], i["urgency"].replace("_", " "),
             i["on_hand"], i["on_order"], i["stock_as_of"][:10] if i["stock_as_of"] else "", i["weekly_rate"], "your sales" if i["rate_source"] == "sales" else "entered rate", i["trend_multiplier"],
             i["weeks_of_cover"], i["lead_time_days"], i["risk_level"].lower(), i["why"], i["override"]["reason"] if i["override"] else "",
+            "" if i["unit_cost"] is None else f"{i['unit_cost']:.2f}", "" if i["order_value"] is None else f"{i['order_value']:.2f}",
         ]])
     return Response(
         content="﻿" + out.getvalue(),  # the BOM makes Excel read accents correctly

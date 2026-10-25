@@ -1049,6 +1049,8 @@ class ProductInventory(Base):
     safety_stock_days: Mapped[int] = mapped_column(Integer, nullable=False, server_default="14")
     moq: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     supplier: Mapped[str | None] = mapped_column(String, nullable=True)  # migration 0082: free text, the Buy List groups by it
+    # Migration 0088: what one unit costs the client to buy, in organizations.currency (not the selling price, products.price).
+    unit_cost: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
     # Migration 0085: when current_stock was counted and where it came from ('csv' | 'manual' | 'shopify'; NULL = from before
     # 0085, unknown). Written only through app/stock.py::record_stock, which also keeps the count in inventory_snapshots.
     stock_as_of: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)

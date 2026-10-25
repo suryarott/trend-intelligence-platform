@@ -28,7 +28,7 @@ import {
   receivePurchaseOrder,
 } from "@/lib/api";
 import { shortDate } from "./ForecastCard";
-import { plural, share } from "@/lib/utils";
+import { formatCurrency, plural, share } from "@/lib/utils";
 
 const EDITOR_ROLES = ["client_admin", "client_manager"];
 const num = (v: number | null | undefined) => (v === null || v === undefined ? "n/a" : Math.round(v).toLocaleString("en-US"));
@@ -328,6 +328,8 @@ export function BuyListPanel({ token, role }: { token: string; role: string }) {
         </label>
       </div>
 
+      <ValuesSummary data={data} />
+
       {groups.some((g) => g.name) && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="text-white/40">Supplier</span>
@@ -338,7 +340,7 @@ export function BuyListPanel({ token, role }: { token: string; role: string }) {
           {chosen && chosen.orders > 0 && (
             <button type="button" onClick={() => downloadSupplier(chosen.name)} disabled={downloading} className="ml-auto flex items-center gap-2 rounded-lg border border-teal-400/30 px-3 py-1.5 text-teal-200 hover:text-white disabled:opacity-50">
               {downloading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Download {chosen.name || "no-supplier"} order ({num(chosen.units)} units)
+              Download {chosen.name || "no-supplier"} order ({num(chosen.units)} units{chosen.value !== null ? `, ${formatCurrency(chosen.value, data.currency)}` : ""})
             </button>
           )}
         </div>
@@ -406,6 +408,7 @@ export function BuyListPanel({ token, role }: { token: string; role: string }) {
                   <td className="px-4 py-3 text-right tabular-nums">
                     <span className="font-bold text-white">{num(item.order_qty)}</span>
                     {item.override && <span className="block text-[11px] text-amber-300">changed from {num(item.override.was)}</span>}
+                    {item.order_qty > 0 && item.order_value !== null && <span className="block text-[11px] text-white/40">{formatCurrency(item.order_value, data.currency)}</span>}
                   </td>
                   <td className="px-4 py-3 whitespace-nowrap">{orderByText(item)}</td>
                   <td className="px-4 py-3 text-white/60 max-w-xs">
@@ -762,18 +765,51 @@ export function sameSupplier(item: Pick<BuyListItem, "supplier">, supplier: stri
 }
 
 /** Each supplier with its orders and units to order (orders with a quantity only), named suppliers A-Z and "no supplier" last. */
-export function supplierGroups(items: BuyListItem[]): { name: string; orders: number; units: number }[] {
-  const by = new Map<string, { name: string; orders: number; units: number }>();
+/** Orders per supplier; `value` adds up the orders that have a unit cost (null when none has one). */
+export function supplierGroups(items: BuyListItem[]): { name: string; orders: number; units: number; value: number | null }[] {
+  const by = new Map<string, { name: string; orders: number; units: number; value: number | null }>();
   for (const i of items) {
     const key = (i.supplier ?? "").toLowerCase();
-    const g = by.get(key) ?? { name: i.supplier ?? "", orders: 0, units: 0 };
+    const g = by.get(key) ?? { name: i.supplier ?? "", orders: 0, units: 0, value: null };
     if (i.order_qty > 0) {
       g.orders += 1;
       g.units += i.order_qty;
+      if (i.order_value !== null && i.order_value !== undefined) g.value = Math.round(((g.value ?? 0) + i.order_value) * 100) / 100;
     }
     by.set(key, g);
   }
   return [...by.values()].sort((a, b) => (a.name === "" ? 1 : 0) - (b.name === "" ? 1 : 0) || a.name.localeCompare(b.name));
+}
+
+/** "Orders on this list: $4,820.00 at cost (2 have no unit cost)" and "Stock on hand: $12,400.00 at cost, plus $3,100.00 on order". */
+export function ValuesSummary({ data }: { data: Pick<BuyListData, "values" | "currency"> }) {
+  const v = data.values;
+  if (!v) return null;
+  const anyOrderValue = v.orders > v.orders_without_cost;
+  const anyStockValue = v.stock_value > 0 || v.on_order_value > 0;
+  if (!anyOrderValue && !anyStockValue && !v.stock_without_cost) return null;
+  return (
+    <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-white/60">
+      {anyOrderValue && (
+        <span>
+          Orders on this list: <strong className="text-white">{formatCurrency(v.order_value, data.currency)}</strong> at cost
+          {v.orders_without_cost > 0 && <span className="text-white/40"> ({plural(v.orders_without_cost, "has", "have")} no unit cost)</span>}
+        </span>
+      )}
+      {anyStockValue && (
+        <span>
+          Stock on hand: <strong className="text-white">{formatCurrency(v.stock_value, data.currency)}</strong> at cost
+          {v.on_order_value > 0 && <>, plus {formatCurrency(v.on_order_value, data.currency)} on order</>}
+        </span>
+      )}
+      {v.stock_without_cost > 0 && (
+        <span className="text-white/40">
+          {plural(v.stock_without_cost, "product")} with stock {v.stock_without_cost === 1 ? "has" : "have"} no unit cost yet: add it in the{" "}
+          <Link href="/catalog" className="underline hover:text-white">Product Catalog</Link> to value it.
+        </span>
+      )}
+    </div>
+  );
 }
 
 function SupplierChip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {

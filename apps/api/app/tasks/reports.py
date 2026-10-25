@@ -34,7 +34,8 @@ from app.outcomes import accuracy_record
 from app.rank_tracking import EMAIL_GAP_DAYS, EMAIL_MOVE, ListingRank, listing_ranks
 from app.org_status import active_organization_ids
 from app.routers.discovery import discovery_for_client
-from app.routers.forecasting import buy_list_for_client
+from app.price_events import money
+from app.routers.forecasting import buy_list_for_client, org_currency, stock_worth
 from app.routers.news import news_for_client
 from app.worker import celery_app
 
@@ -115,7 +116,8 @@ async def _generate_and_record(organization_id: uuid.UUID | str, scheduled_repor
         orders = await _orders_section(db)
         moves = await _ranks_section(db)
         record = await _record_section(db)
-        content = _render_html(period_start, period_end, rows, news, rising, orders, moves, record)
+        worth = await _worth_section(db, org_uuid)
+        content = _render_html(period_start, period_end, rows, news, rising, orders, moves, record, worth)
         email_status = await _send_report_email(db, org_uuid, content)
         report = GeneratedReport(
             organization_id=org_uuid,
@@ -182,6 +184,17 @@ async def _orders_section(db) -> list[dict]:
         logger.exception("digest: orders section left out")
         return []
     return [i for i in items if i["urgency"] in ("now", "this_week")]
+
+
+async def _worth_section(db, organization_id: uuid.UUID) -> dict | None:
+    """The organization's currency and what its stock is worth at cost (app/routers/forecasting.py stock_worth): the values in
+    the orders section need the currency too. An extra like the others: a failure leaves the values out."""
+    try:
+        async with db.begin_nested():
+            return {"currency": await org_currency(db, organization_id), **await stock_worth(db, datetime.now(timezone.utc).date())}
+    except Exception:  # noqa: BLE001
+        logger.exception("digest: stock values left out")
+        return None
 
 
 async def _ranks_section(db) -> list[tuple[str, ListingRank]]:
@@ -253,8 +266,32 @@ def _stale_stock_line(orders: list[dict]) -> str:
             "or connect Shopify to update it every day.</small></p>")
 
 
-def _supplier_lines(orders: list[dict]) -> str:
-    """One line per supplier ("Acme: 4 orders, 1,250 units"), each linked to that supplier's orders; nothing when no order has a supplier."""
+def _order_value_line(orders: list[dict], currency: str | None) -> str:
+    """"These orders cost $4,820.00 at your unit costs (2 have no unit cost yet)."; nothing when none has a cost."""
+    priced = [o["order_value"] for o in orders if o.get("order_value") is not None]
+    if currency is None or not priced:
+        return ""
+    missing = len(orders) - len(priced)
+    note = f" ({missing} {'has' if missing == 1 else 'have'} no unit cost yet)" if missing else ""
+    return f"<p>These orders cost <strong>{html.escape(money(sum(priced), currency))}</strong> at your unit costs{note}.</p>"
+
+
+def _worth_line(worth: dict | None) -> str:
+    """"Your stock on hand is worth $12,400.00 at cost, plus $3,100.00 on order." with a note on products that have no cost."""
+    if not worth or not (worth["stock_value"] or worth["on_order_value"]):
+        return ""
+    text = f"Your stock on hand is worth {money(worth['stock_value'], worth['currency'])} at cost"
+    if worth["on_order_value"]:
+        text += f", plus {money(worth['on_order_value'], worth['currency'])} on order"
+    missing = worth["stock_without_cost"]
+    if missing:
+        text += f" ({missing} product{'' if missing == 1 else 's'} with stock {'has' if missing == 1 else 'have'} no unit cost yet, so not counted)"
+    return f"<p><small>{html.escape(text)}.</small></p>"
+
+
+def _supplier_lines(orders: list[dict], currency: str | None = None) -> str:
+    """One line per supplier ("Acme: 4 orders, 1,250 units, $3,200.00"), each linked to that supplier's orders; nothing when no order
+    has a supplier. The value is the orders with a unit cost (a floor when some have none)."""
     if not any(o.get("supplier") for o in orders):
         return ""
     by: dict[str, list[dict]] = {}
@@ -262,14 +299,21 @@ def _supplier_lines(orders: list[dict]) -> str:
         by.setdefault(o.get("supplier") or "", []).append(o)
     lines = "".join(
         f'<li><a href="{html.escape(app_url("/buy-list?" + urlencode({"supplier": name})), quote=True)}">{html.escape(name or "No supplier set")}</a>: '
-        f"{len(group)} order{'' if len(group) == 1 else 's'}, {sum(o['order_qty'] for o in group):,} units</li>"
+        f"{len(group)} order{'' if len(group) == 1 else 's'}, {sum(o['order_qty'] for o in group):,} units"
+        f"{_group_value(group, currency)}</li>"
         for name, group in sorted(by.items(), key=lambda kv: (kv[0] == "", kv[0].lower()))
     )
     return f"<p><strong>By supplier</strong></p><ul>{lines}</ul>"
 
 
+def _group_value(group: list[dict], currency: str | None) -> str:
+    priced = [o["order_value"] for o in group if o.get("order_value") is not None]
+    return f", {html.escape(money(sum(priced), currency))}" if currency and priced else ""
+
+
 def _render_html(period_start: datetime, period_end: datetime, rows: list, news: list = (), rising: list = (), orders: list = (), moves: list = (),
-                 record: dict | None = None) -> str:
+                 record: dict | None = None, worth: dict | None = None) -> str:
+    currency = worth["currency"] if worth else None
     if not rows:
         body = "<p>No new opportunities in this period.</p>"
     else:
@@ -290,7 +334,10 @@ def _render_html(period_start: datetime, period_end: datetime, rows: list, news:
             for i in orders[:_ORDERS_IN_DIGEST]
         )
         more = f"<p>…and {len(orders) - _ORDERS_IN_DIGEST} more.</p>" if len(orders) > _ORDERS_IN_DIGEST else ""
-        sections += f"<h2>Orders to place this week</h2><ul>{items}</ul>{more}{_stale_stock_line(orders)}{_supplier_lines(orders)}{_open('/buy-list', 'Open your Buy List')}"
+        sections += f"<h2>Orders to place this week</h2><ul>{items}</ul>{more}{_order_value_line(orders, currency)}{_stale_stock_line(orders)}{_supplier_lines(orders, currency)}"
+        sections += f"{_worth_line(worth)}{_open('/buy-list', 'Open your Buy List')}"
+    elif _worth_line(worth):
+        sections += _worth_line(worth)
     if record:
         sections += f"<p><small>{html.escape(_record_text(record))}</small></p>"
     if moves:
