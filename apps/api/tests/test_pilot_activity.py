@@ -115,6 +115,6 @@ def test_the_interactive_docs_are_closed_in_production_and_open_elsewhere():
     )
     import os
     for environment, expected in (("production", 404), ("local", 200)):
-        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={**os.environ, "ENVIRONMENT": environment}, timeout=120)
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={**os.environ, "ENVIRONMENT": environment, "APP_JWT_SECRET": "test-" + "x" * 60}, timeout=120)  # production refuses the default secret
         assert out.returncode == 0, out.stderr[-600:]
         assert out.stdout.strip() == str(sorted((p, expected) for p in ("/docs", "/redoc", "/openapi.json"))), (environment, out.stdout)
