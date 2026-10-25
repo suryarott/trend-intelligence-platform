@@ -332,15 +332,15 @@ async def get_scorecard(
     waiting_forecasts = await db.scalar(
         select(func.count()).select_from(ProductForecast).outerjoin(
             o, (o.product_id == ProductForecast.product_id) & (o.made_on == ProductForecast.made_on) & (o.week_start == ProductForecast.week_start)
-        ).where(o.id.is_(None))
+        ).where(o.id.is_(None), ProductForecast.product_id.is_not(None))  # a deleted product's rows are never scored
     )
     waiting_recs = (await db.execute(
-        select(rs.snapshot_date, rs.horizon_days).outerjoin(ro, ro.snapshot_id == rs.id).where(ro.id.is_(None))
+        select(rs.snapshot_date, rs.horizon_days).outerjoin(ro, ro.snapshot_id == rs.id).where(ro.id.is_(None), rs.product_id.is_not(None))
     )).all()
     next_verdict = min((d + timedelta(days=h + SETTLE_DAYS) for d, h in waiting_recs), default=None)
     first_forecast = await db.scalar(select(func.min(ProductForecast.week_start)).outerjoin(
         o, (o.product_id == ProductForecast.product_id) & (o.made_on == ProductForecast.made_on) & (o.week_start == ProductForecast.week_start)
-    ).where(o.id.is_(None)))
+    ).where(o.id.is_(None), ProductForecast.product_id.is_not(None)))
     return ScorecardResponse(
         forecasts=forecast_scorecard(forecast_rows),
         recommendations=recommendation_scorecard(rec_rows),

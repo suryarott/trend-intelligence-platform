@@ -20,7 +20,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app.db import fresh_worker_session, set_tenant
 from app.demand_forecast import PROMO_DAYS, build_weeks, clean_series
 from app.demand_sensing import (
-    MIN_WEEKS, detect_sales_surge, detect_search_surge, detect_trend_surge, within_cooldown,
+    MIN_WEEKS, TREND_MEMORY_DAYS, detect_sales_surge, detect_search_surge, detect_trend_surge, within_cooldown,
 )
 from app.jobs import track_job
 from app.market_trend import readings_for, search_keyword
@@ -89,6 +89,15 @@ async def sense_org(db, organization_id: uuid.UUID, today: date) -> list[DemandE
         (pid, kind): last
         for pid, kind, last in (await db.execute(select(DemandEvent.product_id, DemandEvent.kind, func.max(DemandEvent.period_start)).group_by(DemandEvent.product_id, DemandEvent.kind))).all()
     }
+    # The uplift each product's latest recent trend_surge reported: the next one is news only if the uplift has grown since.
+    last_trend_multiplier: dict[uuid.UUID, float] = {}
+    for pid, details in (await db.execute(
+        select(DemandEvent.product_id, DemandEvent.details)
+        .where(DemandEvent.kind == "trend_surge", DemandEvent.period_start >= today - timedelta(days=TREND_MEMORY_DAYS))
+        .order_by(DemandEvent.period_start)
+    )).all():
+        if (details or {}).get("multiplier") is not None:
+            last_trend_multiplier[pid] = float(details["multiplier"])
 
     created: list[DemandEvent] = []
     for product in products:
@@ -103,9 +112,12 @@ async def sense_org(db, organization_id: uuid.UUID, today: date) -> list[DemandE
             found.append(detect_search_surge(float(reading.score), reading.direction, metrics.get("momentum_4w"), metrics.get("yoy")))
         best = best_recommendation(recs.get(product.id, []))
         if best is not None:
-            found.append(detect_trend_surge(float(best.demand_uplift_multiplier), best.trend_driven, trend_names.get(best.trend_id)))
+            found.append(detect_trend_surge(
+                float(best.demand_uplift_multiplier), best.trend_driven, trend_names.get(best.trend_id), last_trend_multiplier.get(product.id),
+            ))
         for event in filter(None, found):
-            if within_cooldown(last_raised.get((product.id, event["kind"])), period_start):
+            # A trend surge has its own rule against repeats (it must have grown since the last one); the others go quiet a while.
+            if event["kind"] != "trend_surge" and within_cooldown(last_raised.get((product.id, event["kind"])), period_start):
                 continue
             inserted = (await db.execute(
                 pg_insert(DemandEvent).values(

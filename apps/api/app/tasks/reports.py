@@ -243,6 +243,16 @@ def _open(path: str, text: str) -> str:
     return f'<p><a href="{html.escape(app_url(path), quote=True)}">{html.escape(text)}</a></p>'
 
 
+def _stale_stock_line(orders: list[dict]) -> str:
+    """A warning when some of these orders rest on a stock count over a week old (app/stock.py): their quantities may be off."""
+    stale = sum(1 for o in orders if o.get("stock_stale"))
+    if not stale:
+        return ""
+    whose = "1 of these orders rests" if stale == 1 else f"{stale} of these orders rest"
+    return (f"<p><small>{whose} on a stock count over a week old, so the quantity may be off. Update stock in your catalogue, "
+            "or connect Shopify to update it every day.</small></p>")
+
+
 def _supplier_lines(orders: list[dict]) -> str:
     """One line per supplier ("Acme: 4 orders, 1,250 units"), each linked to that supplier's orders; nothing when no order has a supplier."""
     if not any(o.get("supplier") for o in orders):
@@ -280,7 +290,7 @@ def _render_html(period_start: datetime, period_end: datetime, rows: list, news:
             for i in orders[:_ORDERS_IN_DIGEST]
         )
         more = f"<p>…and {len(orders) - _ORDERS_IN_DIGEST} more.</p>" if len(orders) > _ORDERS_IN_DIGEST else ""
-        sections += f"<h2>Orders to place this week</h2><ul>{items}</ul>{more}{_supplier_lines(orders)}{_open('/buy-list', 'Open your Buy List')}"
+        sections += f"<h2>Orders to place this week</h2><ul>{items}</ul>{more}{_stale_stock_line(orders)}{_supplier_lines(orders)}{_open('/buy-list', 'Open your Buy List')}"
     if record:
         sections += f"<p><small>{html.escape(_record_text(record))}</small></p>"
     if moves:

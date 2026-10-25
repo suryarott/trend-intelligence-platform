@@ -20,6 +20,21 @@ def today_utc() -> date:
     return datetime.now(timezone.utc).date()
 
 
+# A source (CSV upload, Shopify) whose newest row is older than this has stopped being used and no longer holds coverage back.
+ACTIVE_SOURCE_DAYS = 42
+
+
+async def sales_coverage(db, today: date | None = None) -> date | None:
+    """The last day this organization's sales data is complete for: the earliest "newest day" among its sources still in
+    use. With a CSV uploaded through Sunday and Shopify synced through today, a week is only complete once the CSV reaches
+    it too; one source's newest day alone would score the other's missing days as nothing sold. A source silent for
+    ACTIVE_SOURCE_DAYS has stopped (a client who moved from CSV to Shopify) and is ignored."""
+    today = today or today_utc()
+    newest = [d for (d,) in (await db.execute(select(func.max(SalesHistory.sale_date)).group_by(SalesHistory.source))).all() if d is not None]
+    active = [d for d in newest if (today - d).days <= ACTIVE_SOURCE_DAYS]
+    return min(active) if active else (max(newest) if newest else None)
+
+
 async def load_inputs(db, product_ids: list[uuid.UUID] | None = None) -> tuple[dict, dict]:
     """({product_id: daily rows}, {product_id: [(start, end)]}) for this organization's products. A day's sales are
     summed across channels: the forecast is for the product, not for a shop."""
@@ -70,7 +85,14 @@ async def reconcile(db, product_ids: list[uuid.UUID] | None = None, today: date 
     today = today or today_utc()
     last_done = _monday(today) - timedelta(weeks=1)
     first = last_done - timedelta(weeks=weeks - 1)
-    query = select(ProductForecast).where(ProductForecast.week_start >= first, ProductForecast.week_start <= last_done)
+    coverage = await sales_coverage(db, today)
+    if coverage is None:
+        return []
+    # Only weeks the sales data covers to their Sunday: a week the file never reached is not "nothing sold".
+    last_done = min(last_done, _monday(coverage + timedelta(days=1)) - timedelta(weeks=1))
+    query = select(ProductForecast).where(
+        ProductForecast.week_start >= first, ProductForecast.week_start <= last_done, ProductForecast.product_id.is_not(None),
+    )
     if product_ids is not None:
         query = query.where(ProductForecast.product_id.in_(product_ids))
     snapshots = (await db.execute(query)).scalars().all()
@@ -108,4 +130,4 @@ def _net_units(rows: list[dict], week_start: date) -> int:
     return max(0, units - returned)
 
 
-__all__ = ["MIN_WEEKS", "build_weeks", "forecast_product", "load_inputs", "reconcile", "save_weekly_forecast", "today_utc"]
+__all__ = ["MIN_WEEKS", "build_weeks", "forecast_product", "load_inputs", "reconcile", "sales_coverage", "save_weekly_forecast", "today_utc"]

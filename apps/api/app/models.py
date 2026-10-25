@@ -1693,7 +1693,7 @@ class ProductForecast(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
-    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    product_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="SET NULL"), nullable=True)  # 0087: kept, unlinked, when the product is deleted
     made_on: Mapped[date] = mapped_column(Date, nullable=False)
     week_start: Mapped[date] = mapped_column(Date, nullable=False)
     units: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
@@ -1739,7 +1739,7 @@ class PurchaseRecommendationSnapshot(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
-    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    product_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="SET NULL"), nullable=True)  # 0087: kept, unlinked, when the product is deleted
     snapshot_date: Mapped[date] = mapped_column(Date, nullable=False)
     trend_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     recommended_qty: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -1749,6 +1749,7 @@ class PurchaseRecommendationSnapshot(Base):
     weekly_rate: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
     rate_source: Mapped[str] = mapped_column(String, nullable=False)
     stock_at_decision: Mapped[int] = mapped_column(Integer, nullable=False)
+    stock_as_of: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)  # 0087: when that count was taken
     on_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")  # 0086: units on the way then
     safety_stock_units: Mapped[int] = mapped_column(Integer, nullable=False)
     lead_time_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -1769,7 +1770,7 @@ class PurchaseRecommendationOutcome(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
-    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    product_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="SET NULL"), nullable=True)  # 0087: kept, unlinked, when the product is deleted
     snapshot_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("purchase_recommendation_snapshots.id", ondelete="CASCADE"), nullable=False
     )
@@ -1793,7 +1794,7 @@ class ForecastWeekOutcome(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
-    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    product_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="SET NULL"), nullable=True)  # 0087: kept, unlinked, when the product is deleted
     made_on: Mapped[date] = mapped_column(Date, nullable=False)
     week_start: Mapped[date] = mapped_column(Date, nullable=False)
     weeks_ahead: Mapped[int] = mapped_column(Integer, nullable=False)
