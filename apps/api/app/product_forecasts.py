@@ -13,7 +13,8 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.demand_forecast import HORIZON, MIN_WEEKS, build_forecast, build_weeks
-from app.models import ProductForecast, ProductStockout, SalesHistory
+from app.market_trend import search_keyword
+from app.models import KeywordMarketTrend, ProductForecast, ProductStockout, SalesHistory
 
 
 def today_utc() -> date:
@@ -55,8 +56,32 @@ async def load_inputs(db, product_ids: list[uuid.UUID] | None = None) -> tuple[d
     return rows, stockouts
 
 
-def forecast_product(rows: dict, stockouts: dict, product_id: uuid.UUID, today: date | None = None, horizon: int = HORIZON) -> dict:
-    return build_forecast(rows.get(product_id, []), stockouts.get(product_id, []), today or today_utc(), horizon)
+def forecast_product(rows: dict, stockouts: dict, product_id: uuid.UUID, today: date | None = None, horizon: int = HORIZON,
+                     search: dict | None = None) -> dict:
+    """`search`: {product_id: weekly Google interest by Monday} (load_search_series), optional."""
+    return build_forecast(rows.get(product_id, []), stockouts.get(product_id, []), today or today_utc(), horizon, (search or {}).get(product_id))
+
+
+async def load_search_series(db, products) -> dict:
+    """{product_id: {Monday: Google interest}} from the stored weekly market-trend series (five years, app/market_trend.py) of
+    each product's search phrase, for the search-seasons method. Products without a stored series are left out."""
+    keywords = {p.id: k for p in products if (k := search_keyword(p))}
+    if not keywords:
+        return {}
+    series = {
+        r.keyword: r.series
+        for r in (await db.execute(select(KeywordMarketTrend).where(KeywordMarketTrend.keyword.in_(set(keywords.values())), KeywordMarketTrend.series.is_not(None)))).scalars().all()
+    }
+    out = {}
+    for pid, keyword in keywords.items():
+        points = series.get(keyword) or []
+        by_week = {}
+        for day, value in points:
+            d = date.fromisoformat(str(day)[:10])
+            by_week[d - timedelta(days=d.weekday())] = float(value)
+        if by_week:
+            out[pid] = by_week
+    return out
 
 
 async def save_weekly_forecast(db, organization_id: uuid.UUID, product_id: uuid.UUID, result: dict, made_on: date) -> int:

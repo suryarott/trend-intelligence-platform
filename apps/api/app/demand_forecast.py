@@ -15,6 +15,12 @@ Methods, simplest first (the first listed that is within MIN_GAIN of the best wi
   trend            damped-trend smoothing: carries a climb or a fall on, flattening out
   last year        the same week a year ago, scaled by how this year is running; only with 2+ years of history, and
                    checked on the weeks of the year before, so a surge that has only been seen once is not trusted
+  slow seller      Teunter-Syntetos-Babai: how often a week sells at all and how many when it does, smoothed apart; only
+                   for products that sell nothing in SLOW_ZERO_SHARE or more of their weeks, where averages of mostly
+                   zeros mislead (df-2)
+  search seasons   the recent level, shaped by how Google searches for the product moved over the same weeks last year;
+                   for products with too little history of their own for "last year", when the search series covers it
+                   (df-2)
 
 ponytail: pure Python grid-searched smoothing, no statistics package; fine for hundreds of weeks per product. Upgrade
 path when a client has thousands of SKUs or daily data: statsforecast (docs/FORECASTING_ENGINE_PLAN.md phase 3).
@@ -28,7 +34,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 # Written on every saved forecast, so outcomes can be sliced by the code that produced them. Bump it when the maths changes.
-ENGINE_VERSION = "df-1"
+ENGINE_VERSION = "df-2"  # df-2 (2026-10-25): slow-seller and search-season methods
 MIN_WEEKS = 12  # below this there is not enough to forecast and check: say so
 STALE_DAYS = 42  # sales data that ended more than 6 weeks ago says nothing about the next weeks: ask for newer data
 HORIZON = 12  # weeks ahead
@@ -46,7 +52,13 @@ PROMO_DAYS = 3  # a week with this many promotion days is a promotion week
 STOCKOUT_CENSOR_DAYS = 5  # this many days out of stock: the week tells us nothing about demand
 IMPUTE_NEIGHBOURS = 4
 
-METHOD_LABELS = {"naive": "recent average", "ses": "smoothing", "holt": "trend", "seasonal": "last year"}
+METHOD_LABELS = {
+    "naive": "recent average", "ses": "smoothing", "tsb": "slow seller", "holt": "trend", "search_season": "search seasons", "seasonal": "last year",
+}
+# The order _choose prefers when methods are within MIN_GAIN of each other: simplest first.
+PREFERENCE = ("ses", "tsb", "holt", "search_season", "seasonal")
+SLOW_ZERO_SHARE = 0.30  # a product selling nothing in this share of its weeks or more is a slow seller (TSB is tried)
+SEASON_RATIO_CAP = (0.5, 2.0)  # a search-season factor is held within this range, like "last year"
 
 # The early read for a product with too few weeks to forecast properly (EARLY_MIN_WEEKS to MIN_WEEKS - 1 of them): its
 # recent level with a wide range from how much its weeks vary. Nothing here can be checked against held-back weeks (that
@@ -221,6 +233,58 @@ def _fit_seasonal(y: list[float]):
     return forecast
 
 
+def _fit_tsb(y: list[float]):
+    """Teunter-Syntetos-Babai: the chance that a week sells at all (p, updated every week) and how many it sells when it
+    does (z, updated only on selling weeks), smoothed apart; the forecast is p x z. Grid-searched like the others."""
+    nonzero = [v for v in y if v > 0]
+    if not nonzero:
+        return lambda h: [0.0] * h
+    best = None
+    for alpha in (0.1, 0.2, 0.3):
+        for beta in (0.05, 0.1, 0.2):
+            p, z, sse = len(nonzero) / len(y), _mean(nonzero), 0.0
+            for v in y:
+                sse += (v - p * z) ** 2
+                if v > 0:
+                    z += alpha * (v - z)
+                    p += beta * (1 - p)
+                else:
+                    p += beta * (0 - p)
+            if best is None or sse < best[0]:
+                best = (sse, p * z)
+    level = best[1]
+    return lambda h: [level] * h
+
+
+def _fit_search_season(y: list[float], starts: list[date], search: dict[date, float]):
+    """The recent level (mean of the last NAIVE_WEEKS) times how Google searches for the product moved, a year earlier,
+    from those weeks to each week ahead: a shape borrowed from a full year of search data when the product's own sales are
+    too short for "last year". A week with no search reading a year earlier keeps the level."""
+    level = _mean(y[-NAIVE_WEEKS:])
+    year = timedelta(weeks=SEASON)
+    then = [search.get(s - year) for s in starts[-NAIVE_WEEKS:]]
+    base = _mean([v for v in then if v is not None]) if any(v is not None for v in then) else 0.0
+    low, high = SEASON_RATIO_CAP
+
+    def forecast(h: int) -> list[float]:
+        out = []
+        for step in range(1, h + 1):
+            ahead = search.get(starts[-1] + timedelta(weeks=step) - year)
+            ratio = min(high, max(low, ahead / base)) if ahead is not None and base > 0 else 1.0
+            out.append(level * ratio)
+        return out
+
+    return forecast
+
+
+def search_covers(starts: list[date], search: dict[date, float] | None) -> bool:
+    """Search seasons can be tried when the search series covers the year before almost all of the product's weeks."""
+    if not search or not starts:
+        return False
+    year = timedelta(weeks=SEASON)
+    return sum(1 for s in starts if s - year in search) >= 0.9 * len(starts)
+
+
 FITTERS = {"naive": _fit_naive, "ses": _fit_ses, "holt": _fit_holt, "seasonal": _fit_seasonal}
 
 
@@ -236,11 +300,13 @@ def _origins(n: int, seasonal: bool) -> list[int]:
     return list(range(n - test_weeks, n - 1))
 
 
-def backtest(y: list[float]) -> dict:
-    """Forecast each held-back week from only the weeks before it, with every method; score the misses."""
+def backtest(y: list[float], fitters: dict | None = None) -> dict:
+    """Forecast each held-back week from only the weeks before it, with every method; score the misses. `fitters`: the
+    methods to try (default FITTERS; build_forecast adds the ones that apply to this product)."""
+    fitters = fitters or FITTERS
     n = len(y)
     seasonal = n >= SEASONAL_MIN_WEEKS
-    methods = [m for m in FITTERS if m != "seasonal" or seasonal]
+    methods = [m for m in fitters if m != "seasonal" or seasonal]
     origins = _origins(n, seasonal)
     scores = {}
     for name in methods:
@@ -248,7 +314,7 @@ def backtest(y: list[float]) -> dict:
         for t in origins:
             if t < 8:
                 continue
-            forecast = FITTERS[name](y[:t])(BACKTEST_STEPS)
+            forecast = fitters[name](y[:t])(BACKTEST_STEPS)
             for step, f in enumerate(forecast, start=1):
                 if t + step - 1 < n:
                     errors.append((step, f - y[t + step - 1], y[t + step - 1]))
@@ -273,7 +339,7 @@ def _choose(scores: dict) -> str:
     naive = ranked.get("naive", best)
     if naive <= best * (1 + MIN_GAIN) or naive - best < 1e-9:
         return "naive"
-    for name in ("ses", "holt", "seasonal"):
+    for name in PREFERENCE:
         if name in ranked and ranked[name] <= best * (1 + MIN_GAIN):
             return name
     return "naive"
@@ -346,7 +412,21 @@ def build_early_read(weeks: list[Week], y: list[float]) -> dict | None:
     }
 
 
-def build_forecast(rows: list[dict], stockouts: list[tuple[date, date | None]], today: date, horizon: int = HORIZON) -> dict:
+def _fitters_for(weeks: list[Week], y: list[float], search: dict[date, float] | None) -> dict:
+    """FITTERS plus the methods that apply to this product: slow seller when it sells nothing in SLOW_ZERO_SHARE of its weeks,
+    search seasons when it is too short for "last year" and the search series covers it."""
+    fitters = dict(FITTERS)
+    if sum(1 for v in y if v <= 0) >= SLOW_ZERO_SHARE * len(y):
+        fitters["tsb"] = _fit_tsb
+    starts = [w.start for w in weeks]
+    if len(y) < SEASONAL_MIN_WEEKS and search_covers(starts, search):
+        fitters["search_season"] = lambda part: _fit_search_season(part, starts[: len(part)], search)
+    return fitters
+
+
+def build_forecast(rows: list[dict], stockouts: list[tuple[date, date | None]], today: date, horizon: int = HORIZON,
+                   search: dict[date, float] | None = None) -> dict:
+    """`search`: weekly Google interest for the product's search phrase by Monday (app/market_trend.py), optional."""
     weeks = build_weeks(rows, stockouts, today)
     base = {"weeks_of_history": len(weeks), "min_weeks": MIN_WEEKS}
     if len(weeks) < MIN_WEEKS:
@@ -362,10 +442,11 @@ def build_forecast(rows: list[dict], stockouts: list[tuple[date, date | None]], 
         return {"state": "stale", "data_through": data_through.isoformat(), "age_days": (today - data_through).days, **base}
 
     y, quality = clean_series(weeks)
-    test = backtest(y)
+    fitters = _fitters_for(weeks, y, search)
+    test = backtest(y, fitters)
     chosen = _choose(test["scores"])
     chosen_score, naive_score = test["scores"][chosen], test["scores"]["naive"]
-    level_forecast = FITTERS[chosen](y)(horizon)
+    level_forecast = fitters[chosen](y)(horizon)
     q_low, q_high, growth = _range(chosen_score["errors"], _mean(y[-NAIVE_WEEKS:]))
     q_low, q_high = q_low * RANGE_INFLATION, q_high * RANGE_INFLATION
     first_week = weeks[-1].start + timedelta(weeks=1)

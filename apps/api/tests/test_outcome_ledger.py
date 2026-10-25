@@ -7,6 +7,7 @@ from datetime import date, timedelta
 import pytest
 from sqlalchemy import text
 
+from app.demand_forecast import ENGINE_VERSION
 from app.auth.dependencies import CurrentUser
 from app.db import fresh_worker_session, set_tenant
 from app.outcome_ledger import score_due_outcomes
@@ -86,13 +87,13 @@ async def test_the_monday_job_keeps_the_forecast_with_its_yardstick_and_the_reco
 
     forecasts = await admin_conn.fetch("SELECT step, naive_units, engine_version, basis, week_start FROM product_forecasts WHERE product_id = $1 ORDER BY step", pid)
     assert [f["step"] for f in forecasts] == list(range(1, 13))
-    assert float(forecasts[0]["naive_units"]) == pytest.approx(80, abs=3) and {f["engine_version"] for f in forecasts} == {"df-1"} and {f["basis"] for f in forecasts} == {"own"}
+    assert float(forecasts[0]["naive_units"]) == pytest.approx(80, abs=3) and {f["engine_version"] for f in forecasts} == {ENGINE_VERSION} and {f["basis"] for f in forecasts} == {"own"}
 
     snap = await admin_conn.fetchrow("SELECT * FROM purchase_recommendation_snapshots WHERE product_id = $1", pid)
     assert (snap["snapshot_date"], snap["recommended_qty"], snap["stock_at_decision"], snap["safety_stock_units"], snap["lead_time_days"], snap["moq"]) == (THIS_MONDAY, 500, 200, 160, 28, 100)
     assert snap["horizon_days"] == 28 + 8 * 7  # the lead time plus the 8 weeks of cover the active rule plans for
     assert (snap["rate_source"], float(snap["weekly_rate"]), snap["scoring_rules_version"]) == ("sales", 80.0, "v3")
-    assert snap["forecast_method"] is not None and snap["engine_version"] == "df-1"
+    assert snap["forecast_method"] is not None and snap["engine_version"] == ENGINE_VERSION
 
     await admin_conn.execute("UPDATE purchase_recommendations SET recommended_qty = 900 WHERE product_id = $1", pid)
     await snapshot_job.snapshot_forecasts()  # the same Monday again: the first one stands

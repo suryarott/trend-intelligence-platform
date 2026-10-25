@@ -49,7 +49,7 @@ from app.outcome_ledger import scored_rows
 from app.outcomes import SETTLE_DAYS, forecast_scorecard, needed_units, recommendation_scorecard
 from app.lookalikes import pick_lookalikes
 from app.market_trend import search_keyword
-from app.product_forecasts import forecast_product, load_inputs, reconcile, sales_coverage, today_utc
+from app.product_forecasts import forecast_product, load_inputs, load_search_series, reconcile, sales_coverage, today_utc
 from app.purchase_orders import counted_on_order, open_orders_by_product
 from app.stock import STALE_AFTER_DAYS, stock_age_days
 from app.stockout_detect import suggest_stockouts
@@ -113,7 +113,7 @@ async def get_product_forecast(
 ) -> ProductForecastResponse:
     product = await _product(db, product_id)
     rows, stockout_map = await load_inputs(db, [product_id])
-    result = forecast_product(rows, stockout_map, product_id)
+    result = forecast_product(rows, stockout_map, product_id, search=await load_search_series(db, [product]))
     inventory = await db.get(ProductInventory, product_id)
     recs = (await db.execute(select(PurchaseRecommendation).where(PurchaseRecommendation.product_id == product_id))).scalars().all()
     best = _best_recommendation(list(recs))
@@ -258,12 +258,13 @@ async def get_forecast_accuracy(
 ) -> AccuracyResponse:
     products = (await db.execute(select(Product).where(Product.status != WATCH_STATUS))).scalars().all()
     rows, stockouts = await load_inputs(db)
+    search = await load_search_series(db, products)
     entries, ready, insufficient, stale = [], 0, 0, 0
     actual = abs_err = naive_err = signed = 0.0
     for product in products:
         if product.id not in rows:
             continue
-        result = forecast_product(rows, stockouts, product.id)
+        result = forecast_product(rows, stockouts, product.id, search=search)
         entry = {"product_id": str(product.id), "product_name": product.name, "sku": product.sku, "state": result["state"], "weeks_of_history": result["weeks_of_history"]}
         if result["state"] == "ready":
             ready += 1

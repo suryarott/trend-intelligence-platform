@@ -22,7 +22,7 @@ from app.market_watchlist import WATCH_STATUS
 from app.models import Product
 from app.org_status import active_organization_ids
 from app.outcome_ledger import save_recommendation_snapshots
-from app.product_forecasts import forecast_product, load_inputs, save_weekly_forecast, today_utc
+from app.product_forecasts import forecast_product, load_inputs, load_search_series, save_weekly_forecast, today_utc
 from app.worker import celery_app
 
 logger = logging.getLogger(__name__)
@@ -44,11 +44,13 @@ async def snapshot_forecasts() -> dict:
         try:
             async with fresh_worker_session() as db:
                 await set_tenant(db, org_id)
-                ids = list((await db.execute(select(Product.id).where(Product.status != WATCH_STATUS))).scalars().all())
+                products = (await db.execute(select(Product).where(Product.status != WATCH_STATUS))).scalars().all()
+                ids = [p.id for p in products]
                 rows, stockouts = await load_inputs(db, ids)
+                search = await load_search_series(db, products)  # for the search-seasons method (df-2)
                 forecasts = {}
                 for product_id in ids:
-                    result = forecast_product(rows, stockouts, product_id, today)
+                    result = forecast_product(rows, stockouts, product_id, today, search=search)
                     forecasts[product_id] = result
                     if result["state"] == "ready":
                         await save_weekly_forecast(db, uuid.UUID(str(org_id)), product_id, result, made_on)
