@@ -8,6 +8,7 @@ from datetime import date, timedelta
 import httpx
 import pytest
 
+from app.demand_forecast import ENGINE_VERSION
 from app.auth.dependencies import CurrentUser
 from app.auth.session import issue_app_token
 from app.db import fresh_worker_session, set_tenant
@@ -89,7 +90,7 @@ async def test_the_monday_job_saves_the_early_read_and_it_is_scored_like_any_for
     assert result["early_reads_saved"] >= 1
     rows = await admin_conn.fetch("SELECT step, basis, method, engine_version, naive_units FROM product_forecasts WHERE product_id = $1 ORDER BY step", pid)
     assert [r["step"] for r in rows] == list(range(1, 9)) and {r["basis"] for r in rows} == {"early"}
-    assert {r["method"] for r in rows} == {"early read"} and {r["engine_version"] for r in rows} == {"df-1"}
+    assert {r["method"] for r in rows} == {"early read"} and {r["engine_version"] for r in rows} == {ENGINE_VERSION}
     await admin_conn.execute("UPDATE product_forecasts SET made_on = made_on - 28, week_start = week_start - 28 WHERE product_id = $1", pid)
     async with fresh_worker_session() as db:
         await set_tenant(db, org)

@@ -58,7 +58,7 @@ from sqlalchemy import delete, select
 from app.db import fresh_worker_session, set_tenant
 from app.market_trend import readings_for, restock_multiplier, search_keyword
 from app.demand_forecast import HORIZON
-from app.product_forecasts import forecast_product, load_inputs
+from app.product_forecasts import forecast_product, load_inputs, load_search_series
 from app.purchase_orders import counted_on_order, open_orders_by_product
 from app.jobs import track_job
 from app.org_status import active_organization_ids
@@ -173,8 +173,12 @@ async def _compute_org(
             )
             market_scores = {p.id: float(readings[k].score) for p in products if (k := search_keyword(p)) in readings}
 
-        # What each product really sells, from the client's own orders (app/demand_forecast.py): loaded once.
+        # What each product really sells, from the client's own orders (app/demand_forecast.py): loaded once, with the search
+        # series the search-seasons method shapes it by.
         sales_rows, stockouts = await load_inputs(db, [i.product_id for i in inventories])
+        search = await load_search_series(
+            db, (await db.execute(select(Product).where(Product.id.in_([i.product_id for i in inventories])))).scalars().all()
+        ) if inventories else {}
 
         # The rows from earlier runs. Any this run neither writes nor keeps is stale (its trend retired or unmapped, the
         # product's stock or rate gone, a routine row once a trend took over) and is deleted below: the buy list takes
@@ -195,7 +199,7 @@ async def _compute_org(
             # The days an order must cover: the cover window, plus the lead time when the rule is lead-time aware.
             demand_weeks = trend_window_weeks + ((inv.lead_time_days or 0) / 7 if lead_time_aware else 0)
             horizon = max(HORIZON, math.ceil(demand_weeks)) if forecast_shape else HORIZON
-            forecast = forecast_product(sales_rows, stockouts, inv.product_id, horizon=horizon)
+            forecast = forecast_product(sales_rows, stockouts, inv.product_id, horizon=horizon, search=search)
             weekly_rate, rate_source = _choose_rate(inv.avg_weekly_sell_through, forecast, prefer_sales_rate)
             if inv.current_stock is None or weekly_rate is None or inv.lead_time_days is None:
                 skipped_incomplete += 1
