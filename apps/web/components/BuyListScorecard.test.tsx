@@ -8,7 +8,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 import { ApiError, getScorecard } from "@/lib/api";
-import { ScorecardPanel, coverageSentence, forecastSentence, recommendationSentence } from "@/components/BuyList";
+import { ScorecardPanel, coverageSentence, forecastSentence, recommendationSentence, upliftSentence } from "@/components/BuyList";
 
 const get = vi.mocked(getScorecard);
 
@@ -104,6 +104,26 @@ describe("ScorecardPanel", () => {
     expect(screen.getByText(/3 of 4 came true \(75%\), 1 still too recent/)).toBeTruthy();
     expect(screen.getByText(/2 warnings, too recent to judge yet/)).toBeTruthy();
     expect(screen.queryByText(/Too much stock/)).toBeNull();  // never raised: not listed
+  });
+
+  it("says whether the trend uplift came true, beside the routine orders as a yardstick", async () => {
+    expect(upliftSentence({ trend_driven: true, orders: 6, predicted_lift_pct: 32, actual_lift_pct: 18.4 })).toBe(
+      "Trend-driven orders (6): we expected +32%; sales came in +18% against the rate.",
+    );
+    expect(upliftSentence({ trend_driven: false, orders: 9, predicted_lift_pct: 0, actual_lift_pct: -4.6 })).toBe(
+      "Routine orders (9): sales came in -5% against the rate we used.",
+    );
+    expect(upliftSentence({ trend_driven: true, orders: 0, predicted_lift_pct: null, actual_lift_pct: null })).toBeNull();
+    get.mockResolvedValue(card({ recommendations: recs({ uplift_check: [{ trend_driven: true, orders: 6, predicted_lift_pct: 32, actual_lift_pct: 18.4 }] }) }));
+    render(<ScorecardPanel token="t" />);
+    expect(await screen.findByText("Did the trend uplift come true?")).toBeTruthy();
+  });
+
+  it("says nothing about the uplift before any order can be compared", async () => {
+    get.mockResolvedValue(card({ recommendations: recs({ uplift_check: [{ trend_driven: true, orders: 0, predicted_lift_pct: null, actual_lift_pct: null }] }) }));
+    render(<ScorecardPanel token="t" />);
+    await screen.findByText(/Scorecard: what we actually said/);
+    expect(screen.queryByText("Did the trend uplift come true?")).toBeNull();
   });
 
   it("says nothing about warnings when none were raised", async () => {

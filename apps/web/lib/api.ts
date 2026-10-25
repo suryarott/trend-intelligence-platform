@@ -1717,6 +1717,8 @@ export interface RecommendationScorecard {
   units_short: number;
   by_rate_source: { rate_source: string; scored: number; right_sized: number; pct_right: number | null }[];
   by_trend_driven: { trend_driven: boolean; scored: number; right_sized: number; pct_right: number | null }[];
+  /** Did the uplift come true: the lift we predicted against the lift sales showed over the rate, trend-driven vs routine orders. */
+  uplift_check?: { trend_driven: boolean; orders: number; predicted_lift_pct: number | null; actual_lift_pct: number | null }[];
 }
 
 export interface Scorecard {

@@ -756,8 +756,31 @@ export function ScorecardPanel({ token }: { token: string }) {
           )}
         </div>
       </div>
+      <UpliftCheck rows={r.uplift_check ?? []} />
       <WarningOutcomes rows={data.warnings ?? []} />
     </GlassCard>
+  );
+}
+
+const signedPct = (v: number) => `${v > 0 ? "+" : ""}${Math.round(v)}%`;
+
+/** "Trend-driven orders (6): we expected +32%; sales came in +18% above the rate." and the routine yardstick beside it. */
+export function upliftSentence(row: { trend_driven: boolean; orders: number; predicted_lift_pct: number | null; actual_lift_pct: number | null }): string | null {
+  if (row.orders === 0 || row.actual_lift_pct === null) return null;
+  if (!row.trend_driven) return `Routine orders (${row.orders}): sales came in ${signedPct(row.actual_lift_pct)} against the rate we used.`;
+  return `Trend-driven orders (${row.orders}): we expected ${signedPct(row.predicted_lift_pct ?? 0)}; sales came in ${signedPct(row.actual_lift_pct)} against the rate.`;
+}
+
+/** Did the trend uplift come true? Shown once at least one scored order can be compared. */
+export function UpliftCheck({ rows }: { rows: { trend_driven: boolean; orders: number; predicted_lift_pct: number | null; actual_lift_pct: number | null }[] }) {
+  const lines = rows.map(upliftSentence).filter((s): s is string => s !== null);
+  if (lines.length === 0) return null;
+  return (
+    <div className="space-y-2 rounded-xl bg-white/[0.03] border border-white/[0.06] p-4">
+      <p className="text-xs font-semibold text-white">Did the trend uplift come true?</p>
+      <ul className="space-y-1 text-xs text-white/70">{lines.map((l) => <li key={l}>{l}</li>)}</ul>
+      <p className="text-[11px] text-white/40">Products that ran out are left out: their sales understate demand.</p>
+    </div>
   );
 }
 
