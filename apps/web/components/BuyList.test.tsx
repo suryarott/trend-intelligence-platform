@@ -23,14 +23,18 @@ const save = vi.mocked(setOverride);
 
 const item = (over: Partial<BuyListItem> = {}): BuyListItem => ({
   product_id: "p1", product_name: "Kashmir Willow Cricket Bat", sku: "KW-1", on_hand: 40,
-  stock_as_of: "2026-10-05T00:15:00+00:00", stock_source: "shopify", stock_age_days: 0, stock_stale: false, on_order: 0, weekly_rate: 80, rate_source: "sales", trend_multiplier: 1.2,
+  stock_as_of: "2026-10-05T00:15:00+00:00", stock_source: "shopify", stock_age_days: 0, stock_stale: false, on_order: 0,
+  unit_cost: null, order_value: null, stock_value: null, on_order_value: null, weekly_rate: 80, rate_source: "sales", trend_multiplier: 1.2,
   adjusted_weekly: 96, weeks_of_cover: 0.4, risk_level: "CRITICAL", lead_time_days: 28, recommended_qty: 500, order_qty: 500, order_by: "2026-10-05",
   days_until_order: 0, urgency: "now", why: "Stock covers 0.4 weeks; supplier lead time is 4 weeks.", trend_name: "Cricket bats", trend_driven: true, override: null, supplier: null, ...over,
 });
 
-const list = (items: BuyListItem[]): BuyList => ({
+const NO_VALUES = { orders: 0, order_value: 0, orders_without_cost: 0, stock_value: 0, on_order_value: 0, stock_without_cost: 0 };
+
+const list = (items: BuyListItem[], values: Partial<BuyList["values"]> = {}): BuyList => ({
   generated_on: "2026-10-05", items,
   counts: { now: items.filter((i) => i.urgency === "now").length, this_week: items.filter((i) => i.urgency === "this_week").length, this_month: 0, later: 0, total: items.length },
+  currency: "USD", values: { ...NO_VALUES, ...values },
 });
 
 const order = (over: Partial<PurchaseOrder> = {}): PurchaseOrder => ({
@@ -40,6 +44,37 @@ const order = (over: Partial<PurchaseOrder> = {}): PurchaseOrder => ({
 
 beforeEach(() => vi.mocked(getPurchaseOrders).mockResolvedValue([]));
 afterEach(() => vi.clearAllMocks());
+
+describe("values at cost", () => {
+  it("shows what each order costs, what the list costs and what the stock is worth", async () => {
+    buy.mockResolvedValue(list(
+      [item({ product_id: "a", product_name: "Bat", order_qty: 500, unit_cost: 31.5, order_value: 15750 }), item({ product_id: "b", product_name: "Ball", order_qty: 100 })],
+      { orders: 2, order_value: 15750, orders_without_cost: 1, stock_value: 12400, on_order_value: 3100, stock_without_cost: 2 },
+    ));
+    render(<BuyListPanel token="t" role="client_admin" />);
+    const row = (await screen.findByRole("link", { name: "Bat" })).closest("tr")!;
+    expect(within(row).getByText("$15,750.00")).toBeTruthy();
+    const other = screen.getByRole("link", { name: "Ball" }).closest("tr")!;
+    expect(within(other).queryByText(/\$/)).toBeNull();  // no cost: no value, never $0
+    expect(screen.getByText(/Orders on this list:/).textContent).toContain("$15,750.00 at cost (1 has no unit cost)");
+    expect(screen.getByText(/Stock on hand:/).textContent).toContain("$12,400.00 at cost, plus $3,100.00 on order");
+    expect(screen.getByText(/2 products with stock have no unit cost yet/)).toBeTruthy();
+  });
+
+  it("says nothing about values when no product has a cost or stock", async () => {
+    buy.mockResolvedValue(list([item()], { orders: 1, orders_without_cost: 1 }));
+    render(<BuyListPanel token="t" role="client_admin" />);
+    await screen.findByRole("link", { name: "Kashmir Willow Cricket Bat" });
+    expect(screen.queryByText(/at cost/)).toBeNull();
+  });
+
+  it("uses the organization's currency", async () => {
+    buy.mockResolvedValue({ ...list([item({ order_value: 4200, unit_cost: 42 })], { orders: 1, order_value: 4200 }), currency: "INR" });
+    render(<BuyListPanel token="t" role="client_admin" />);
+    expect(await screen.findByText(/Orders on this list:/)).toBeTruthy();
+    expect(screen.getByText(/Orders on this list:/).textContent).toContain("₹4,200.00");
+  });
+});
 
 describe("orders on the way", () => {
   it("says when an order is due, late, or should already be in the stock count", () => {
@@ -163,7 +198,17 @@ describe("suppliers", () => {
       item({ product_id: "c", supplier: "Acme", order_qty: 7 }), item({ product_id: "d", supplier: null, order_qty: 3 }),
       item({ product_id: "e", supplier: "Zeta", order_qty: 0 }),
     ]);
-    expect(groups).toEqual([{ name: "acme", orders: 2, units: 12 }, { name: "Zeta", orders: 1, units: 10 }, { name: "", orders: 1, units: 3 }]);
+    expect(groups).toEqual([
+      { name: "acme", orders: 2, units: 12, value: null }, { name: "Zeta", orders: 1, units: 10, value: null }, { name: "", orders: 1, units: 3, value: null },
+    ]);
+  });
+
+  it("adds up each supplier's orders at cost, leaving out those with no cost", () => {
+    const groups = supplierGroups([
+      item({ product_id: "a", supplier: "Acme", order_qty: 10, order_value: 120.5 }), item({ product_id: "b", supplier: "Acme", order_qty: 5, order_value: 0.25 }),
+      item({ product_id: "c", supplier: "Acme", order_qty: 7, order_value: null }), item({ product_id: "d", supplier: "Acme", order_qty: 0, order_value: 0 }),
+    ]);
+    expect(groups).toEqual([{ name: "Acme", orders: 3, units: 22, value: 120.75 }]);
   });
 
   it("filters to one supplier and downloads only that supplier's order", async () => {

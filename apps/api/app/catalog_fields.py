@@ -124,6 +124,12 @@ def clean_price(value) -> Decimal | None:
     return None if number is None else number.quantize(Decimal("0.01"))
 
 
+def clean_money(value, label: str) -> Decimal | None:
+    """An amount of money such as a unit cost ("$4.20", "4,20", "1.200,50"), to the cent; blank = not given."""
+    number = _number(value, label)
+    return None if number is None else number.quantize(Decimal("0.01"))
+
+
 def clean_count(value, label: str, minimum: int = 0) -> int | None:
     number = _number(value, label)
     if number is None:

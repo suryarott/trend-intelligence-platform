@@ -27,10 +27,11 @@ from app.catalog_fields import (
     clean_count,
     clean_image_url,
     clean_lead_time_days,
-    clean_supplier,
+    clean_money,
     clean_price,
     clean_rate,
     clean_sku,
+    clean_supplier,
     sniff_delimiter,
     split_category,
 )
@@ -48,7 +49,7 @@ REQUIRED_COLUMNS = ("name",)
 # category (a CATEGORY_TAXONOMY key, or the client's own label), image_url,
 # price, and the five inventory fields (INVENTORY_FIELDS) that feed the
 # restock recommendation.
-INVENTORY_FIELDS = ("current_stock", "avg_weekly_sell_through", "lead_time_days", "moq", "safety_stock_days", "supplier")
+INVENTORY_FIELDS = ("current_stock", "avg_weekly_sell_through", "lead_time_days", "moq", "safety_stock_days", "supplier", "unit_cost")
 OPTIONAL_COLUMNS = ("sku", "category", "image_url", "price", *INVENTORY_FIELDS)
 
 # Headers are matched ignoring case, spacing and punctuation, so the
@@ -81,6 +82,9 @@ _HEADER_ALIASES = {
     "safety_stock": "safety_stock_days",
     # supplier
     "vendor": "supplier", "supplier_name": "supplier", "vendor_name": "supplier",
+    # what a unit costs the client to buy (not the selling price)
+    "cost": "unit_cost", "cost_price": "unit_cost", "unit_cost_price": "unit_cost", "landed_cost": "unit_cost",
+    "purchase_price": "unit_cost", "buy_price": "unit_cost", "cogs": "unit_cost", "cost_per_unit": "unit_cost", "wholesale_price": "unit_cost",
 }
 
 
@@ -107,6 +111,7 @@ def clean_inventory(row: dict) -> dict:
         "moq": clean_count(row.get("moq"), "MOQ", minimum=1),
         "safety_stock_days": clean_count(row.get("safety_stock_days"), "safety stock days"),
         "supplier": clean_supplier(row.get("supplier")),
+        "unit_cost": clean_money(row.get("unit_cost"), "unit cost"),
     }
     return {k: v for k, v in parsed.items() if v is not None}
 

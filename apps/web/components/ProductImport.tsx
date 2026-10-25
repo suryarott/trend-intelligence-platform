@@ -8,9 +8,9 @@ import { ApiError, CatalogUpload, createProduct, getCatalogUpload, Product, uplo
 // Only Product Name is required (a missing Description falls back to the name), the rest optional; headers are
 // matched ignoring case and spacing. Lead Time is in days ("21" or "3 weeks").
 const TEMPLATE_CSV =
-  "SKU,Product Name,Category,Description,Price,Current Stock,Avg Wkly Sell-Through,Lead Time,MOQ\n" +
-  'TR2-BLK-10,"Trail Runner 2",footwear,"Lightweight trail running shoe with a grippy lug sole and breathable mesh upper",$89.00,240,35,30 days,100\n' +
-  'RS-GRY-9,"Recovery Slide",footwear,"Cushioned orthotic-style slide for post-workout recovery",$45.00,500,60,21 days,200\n';
+  "SKU,Product Name,Category,Description,Price,Current Stock,Avg Wkly Sell-Through,Lead Time,MOQ,Unit Cost\n" +
+  'TR2-BLK-10,"Trail Runner 2",footwear,"Lightweight trail running shoe with a grippy lug sole and breathable mesh upper",$89.00,240,35,30 days,100,$31.50\n' +
+  'RS-GRY-9,"Recovery Slide",footwear,"Cushioned orthotic-style slide for post-workout recovery",$45.00,500,60,21 days,200,$12.80\n';
 
 function downloadTemplate() {
   const url = URL.createObjectURL(new Blob([TEMPLATE_CSV], { type: "text/csv" }));
@@ -23,7 +23,7 @@ function downloadTemplate() {
 
 const EMPTY_FORM = {
   name: "", sku: "", description: "", image_url: "",
-  price: "", current_stock: "", avg_weekly_sell_through: "", lead_time_days: "", moq: "",
+  price: "", current_stock: "", avg_weekly_sell_through: "", lead_time_days: "", moq: "", unit_cost: "",
 };
 
 // "" -> undefined, otherwise the number (the API rejects negatives).
@@ -90,6 +90,7 @@ export function ProductImport({ token, onChange }: { token: string; onChange?: (
         avg_weekly_sell_through: num(form.avg_weekly_sell_through),
         lead_time_days: num(form.lead_time_days),
         moq: num(form.moq),
+        unit_cost: num(form.unit_cost),
       });
       setAdded((prev) => [product, ...prev]);
       setForm(EMPTY_FORM);
@@ -114,8 +115,9 @@ export function ProductImport({ token, onChange }: { token: string; onChange?: (
           <p className="text-xs text-white/50">
             Columns: <code>SKU</code>, <code>Product Name</code>*, <code>Category</code>, <code>Description</code>,{" "}
             <code>Price</code>, <code>Current Stock</code>, <code>Avg Wkly Sell-Through</code>, <code>Lead Time</code> (days) and{" "}
-            <code>MOQ</code> (* required). Only the product name is required; a description helps us place the product. Comma or
-            semicolon separated files both work. Stock, sales, lead time and MOQ drive the restock quantity. Re-uploading a SKU
+            <code>MOQ</code>, <code>Unit Cost</code> (* required). Only the product name is required; a description helps us place the
+            product. Comma or semicolon separated files both work. Stock, sales, lead time and MOQ drive the restock quantity; Unit
+            Cost (what you pay per unit, not your selling price) puts a value on each order and on your stock. Re-uploading a SKU
             updates that product.
           </p>
         </div>
@@ -213,6 +215,7 @@ export function ProductImport({ token, onChange }: { token: string; onChange?: (
               ["avg_weekly_sell_through", "Avg weekly sales", "any"],
               ["lead_time_days", "Lead time (days)", "1"],
               ["moq", "MOQ", "1"],
+              ["unit_cost", "Unit cost", "0.01"],
             ] as const
           ).map(([field, label, step]) => (
             <input

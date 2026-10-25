@@ -22,7 +22,7 @@ import {
   AlertCircle,
   Loader2,
 } from "lucide-react";
-import { formatNumber, formatRelativeTime } from "@/lib/utils";
+import { formatCurrency, formatNumber, formatRelativeTime } from "@/lib/utils";
 import { useRequireSession } from "@/lib/session";
 import {
   ApiError,
@@ -84,6 +84,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
     safety_stock_days: "",
     moq: "",
     supplier: "",
+    unit_cost: "",
   });
   const [savingInventory, setSavingInventory] = useState(false);
   const [inventoryError, setInventoryError] = useState<string | null>(null);
@@ -131,6 +132,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
       safety_stock_days: inventory?.safety_stock_days?.toString() ?? "",
       moq: inventory?.moq?.toString() ?? "",
       supplier: inventory?.supplier ?? "",
+      unit_cost: inventory?.unit_cost?.toString() ?? "",
     });
     setInventoryError(null);
     setInventoryEditing(true);
@@ -149,6 +151,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
         safety_stock_days: toNumOrUndefined(inventoryForm.safety_stock_days) ?? 0,
         moq: toNumOrUndefined(inventoryForm.moq) ?? 0,
         supplier: inventoryForm.supplier.trim() || null,
+        unit_cost: toNumOrUndefined(inventoryForm.unit_cost) ?? null,
       });
       setInventory(updated);
       setInventoryEditing(false);
@@ -470,6 +473,10 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                           <span className="text-white/30 block">Supplier</span>
                           <span className="text-white/70">{inventory.supplier ?? "—"}</span>
                         </div>
+                        <div>
+                          <span className="text-white/30 block">Unit Cost</span>
+                          <span className="text-white/70">{inventory.unit_cost === null ? "—" : formatCurrency(inventory.unit_cost)}</span>
+                        </div>
                       </div>
                     ) : (
                       <p className="text-sm text-white/40 py-6 text-center">
@@ -485,6 +492,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                           { key: "lead_time_days", label: "Lead Time (days)" },
                           { key: "safety_stock_days", label: "Safety Stock (days)" },
                           { key: "moq", label: "MOQ" },
+                          { key: "unit_cost", label: "Unit Cost (what you pay per unit)" },
                         ] as const
                       ).map((field) => (
                         <div key={field.key}>
