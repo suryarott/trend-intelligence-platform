@@ -119,7 +119,58 @@ function ProductTable({ product, currency }: { product: ProductDeals; currency: 
   );
 }
 
+export const OTHER = "Other";
+
+/** The categories of the outside deals with how many each has, in the order the deals are ranked (so the strongest category first). */
+export function categoriesOf(deals: OutsideDeal[]): { name: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const d of deals) counts.set(d.category ?? OTHER, (counts.get(d.category ?? OTHER) ?? 0) + 1);
+  return [...counts].map(([name, count]) => ({ name, count }));
+}
+
+function Chip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
+  return (
+    <button type="button" aria-pressed={active} onClick={onClick} className={`rounded-full border px-3 py-1 text-xs ${active ? "border-teal-300/40 bg-teal-400/15 text-teal-100" : "border-white/10 text-white/55 hover:text-white"}`}>
+      {label}
+    </button>
+  );
+}
+
+function DealCard({ deal }: { deal: OutsideDeal }) {
+  const { now, before } = prices(deal);
+  return (
+    <GlassCard className="flex flex-col overflow-hidden p-0" data-deal={deal.asin}>
+      <div className="relative bg-white">
+        <ProductImage src={deal.image_url} category={null} alt="" contain className="h-40 w-full" iconClassName="h-8 w-8" />
+        {deal.pct != null && <span className="absolute left-2 top-2 rounded-md bg-rose-600 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-white">-{Math.round(deal.pct)}%</span>}
+      </div>
+      <div className="flex flex-1 flex-col gap-2 p-3">
+        {deal.url ? (
+          <a href={deal.url} target="_blank" rel="noopener noreferrer" title={deal.title ?? undefined} className="line-clamp-2 text-xs text-white/90 hover:text-teal-200">{deal.title} <ExternalLink className="inline h-3 w-3" /></a>
+        ) : (
+          <p className="line-clamp-2 text-xs text-white/90" title={deal.title ?? undefined}>{deal.title}</p>
+        )}
+        <div title={dealLine(deal)}>
+          <span className="font-mono text-sm font-semibold text-white">{formatCurrency(now, deal.currency)}</span>
+          {before != null && <s className="ml-1.5 font-mono text-[11px] text-white/35">{formatCurrency(before, deal.currency)}</s>}
+          {deal.label && <div className="truncate text-[10px] text-white/40" title={deal.label}>{deal.label}</div>}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          {deal.rising && <span className="rounded-full bg-emerald-500/15 px-1.5 text-[10px] text-emerald-200">rising</span>}
+          <span className="text-teal-100">{deal.demand}</span>
+        </div>
+        <div className="mt-auto flex flex-wrap gap-1.5 text-[10px] text-white/40">
+          <span>{SOURCE[deal.source]}</span><span>·</span><span>{deal.where}</span><span>·</span><span>seen {deal.seen_on}</span>
+        </div>
+      </div>
+    </GlassCard>
+  );
+}
+
 function Outside({ data }: { data: Deals }) {
+  const [category, setCategory] = useState<string | null>(null); // null: every category
+  const categories = categoriesOf(data.outside);
+  const shown = category == null ? data.outside : data.outside.filter((d) => (d.category ?? OTHER) === category);
   return (
     <section className="space-y-4">
       <div>
@@ -137,29 +188,17 @@ function Outside({ data }: { data: Deals }) {
             : "Nothing to check yet: add market ideas on Product Opportunities and choose your industries in your organization settings."}
         </GlassCard>
       ) : (
-        <GlassCard className="overflow-x-auto p-0">
-          <table className="w-full min-w-[640px]">
-            <thead>
-              <tr><th className={TH}>Source</th><th className={TH}>Product</th><th className={TH}>Price</th><th className={TH}>Off</th><th className={TH}>Demand</th></tr>
-            </thead>
-            <tbody>
-              {data.outside.map((deal: OutsideDeal) => (
-                <tr key={deal.asin} className="border-t border-white/[0.04]">
-                  <td className={`${TD} whitespace-nowrap text-[11px] text-white/60`}>{SOURCE[deal.source]}</td>
-                  <td className={`${TD} max-w-0 w-full`}><Title deal={deal} sub={<><span>{deal.where}</span><span>·</span><span>seen {deal.seen_on}</span></>} /></td>
-                  <td className={TD}><Price deal={deal} /></td>
-                  <td className={TD}><Off pct={deal.pct} strong={false} /></td>
-                  <td className={`${TD} min-w-[9rem] text-[11px]`}>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {deal.rising && <span className="rounded-full bg-emerald-500/15 px-1.5 text-[10px] text-emerald-200">rising</span>}
-                      <span className="text-teal-100">{deal.demand}</span>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </GlassCard>
+        <>
+          {categories.length > 1 && (
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Category">
+              <Chip label={`All (${data.outside.length})`} active={category == null} onClick={() => setCategory(null)} />
+              {categories.map((c) => <Chip key={c.name} label={`${c.name} (${c.count})`} active={category === c.name} onClick={() => setCategory(c.name)} />)}
+            </div>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {shown.map((deal) => <DealCard key={deal.asin} deal={deal} />)}
+          </div>
+        </>
       )}
     </section>
   );

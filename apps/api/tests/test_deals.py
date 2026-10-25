@@ -210,6 +210,15 @@ def test_a_label_deeper_than_the_cut_wins():
     assert (found["kind"], found["pct"], found["was_price"]) == ("save", 30.0, None)
 
 
+def test_an_idea_is_grouped_under_the_first_of_the_clients_industries_that_lists_it(monkeypatch):
+    monkeypatch.setattr(dl, "INDUSTRY_IDEAS", {"Gym": [("Protein powder", "fitness_wellness", "")], "Supplements": [("Protein powder", "fitness_wellness", ""),
+                                                                                                                       ("Collagen", "fitness_wellness", "")]})
+    assert dl.idea_industry("Protein powder", ["Supplements", "Gym"]) == "Supplements"  # the client's order, not the dictionary's
+    assert dl.idea_industry("Protein powder", ["Gym", "Supplements"]) == "Gym"
+    assert dl.idea_industry("Collagen", ["Gym"]) is None  # an idea of an industry they no longer chose
+    assert dl.idea_industry("Protein powder", []) is None
+
+
 def test_outside_deals_rising_first_then_deepest_one_per_product_and_capped():
     deals = [{"asin": "A", "rising": False, "pct": 50}, {"asin": "B", "rising": True, "pct": 5}, {"asin": "C", "rising": True, "pct": 20},
              {"asin": "B", "rising": True, "pct": 30}, {"asin": "D", "rising": False, "pct": None}]
@@ -315,6 +324,21 @@ async def test_outside_the_catalogue_lists_the_clients_own_idea_and_chart_deals_
     assert out.outside[1].where == f"Amazon results for “air fryer {shop.tag}”"
     assert all("secret idea" not in d.where for d in out.outside)  # another client's market idea is never read
     assert {d.asin for d in out.outside} == {f"C{shop.tag}", f"IAIR{shop.tag}", f"D{shop.tag}"}  # not the Toys chart (not their industry), not S (its deal is over)
+
+
+async def test_each_outside_deal_carries_its_industry_from_the_chart_or_the_market_idea(shop, monkeypatch):
+    kitchen = f"Kitchen {shop.tag}"
+
+    async def categories():
+        async with fresh_worker_session() as db:
+            await set_tenant(db, shop.org)
+            out = await deals_router.deals(CurrentUser(user_id=uuid.uuid4(), organization_id=shop.org, role="client_admin"), db)
+        return {d.asin: d.category for d in out.outside}
+
+    monkeypatch.setattr(dl, "INDUSTRY_IDEAS", {kitchen: [("Air fryer idea", "home", "")]})
+    assert await categories() == {f"C{shop.tag}": kitchen, f"IAIR{shop.tag}": kitchen, f"D{shop.tag}": kitchen}
+    monkeypatch.setattr(dl, "INDUSTRY_IDEAS", {})  # the idea is in none of their industries: no category, the charts keep theirs
+    assert await categories() == {f"C{shop.tag}": kitchen, f"IAIR{shop.tag}": None, f"D{shop.tag}": kitchen}
 
 
 async def test_the_deal_the_advice_names_is_on_the_card_even_when_five_deeper_ones_are_priced_higher(shop, admin_conn):

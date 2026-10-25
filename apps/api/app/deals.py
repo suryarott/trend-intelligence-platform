@@ -27,6 +27,7 @@ from __future__ import annotations
 import re
 
 from app.bestsellers import ChartOut, amazon_url
+from app.market_ideas import INDUSTRY_IDEAS
 from app.price_events import money
 from app.price_position import usable_offers
 from app.pricing_markets import HOME
@@ -193,6 +194,12 @@ def idea_deals(phrase: str, previous: list[dict], latest: list[dict], skip_asins
         demand = (f"{_n(bought)}+ bought last month, up from {_n(prior)}" if rising else f"{_n(bought)}+ bought last month" if bought else "Amazon best seller")
         out.append({**deal, "where": f"Amazon results for “{phrase}”", "demand": demand, "rising": rising})
     return out
+
+
+def idea_industry(name: str, industries: list[str]) -> str | None:
+    """The first of the client's industries (in their order) whose market ideas include this one, the category its deals are grouped
+    under on the Deals page; None for an idea that is in none of them any more."""
+    return next((i for i in industries if any(idea == name for idea, _, _ in INDUSTRY_IDEAS.get(i, []))), None)
 
 
 def chart_deals(chart: ChartOut, labels: dict[str, list[str]], skip_asins: set[str] = frozenset()) -> list[dict]:
