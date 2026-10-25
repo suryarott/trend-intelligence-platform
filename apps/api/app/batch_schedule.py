@@ -76,6 +76,7 @@ SCHEDULE: dict[str, Cadence] = {
 # write a row each time (about 1,400 a day each), which Admin Monitoring and the daily summary leave out unless they fail.
 UNSCHEDULED = {
     "build_client_graph", "market_trend_refresh_for_keywords", "onboarding_pipeline", "retire_unrelated_rising_signals", "regroup_incoherent_trends", "retire_previous_market_trends",
+    "llm_daily_limit",  # not a job: a failed row app/llm.py writes the first time a day the LLM call limit refuses a call
     "collect_for_client_keywords", "collect_social_for_client_keywords", "collect_apify_creator_roster", "sync_shopify_orders", "poll_price_checks", "poll_product_enrichments", "poll_stock_checks",
 }
 POLLERS = {"poll_price_checks", "poll_product_enrichments", "poll_stock_checks"}
