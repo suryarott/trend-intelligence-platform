@@ -54,6 +54,32 @@ from app.worker import celery_app
 # inferred, documented default, not a number pulled from §14.
 _TREND_TYPE_MAX_LABELS = 2
 
+# A trend's name is what a client reads first. Production held names that were a signal's text as written ("Instagram post: Thank
+# you! We sincerely appreciate...", '"learn golang" is a rising search query related to...') until they were retired on 2026-10-13:
+# the name fell back to the raw text whenever canonicalize failed. The readiness report (2026-10-25, M1) asked for a check.
+TREND_NAME_MAX_WORDS = 6
+_NAME_RETRY_HINT = "\n\n(Answer with 2 to 6 words that name the product or topic only. Never repeat or quote the post.)"
+
+
+def usable_trend_name(name: str | None) -> bool:
+    """1 to TREND_NAME_MAX_WORDS words, and nothing that marks a copied post: no "Label:" prefix, no quotes, no subreddit."""
+    text = (name or "").strip()
+    return bool(text) and len(text.split()) <= TREND_NAME_MAX_WORDS and ":" not in text and '"' not in text and not text.lower().startswith("r/")
+
+
+async def trend_name(raw_text: str) -> str | None:
+    """The model's title for a cluster, asked once more with a hint when the first answer is not usable; None when there is still no
+    usable title (or the model is unavailable). The caller then leaves the cluster unpromoted, to be named on a later run, rather than
+    showing clients a copied post."""
+    for prompt in (raw_text, raw_text + _NAME_RETRY_HINT):
+        try:
+            name = (await get_llm_client().canonicalize(prompt) or "").strip()
+        except Exception:  # noqa: BLE001 — the model failed or its daily limit is reached: asking again would fail the same way
+            return None
+        if usable_trend_name(name):
+            return name
+    return None
+
 
 def _cosine(a, b) -> float:
     a = np.asarray(a, dtype=np.float32)
@@ -191,6 +217,7 @@ async def _detect_trends() -> dict:
         # --- Phase C: promote clusters that clear MIN_SOURCES/MIN_SIGNALS --
         promoted = 0
         promoted_signal_count = 0
+        unnamed = 0  # clusters left for a later run: no usable name (trend_name)
         for cluster in clusters:
             # Families, not connector names — see SOURCE_FAMILIES.
             distinct_sources = distinct_source_families(s.source for s in cluster)
@@ -201,16 +228,13 @@ async def _detect_trends() -> dict:
             # cluster's own centroid.
             representative = max(cluster, key=lambda s: _cosine(s.embedding, centroid))
 
-            # §13 step 1 — canonicalize before this becomes the trend's
-            # name, rather than using the raw representative text verbatim.
-            # Best-effort: a missing/failing LLM call falls back to the raw
-            # text, same "degrade one item, don't crash the job" pattern as
-            # classify_trends below — a trend with an uncanonicalized name
-            # is still correct, just less polished.
-            try:
-                name = await get_llm_client().canonicalize(representative.raw_text)
-            except Exception:  # noqa: BLE001
-                name = representative.raw_text[:200]
+            # §13 step 1 — canonicalize before this becomes the trend's name. With no usable title (trend_name) the cluster
+            # is not promoted this run: its signals stay unclustered and are tried again next run, instead of becoming a trend
+            # named after a copied post (which is what the old fallback to the raw text produced).
+            name = await trend_name(representative.raw_text)
+            if name is None:
+                unnamed += 1
+                continue
 
             trend = Trend(
                 name=name,
@@ -238,6 +262,7 @@ async def _detect_trends() -> dict:
             "assigned_to_existing": assigned_to_existing,
             "promoted": promoted,
             "still_unclustered": sum(len(c) for c in clusters) - promoted_signal_count,
+            "unnamed": unnamed,
         }
 
 

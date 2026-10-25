@@ -2164,6 +2164,7 @@ export interface OutsideDeal extends Deal {
   where: string;
   demand: string;
   rising: boolean;
+  category: string | null; // the client's industry (the chart's, or the market idea's); null: an idea in none of them now
 }
 
 export interface Deals {

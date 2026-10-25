@@ -22,6 +22,8 @@ _SAFE_SUFFIXES = ("_ci", "_test")
 
 # The analysis a catalog upload starts (app/pipeline.py) calls the engines and paid APIs: off for every test but its own.
 settings.onboarding_pipeline_enabled = False
+# The LLM daily call limit counts in Redis (app/llm.py), which CI does not run: off for every test but its own.
+settings.llm_daily_call_limit = 0
 
 
 def _db_name(url: str) -> str:
