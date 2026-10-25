@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from app.demand_forecast import MIN_WEEKS, build_forecast, build_weeks
+from app.demand_forecast import HORIZON, MIN_WEEKS, build_forecast, build_weeks
 from app.models import ProductForecast, ProductStockout, SalesHistory
 
 
@@ -55,8 +55,8 @@ async def load_inputs(db, product_ids: list[uuid.UUID] | None = None) -> tuple[d
     return rows, stockouts
 
 
-def forecast_product(rows: dict, stockouts: dict, product_id: uuid.UUID, today: date | None = None) -> dict:
-    return build_forecast(rows.get(product_id, []), stockouts.get(product_id, []), today or today_utc())
+def forecast_product(rows: dict, stockouts: dict, product_id: uuid.UUID, today: date | None = None, horizon: int = HORIZON) -> dict:
+    return build_forecast(rows.get(product_id, []), stockouts.get(product_id, []), today or today_utc(), horizon)
 
 
 async def save_weekly_forecast(db, organization_id: uuid.UUID, product_id: uuid.UUID, result: dict, made_on: date) -> int:

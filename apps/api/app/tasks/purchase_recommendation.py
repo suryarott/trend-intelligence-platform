@@ -50,12 +50,14 @@ from __future__ import annotations
 import asyncio
 import math
 import uuid
+from statistics import NormalDist
 from datetime import datetime, timezone
 
 from sqlalchemy import delete, select
 
 from app.db import fresh_worker_session, set_tenant
 from app.market_trend import readings_for, restock_multiplier, search_keyword
+from app.demand_forecast import HORIZON
 from app.product_forecasts import forecast_product, load_inputs
 from app.purchase_orders import counted_on_order, open_orders_by_product
 from app.jobs import track_job
@@ -144,6 +146,9 @@ async def _compute_org(
     prefer_sales_rate = bool(pr_params.get("prefer_sales_rate", False))
     # v3.1+: don't multiply a sales rate by a lift it already shows (see _lift_already_in_sales).
     net_of_sales_lift = bool(pr_params.get("net_of_sales_lift", False))
+    # v3.2+: demand from the forecast's own weeks, and safety stock for a service level from its range (see _forecast_demand).
+    forecast_shape = bool(pr_params.get("forecast_shape", False))
+    service_level = pr_params.get("service_level")
 
     async with fresh_worker_session() as db:
         await set_tenant(db, organization_id)
@@ -187,7 +192,10 @@ async def _compute_org(
             # §42.1: current_stock, a weekly sales rate and lead_time_days are the three "Required" inputs — missing
             # any one means this product's purchase panel stays hidden this cycle (§42.6). The rate is the typed
             # avg_weekly_sell_through or, when there is none (or the rule prefers it), computed from their sales.
-            forecast = forecast_product(sales_rows, stockouts, inv.product_id)
+            # The days an order must cover: the cover window, plus the lead time when the rule is lead-time aware.
+            demand_weeks = trend_window_weeks + ((inv.lead_time_days or 0) / 7 if lead_time_aware else 0)
+            horizon = max(HORIZON, math.ceil(demand_weeks)) if forecast_shape else HORIZON
+            forecast = forecast_product(sales_rows, stockouts, inv.product_id, horizon=horizon)
             weekly_rate, rate_source = _choose_rate(inv.avg_weekly_sell_through, forecast, prefer_sales_rate)
             if inv.current_stock is None or weekly_rate is None or inv.lead_time_days is None:
                 skipped_incomplete += 1
@@ -195,6 +203,11 @@ async def _compute_org(
             # v3.1+: a rate from their sales already carries the lift that has happened; the uplift adds only the rest.
             lift_in_rate = _lift_already_in_sales(forecast) if net_of_sales_lift and rate_source == "sales" else 1.0
             on_order = counted_on_order(open_orders.get(inv.product_id, []), inv.stock_as_of, today)
+            # v3.2+, for a rate from sales: the forecast's own weeks and its spread (None keeps the flat rate and safety days).
+            shaped = dict(
+                forecast_total=_forecast_demand(forecast, demand_weeks) if forecast_shape and rate_source == "sales" else None,
+                safety_units=_service_safety(forecast, inv.lead_time_days / 7, float(service_level)) if service_level and rate_source == "sales" else None,
+            )
 
             mappings = (
                 (
@@ -259,7 +272,7 @@ async def _compute_org(
                 rec = _compute_recommendation(
                     inv, demand_uplift_multiplier=_net_of_lift(demand_uplift_multiplier, lift_in_rate),
                     trend_window_weeks=trend_window_weeks, trend_driven_threshold=trend_driven_threshold,
-                    lead_time_aware=lead_time_aware, weekly_rate=weekly_rate, rate_source=rate_source, on_order=on_order,
+                    lead_time_aware=lead_time_aware, weekly_rate=weekly_rate, rate_source=rate_source, on_order=on_order, **shaped,
                 )
                 await _upsert_purchase_recommendation(db, inv.product_id, trend.id, org_uuid, rec, rules_version)
                 keep.add((inv.product_id, trend.id))
@@ -277,7 +290,7 @@ async def _compute_org(
                 rec = _compute_recommendation(
                     inv, demand_uplift_multiplier=_net_of_lift(routine_uplift, lift_in_rate),
                     trend_window_weeks=trend_window_weeks, trend_driven_threshold=trend_driven_threshold,
-                    lead_time_aware=lead_time_aware, weekly_rate=weekly_rate, rate_source=rate_source, on_order=on_order,
+                    lead_time_aware=lead_time_aware, weekly_rate=weekly_rate, rate_source=rate_source, on_order=on_order, **shaped,
                 )
                 await _upsert_purchase_recommendation(db, inv.product_id, None, org_uuid, rec, rules_version)
                 keep.add((inv.product_id, None))
@@ -408,27 +421,64 @@ def _choose_rate(typed, forecast: dict | None, prefer_sales: bool) -> tuple[floa
     return None, None
 
 
+def _forecast_demand(forecast: dict | None, weeks: float) -> float | None:
+    """v3.2: the forecast's own weekly units added up over `weeks` (whole weeks, then the part of the next one; past the
+    forecast's last week its last value carries on). None without a ready forecast. Unlike one flat rate times the weeks, a
+    ramp or a slide the forecast sees is in the total."""
+    if not forecast or forecast.get("state") != "ready" or not forecast.get("forecast"):
+        return None
+    units = [float(p["units"]) for p in forecast["forecast"]]
+    total, left, i = 0.0, weeks, 0
+    while left > 0:
+        total += (units[i] if i < len(units) else units[-1]) * min(1.0, left)
+        left -= 1
+        i += 1
+    return total
+
+
+# The forecast's range is its 10th to 90th percentile: that is 2 x 1.2816 standard deviations of a normal miss.
+_P10_P90_SIGMAS = 2 * 1.2816
+
+
+def _service_safety(forecast: dict | None, lead_weeks: float, service_level: float) -> int | None:
+    """v3.2: safety stock that covers demand above the forecast `service_level` of the time, over the lead time plus the
+    week until the next review (the buy list is weekly): z x the forecast's one-week spread x sqrt(those weeks). The spread
+    comes from the forecast's own measured range for its first week (app/demand_forecast.py). None without a ready forecast,
+    so the product keeps its safety days."""
+    if not forecast or forecast.get("state") != "ready" or not forecast.get("forecast"):
+        return None
+    first = forecast["forecast"][0]
+    sigma = max(0.0, (float(first["high"]) - float(first["low"])) / _P10_P90_SIGMAS)
+    z = NormalDist().inv_cdf(min(max(service_level, 0.5), 0.999))
+    return max(0, round(z * sigma * math.sqrt(max(lead_weeks, 0) + 1)))
+
+
 def _compute_recommendation(
     inv: ProductInventory, demand_uplift_multiplier: float, trend_window_weeks: int, trend_driven_threshold: float,
     lead_time_aware: bool = False, weekly_rate: float | None = None, rate_source: str = "typed", on_order: int = 0,
+    forecast_total: float | None = None, safety_units: int | None = None,
 ) -> dict:
     """§42.2 steps 2-4. `inv` supplies current_stock/avg_weekly_sell_through/
     lead_time_days/safety_stock_days/moq — caller already checked the
     first three are non-null (§42.6). `on_order`: units already ordered and
     on the way (app/purchase_orders.py); quantity and risk both work from the
     stock position, on hand plus on order, so an order placed last week is
-    not asked for again.
+    not asked for again. `forecast_total` (v3.2): the forecast's own demand
+    over the days the order covers, used instead of rate x weeks;
+    `safety_units` (v3.2): safety stock for a service level, used instead of
+    the safety days.
     """
     current_stock = inv.current_stock + on_order
     avg_weekly_sell_through = float(weekly_rate if weekly_rate is not None else inv.avg_weekly_sell_through)
     lead_time_weeks = inv.lead_time_days / 7
-    safety_stock_units = round((inv.safety_stock_days / 7) * avg_weekly_sell_through)
+    safety_stock_units = safety_units if safety_units is not None else round((inv.safety_stock_days / 7) * avg_weekly_sell_through)
     # Lead-time aware: the order only lands lead_time_days from now, so it
     # must also cover what sells while it is on the water (order-up-to level
     # = demand over lead time + cover window + safety, minus stock on hand).
     # Otherwise the quantity covers the window alone and arrives late.
     demand_weeks = trend_window_weeks + (lead_time_weeks if lead_time_aware else 0)
-    projected_demand_units = round(avg_weekly_sell_through * demand_uplift_multiplier * demand_weeks)
+    base_demand = forecast_total if forecast_total is not None else avg_weekly_sell_through * demand_weeks
+    projected_demand_units = round(base_demand * demand_uplift_multiplier)
 
     adjusted_demand_rate = avg_weekly_sell_through * demand_uplift_multiplier
     adjusted_coverage_weeks = current_stock / adjusted_demand_rate if adjusted_demand_rate > 0 else float("inf")
