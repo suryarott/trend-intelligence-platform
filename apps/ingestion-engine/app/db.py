@@ -84,6 +84,55 @@ tracked_creators = Table(
     Column("last_tracked_on", Date),
 )
 
+# SELECT, and UPDATE on the crawl columns only (migration 0091) — the competitor store domains the Firecrawl collector may read.
+# An admin approves; this service records what it learned and may mark a store blocked, never approve one or allow stealth.
+collector_scrape_targets = Table(
+    "collector_scrape_targets",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True),
+    Column("domain", String, nullable=False),
+    Column("kind", String, nullable=False),
+    Column("status", String, nullable=False),
+    Column("allow_stealth", Boolean, nullable=False),
+    Column("product_url_pattern", Text),
+    Column("locale_path", String),
+    Column("robots_checked_at", TIMESTAMP(timezone=True)),
+    Column("robots_allows", Boolean),
+    Column("last_crawled_at", TIMESTAMP(timezone=True)),
+    Column("consecutive_failures", Integer, nullable=False),
+    Column("last_error", Text),
+    Column("blocked_at", TIMESTAMP(timezone=True)),
+    Column("crawl_cursor", JSONB),
+    Column("product_count", Integer),
+    Column("updated_at", TIMESTAMP(timezone=True)),
+)
+TARGET_ENGINE_COLUMNS = {"kind", "robots_checked_at", "robots_allows", "last_crawled_at", "consecutive_failures", "last_error", "blocked_at",
+                         "crawl_cursor", "product_count"}
+
+# INSERT-only (migration 0091) — one competitor store product per day, from app/connectors/store_catalog.py.
+competitor_product_snapshots = Table(
+    "competitor_product_snapshots",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()),
+    Column("captured_on", Date, nullable=False),
+    Column("domain", String, nullable=False),
+    Column("product_key", String, nullable=False),
+    Column("url", Text),
+    Column("title", String(300)),
+    Column("brand", String(120)),
+    Column("product_type", String(120)),
+    Column("tags", ARRAY(String), nullable=False, server_default="{}"),
+    Column("price", Numeric(12, 2)),
+    Column("compare_at_price", Numeric(12, 2)),
+    Column("currency", String(3)),
+    Column("availability", String(20)),
+    Column("rating", Numeric(3, 1)),
+    Column("reviews", Integer),
+    Column("image_url", Text),
+    Column("collector_run_id", String),
+    Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
+)
+
 # INSERT-only (migration 0061) — Amazon US listings per client phrase, from app/connectors/amazon_products.py.
 amazon_listing_snapshots = Table(
     "amazon_listing_snapshots",
@@ -521,6 +570,52 @@ async def save_creator_candidates(candidates: list[dict]) -> int:
             new += bool(result.scalar())
         await db.commit()
         return new
+
+
+async def due_store_targets(refresh_days: int, limit: int, now: datetime) -> list[dict]:
+    """Approved, not blocked stores due for a read: never read, read `refresh_days` ago or more, or an unfinished read waiting (a
+    cursor). Unfinished reads first, then the longest waiting."""
+    t = collector_scrape_targets
+    async with session() as db:
+        rows = await db.execute(
+            select(t).where(t.c.status == "approved", t.c.blocked_at.is_(None),
+                            t.c.crawl_cursor.is_not(None) | t.c.last_crawled_at.is_(None) | (t.c.last_crawled_at <= now - timedelta(days=refresh_days)))
+            .order_by(t.c.crawl_cursor.is_(None), t.c.last_crawled_at.asc().nulls_first(), t.c.domain)
+            .limit(limit)
+        )
+        return [dict(r._mapping) for r in rows]
+
+
+async def approved_store_domains() -> set[str]:
+    """Every approved store domain: the only hosts a store read may fetch or be redirected to."""
+    t = collector_scrape_targets
+    async with session() as db:
+        return set((await db.execute(select(t.c.domain).where(t.c.status == "approved"))).scalars().all())
+
+
+async def update_store_target(target_id, **values) -> None:
+    """Write what a read learned. Only the engine's own columns (migration 0091 grants no others)."""
+    unknown = set(values) - TARGET_ENGINE_COLUMNS
+    if unknown:
+        raise ValueError(f"not an engine column: {sorted(unknown)}")
+    async with session() as db:
+        await db.execute(collector_scrape_targets.update().where(collector_scrape_targets.c.id == target_id)
+                         .values(**values, updated_at=datetime.now(timezone.utc)))
+        await db.commit()
+
+
+async def known_store_products(domain: str) -> set[str]:
+    """The product keys of `domain` seen on any earlier read: a key not in it is a product new at that store."""
+    c = competitor_product_snapshots.c
+    async with session() as db:
+        return set((await db.execute(select(c.product_key).where(c.domain == domain).distinct())).scalars().all())
+
+
+async def insert_store_snapshots(rows: list[dict]) -> int:
+    """rows from connectors/store_catalog. Idempotent per (day, domain, product key): a second read the same day adds nothing."""
+    # A big Shopify store has thousands of products: chunks keep each INSERT under Postgres's 32,767-parameter limit.
+    return sum([await _insert_snapshot_rows(competitor_product_snapshots, rows[i:i + 1000], ["captured_on", "domain", "product_key"])
+                for i in range(0, len(rows), 1000)])
 
 
 async def due_creators(platform: str, refresh_days: int, limit: int, today: date) -> list[dict]:

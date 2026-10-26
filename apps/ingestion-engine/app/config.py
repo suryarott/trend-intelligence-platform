@@ -133,6 +133,22 @@ class Settings(BaseSettings):
     creator_tracking_max_per_platform: int = 150  # creators read per platform per run
 
     amazon_bestsellers_enabled: bool = False
+
+    # Competitor stores through Firecrawl Cloud (app/connectors/store_catalog.py, migration 0091). Off and zero by default.
+    # Hobby plan: 5,000 credits a month, 5 requests at a time, 100 scrapes a minute. Measured 2026-10-25: 1 credit per page, per
+    # products.json page (up to 250 products) and per map (docs/FIRECRAWL_PROBE_2026-10-25.md).
+    firecrawl_connector_enabled: bool = False
+    firecrawl_api_key: str = ""
+    firecrawl_credits_per_day: int = 0  # Hobby: 150
+    firecrawl_credits_per_month: int = 0  # Hobby: 4500, below the plan's 5,000
+    firecrawl_credit_reserve: int = 500  # stop when the account's remainingCredits falls below this
+    firecrawl_max_domains_per_run: int = 0  # Hobby: 10
+    firecrawl_max_pages_per_domain: int = 100  # product pages read per generic store per read
+    firecrawl_refresh_days: int = 6
+    firecrawl_max_consecutive_failures: int = 3
+    firecrawl_page_gap_seconds: float = 2.0  # rule 3: one request at a time per site, at least this far apart
+    firecrawl_timeout_seconds: int = 45
+    firecrawl_stealth_credits_per_page: int = 5  # what a page through the anti-bot proxy is budgeted at (unmeasured; a third party says 5)
     amazon_bestsellers_refresh_days: int = 6
     amazon_bestsellers_per_list: int = 30  # the Actor takes at most 60
     amazon_bestsellers_max_lists_per_run: int = 30  # at most about $3 a run
@@ -185,12 +201,14 @@ class Market:
     amazon_domain: str
     tiktok: bool  # TikTok is banned in India (since 2020): nothing to collect there
     news_feeds: tuple[dict, ...] = ()
+    currency: str = "USD"  # the currency competitor store prices must be in; a reading in another is dropped (2026-10-25 probe)
+    locale_tokens: tuple[str, ...] = ("/us/", "/en-us/", "/en/us/")  # an international store's pages for this market contain one of these
 
 
 MARKETS = {
     "US": Market(2840, "US", "en-US", 360, "en_US", "www.amazon.com", tiktok=True),
     # Each feed read 10+ items on 2026-10-17.
-    "IN": Market(2356, "IN", "en-IN", -330, "en_IN", "www.amazon.in", tiktok=False, news_feeds=(
+    "IN": Market(2356, "IN", "en-IN", -330, "en_IN", "www.amazon.in", tiktok=False, currency="INR", locale_tokens=("/in/", "/en-in/", "/en/in/"), news_feeds=(
         {"name": "ET Retail", "url": "https://retail.economictimes.indiatimes.com/rss/topstories"},
         {"name": "ET Retail E-commerce", "url": "https://retail.economictimes.indiatimes.com/rss/e-commerce"},
         {"name": "Inc42", "url": "https://inc42.com/feed/"},

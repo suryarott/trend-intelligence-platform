@@ -9,6 +9,7 @@ from app.rate_limit import limiter
 from app.routers import (
     admin_alerts,
     admin_creators,
+    admin_stores,
     admin_dashboard,
     admin_data_sufficiency,
     admin_forecast_rules,
@@ -87,6 +88,7 @@ app.include_router(keywords.router)
 app.include_router(sales.router)
 app.include_router(admin_dashboard.router)
 app.include_router(admin_creators.router)
+app.include_router(admin_stores.router)
 app.include_router(admin_alerts.router)
 app.include_router(admin_organizations.router)
 app.include_router(admin_trends.router)

@@ -1995,6 +1995,53 @@ export function setTrackedCreatorStatus(token: string, id: string, status: Creat
   return request<TrackedCreator>(`/admin/creators/${id}`, { method: "PATCH", token, json: { status } });
 }
 
+// --- Admin -> Stores: competitor stores read through Firecrawl (apps/api app/routers/admin_stores.py) ---
+
+export type StoreStatus = "pending" | "approved" | "rejected";
+
+export interface CompetitorStore {
+  id: string;
+  domain: string;
+  kind: "unknown" | "shopify" | "generic";
+  status: StoreStatus;
+  source: "client" | "admin";
+  allow_stealth: boolean;
+  product_url_pattern: string | null;
+  locale_path: string | null;
+  suggested_name: string | null;
+  notes: string | null;
+  robots_allows: boolean | null;
+  robots_checked_at: string | null;
+  last_crawled_at: string | null;
+  product_count: number | null;
+  consecutive_failures: number;
+  last_error: string | null;
+  blocked_at: string | null;
+  unfinished: boolean;
+  credits_30d: number;
+}
+
+export interface CompetitorStores {
+  counts: Record<StoreStatus | "blocked", number>;
+  credits_30d: number;
+  stores: CompetitorStore[];
+  competitor_names: string[];
+}
+
+export type StoreUpdate = Partial<Pick<CompetitorStore, "status" | "allow_stealth" | "product_url_pattern" | "locale_path" | "notes">> & { unblock?: boolean };
+
+export function listCompetitorStores(token: string, filters: { status?: StoreStatus } = {}) {
+  return request<CompetitorStores>(`/admin/stores${query(filters)}`, { token });
+}
+
+export function addCompetitorStore(token: string, body: { domain: string; notes?: string }) {
+  return request<CompetitorStore>("/admin/stores", { method: "POST", token, json: body });
+}
+
+export function updateCompetitorStore(token: string, id: string, body: StoreUpdate) {
+  return request<CompetitorStore>(`/admin/stores/${id}`, { method: "PATCH", token, json: body });
+}
+
 // --- products with upside in the client's industries (apps/api app/upside.py) ---
 
 export interface UpsideItem {
