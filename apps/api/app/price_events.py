@@ -22,7 +22,8 @@ from app.price_position import summarize, usable_offers
 
 UNDERCUT_MIN_PCT = 5.0  # a competitor must be at least this far below the client's price
 MARKET_MOVED_MIN_PCT = 10.0  # the median must move by at least this
-KINDS = ("undercut", "market_moved", "cheapest_gone", "market_lost", "competitor_out_of_stock", "competitor_discount")  # the last two: app/stock_checks.py, app/deals.py
+KINDS = ("undercut", "market_moved", "cheapest_gone", "market_lost", "competitor_out_of_stock", "competitor_discount",  # app/stock_checks.py, app/deals.py
+         "competitor_price_drop", "competitor_back_in_stock", "new_competitor_product")  # competitor stores, app/competitor_stores.py
 _SYMBOLS = {"USD": "$", "GBP": "£", "EUR": "€", "INR": "₹", "AUD": "A$", "CAD": "CA$"}
 
 

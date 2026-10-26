@@ -236,6 +236,11 @@ class Settings(BaseSettings):
     # ($0.002 each, probed 2026-10-14), so about $0.006 a followed product a week. Off with competitor_pricing_enabled too.
     competitor_stock_checks_enabled: bool = True
     stock_checks_per_day: int = 300
+    # Competitor stores read through Firecrawl (app/competitor_stores.py). A store product matches a client's product when its title holds
+    # this share of the product's title words; a matched product's price falling by this percent between two reads is an event. Not
+    # scoring inputs, so config rather than scoring_rules.
+    competitor_store_match_min: float = 0.6
+    competitor_store_price_drop_pct: float = 10.0
     # What the clients' catalogues ask the collectors to search (app/tasks/client_keywords.py):
     # at most this many phrases per client, and this many in the shared pool (shared
     # round-robin across clients). The DataForSEO collector takes the whole pool in one

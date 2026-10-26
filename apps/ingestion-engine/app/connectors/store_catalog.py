@@ -136,7 +136,8 @@ def parse_shopify_products(doc, domain: str, captured_on: date, run_id: str) -> 
         return None
     rows = []
     for p in products:
-        variants = [v for v in p.get("variants") or [] if money(v.get("price")) is not None]
+        # A $0 "product" is a store's content page under /products/ (Brooklinen: "Content: Waffle Throw Blanket"), not a price.
+        variants = [v for v in p.get("variants") or [] if (money(v.get("price")) or 0) > 0]
         if not p.get("id") or not variants:
             continue
         cheapest = min(variants, key=lambda v: money(v["price"]))

@@ -1907,6 +1907,8 @@ class CompetitorStockCheck(Base):
     captured_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     sellers: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str] = mapped_column(String, nullable=False, server_default="dataforseo")  # dataforseo | firecrawl (migration 0092)
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)  # the seller's own product page (firecrawl rows)
 
 
 class PriceEvent(Base):

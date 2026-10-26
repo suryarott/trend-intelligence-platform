@@ -4,6 +4,7 @@ GET  /pricing/overview                   one row per product the client follows:
 GET  /pricing/overview.csv               the same as a spreadsheet
 GET  /pricing/events                     what changed in the market (undercut, typical price moved, cheapest competitor gone, market lost)
 POST /pricing/events/{id}/acknowledge    stop highlighting one
+GET  /pricing/competitor-stores          this week at the competitor stores that matter to the client (Firecrawl, app/competitor_stores.py)
 
 The numbers are the ones on each product's price card (app/routers/pricing.py, app/price_position.py), computed here for all products
 with a handful of queries instead of three per product. Advisory only: nothing here changes a price. Tenant-scoped by row-level security;
@@ -23,11 +24,13 @@ from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
+from app.competitor_stores import approved_stores, store_matches, store_week
 from app.config import settings
 from app.csv_safe import cell
 from app.db import get_db
 from app.market_watchlist import WATCH_STATUS
-from app.models import MerchantSearchPrice, Organization, PriceEvent, Product, ProductPriceTracking
+from app.models import BusinessProfile, MerchantSearchPrice, Organization, PriceEvent, Product, ProductPriceTracking
+from app.routers.admin_stores import store_domain
 from app.price_position import MIN_OFFERS, median_change, summarize, usable_offers
 from app.pricing_markets import market_for
 
@@ -224,6 +227,34 @@ async def build_overview(db: AsyncSession, org: Organization) -> Overview:
         rows=rows,
         **base,
     )
+
+
+STORE_CARD_PRODUCTS = 20  # followed products whose matches pick the stores on the card. ponytail: one match query each, cap it
+
+
+class StoreWeek(BaseModel):
+    stores: list[str]
+    new_products: list[dict]
+    price_moves: list[dict]
+    stockouts: list[dict]
+
+
+@router.get("/competitor-stores", response_model=StoreWeek)
+async def competitor_stores(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> StoreWeek:
+    """The approved stores the client named as competitors, plus those selling products closest to the ones it follows, and what changed
+    there this week."""
+    approved = await approved_stores(db)
+    profile = await db.get(BusinessProfile, current_user.organization_id)
+    domains = {d for d in map(store_domain, (profile.competitors if profile else None) or []) if d in approved}
+    followed = (await db.execute(
+        select(Product.name).join(ProductPriceTracking, ProductPriceTracking.product_id == Product.id).where(ProductPriceTracking.status == "active")
+        .limit(STORE_CARD_PRODUCTS))).scalars().all()
+    for name in followed:
+        domains |= {m["domain"] for m in await store_matches(db, name, domains=list(approved), limit=3)}
+    return StoreWeek(**await store_week(db, sorted(domains)))
 
 
 @router.get("/overview", response_model=Overview)
