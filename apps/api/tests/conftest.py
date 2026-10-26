@@ -125,10 +125,12 @@ async def make_trend(admin_conn):
 async def asgi_app():
     """The FastAPI app for tests that call it over ASGI. Its module-level database engine
     binds its pool to the first test's event loop, and every test runs in its own loop,
-    so the pool is thrown away after each such test."""
-    from app.db import engine
+    so the pool is thrown away after each such test. The platform-admin pool too: a route using
+    get_admin_db (Admin -> Stores) otherwise leaves it on a dead loop, and the next admin route fails."""
+    from app.db import admin_engine, engine
     from app.main import app
 
     yield app
     await engine.dispose()
+    await admin_engine.dispose()
 
