@@ -2054,6 +2054,7 @@ export interface CompetitorStore {
   status: StoreStatus;
   source: "client" | "admin";
   allow_stealth: boolean;
+  use_llm: boolean; // read its product pages by Firecrawl's AI extraction (5 credits a page)
   product_url_pattern: string | null;
   locale_path: string | null;
   suggested_name: string | null;
@@ -2072,11 +2073,13 @@ export interface CompetitorStore {
 export interface CompetitorStores {
   counts: Record<StoreStatus | "blocked", number>;
   credits_30d: number;
+  credits_this_month: number;
+  budget_stops: { this_month: number; last_month: number }; // runs the month credit budget stopped
   stores: CompetitorStore[];
   competitor_names: string[];
 }
 
-export type StoreUpdate = Partial<Pick<CompetitorStore, "status" | "allow_stealth" | "product_url_pattern" | "locale_path" | "notes">> & { unblock?: boolean };
+export type StoreUpdate = Partial<Pick<CompetitorStore, "status" | "allow_stealth" | "use_llm" | "product_url_pattern" | "locale_path" | "notes">> & { unblock?: boolean };
 
 export function listCompetitorStores(token: string, filters: { status?: StoreStatus } = {}) {
   return request<CompetitorStores>(`/admin/stores${query(filters)}`, { token });

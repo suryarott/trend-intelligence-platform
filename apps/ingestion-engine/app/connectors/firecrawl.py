@@ -33,6 +33,7 @@ class Page:
     credits: int  # what Firecrawl charged for this call
     proxy_used: str | None
     error: str | None = None
+    json: dict | None = None  # the AI extraction's answer (extract_product), None for a plain scrape
 
 
 def _headers() -> dict:
@@ -61,6 +62,36 @@ async def scrape(client: httpx.AsyncClient, url: str, stealth: bool = False) -> 
     return Page(status=meta.get("statusCode"), final_url=meta.get("url") or meta.get("sourceURL"), html=data.get("rawHtml") or "",
                 credits=int(meta.get("creditsUsed") or (1 if body.get("success") else 0)), proxy_used=meta.get("proxyUsed"),
                 error=None if body.get("success") else str(body.get("error") or "failed")[:200])
+
+
+PRODUCT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"}, "brand": {"type": "string"}, "sku": {"type": "string"},
+        "price": {"type": "number", "description": "the current selling price of the main product, without currency symbol"},
+        "currency": {"type": "string", "description": "ISO 4217 code, e.g. USD"},
+        "availability": {"type": "string", "enum": ["in_stock", "out_of_stock", "preorder", "unknown"]},
+    },
+    "required": ["name", "price"],
+}
+
+
+async def extract_product(client: httpx.AsyncClient, url: str, stealth: bool = False) -> Page:
+    """One product page read by Firecrawl's AI extraction (the JSON format: 5 credits a page by its billing page, measured in creditsUsed),
+    for a store whose pages carry no JSON-LD or OpenGraph price. Only short facts come back, never the page."""
+    response = await client.post(f"{API}/scrape", headers=_headers(), timeout=settings.firecrawl_timeout_seconds + 30, json={
+        "url": url, "formats": [{"type": "json", "schema": PRODUCT_SCHEMA,
+                                 "prompt": "The main product on this page: its name, brand, SKU, current price, currency and stock. Leave out anything not on the page."}],
+        "onlyMainContent": True, "blockAds": True, "proxy": "auto" if stealth else "basic", "maxAge": MAX_AGE_MS,
+        "timeout": settings.firecrawl_timeout_seconds * 1000, "location": {"country": MARKET.google_geo},
+    })
+    body = _check(response)
+    data = body.get("data") or {}
+    meta = data.get("metadata") or {}
+    return Page(status=meta.get("statusCode"), final_url=meta.get("url") or meta.get("sourceURL"), html="",
+                credits=int(meta.get("creditsUsed") or (settings.firecrawl_llm_credits_per_page if body.get("success") else 0)),
+                proxy_used=meta.get("proxyUsed"), error=None if body.get("success") else str(body.get("error") or "failed")[:200],
+                json=data.get("json") if isinstance(data.get("json"), dict) else None)
 
 
 async def map_site(client: httpx.AsyncClient, url: str, limit: int = 5000) -> list[str]:

@@ -46,7 +46,8 @@ export default function AdminStoresPage() {
   const { session, ready } = useRequireSession({ adminOnly: true });
   const token = session?.accessToken;
   const [status, setStatus] = useState<StoreStatus>("pending");
-  const [data, setData] = useState<{ stores: CompetitorStore[]; counts: Record<string, number>; credits: number; names: string[] }>({ stores: [], counts: {}, credits: 0, names: [] });
+  const [data, setData] = useState<{ stores: CompetitorStore[]; counts: Record<string, number>; credits: number; month: number; stops: { this_month: number; last_month: number }; names: string[] }>(
+    { stores: [], counts: {}, credits: 0, month: 0, stops: { this_month: 0, last_month: 0 }, names: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -58,7 +59,7 @@ export default function AdminStoresPage() {
     setLoading(true);
     try {
       const res = await listCompetitorStores(token, { status });
-      setData({ stores: res.stores, counts: res.counts, credits: res.credits_30d, names: res.competitor_names });
+      setData({ stores: res.stores, counts: res.counts, credits: res.credits_30d, month: res.credits_this_month, stops: res.budget_stops, names: res.competitor_names });
       setError(null);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not load the stores.");
@@ -114,7 +115,13 @@ export default function AdminStoresPage() {
             costs about 1 credit per 250 products, any other store about 1 credit per product page (up to 100).
           </p>
           <p className="mt-2 text-xs text-white/60">Firecrawl credits used in the last 30 days: <span className="font-mono text-white">{count(data.credits)}</span>
+            {" "}· this month: <span className="font-mono text-white">{count(data.month)}</span>
             {data.counts.blocked ? <> · <span className="text-rose-300">{data.counts.blocked} approved store(s) dropped</span></> : null}</p>
+          <p className="mt-1 text-xs text-white/50">
+            Runs stopped by the month credit budget: this month <span className="font-mono text-white">{data.stops.this_month}</span>, last month{" "}
+            <span className="font-mono text-white">{data.stops.last_month}</span>.
+            {data.stops.this_month > 0 && data.stops.last_month > 0 ? <span className="text-amber-300"> Two months in a row: time to weigh a bigger Firecrawl plan, after reading big stores less often.</span> : null}
+          </p>
         </div>
 
         <GlassCard className="p-5">
@@ -158,7 +165,7 @@ export default function AdminStoresPage() {
                   <tr key={s.id} className="border-t border-white/[0.06] align-top">
                     <td className="px-4 py-3">
                       <a href={`https://${s.domain}`} target="_blank" rel="noopener noreferrer" className="font-medium text-white hover:text-teal-200">{s.domain} <ExternalLink className="inline h-3 w-3" /></a>
-                      <div className="text-[11px] text-white/40">{KIND[s.kind]} · {s.source === "admin" ? "added by an admin" : "a client's competitor"}{s.allow_stealth ? " · anti-bot proxy allowed" : ""}</div>
+                      <div className="text-[11px] text-white/40">{KIND[s.kind]} · {s.source === "admin" ? "added by an admin" : "a client's competitor"}{s.allow_stealth ? " · anti-bot proxy allowed" : ""}{s.use_llm ? " · AI extraction" : ""}</div>
                       {s.status === "approved" && <StoreSettings store={s} busy={busy === s.id} save={(body) => save(s, body)} />}
                     </td>
                     <td className="px-4 py-3 font-mono text-white/80">{s.product_count == null ? "—" : count(s.product_count)}</td>
@@ -170,6 +177,11 @@ export default function AdminStoresPage() {
                         {s.status !== "approved" && <button type="button" disabled={busy === s.id} onClick={() => void save(s, { status: "approved" })} aria-label={`Approve ${s.domain}`} className="inline-flex items-center gap-1 rounded-md border border-teal-400/30 px-2 py-1 text-xs text-teal-200 disabled:opacity-40"><Check className="h-3.5 w-3.5" /> Approve</button>}
                         {s.status !== "rejected" && <button type="button" disabled={busy === s.id} onClick={() => void save(s, { status: "rejected" })} aria-label={`Reject ${s.domain}`} className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2 py-1 text-xs text-white/55 disabled:opacity-40"><X className="h-3.5 w-3.5" /> Reject</button>}
                         {s.blocked_at && <button type="button" disabled={busy === s.id} onClick={() => void save(s, { unblock: true })} aria-label={`Unblock ${s.domain}`} className="inline-flex items-center gap-1 rounded-md border border-amber-400/30 px-2 py-1 text-xs text-amber-200 disabled:opacity-40"><RotateCcw className="h-3.5 w-3.5" /> Unblock</button>}
+                        {s.status === "approved" && (
+                          <button type="button" disabled={busy === s.id} onClick={() => void save(s, { use_llm: !s.use_llm })} aria-label={`${s.use_llm ? "Stop" : "Use"} AI extraction for ${s.domain}`} title="For a store whose pages carry no structured price: Firecrawl's AI reads each page (5 credits a page, capped per day)" className="rounded-md border border-white/10 px-2 py-1 text-xs text-white/55 disabled:opacity-40">
+                            {s.use_llm ? "Stop AI extraction" : "Use AI extraction"}
+                          </button>
+                        )}
                         {s.status === "approved" && (
                           <button type="button" disabled={busy === s.id} onClick={() => void save(s, { allow_stealth: !s.allow_stealth })} aria-label={`${s.allow_stealth ? "Stop" : "Allow"} the anti-bot proxy for ${s.domain}`} title="Firecrawl's dearer proxy for a store that blocks ordinary reads" className="rounded-md border border-white/10 px-2 py-1 text-xs text-white/55 disabled:opacity-40">
                             {s.allow_stealth ? "Stop anti-bot proxy" : "Allow anti-bot proxy"}

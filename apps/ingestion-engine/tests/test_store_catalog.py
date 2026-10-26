@@ -120,6 +120,7 @@ class FakeFirecrawl:
     def __init__(self, pages=None, links=(), credits_left=5000, charge=1):
         self.pages, self.links, self.left, self.charge = dict(pages or {}), list(links), credits_left, charge
         self.calls: list[tuple[str, dict]] = []
+        self.extracted: dict[str, dict] = {}
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         assert request.headers["authorization"] == "Bearer test-key"
@@ -131,6 +132,10 @@ class FakeFirecrawl:
         if path.endswith("/map"):
             self.left -= 1
             return httpx.Response(200, json={"success": True, "links": [{"url": u} for u in self.links]})
+        if isinstance(body["formats"][0], dict):  # AI extraction: 5 credits, the answer in data.json
+            self.left -= 5
+            extracted = self.extracted.get(body["url"])
+            return httpx.Response(200, json={"success": True, "data": {"json": extracted, "metadata": {"statusCode": 200 if extracted else 404, "url": body["url"], "creditsUsed": 5}}})
         page = self.pages.get(body["url"], (404, "<html>Not found</html>" + "x" * 30000))
         status, html = page[:2]
         final = page[2] if len(page) > 2 else body["url"]
@@ -150,7 +155,7 @@ class FakeStore:
         self.signals: list[dict] = []
         self.budget: dict[str, int] = {}
 
-    async def due(self, refresh_days, limit, now):
+    async def due(self, refresh_days, limit, now, generic_refresh_days=None):
         return [dict(t) for t in self.targets.values() if t["status"] == "approved" and not t["blocked_at"]][:limit]
 
     async def approved(self):
@@ -188,7 +193,7 @@ def sc_db_columns():
 def target(domain="allbirds.com", **over):
     return {"id": domain, "domain": domain, "kind": "unknown", "status": "approved", "allow_stealth": False, "product_url_pattern": None,
             "locale_path": None, "last_crawled_at": None, "consecutive_failures": 0, "blocked_at": None, "crawl_cursor": None,
-            "catalogue_complete": False, **over}
+            "catalogue_complete": False, "use_llm": False, **over}
 
 
 @pytest.fixture
@@ -438,6 +443,57 @@ def test_the_pages_of_one_store_are_read_at_least_the_gap_apart(run, monkeypatch
     monkeypatch.setattr(sc.asyncio, "sleep", sleep)
     run(FakeFirecrawl(shopify_site(pages=1)), FakeStore([target()]))
     assert len(sleeps) == 2 and all(0 < s <= 0.05 for s in sleeps)  # 3 calls, 2 waits
+
+
+def test_ai_extraction_gives_a_row_only_with_a_positive_price():
+    row = sc.parse_extracted({"name": "Crutchfield Speaker", "price": 349.99, "currency": "usd", "availability": "in_stock", "sku": "CR-1"},
+                             "https://crutchfield.com/p_1/x.html", "crutchfield.com", DAY, "r")
+    assert (row["product_key"], row["price"], row["currency"], row["availability"]) == ("sku:CR-1", Decimal("349.99"), "USD", "in_stock")
+    assert sc.parse_extracted({"name": "x", "price": 0}, "https://a.com/p/1", "a.com", DAY, "r") is None
+    assert sc.parse_extracted({"name": "x", "availability": "maybe", "price": "12.5"}, "https://a.com/p/1", "a.com", DAY, "r")["availability"] == "unknown"
+    assert sc.parse_extracted(None, "https://a.com/p/1", "a.com", DAY, "r") is None
+
+
+def test_a_store_flagged_for_ai_extraction_is_read_only_that_way_up_to_the_daily_page_cap(run, monkeypatch):
+    links = [f"https://crutchfield.com/p/{n}" for n in range(3)]
+    fake = FakeFirecrawl({"https://crutchfield.com/robots.txt": ROBOTS_OK}, links=links)
+    fake.extracted = {u: {"name": f"Speaker {n}", "price": 100 + n, "currency": "USD", "availability": "in_stock"} for n, u in enumerate(links)}
+    store = FakeStore([target("crutchfield.com", use_llm=True)])
+    monkeypatch.setattr(settings, "firecrawl_llm_pages_per_day", 2)
+    result = run(fake, store)
+    summary = result["domains"]["crutchfield.com"]
+    assert (summary["llm_pages"], summary["products"], summary["finished"]) == (2, 2, False)  # the third page waits for tomorrow's cap
+    assert summary["credits"] == 1 + 1 + 1 + 2 * 5  # robots.txt, products.json, map, two AI pages at 5
+    assert [b["url"] for k, b in fake.calls if k == "scrape" and isinstance(b["formats"][0], dict)] == links[:2]  # no plain scrape first
+    assert store.targets["crutchfield.com"]["crawl_cursor"]["urls"] == links[2:]
+
+
+def test_a_store_flagged_for_ai_extraction_waits_without_any_call_while_the_cap_is_zero(run):
+    fake, store = FakeFirecrawl(), FakeStore([target("crutchfield.com", use_llm=True)])
+    result = run(fake, store)
+    assert result == {"due": 0, "waiting_for_llm_pages": ["crutchfield.com"]} and fake.calls == []
+
+
+def test_stores_are_read_in_parallel_lanes_but_each_store_one_request_at_a_time(run, monkeypatch):
+    monkeypatch.setattr(settings, "firecrawl_max_parallel_domains", 3)
+    domains = ["a1.com", "a2.com", "a3.com"]
+    fake = FakeFirecrawl({k: v for d in domains for k, v in shopify_site(d, 2).items()})
+    sync_handler, flight, peak = fake.handler, {}, {"all": 0, "per_store": 0}
+
+    async def slow(request):
+        if not request.url.path.endswith("/scrape"):
+            return sync_handler(request)
+        host = json.loads(request.content)["url"].split("/")[2]
+        flight[host] = flight.get(host, 0) + 1
+        peak["all"] = max(peak["all"], sum(flight.values()))
+        peak["per_store"] = max(peak["per_store"], flight[host])
+        await asyncio.sleep(0.02)
+        flight[host] -= 1
+        return sync_handler(request)
+    fake.handler = slow
+    result = run(fake, FakeStore([target(d) for d in domains]))
+    assert all(result["domains"][d]["finished"] for d in domains) and result["inserted"] == 12
+    assert peak["all"] >= 2 and peak["per_store"] == 1
 
 
 # --- the task's stops --------------------------------------------------------------------------------------------------------
