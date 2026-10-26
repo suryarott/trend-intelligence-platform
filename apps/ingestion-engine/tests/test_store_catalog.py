@@ -52,7 +52,8 @@ def test_a_shopify_product_is_one_row_at_its_cheapest_variant_in_stock_when_any_
 
 
 def test_shopify_products_without_an_id_or_a_price_are_skipped_and_a_non_catalogue_is_none():
-    rows = sc.parse_shopify_products({"products": [shopify_product(pid=None), shopify_product(pid=2, variants=[{"price": None}]), shopify_product(pid=3)]}, "a.com", DAY, "r")
+    rows = sc.parse_shopify_products({"products": [shopify_product(pid=None), shopify_product(pid=2, variants=[{"price": None}]), shopify_product(pid=3),
+                                                   shopify_product(pid=4, title="Content: Waffle Throw Blanket", variants=[{"price": "0.00", "available": True}])]}, "a.com", DAY, "r")
     assert [r["product_key"] for r in rows] == ["shopify:3"]
     assert sc.parse_shopify_products({"error": "Not Found"}, "a.com", DAY, "r") is None
     assert sc.parse_shopify_products(None, "a.com", DAY, "r") is None

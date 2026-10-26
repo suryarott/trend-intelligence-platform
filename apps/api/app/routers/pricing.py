@@ -1,6 +1,7 @@
 """Competitor pricing — where a product's price sits among similar offers on Google Shopping.
 
 GET    /products/{id}/price-position   the latest comparison (any signed-in user)
+GET    /products/{id}/store-matches    the approved competitor stores' products closest to it (Firecrawl, app/competitor_stores.py)
 POST   /products/{id}/price-tracking   start following the product's market (editors)
 DELETE /products/{id}/price-tracking   stop
 
@@ -20,6 +21,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
+from app.competitor_stores import store_matches
 from app.config import settings
 from app.connectors.dataforseo_merchant import MerchantAPIError, MerchantNotConfiguredError
 from app.db import get_db
@@ -34,6 +36,30 @@ router = APIRouter(prefix="/products", tags=["pricing"])
 
 HISTORY_READINGS = 26  # about six months of weekly readings
 CHEAPEST_SHOWN = 10
+
+
+class StoreMatch(BaseModel):
+    domain: str
+    title: str | None
+    url: str | None
+    price: float | None
+    compare_at_price: float | None
+    currency: str | None  # None for a Shopify store (its product list carries no currency): the market's currency
+    availability: str | None
+    image_url: str | None
+    captured_on: str
+    previous_price: float | None
+    previous_availability: str | None
+    previous_on: str | None
+    match: float  # share of the product's title words in the store product's title
+
+
+def _store_match(m: dict) -> StoreMatch:
+    num = lambda v: float(v) if v is not None else None  # noqa: E731
+    return StoreMatch(domain=m["domain"], title=m["title"], url=m["url"], price=num(m["price"]), compare_at_price=num(m["compare_at_price"]),
+                      currency=m["currency"], availability=m["availability"], image_url=m["image_url"], captured_on=str(m["captured_on"]),
+                      previous_price=num(m["previous_price"]), previous_availability=m["previous_availability"],
+                      previous_on=str(m["previous_on"]) if m["previous_on"] else None, match=m["match"])
 
 
 class PricePositionResponse(BaseModel):
@@ -146,6 +172,17 @@ async def get_price_position(
     product = await _product(db, product_id)
     org = await db.get(Organization, current_user.organization_id)
     return await _build(db, product, org)
+
+
+@router.get("/{product_id}/store-matches", response_model=list[StoreMatch])
+async def get_store_matches(
+    product_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[StoreMatch]:
+    """Competitor store products whose titles hold most of this product's title words, best first, from the stores' own pages."""
+    product = await _product(db, product_id)
+    return [_store_match(m) for m in await store_matches(db, product.name, limit=5)]
 
 
 @router.post("/{product_id}/price-tracking", response_model=PricePositionResponse)

@@ -26,6 +26,9 @@ export const EVENT_LABEL: Record<PriceEventKind, string> = {
   market_lost: "Market lost",
   competitor_out_of_stock: "Competitor out of stock",
   competitor_discount: "Competitor discount",
+  competitor_price_drop: "Competitor store price cut",
+  competitor_back_in_stock: "Competitor back in stock",
+  new_competitor_product: "New at a competitor store",
 };
 
 const CONFIDENCE: Record<string, string> = { high: "high confidence", medium: "medium confidence", low: "low confidence" };

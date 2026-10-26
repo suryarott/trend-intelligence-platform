@@ -1935,7 +1935,8 @@ export interface PricingOverview {
   rows: PricingRow[];
 }
 
-export type PriceEventKind = "undercut" | "market_moved" | "cheapest_gone" | "market_lost" | "competitor_out_of_stock" | "competitor_discount";
+export type PriceEventKind = "undercut" | "market_moved" | "cheapest_gone" | "market_lost" | "competitor_out_of_stock" | "competitor_discount"
+  | "competitor_price_drop" | "competitor_back_in_stock" | "new_competitor_product";
 
 export interface PriceEvent {
   id: string;
@@ -1993,6 +1994,53 @@ export function addTrackedCreator(token: string, body: { platform: CreatorPlatfo
 
 export function setTrackedCreatorStatus(token: string, id: string, status: CreatorStatus) {
   return request<TrackedCreator>(`/admin/creators/${id}`, { method: "PATCH", token, json: { status } });
+}
+
+// --- competitor stores read through Firecrawl, client side (apps/api app/competitor_stores.py) ---
+
+export interface StoreMatch {
+  domain: string;
+  title: string | null;
+  url: string | null;
+  price: number | null;
+  compare_at_price: number | null;
+  currency: string | null; // null for a Shopify store: its product list carries no currency
+  availability: string | null;
+  image_url: string | null;
+  captured_on: string;
+  previous_price: number | null;
+  previous_availability: string | null;
+  previous_on: string | null;
+  match: number;
+}
+
+export interface StoreWeekItem {
+  domain: string;
+  product_key: string;
+  url: string | null;
+  title: string | null;
+  price: number | null;
+  currency: string | null;
+  availability: string | null;
+  captured_on: string;
+  previous_price: number | null;
+  previous_on: string | null;
+  change_pct?: number;
+}
+
+export interface StoreWeek {
+  stores: string[];
+  new_products: { domain: string; url: string | null; title: string; price: string | null; seen_on: string }[];
+  price_moves: StoreWeekItem[];
+  stockouts: StoreWeekItem[];
+}
+
+export function getStoreMatches(token: string, productId: string) {
+  return request<StoreMatch[]>(`/products/${productId}/store-matches`, { token });
+}
+
+export function getCompetitorStoreWeek(token: string) {
+  return request<StoreWeek>("/pricing/competitor-stores", { token });
 }
 
 // --- Admin -> Stores: competitor stores read through Firecrawl (apps/api app/routers/admin_stores.py) ---

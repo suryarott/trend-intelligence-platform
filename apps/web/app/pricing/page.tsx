@@ -3,6 +3,7 @@
 import React from "react";
 import { Tag } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { CompetitorStoresCard } from "@/components/CompetitorStores";
 import { PricingOverview } from "@/components/PricingOverview";
 import { useRequireSession } from "@/lib/session";
 
@@ -24,6 +25,7 @@ export default function PricingPage() {
             competitor undercuts you or the typical price moves.
           </p>
         </div>
+        <CompetitorStoresCard token={session.accessToken} />
         <PricingOverview token={session.accessToken} role={session.role} />
       </div>
     </AppShell>
