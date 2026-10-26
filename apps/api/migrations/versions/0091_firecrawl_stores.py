@@ -32,7 +32,7 @@ depends_on: Union[str, Sequence[str], None] = None
 INGESTION_ROLE = "app_ingestion"
 # What the engine may change on a target: what it learned while reading, never the admin's decisions.
 ENGINE_COLUMNS = ("kind", "robots_checked_at", "robots_allows", "last_crawled_at", "consecutive_failures", "last_error", "blocked_at",
-                  "crawl_cursor", "product_count", "updated_at")
+                  "crawl_cursor", "product_count", "catalogue_complete", "updated_at")
 
 
 def upgrade() -> None:
@@ -56,6 +56,8 @@ def upgrade() -> None:
         sa.Column("blocked_at", sa.TIMESTAMP(timezone=True), nullable=True),
         sa.Column("crawl_cursor", postgresql.JSONB, nullable=True),  # where an unfinished read resumes
         sa.Column("product_count", sa.Integer, nullable=True),
+        # The last finished read saw the whole catalogue (not capped, nothing refused): only then can a product be "new at" the store.
+        sa.Column("catalogue_complete", sa.Boolean, nullable=False, server_default="false"),
         sa.Column("added_at", sa.TIMESTAMP(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column("updated_at", sa.TIMESTAMP(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.CheckConstraint("domain = lower(domain) AND domain !~ '[/:@ ]'", name="ck_scrape_targets_domain"),

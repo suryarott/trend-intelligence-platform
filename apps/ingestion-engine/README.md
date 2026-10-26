@@ -38,8 +38,9 @@ buyers say" on the Discover page and deletes the text (`docs/SENTIMENT_PLAN.md`)
 competitor stores (Admin → Stores, migration 0091) through Firecrawl Cloud, each about weekly: robots.txt first, then a Shopify store's
 `/products.json` 250 products a page (1 credit a page), or any other store's product pages from its site map (1 credit a page), at most
 `FIRECRAWL_MAX_PAGES_PER_DOMAIN` pages a store (a bigger catalogue is read up to the cap: the 2026-10-26 live check found gymshark.com
-with 7,000+ products, 29+ pages), prices from JSON-LD or OpenGraph. One snapshot row per product per day; a product new at a store (after
-its first, baseline read) becomes one `firecrawl_store` signal. Pages of one store are read one at a time, `FIRECRAWL_PAGE_GAP_SECONDS`
+with 7,000+ products, 29+ pages), prices from JSON-LD or OpenGraph. One snapshot row per product per day. A product new at a store becomes one `firecrawl_store`
+signal, but only when that read and the store's previous one each saw the whole catalogue (`catalogue_complete`: not capped,
+nothing refused or lost): a page missing from a sample is not a new product. Pages of one store are read one at a time, `FIRECRAWL_PAGE_GAP_SECONDS`
 apart; a store that blocks three times is dropped until an admin unblocks it.
 
 Settings (all off or zero by default, so nothing is spent until set): `FIRECRAWL_CONNECTOR_ENABLED`, `FIRECRAWL_API_KEY`,

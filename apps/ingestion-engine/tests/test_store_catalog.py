@@ -186,7 +186,8 @@ def sc_db_columns():
 
 def target(domain="allbirds.com", **over):
     return {"id": domain, "domain": domain, "kind": "unknown", "status": "approved", "allow_stealth": False, "product_url_pattern": None,
-            "locale_path": None, "last_crawled_at": None, "consecutive_failures": 0, "blocked_at": None, "crawl_cursor": None, **over}
+            "locale_path": None, "last_crawled_at": None, "consecutive_failures": 0, "blocked_at": None, "crawl_cursor": None,
+            "catalogue_complete": False, **over}
 
 
 @pytest.fixture
@@ -230,6 +231,7 @@ def test_a_shopify_store_is_read_page_by_page_with_the_basic_proxy_and_its_real_
     assert fake.scraped() == ["https://allbirds.com/robots.txt"] + [f"https://allbirds.com/products.json?limit=250&page={n}" for n in (1, 2, 3)]
     assert {b["proxy"] for _, b in fake.calls} == {"basic"}
     assert result["credits_used"] == 4 and result["domains"]["allbirds.com"]["credits"] == 4 and result["remaining_credits"] == 4996
+    assert result["credits_at_start"] - result["remaining_credits"] == result["credits_used"]
     assert result["inserted"] == 4 and result["new_product_signals"] == 0  # a store's first read is its baseline
     t = store.targets["allbirds.com"]
     assert (t["kind"], t["product_count"], t["crawl_cursor"], t["robots_allows"], t["consecutive_failures"]) == ("shopify", 4, None, True, 0)
@@ -256,6 +258,24 @@ def asyncio_run_next_day(run, fake, store):
         return run(fake, store)
     finally:
         DAY = saved
+
+
+def test_new_at_needs_two_whole_catalogue_reads_so_a_bigger_sample_makes_no_signals(run, monkeypatch):
+    links = [f"https://acme.com/p/{n}" for n in range(6)]
+    site = {"https://acme.com/robots.txt": ROBOTS_OK, **{u: (200, ld_page({"price": "5", "priceCurrency": "USD"}, sku=f"S{n}")) for n, u in enumerate(links)}}
+    fake, store = FakeFirecrawl(site, links=links), FakeStore([target("acme.com")])
+    monkeypatch.setattr(settings, "firecrawl_max_pages_per_domain", 2)
+    run(fake, store)
+    assert store.targets["acme.com"]["catalogue_complete"] is False  # 6 product pages, 2 read: a sample
+    monkeypatch.setattr(settings, "firecrawl_max_pages_per_domain", 10)
+    store.targets["acme.com"]["last_crawled_at"] = datetime(2026, 10, 18, tzinfo=timezone.utc)
+    result = asyncio_run_next_day(run, fake, store)
+    assert result["new_product_signals"] == 0 and store.targets["acme.com"]["catalogue_complete"] is True  # 4 unseen pages, not 4 new products
+    fake.links.append("https://acme.com/p/new")
+    fake.pages["https://acme.com/p/new"] = (200, ld_page({"price": "7", "priceCurrency": "USD"}, name="Fresh Thing", sku="NEW"))
+    store.targets["acme.com"]["last_crawled_at"] = datetime(2026, 10, 18, tzinfo=timezone.utc)
+    result = asyncio_run_next_day(run, fake, store)
+    assert result["new_product_signals"] == 1 and store.signals[0]["external_id"] == "acme.com:sku:NEW"
 
 
 def test_the_anti_bot_proxy_is_sent_only_for_a_store_an_admin_allowed(run):
@@ -322,6 +342,59 @@ def test_a_store_that_blocks_is_counted_then_dropped_at_the_threshold(run):
     assert t["consecutive_failures"] == 3 and t["blocked_at"] is not None and "blocked" in t["last_error"]
     fake.calls.clear()
     assert run(fake, store) == {"due": 0} and fake.calls == []  # dropped: never read again until an admin unblocks it
+
+
+def test_a_bot_wall_on_products_json_falls_back_to_the_product_pages(run):
+    # Probe 2026-10-25: rei.com answered products.json with a bot page while its product pages read fine.
+    site = {"https://rei.com/robots.txt": ROBOTS_OK, "https://rei.com/products.json?limit=250&page=1": (200, "<html>Pardon Our Interruption</html>"),
+            "https://rei.com/p/tent": (200, ld_page({"price": "199", "priceCurrency": "USD"}, sku="T1"))}
+    fake, store = FakeFirecrawl(site, links=["https://rei.com/p/tent"]), FakeStore([target("rei.com")])
+    result = run(fake, store)
+    assert result["domains"]["rei.com"]["kind"] == "generic" and result["inserted"] == 1
+    assert store.targets["rei.com"]["consecutive_failures"] == 0  # some products were read: not a failed read
+
+
+def test_a_store_refusing_its_product_pages_stops_after_three_in_a_row(run):
+    links = [f"https://acme.com/p/{n}" for n in range(10)]
+    site = {"https://acme.com/robots.txt": ROBOTS_OK, **{u: (403, "<html>Access Denied</html>") for u in links}}
+    fake, store = FakeFirecrawl(site, links=links), FakeStore([target("acme.com")])
+    result = run(fake, store)
+    assert result["domains"]["acme.com"]["pages"] == 5  # robots.txt, products.json, then 3 refused product pages
+    assert store.targets["acme.com"]["consecutive_failures"] == 1
+
+
+def test_a_dropped_connection_skips_that_page_and_the_run_goes_on(run):
+    links = ["https://acme.com/p/1", "https://acme.com/p/2"]
+    site = {"https://acme.com/robots.txt": ROBOTS_OK, links[1]: (200, ld_page({"price": "5", "priceCurrency": "USD"}, sku="B"))}
+    fake = FakeFirecrawl(site, links=links)
+    handler = fake.handler
+
+    def flaky(request):
+        if request.url.path.endswith("/scrape") and json.loads(request.content)["url"] == links[0]:
+            raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+        return handler(request)
+    fake.handler = flaky
+    store = FakeStore([target("acme.com")])
+    result = run(fake, store)
+    assert result["domains"]["acme.com"]["network_errors"] == 1 and result["inserted"] == 1 and result["stopped"] is None
+
+
+def test_a_failed_site_map_call_leaves_the_store_for_the_next_run_without_a_failure(run):
+    site = {"https://acme.com/robots.txt": ROBOTS_OK}
+    fake = FakeFirecrawl(site)
+    handler = fake.handler
+
+    def no_dns(request):
+        if request.url.path.endswith("/map"):
+            raise httpx.ConnectError("[Errno -5] No address associated with hostname")
+        return handler(request)
+    fake.handler = no_dns
+    store = FakeStore([target("acme.com"), target("wildone.com")])
+    fake.pages.update(shopify_site("wildone.com", 1))
+    result = run(fake, store)
+    t = store.targets["acme.com"]
+    assert result["domains"]["acme.com"]["network_errors"] == 1 and t["consecutive_failures"] == 0 and t["last_crawled_at"] is None
+    assert result["domains"]["wildone.com"]["finished"] is True  # the run went on to the next store
 
 
 def test_a_redirect_to_a_store_that_is_not_approved_is_refused(run):

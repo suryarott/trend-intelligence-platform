@@ -102,12 +102,13 @@ collector_scrape_targets = Table(
     Column("consecutive_failures", Integer, nullable=False),
     Column("last_error", Text),
     Column("blocked_at", TIMESTAMP(timezone=True)),
-    Column("crawl_cursor", JSONB),
+    Column("crawl_cursor", JSONB(none_as_null=True)),  # None must be SQL NULL: a JSON null would keep a finished store "unfinished" (due every run)
     Column("product_count", Integer),
+    Column("catalogue_complete", Boolean, nullable=False),
     Column("updated_at", TIMESTAMP(timezone=True)),
 )
 TARGET_ENGINE_COLUMNS = {"kind", "robots_checked_at", "robots_allows", "last_crawled_at", "consecutive_failures", "last_error", "blocked_at",
-                         "crawl_cursor", "product_count"}
+                         "crawl_cursor", "product_count", "catalogue_complete"}
 
 # INSERT-only (migration 0091) — one competitor store product per day, from app/connectors/store_catalog.py.
 competitor_product_snapshots = Table(

@@ -2024,8 +2024,9 @@ class CollectorScrapeTarget(Base):
     consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     blocked_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
-    crawl_cursor: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    crawl_cursor: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     product_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    catalogue_complete: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     added_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 

@@ -53,6 +53,7 @@ DEFAULT_PRODUCT_PATTERN = re.compile(r"/(products?|p|item)/[^/?#]+", re.I)
 BOT_PAGE = re.compile(r"captcha|access denied|pardon our interruption|robot or human|are you a human|verify you are human|px-captcha|"
                       r"cf-chl|incapsula|request unsuccessful", re.I)
 BLOCK_STATUSES = {403, 429, 503}
+BLOCKED_PAGES_STOP = 3  # product pages refused in a row before a read gives up on the store
 AVAILABILITY = {"instock": "in_stock", "limitedavailability": "in_stock", "onlineonly": "in_stock", "outofstock": "out_of_stock",
                 "soldout": "out_of_stock", "discontinued": "out_of_stock", "preorder": "preorder", "backorder": "preorder", "presale": "preorder"}
 
@@ -331,6 +332,12 @@ class StoreResult:
     stopped: str | None = None  # a budget or the API stopped the whole run during this store
     capped: bool = False  # more products than FIRECRAWL_MAX_PAGES_PER_DOMAIN pages hold: read up to the cap
     products_before: int = 0
+    network_errors: int = 0
+
+    @property
+    def complete(self) -> bool:
+        """The read saw the store's whole catalogue (not capped, nothing refused, blocked or lost on the way)."""
+        return self.finished and not (self.capped or self.blocks or self.refused or self.network_errors)
 
 
 async def _call(spend: Spend, cost: int, coro_factory):
@@ -360,7 +367,12 @@ async def read_store(client: httpx.AsyncClient, target: dict, approved: set[str]
         wait = gap - (asyncio.get_running_loop().time() - last[0])
         if wait > 0:
             await asyncio.sleep(wait)
-        page = await _call(spend, page_cost, lambda: firecrawl.scrape(client, url, stealth=stealth))
+        try:
+            page = await _call(spend, page_cost, lambda: firecrawl.scrape(client, url, stealth=stealth))
+        except httpx.TransportError as exc:  # a dropped connection or a timeout (live check 2026-10-26): this page only, not the run
+            out.network_errors += 1
+            logger.warning("firecrawl %s: %s", url, exc)
+            return None
         last[0] = asyncio.get_running_loop().time()
         out.credits += page.credits
         out.pages += 1
@@ -391,8 +403,10 @@ async def read_store(client: httpx.AsyncClient, target: dict, approved: set[str]
                 page = await fetch(f"{base}/products.json?limit={SHOPIFY_PAGE_SIZE}&page={page_no}")
                 rows = parse_shopify_products(json_document(page.html), domain, today, run_id) if page and page.status == 200 else None
                 if rows is None:
-                    if page_no == 1 and page is not None:
-                        kind = "generic"  # products.json is off: read it as a generic store
+                    if page_no == 1 and kind == "unknown":
+                        kind = "generic"  # no products.json (404, or a bot wall on it as REI showed): try its product pages
+                    elif page_no == 1 and page is not None:
+                        kind = "generic"  # products.json turned off since the last read
                     break  # blocked (counted in fetch) or a broken page: the cursor retries it next run
                 kind = out.kind = "shopify"
                 out.rows.extend(rows)
@@ -411,14 +425,23 @@ async def read_store(client: httpx.AsyncClient, target: dict, approved: set[str]
             if urls is None:
                 links = await _call(spend, 1, lambda: firecrawl.map_site(client, base))
                 out.credits += 1
-                urls = product_links(links, domain, target.get("product_url_pattern"), target.get("locale_path"), settings.firecrawl_max_pages_per_domain)
+                cap = settings.firecrawl_max_pages_per_domain
+                urls = product_links(links, domain, target.get("product_url_pattern"), target.get("locale_path"), cap + 1)
+                out.capped, urls = len(urls) > cap, urls[:cap]  # more product pages than the cap: a sample, not the catalogue
+            else:
+                out.capped = bool(cursor.get("capped"))
             allowed = [u for u in urls if rp.can_fetch("*", u)]
             out.robots_allows = bool(allowed) or not urls
+            blocked_in_a_row = 0
             for i, url in enumerate(allowed):
-                cursor = {"urls": allowed[i:], "products": out.products_before + len(out.rows)}
+                cursor = {"urls": allowed[i:], "products": out.products_before + len(out.rows), "capped": out.capped}
                 page = await fetch(url)
                 if page is None:
+                    blocked_in_a_row += 1
+                    if blocked_in_a_row >= BLOCKED_PAGES_STOP:  # the store is blocking us: stop paying for refusals
+                        break
                     continue
+                blocked_in_a_row = 0
                 row = parse_product_page(page.html, page.final_url or url, domain, today, run_id)
                 if row and row["currency"] and row["currency"] != MARKET.currency:
                     out.other_currency += 1
@@ -431,6 +454,9 @@ async def read_store(client: httpx.AsyncClient, target: dict, approved: set[str]
         out.stopped, out.error = f"Firecrawl refused: {exc}", str(exc)
     except UnsafeTarget as exc:
         out.error, out.refused = str(exc), out.refused + 1
+    except httpx.TransportError as exc:  # the site map call or DNS failed (live check 2026-10-26): retried next run, not the store's fault
+        out.network_errors += 1
+        logger.warning("store %s: %s", domain, exc)
     out.cursor = None if out.finished else cursor
     out.kind = out.kind or target.get("kind")
     return out
@@ -453,7 +479,9 @@ async def _save(target: dict, result: StoreResult, now: datetime) -> tuple[int, 
     if rows:
         known = await known_store_products(target["domain"])
         inserted = await insert_store_snapshots(rows)
-        if target.get("last_crawled_at") is not None:
+        # "New at" only when this read and the previous one each saw the whole catalogue: a product missing from a sample (a capped
+        # read, a refused or failed page) is not new at the store (live check 2026-10-26: IKEA read 5 pages, then 20, made 14 "new").
+        if target.get("catalogue_complete") and result.complete:
             signals = await insert_raw_signals([new_product_signal(r) for r in rows if r["product_key"] not in known and r.get("title")])
         await archive("api", SOURCE, rows, domain=target["domain"])
     else:
@@ -466,7 +494,7 @@ async def _save(target: dict, result: StoreResult, now: datetime) -> tuple[int, 
               "last_error": ("robots.txt disallows the product pages" if result.robots_allows is False else
                              "blocked (403/429/503 or a bot page)" if blocked_now else result.error)}
     if result.finished:
-        values.update(last_crawled_at=now, product_count=result.products_before + len(rows))
+        values.update(last_crawled_at=now, product_count=result.products_before + len(rows), catalogue_complete=result.complete)
     if result.robots_allows is False or failures >= settings.firecrawl_max_consecutive_failures:
         values["blocked_at"] = now  # dropped until an admin unblocks it (Admin -> Stores)
     await update_store_target(target["id"], **values)
@@ -485,7 +513,7 @@ async def run_store_catalogs(today: date | None = None) -> dict:
     spend, summary, failed = Spend(), {}, []
     stopped, inserted, signals = None, 0, 0
     async with httpx.AsyncClient() as client:
-        remaining = await firecrawl.credits_left(client)  # a bad key or an empty account fails the run here, before any credit is spent
+        remaining = at_start = await firecrawl.credits_left(client)  # a bad key or an empty account fails the run here, before any credit is spent
         for target in targets:
             if remaining < settings.firecrawl_credit_reserve:
                 stopped = "credit reserve"
@@ -495,14 +523,18 @@ async def run_store_catalogs(today: date | None = None) -> dict:
             inserted, signals = inserted + store_inserted, signals + store_signals
             summary[target["domain"]] = {"credits": result.credits, "pages": result.pages, "products": len(_dedupe(result.rows)),
                                          "inserted": store_inserted, "new_products": store_signals, "blocks": result.blocks,
-                                         "refused": result.refused, "other_currency": result.other_currency,
+                                         "refused": result.refused, "other_currency": result.other_currency, "network_errors": result.network_errors,
                                          "finished": result.finished, "capped": result.capped, "kind": result.kind}
             if result.error:
                 failed.append(f"{target['domain']}: {result.error}")
-            remaining = await firecrawl.credits_left(client)
+            try:
+                remaining = await firecrawl.credits_left(client)
+            except httpx.TransportError as exc:  # keep the last figure; the next store's check tries again
+                logger.warning("firecrawl credit usage: %s", exc)
             if result.stopped:
                 stopped = result.stopped
                 break
     logger.info("store catalogues: %s credits used, %s remaining, stopped=%s", spend.used, remaining, stopped)
-    return {"due": len(targets), "domains": summary, "credits_used": spend.used, "remaining_credits": remaining, "stopped": stopped,
+    # credits_at_start - remaining_credits should equal credits_used; a gap is spend the run did not see (another caller, a price change).
+    return {"due": len(targets), "domains": summary, "credits_used": spend.used, "credits_at_start": at_start, "remaining_credits": remaining, "stopped": stopped,
             "inserted": inserted, "new_product_signals": signals, "failed": failed[:10]}
