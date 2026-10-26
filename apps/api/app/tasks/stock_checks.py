@@ -55,7 +55,8 @@ async def plan_stock_checks(api: MerchantAPI | None = None) -> dict:
     now = datetime.now(timezone.utc)
     async with fresh_worker_session() as db:
         org_ids = (await db.execute(active_organization_ids())).scalars().all()
-        posted_today = await db.scalar(select(func.count()).select_from(CompetitorStockCheck).where(CompetitorStockCheck.posted_at >= now - timedelta(days=1)))
+        posted_today = await db.scalar(select(func.count()).select_from(CompetitorStockCheck).where(  # paid lookups only: a store's page is free
+            CompetitorStockCheck.posted_at >= now - timedelta(days=1), CompetitorStockCheck.source == "dataforseo"))
     wanted: dict[tuple, dict] = {}  # (listing, location, language) -> the listing and its phrase, across every client
     async with fresh_worker_session() as db:
         stores = await approved_stores(db)
