@@ -22,6 +22,7 @@ SOURCE_APIFY_X = "apify_x"
 SOURCE_APIFY_YOUTUBE = "apify_youtube"
 SOURCE_APIFY_PINTEREST = "apify_pinterest"
 SOURCE_APIFY_THREADS = "apify_threads"
+SOURCE_FIRECRAWL_STORE = "firecrawl_store"  # competitor stores read through Firecrawl Cloud (migration 0091): "new at <store>" signals
 
 # Collectors removed 2026-10-03 (migrations 0043, 0044): reddit (official
 # API, access rejected), youtube (Data API), keyword_planner, etsy, slack,
@@ -41,6 +42,7 @@ ENGINE_SOURCES = (
     SOURCE_APIFY_YOUTUBE,
     SOURCE_APIFY_PINTEREST,
     SOURCE_APIFY_THREADS,
+    SOURCE_FIRECRAWL_STORE,
 )
 
 # Connectors can observe the SAME underlying platform through different

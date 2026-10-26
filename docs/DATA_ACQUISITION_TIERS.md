@@ -145,10 +145,27 @@ product pages),
 and Apify's seven keyword-search platforms (none switched on yet).
 Migrations 0043 and 0044 delete the removed sources' rows from Admin → Sources.
 
+## What changed 2026-10-25: competitor stores through Firecrawl Cloud
+
+`apps/ingestion-engine/app/connectors/store_catalog.py` (migration 0091) reads approved competitor stores' public catalogues through
+Firecrawl Cloud's REST API (Hobby plan, credits). **Tier 2, direct-but-vendor-fetched**: Firecrawl fetches the pages from its own network
+on our behalf, like Apify, but only pages we name, of stores an admin approved. Probe and costs: `docs/FIRECRAWL_PROBE_2026-10-25.md`
+(Shopify 7/7, other stores 9/13; 1 credit per page, per products.json page of up to 250 products, and per site map). The five rules in code:
+
+1. **No logins**: no cookies, sessions or credentials are sent; a URL with a user name or password is refused; a CAPTCHA page counts as a block, never solved.
+2. **Short facts only**: one row per product per day in `competitor_product_snapshots` (price, compare-at price, currency, stock, rating, title cut at 300 characters); no page text in Postgres. The parsed rows (not the HTML) go to S3 `api/firecrawl_store/`.
+3. **Rate limits per site**: one request at a time per store, at least `FIRECRAWL_PAGE_GAP_SECONDS` (2 s) apart, stores read one after another.
+4. **Approved hosts only**: http(s), ports 80/443, no IP addresses, the store's domain or its subdomains (another approved store also passes), checked again on the final URL after redirects.
+5. **A store that blocks is dropped**: 403/429/503 or a bot wall counts a failure; three in a row (or a robots.txt that disallows its product pages) set `blocked_at` and the store is not read again until an admin unblocks it in Admin → Stores. Firecrawl's dearer anti-bot proxy is sent only for a store an admin allowed (`allow_stealth`).
+
+| Source | Where | Tier | Notes |
+|---|---|---|---|
+| Firecrawl competitor stores (`firecrawl_store`) | `apps/ingestion-engine/app/connectors/store_catalog.py`, `firecrawl.py` | **Tier 2** ⚠️ | Off by default: `FIRECRAWL_CONNECTOR_ENABLED`, the `firecrawl` switch and the Admin → Sources row (both seeded OFF). Day and month credit budgets in Redis and a credit reserve stop a run before a call that does not fit. |
+
 ## Open gaps (not closed in this pass)
 
-- **robots.txt** — still not checked before fetching (carried over from `docs/INGESTION_AGENTIC_ARCHITECTURE.md`'s own FR2 gap). The Router Agent classifies fetch strategy but doesn't yet refuse a disallowed path.
-- **Per-domain rate limiting** — today's flat sequential delay is compliant by construction (single-threaded), not by an enforced per-domain limiter. Matters once concurrent/bulk fetching exists.
+- ~~**robots.txt**~~ — **closed for the Firecrawl store collector 2026-10-25**: robots.txt is read on every store read (`urllib.robotparser`, user agent `*`) and a disallowed path is never fetched. No other collector fetches pages itself (Apify and DataForSEO are vendor APIs).
+- ~~**Per-domain rate limiting**~~ — **closed for the Firecrawl store collector 2026-10-25**: enforced per store in code (one request at a time, a measured gap of at least 2 s, `tests/test_store_catalog.py`).
 - **Seed list is still file-based, not a live admin tool** — an analyst edits JSON and waits for a deploy; a genuine per-tenant, admin-UI-editable version (a DB table + `admin_sources.py`-style router) is a real feature, not attempted here.
 - **Shopify (Tier 3 client uploads)** — blocked on obtaining a real Shopify Partner account + Admin API access, a business step outside this codebase's control.
 - **Reddit's commercial-use question** — the PDF assumes a "commercial tier" Reddit API; this repo uses the free/script tier, and `reddit.py`'s own docstring already flags the 2023 pricing/ToS review as an open business decision, not a code gap.

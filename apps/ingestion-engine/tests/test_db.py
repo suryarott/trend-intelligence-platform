@@ -105,6 +105,24 @@ def test_amazon_snapshots_are_stored_once_per_day_phrase_and_asin_and_the_newest
         _admin("DELETE FROM amazon_listing_snapshots WHERE phrase = $1", phrase)
 
 
+def test_a_store_whose_read_finished_is_not_due_again_and_an_unfinished_one_is():
+    from datetime import datetime, timezone
+
+    domain = f"zz{uuid.uuid4().hex[:8]}.com"
+    _admin("INSERT INTO collector_scrape_targets (domain, source, status, crawl_cursor) VALUES ($1, 'admin', 'approved', '{\"page\": 2}')", domain)
+    try:
+        now = datetime.now(timezone.utc)
+        due = lambda: [t["domain"] for t in asyncio.run(db.due_store_targets(6, 1000, now))]  # noqa: E731
+        (target_id,) = [t["id"] for t in asyncio.run(db.due_store_targets(6, 1000, now)) if t["domain"] == domain]
+        assert domain in due()  # unfinished
+        asyncio.run(db.update_store_target(target_id, crawl_cursor=None, last_crawled_at=now))
+        assert domain not in due()  # finished today: SQL NULL, not a JSON null that still looks unfinished
+        with pytest.raises(ValueError):
+            asyncio.run(db.update_store_target(target_id, status="approved"))  # admin-only columns are refused before the database
+    finally:
+        _admin("DELETE FROM collector_scrape_targets WHERE domain = $1", domain)
+
+
 def test_the_engine_reads_the_admin_switch_and_a_missing_row_counts_as_on():
     try:
         assert asyncio.run(db.switch_is_on("amazon_snapshots")) is True  # seeded on by the migration

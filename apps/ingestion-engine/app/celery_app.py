@@ -59,4 +59,7 @@ celery_app.conf.beat_schedule = {
     # weekly. Off unless CREATOR_TRACKING_ENABLED. Not 04:00: Instagram counts failed at that hour (see run-social-counters).
     "run-creator-tracking": {"task": "app.tasks.run_creator_tracking", "schedule": crontab(minute=0, hour=15)},
     "run-amazon-bestsellers": {"task": "app.tasks.run_amazon_bestsellers", "schedule": crontab(minute=0, hour=6)},
+    # Competitor stores (app/connectors/store_catalog.py): daily at 03:00 UTC, only approved stores read 6+ days ago or left unfinished,
+    # so each about weekly. Off unless FIRECRAWL_CONNECTOR_ENABLED; the Admin switch `firecrawl` and Admin -> Sources row are seeded OFF.
+    "run-store-catalogs": {"task": "app.tasks.run_store_catalogs", "schedule": crontab(minute=0, hour=3)},
 }

@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import CurrentUser, require_role
 from app.db import get_db
 from app.ingestion.sources import ENGINE_SOURCES
-from app.models import RawSignal, StagedRawSignal, TrendSource
+from app.models import CollectorScrapeTarget, CompetitorProductSnapshot, RawSignal, StagedRawSignal, TrendSource
 
 router = APIRouter(prefix="/admin/ingestion", tags=["admin"])
 _ADMIN_ROLES = ("super_admin", "platform_admin")
@@ -41,9 +41,18 @@ class StagedSignalRow(BaseModel):
     processed_at: str | None
 
 
+class StoreCounts(BaseModel):
+    """The Firecrawl competitor stores (Admin -> Stores)."""
+    approved: int
+    pending: int
+    blocked: int  # approved, but dropped by the collector after repeated refusals or a robots.txt disallow
+    products_read_7d: int  # product snapshots written in the last 7 days
+
+
 class IngestionOverviewResponse(BaseModel):
     sources: list[SourceSummary]
     recent_staged_signals: list[StagedSignalRow]
+    stores: StoreCounts
 
 
 @router.get("", response_model=IngestionOverviewResponse)
@@ -86,7 +95,17 @@ async def get_ingestion_overview(
         .scalars()
         .all()
     )
+    targets = CollectorScrapeTarget
+    counts = dict((await db.execute(select(targets.status, func.count()).where(targets.blocked_at.is_(None)).group_by(targets.status))).all())
+    stores = StoreCounts(
+        approved=counts.get("approved", 0), pending=counts.get("pending", 0),
+        blocked=await db.scalar(select(func.count()).where(targets.status == "approved", targets.blocked_at.is_not(None))) or 0,
+        products_read_7d=await db.scalar(
+            select(func.count()).select_from(CompetitorProductSnapshot).where(CompetitorProductSnapshot.captured_at >= datetime.now(timezone.utc) - timedelta(days=7))
+        ) or 0,
+    )
     return IngestionOverviewResponse(
+        stores=stores,
         sources=sources,
         recent_staged_signals=[
             StagedSignalRow(

@@ -71,6 +71,18 @@ async def try_reserve(source: str, limit: int, period: str = "month", cost: int 
         await client.aclose()
 
 
+async def release(source: str, cost: int, period: str = "month") -> None:
+    """Gives back a claim that was refused or not spent (a variable-cost caller, e.g. Firecrawl: a refused page or a cached copy that
+    cost nothing), so it does not count against the rest of the period."""
+    if cost <= 0:
+        return
+    client = redis.from_url(settings.redis_url)
+    try:
+        await client.decrby(_key(source, period), cost)
+    finally:
+        await client.aclose()
+
+
 def _done_key(source: str) -> str:
     return f"done:{source}:{datetime.now(timezone.utc).strftime('%Y-%m-%d')}"
 

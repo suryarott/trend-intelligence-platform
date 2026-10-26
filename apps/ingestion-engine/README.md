@@ -32,6 +32,26 @@ buyers say" on the Discover page and deletes the text (`docs/SENTIMENT_PLAN.md`)
 `AMAZON_REVIEWS_REFRESH_DAYS`, `AMAZON_REVIEWS_MAX_PHRASES_PER_RUN`, `AMAZON_REVIEWS_DAILY_BUDGET`, `AMAZON_REVIEWS_MIN_LISTING_REVIEWS`,
 `AMAZON_REVIEWS_TIMEOUT_SECONDS`. **It buys nothing until an admin turns on the `amazon_reviews` switch in Admin -> Sources** (migration 0064 seeds it OFF).
 
+## Firecrawl stores (2026-10-25)
+
+`collect_store_catalogs` (daily 03:00 UTC, `app/connectors/store_catalog.py`, client `app/connectors/firecrawl.py`) reads the approved
+competitor stores (Admin → Stores, migration 0091) through Firecrawl Cloud, each about weekly: robots.txt first, then a Shopify store's
+`/products.json` 250 products a page (1 credit a page), or any other store's product pages from its site map (1 credit a page), at most
+`FIRECRAWL_MAX_PAGES_PER_DOMAIN` pages a store (a bigger catalogue is read up to the cap: the 2026-10-26 live check found gymshark.com
+with 7,000+ products, 29+ pages), prices from JSON-LD or OpenGraph. One snapshot row per product per day. A product new at a store becomes one `firecrawl_store`
+signal, but only when that read and the store's previous one each saw the whole catalogue (`catalogue_complete`: not capped,
+nothing refused or lost): a page missing from a sample is not a new product. Pages of one store are read one at a time, `FIRECRAWL_PAGE_GAP_SECONDS`
+apart; a store that blocks three times is dropped until an admin unblocks it.
+
+Settings (all off or zero by default, so nothing is spent until set): `FIRECRAWL_CONNECTOR_ENABLED`, `FIRECRAWL_API_KEY`,
+`FIRECRAWL_CREDITS_PER_DAY` (Hobby: 150), `FIRECRAWL_CREDITS_PER_MONTH` (Hobby: 4500), `FIRECRAWL_CREDIT_RESERVE` (500: stop when the
+account has fewer left), `FIRECRAWL_MAX_DOMAINS_PER_RUN` (Hobby: 10), `FIRECRAWL_MAX_PAGES_PER_DOMAIN` (100), `FIRECRAWL_REFRESH_DAYS` (6),
+`FIRECRAWL_MAX_CONSECUTIVE_FAILURES` (3), `FIRECRAWL_PAGE_GAP_SECONDS` (2), `FIRECRAWL_TIMEOUT_SECONDS` (45),
+`FIRECRAWL_STEALTH_CREDITS_PER_PAGE` (5, claimed per page of a store allowed the anti-bot proxy; the real charge is settled after each call).
+**It also needs the `firecrawl` switch and the `firecrawl_store` source turned on in Admin** (both seeded OFF). A store too big for what
+is left of a budget keeps a cursor and finishes on the next run. The real `creditsUsed` of every call is logged per store in the job's
+result (Admin → Monitoring) and summed per store on Admin → Stores.
+
 ## The web scraper was removed (2026-10-08)
 
 The generic scraper (`app/scraping/`: httpx first, Playwright for pages that need JavaScript, a "Router Agent" that chose between them, JSON-LD
@@ -173,7 +193,9 @@ repin counts, now stored as NULL engagement rather than a misleading 0.
 day (or month), that a connector checks *before* spending a call. Once the
 budget is claimed the connector stops and says so in its task result,
 rather than erroring. It currently guards DataForSEO's daily keyword
-budget (`DATAFORSEO_DAILY_KEYWORD_BUDGET`, default 500).
+budget (`DATAFORSEO_DAILY_KEYWORD_BUDGET`, default 500) and Firecrawl's day
+and month credit budgets (claimed per call, the unspent part given back
+with `release()`).
 
 The shipped beat schedule (`app/celery_app.py`): Google Trends every 6
 hours (Google refuses rapid repeat requests from a cloud address),

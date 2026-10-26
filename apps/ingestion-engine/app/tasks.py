@@ -439,6 +439,30 @@ async def _run_amazon_bestsellers() -> dict:
     return summary
 
 
+@celery_app.task(name="app.tasks.run_store_catalogs")
+def run_store_catalogs() -> dict:
+    return asyncio.run(track_run("collect_store_catalogs", _run_store_catalogs()))
+
+
+async def _run_store_catalogs() -> dict:
+    """Competitor store catalogues through Firecrawl (app/connectors/store_catalog.py): the approved stores (Admin -> Stores) due for their
+    weekly read. A trend source (new products become "New at <store>" signals), so it has an Admin -> Sources row as well as the Admin
+    switch `firecrawl` (both seeded OFF, migration 0091); the day and month credit budgets and the credit reserve are its other stops."""
+    if not settings.firecrawl_connector_enabled:
+        return {"skipped_disabled": True}
+    if not settings.firecrawl_api_key:
+        return {"skipped_disabled": True, "reason": "firecrawl_connector_enabled but FIRECRAWL_API_KEY is not set"}
+    if not await switch_is_on("firecrawl"):
+        return {"skipped_disabled": True}
+    if not await is_enabled_in_admin("firecrawl_store"):
+        return _DISABLED_IN_ADMIN
+    from app.connectors.store_catalog import run_store_catalogs as run
+
+    summary = await run()
+    logger.info("store_catalogs: %s", {k: v for k, v in summary.items() if k != "domains"})
+    return summary
+
+
 @celery_app.task(name="app.tasks.run_apify_social")
 def run_apify_social() -> dict:
     return asyncio.run(track_run("collect_apify_social", _run_apify_social()))
