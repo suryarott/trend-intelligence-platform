@@ -1,7 +1,8 @@
 """Admin -> Stores: the competitor store domains the Firecrawl collector may read (migration 0091, apps/ingestion-engine
 app/connectors/store_catalog.py). Competitor domains clients type in their business profile arrive as `pending`; an admin approves or
-rejects them, or adds a domain by hand (approved at once). Only approved stores are read. allow_stealth (the dearer anti-bot proxy) and
-unblocking a store the collector dropped are admin decisions too. Every change is written to the audit log."""
+rejects them, or adds a domain by hand (approved at once). Only approved stores are read. allow_stealth (the anti-bot proxy), use_llm (AI
+extraction, 5 credits a page) and unblocking a store the collector dropped are admin decisions too. Every change is written to the audit log.
+The credit summary feeds the plan decision: a month budget that stops runs two months in a row is the sign to weigh a bigger plan."""
 
 import re
 import uuid
@@ -51,6 +52,7 @@ class StoreOut(BaseModel):
     status: str
     source: str
     allow_stealth: bool
+    use_llm: bool
     product_url_pattern: str | None
     locale_path: str | None
     suggested_name: str | None
@@ -69,6 +71,8 @@ class StoreOut(BaseModel):
 class StoresOut(BaseModel):
     counts: dict[str, int]  # status -> stores, plus "blocked" (approved but dropped by the collector)
     credits_30d: int
+    credits_this_month: int
+    budget_stops: dict[str, int]  # runs the month credit budget stopped: this_month, last_month
     stores: list[StoreOut]
     competitor_names: list[str]  # names clients typed without a domain: an admin can look them up and add the store
 
@@ -81,6 +85,7 @@ class StoreAdd(BaseModel):
 class StoreUpdate(BaseModel):
     status: Status | None = None
     allow_stealth: bool | None = None
+    use_llm: bool | None = None
     product_url_pattern: str | None = Field(default=None, max_length=300)  # "" clears it
     locale_path: str | None = Field(default=None, max_length=60)  # "" clears it
     notes: str | None = Field(default=None, max_length=1000)
@@ -89,7 +94,7 @@ class StoreUpdate(BaseModel):
 
 def _out(t: CollectorScrapeTarget, credits: dict[str, int]) -> StoreOut:
     return StoreOut(
-        id=str(t.id), domain=t.domain, kind=t.kind, status=t.status, source=t.source, allow_stealth=t.allow_stealth,
+        id=str(t.id), domain=t.domain, kind=t.kind, status=t.status, source=t.source, allow_stealth=t.allow_stealth, use_llm=t.use_llm,
         product_url_pattern=t.product_url_pattern, locale_path=t.locale_path, suggested_name=t.suggested_name, notes=t.notes,
         robots_allows=t.robots_allows, robots_checked_at=t.robots_checked_at, last_crawled_at=t.last_crawled_at, product_count=t.product_count,
         consecutive_failures=t.consecutive_failures, last_error=t.last_error, blocked_at=t.blocked_at, unfinished=t.crawl_cursor is not None,
@@ -107,6 +112,22 @@ async def _credits_by_domain(db: AsyncSession) -> dict[str, int]:
     return credits
 
 
+async def _month_summary(db: AsyncSession) -> tuple[int, dict[str, int]]:
+    """Credits the collector's runs used this calendar month (UTC), and how many runs the month budget stopped this month and last."""
+    now = datetime.now(timezone.utc)
+    this_month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    last_month = (this_month - timedelta(days=1)).replace(day=1)
+    rows = (await db.execute(select(JobRun.started_at, JobRun.result_json).where(JobRun.job_name == "collect_store_catalogs", JobRun.started_at >= last_month))).all()
+    used, stops = 0, {"this_month": 0, "last_month": 0}
+    for started, result in rows:
+        result = result or {}
+        current = started >= this_month
+        used += int(result.get("credits_used") or 0) if current else 0
+        if result.get("stopped") == "month budget":
+            stops["this_month" if current else "last_month"] += 1
+    return used, stops
+
+
 @router.get("", response_model=StoresOut)
 async def list_stores(
     status_: Status | None = Query(None, alias="status"),
@@ -121,11 +142,13 @@ async def list_stores(
     counts = dict((await db.execute(select(CollectorScrapeTarget.status, func.count()).group_by(CollectorScrapeTarget.status))).all())
     blocked = await db.scalar(select(func.count()).where(CollectorScrapeTarget.status == "approved", CollectorScrapeTarget.blocked_at.is_not(None)))
     credits = await _credits_by_domain(db)
+    month_credits, budget_stops = await _month_summary(db)
     # Every client's competitor list (BYPASSRLS read): the plain names, the ones without a domain to queue.
     lists = (await admin_db.execute(select(BusinessProfile.competitors).where(BusinessProfile.competitors.is_not(None)))).scalars().all()
     names = sorted({" ".join(n.split())[:120] for names in lists for n in names if n and n.strip() and store_domain(n) is None}, key=str.lower)
     return StoresOut(counts={**{s: counts.get(s, 0) for s in ("pending", "approved", "rejected")}, "blocked": blocked or 0},
-                     credits_30d=sum(credits.values()), stores=[_out(t, credits) for t in rows], competitor_names=names[:200])
+                     credits_30d=sum(credits.values()), credits_this_month=month_credits, budget_stops=budget_stops,
+                     stores=[_out(t, credits) for t in rows], competitor_names=names[:200])
 
 
 @router.post("", response_model=StoreOut, status_code=status.HTTP_201_CREATED)

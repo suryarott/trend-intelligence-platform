@@ -94,6 +94,7 @@ collector_scrape_targets = Table(
     Column("kind", String, nullable=False),
     Column("status", String, nullable=False),
     Column("allow_stealth", Boolean, nullable=False),
+    Column("use_llm", Boolean, nullable=False),  # an admin's choice (migration 0093): read its pages by AI extraction
     Column("product_url_pattern", Text),
     Column("locale_path", String),
     Column("robots_checked_at", TIMESTAMP(timezone=True)),
@@ -573,14 +574,17 @@ async def save_creator_candidates(candidates: list[dict]) -> int:
         return new
 
 
-async def due_store_targets(refresh_days: int, limit: int, now: datetime) -> list[dict]:
-    """Approved, not blocked stores due for a read: never read, read `refresh_days` ago or more, or an unfinished read waiting (a
-    cursor). Unfinished reads first, then the longest waiting."""
+async def due_store_targets(refresh_days: int, limit: int, now: datetime, generic_refresh_days: int | None = None) -> list[dict]:
+    """Approved, not blocked stores due for a read: never read, read `refresh_days` ago or more (`generic_refresh_days` for a generic store,
+    which costs a credit per product page), or an unfinished read waiting (a cursor). Unfinished reads first, then the longest waiting."""
     t = collector_scrape_targets
+    generic_days = refresh_days if generic_refresh_days is None else generic_refresh_days
+    stale = ((t.c.kind != "generic") & (t.c.last_crawled_at <= now - timedelta(days=refresh_days))) | \
+            ((t.c.kind == "generic") & (t.c.last_crawled_at <= now - timedelta(days=generic_days)))
     async with session() as db:
         rows = await db.execute(
             select(t).where(t.c.status == "approved", t.c.blocked_at.is_(None),
-                            t.c.crawl_cursor.is_not(None) | t.c.last_crawled_at.is_(None) | (t.c.last_crawled_at <= now - timedelta(days=refresh_days)))
+                            t.c.crawl_cursor.is_not(None) | t.c.last_crawled_at.is_(None) | stale)
             .order_by(t.c.crawl_cursor.is_(None), t.c.last_crawled_at.asc().nulls_first(), t.c.domain)
             .limit(limit)
         )

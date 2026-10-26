@@ -145,10 +145,14 @@ class Settings(BaseSettings):
     firecrawl_max_domains_per_run: int = 0  # Hobby: 10
     firecrawl_max_pages_per_domain: int = 100  # product pages read per generic store per read
     firecrawl_refresh_days: int = 6
+    firecrawl_generic_refresh_days: int = 14  # a generic store costs a credit per product page: read it half as often (phase 3)
     firecrawl_max_consecutive_failures: int = 3
     firecrawl_page_gap_seconds: float = 2.0  # rule 3: one request at a time per site, at least this far apart
     firecrawl_timeout_seconds: int = 45
-    firecrawl_stealth_credits_per_page: int = 5  # what a page through the anti-bot proxy is budgeted at (unmeasured; a third party says 5)
+    firecrawl_stealth_credits_per_page: int = 5  # what a page through the anti-bot proxy is budgeted at (Firecrawl's billing page: +0; the real charge is settled)
+    firecrawl_max_parallel_domains: int = 1  # stores read at once, each still one request at a time (Hobby allows 5 requests at a time)
+    firecrawl_llm_pages_per_day: int = 0  # AI extraction for flagged stores' pages with no structured price: off until set
+    firecrawl_llm_credits_per_page: int = 5  # Firecrawl's billing page: 1 + 4 for the JSON format
     amazon_bestsellers_refresh_days: int = 6
     amazon_bestsellers_per_list: int = 30  # the Actor takes at most 60
     amazon_bestsellers_max_lists_per_run: int = 30  # at most about $3 a run

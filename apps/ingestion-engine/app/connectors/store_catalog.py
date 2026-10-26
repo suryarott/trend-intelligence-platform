@@ -47,6 +47,7 @@ logger = logging.getLogger(__name__)
 
 SOURCE = "firecrawl_store"
 DAY_BUDGET, MONTH_BUDGET = "firecrawl_credits_day", "firecrawl_credits_month"
+LLM_PAGE_BUDGET = "firecrawl_llm_pages_day"
 SNIPPET = 300
 SHOPIFY_PAGE_SIZE = 250
 DEFAULT_PRODUCT_PATTERN = re.compile(r"/(products?|p|item)/[^/?#]+", re.I)
@@ -246,6 +247,29 @@ def parse_product_page(html: str, url: str, domain: str, captured_on: date, run_
             "image_url": str(found["image"])[:1000] if found.get("image") else None, "collector_run_id": run_id}
 
 
+def parse_extracted(doc, url: str, domain: str, captured_on: date, run_id: str) -> dict | None:
+    """A product page's facts from Firecrawl's AI extraction (firecrawl.PRODUCT_SCHEMA). None without a positive price."""
+    if not isinstance(doc, dict):
+        return None
+    price = money(doc.get("price"))
+    if not price:
+        return None
+    sku = snippet(doc.get("sku"))
+    stock = doc.get("availability") if doc.get("availability") in ("in_stock", "out_of_stock", "preorder") else "unknown"
+    return {"captured_on": captured_on, "domain": domain, "product_key": f"sku:{sku[:80]}" if sku else "url:" + hashlib.sha1(canonical(url).encode()).hexdigest()[:20],
+            "url": canonical(url), "title": snippet(doc.get("name")), "brand": (snippet(doc.get("brand")) or "")[:120] or None, "product_type": None,
+            "tags": [], "price": price, "compare_at_price": None, "currency": str(doc.get("currency") or "").upper()[:3] or None, "availability": stock,
+            "rating": None, "reviews": None, "image_url": None, "collector_run_id": run_id}
+
+
+async def _llm_page() -> bool:
+    """Claims one of today's AI extraction pages (FIRECRAWL_LLM_PAGES_PER_DAY)."""
+    if await try_reserve(LLM_PAGE_BUDGET, settings.firecrawl_llm_pages_per_day, period="day"):
+        return True
+    await release(LLM_PAGE_BUDGET, 1, period="day")
+    return False
+
+
 def product_links(links: list[str], domain: str, pattern: str | None, locale_path: str | None, cap: int) -> list[str]:
     """The store's product pages among a map's links: its own pattern when an admin set one, else the common ones; only this market's
     pages (the store's locale path, or else drop links that name another market); deduplicated; at most `cap`."""
@@ -334,6 +358,8 @@ class StoreResult:
     capped: bool = False  # more products than FIRECRAWL_MAX_PAGES_PER_DOMAIN pages hold: read up to the cap
     products_before: int = 0
     network_errors: int = 0
+    llm_pages: int = 0  # pages read by AI extraction (5 credits each)
+    llm_capped: bool = False
 
     @property
     def complete(self) -> bool:
@@ -363,13 +389,17 @@ async def read_store(client: httpx.AsyncClient, target: dict, approved: set[str]
     gap = settings.firecrawl_page_gap_seconds
     last = [0.0]
 
-    async def fetch(url: str) -> firecrawl.Page | None:
+    async def fetch(url: str, llm: bool = False) -> firecrawl.Page | None:
         check_url(url, approved)
         wait = gap - (asyncio.get_running_loop().time() - last[0])
         if wait > 0:
             await asyncio.sleep(wait)
         try:
-            page = await _call(spend, page_cost, lambda: firecrawl.scrape(client, url, stealth=stealth))
+            if llm:
+                page = await _call(spend, settings.firecrawl_llm_credits_per_page, lambda: firecrawl.extract_product(client, url, stealth=stealth))
+                out.llm_pages += 1
+            else:
+                page = await _call(spend, page_cost, lambda: firecrawl.scrape(client, url, stealth=stealth))
         except httpx.TransportError as exc:  # a dropped connection or a timeout (live check 2026-10-26): this page only, not the run
             out.network_errors += 1
             logger.warning("firecrawl %s: %s", url, exc)
@@ -434,21 +464,26 @@ async def read_store(client: httpx.AsyncClient, target: dict, approved: set[str]
             allowed = [u for u in urls if rp.can_fetch("*", u)]
             out.robots_allows = bool(allowed) or not urls
             blocked_in_a_row = 0
+            use_llm = bool(target.get("use_llm"))
             for i, url in enumerate(allowed):
                 cursor = {"urls": allowed[i:], "products": out.products_before + len(out.rows), "capped": out.capped}
-                page = await fetch(url)
+                if use_llm and not await _llm_page():
+                    out.llm_capped = True  # today's AI pages are used up: the rest waits in the cursor
+                    break
+                page = await fetch(url, llm=use_llm)
                 if page is None:
                     blocked_in_a_row += 1
                     if blocked_in_a_row >= BLOCKED_PAGES_STOP:  # the store is blocking us: stop paying for refusals
                         break
                     continue
                 blocked_in_a_row = 0
-                row = parse_product_page(page.html, page.final_url or url, domain, today, run_id)
+                row = (parse_extracted(page.json, page.final_url or url, domain, today, run_id) if use_llm
+                       else parse_product_page(page.html, page.final_url or url, domain, today, run_id))
                 if row and row["currency"] and row["currency"] != MARKET.currency:
                     out.other_currency += 1
                 elif row:
                     out.rows.append(row)
-            out.finished = True
+            out.finished = not out.llm_capped
     except BudgetStop as exc:
         out.stopped = str(exc)
     except firecrawl.FirecrawlError as exc:
@@ -503,39 +538,53 @@ async def _save(target: dict, result: StoreResult, now: datetime) -> tuple[int, 
 
 
 async def run_store_catalogs(today: date | None = None) -> dict:
-    """The due stores, one at a time, until they are done or a budget, the credit reserve or the API stops the run."""
+    """The due stores, up to FIRECRAWL_MAX_PARALLEL_DOMAINS at once (each still one request at a time, its pages the gap apart), until they
+    are done or a budget, the credit reserve or the API stops the run. A store flagged for AI extraction waits while its daily cap is 0."""
     now = datetime.now(timezone.utc)
     today = today or now.date()
-    targets = await due_store_targets(settings.firecrawl_refresh_days, settings.firecrawl_max_domains_per_run, now)
+    targets = await due_store_targets(settings.firecrawl_refresh_days, settings.firecrawl_max_domains_per_run, now, settings.firecrawl_generic_refresh_days)
+    waiting_for_llm = [t["domain"] for t in targets if t.get("use_llm") and settings.firecrawl_llm_pages_per_day <= 0]
+    targets = [t for t in targets if t["domain"] not in waiting_for_llm]
     if not targets:
-        return {"due": 0}
+        return {"due": 0, **({"waiting_for_llm_pages": waiting_for_llm} if waiting_for_llm else {})}
     run_id = f"firecrawl-{uuid.uuid4().hex[:12]}"
     approved = await approved_store_domains()
     spend, summary, failed = Spend(), {}, []
-    stopped, inserted, signals = None, 0, 0
+    totals = {"inserted": 0, "signals": 0}
+    state: dict = {"stopped": None}
+    lanes = asyncio.Semaphore(max(1, settings.firecrawl_max_parallel_domains))
     async with httpx.AsyncClient() as client:
-        remaining = at_start = await firecrawl.credits_left(client)  # a bad key or an empty account fails the run here, before any credit is spent
-        for target in targets:
-            if remaining < settings.firecrawl_credit_reserve:
-                stopped = "credit reserve"
-                break
-            result = await read_store(client, target, approved, today, run_id, spend)
-            store_inserted, store_signals = await _save(target, result, now)
-            inserted, signals = inserted + store_inserted, signals + store_signals
-            summary[target["domain"]] = {"credits": result.credits, "pages": result.pages, "products": len(_dedupe(result.rows)),
-                                         "inserted": store_inserted, "new_products": store_signals, "blocks": result.blocks,
-                                         "refused": result.refused, "other_currency": result.other_currency, "network_errors": result.network_errors,
-                                         "finished": result.finished, "capped": result.capped, "kind": result.kind}
-            if result.error:
-                failed.append(f"{target['domain']}: {result.error}")
-            try:
-                remaining = await firecrawl.credits_left(client)
-            except httpx.TransportError as exc:  # keep the last figure; the next store's check tries again
-                logger.warning("firecrawl credit usage: %s", exc)
-            if result.stopped:
-                stopped = result.stopped
-                break
+        state["remaining"] = at_start = await firecrawl.credits_left(client)  # a bad key or an empty account fails the run here, before any credit is spent
+
+        async def one(target: dict) -> None:
+            async with lanes:
+                if state["stopped"]:
+                    return
+                # ponytail: with parallel lanes the reserve is checked per store, so stores already reading can pass it by a few pages each.
+                if state["remaining"] < settings.firecrawl_credit_reserve:
+                    state["stopped"] = "credit reserve"
+                    return
+                result = await read_store(client, target, approved, today, run_id, spend)
+                store_inserted, store_signals = await _save(target, result, now)
+                totals["inserted"] += store_inserted
+                totals["signals"] += store_signals
+                summary[target["domain"]] = {"credits": result.credits, "pages": result.pages, "products": len(_dedupe(result.rows)),
+                                             "inserted": store_inserted, "new_products": store_signals, "blocks": result.blocks,
+                                             "refused": result.refused, "other_currency": result.other_currency, "network_errors": result.network_errors,
+                                             "llm_pages": result.llm_pages, "finished": result.finished, "capped": result.capped, "kind": result.kind}
+                if result.error:
+                    failed.append(f"{target['domain']}: {result.error}")
+                try:
+                    state["remaining"] = await firecrawl.credits_left(client)
+                except httpx.TransportError as exc:  # keep the last figure; the next store's check tries again
+                    logger.warning("firecrawl credit usage: %s", exc)
+                if result.stopped:
+                    state["stopped"] = state["stopped"] or result.stopped
+
+        await asyncio.gather(*(one(t) for t in targets))
+    remaining, stopped = state["remaining"], state["stopped"]
     logger.info("store catalogues: %s credits used, %s remaining, stopped=%s", spend.used, remaining, stopped)
     # credits_at_start - remaining_credits should equal credits_used; a gap is spend the run did not see (another caller, a price change).
     return {"due": len(targets), "domains": summary, "credits_used": spend.used, "credits_at_start": at_start, "remaining_credits": remaining, "stopped": stopped,
-            "inserted": inserted, "new_product_signals": signals, "failed": failed[:10]}
+            "inserted": totals["inserted"], "new_product_signals": totals["signals"], "failed": failed[:10],
+            **({"waiting_for_llm_pages": waiting_for_llm} if waiting_for_llm else {})}

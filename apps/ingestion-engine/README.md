@@ -52,6 +52,18 @@ account has fewer left), `FIRECRAWL_MAX_DOMAINS_PER_RUN` (Hobby: 10), `FIRECRAWL
 is left of a budget keeps a cursor and finishes on the next run. The real `creditsUsed` of every call is logged per store in the job's
 result (Admin → Monitoring) and summed per store on Admin → Stores.
 
+### Phase 3 settings (2026-10-26)
+
+- `FIRECRAWL_GENERIC_REFRESH_DAYS` (14): a generic store costs a credit per product page, so it is read half as often as a Shopify store
+  (`FIRECRAWL_REFRESH_DAYS`, 6).
+- `FIRECRAWL_MAX_PARALLEL_DOMAINS` (1): stores read at once. Each store is still read one request at a time, its pages the gap apart, so
+  throughput comes from more stores, never a faster one. Hobby allows 5 requests at a time.
+- AI extraction for a store whose pages carry no JSON-LD or OpenGraph price: an admin turns it on per store (Admin -> Stores, `use_llm`,
+  migration 0093) and `FIRECRAWL_LLM_PAGES_PER_DAY` (0, off) caps the pages a day. Such a store's pages are read only by Firecrawl's JSON
+  format (`FIRECRAWL_LLM_CREDITS_PER_PAGE`, 5, Firecrawl's billing page; measured 5 a page on crutchfield.com), never scraped first. While
+  the cap is 0 the store waits without any call.
+- Batch scrape and `FIRECRAWL_POLL_SECONDS` are not used: single scrapes keep one store's pages provably 2 s apart (see the phase 0 report).
+
 ## The web scraper was removed (2026-10-08)
 
 The generic scraper (`app/scraping/`: httpx first, Playwright for pages that need JavaScript, a "Router Agent" that chose between them, JSON-LD

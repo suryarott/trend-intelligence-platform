@@ -123,6 +123,22 @@ def test_a_store_whose_read_finished_is_not_due_again_and_an_unfinished_one_is()
         _admin("DELETE FROM collector_scrape_targets WHERE domain = $1", domain)
 
 
+def test_a_generic_store_is_due_after_its_own_longer_refresh_and_a_shopify_store_after_the_short_one():
+    from datetime import datetime, timedelta, timezone
+
+    tag = uuid.uuid4().hex[:8]
+    shop, generic = f"zzshop{tag}.com", f"zzgen{tag}.com"
+    eight_days_ago = datetime.now(timezone.utc) - timedelta(days=8)
+    for domain, kind in ((shop, "shopify"), (generic, "generic")):
+        _admin("INSERT INTO collector_scrape_targets (domain, source, status, kind, last_crawled_at) VALUES ($1, 'admin', 'approved', $2, $3)",
+               domain, kind, eight_days_ago)
+    try:
+        due = [t["domain"] for t in asyncio.run(db.due_store_targets(6, 1000, datetime.now(timezone.utc), 14))]
+        assert shop in due and generic not in due  # 8 days: past the 6-day refresh, not the 14-day one
+    finally:
+        _admin("DELETE FROM collector_scrape_targets WHERE domain = ANY($1)", [shop, generic])
+
+
 def test_the_engine_reads_the_admin_switch_and_a_missing_row_counts_as_on():
     try:
         assert asyncio.run(db.switch_is_on("amazon_snapshots")) is True  # seeded on by the migration
