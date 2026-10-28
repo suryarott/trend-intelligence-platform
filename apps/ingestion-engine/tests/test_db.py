@@ -139,6 +139,24 @@ def test_a_generic_store_is_due_after_its_own_longer_refresh_and_a_shopify_store
         _admin("DELETE FROM collector_scrape_targets WHERE domain = ANY($1)", [shop, generic])
 
 
+def test_marketplace_listings_are_stored_once_per_capture_and_the_newest_day_is_found():
+    from datetime import date, timedelta
+    from decimal import Decimal
+
+    query = f"zz kurtis {uuid.uuid4().hex[:6]}"
+    today = date.today()
+    row = lambda day, pid: {"marketplace": "flipkart", "country": "IN", "captured_on": day, "page_type": "category", "query": query, "city": "",  # noqa: E731
+                            "pincode": None, "rank": 1, "product_id": pid, "title": "Kurta", "brand": None, "price": Decimal("405"), "mrp": None,
+                            "currency": "INR", "rating": None, "rating_count": None, "in_stock": True, "badges": [], "seller": None,
+                            "url": "https://www.flipkart.com/k/p/itm1", "image_url": None, "source": "collector"}
+    try:
+        assert asyncio.run(db.insert_marketplace_listings([row(today - timedelta(days=7), "A"), row(today, "A"), row(today, "B")])) == 3
+        assert asyncio.run(db.insert_marketplace_listings([row(today, "A")])) == 0  # the same capture again adds nothing
+        assert asyncio.run(db.marketplace_snapshot_dates("flipkart", "IN", "category", [query, "never read"])) == {query: today}
+    finally:
+        _admin("DELETE FROM marketplace_listing_snapshots WHERE query = $1", query)
+
+
 def test_the_engine_reads_the_admin_switch_and_a_missing_row_counts_as_on():
     try:
         assert asyncio.run(db.switch_is_on("amazon_snapshots")) is True  # seeded on by the migration

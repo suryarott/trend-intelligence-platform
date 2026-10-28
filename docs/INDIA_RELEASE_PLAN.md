@@ -16,7 +16,7 @@ India sources by group (the owner's four groups):
 |---|---|---|---|
 | Search intent | Google Trends + DataForSEO India keyword volumes | built; India settings | ~$5 |
 | Horizontal e-commerce | Amazon.in | DataForSEO snapshots | ~$3 |
-| | Flipkart category and product pages | our own fetch (works, section 2) | ~$0 |
+| | Flipkart category pages: **built 2026-10-28** (`collect_flipkart_listings`, 6 categories, 237 products on the first live run) | our own fetch (works, section 2) | ~$0 |
 | | Flipkart search rankings | Apify (`piotrv1001/flipkart-listings-scraper`, ~$1 per 1,000 listings) | ~$15–25 |
 | | Competitor prices | DataForSEO Google Shopping India | ~$2 |
 | | Meesho, Ajio, TataCliq | the owner's manual uploads (all three refuse automated requests, section 7) | $0 |

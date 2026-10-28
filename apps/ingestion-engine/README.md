@@ -64,6 +64,18 @@ result (Admin → Monitoring) and summed per store on Admin → Stores.
   the cap is 0 the store waits without any call.
 - Batch scrape and `FIRECRAWL_POLL_SECONDS` are not used: single scrapes keep one store's pages provably 2 s apart (see the phase 0 report).
 
+## Flipkart listings (India, 2026-10-28)
+
+`collect_flipkart_listings` (daily 04:15 UTC, `app/connectors/flipkart.py`) reads the category pages in `FLIPKART_CATEGORIES_JSON` (the owner's
+India categories: kurtis, sarees, men's t-shirts, home décor, beauty and grooming, makeup) about weekly (`FLIPKART_REFRESH_DAYS`, 6), into
+`marketplace_listing_snapshots` (`source='collector'`). It is free: our own plain fetch, a normal browser User-Agent, robots.txt read every run
+(category and product pages allowed, search forbidden), one request every `FLIPKART_PAGE_GAP_SECONDS` (2 s). Products come from the page's own
+state JSON (`window.__INITIAL_STATE__`): rank, title, brand, price, MRP, rating, rating count, stock, link, image; sponsored cards are labelled.
+Flipkart varies what a card carries between requests (live 2026-10-28: two price shapes, and fashion cards sometimes without ratings or stock):
+both price shapes are read, and a page with no ratings or stock on any card is read once more and the richer copy kept. A refused page is tried
+once through Firecrawl when `FIRECRAWL_API_KEY` is set (`FLIPKART_FIRECRAWL_FALLBACK`). Off unless `FLIPKART_COLLECTOR_ENABLED`, `MARKET=IN` and
+the Admin switch `flipkart` (seeded OFF, migration 0095). First live run: 6 categories, 237 products, $0.
+
 ## The web scraper was removed (2026-10-08)
 
 The generic scraper (`app/scraping/`: httpx first, Playwright for pages that need JavaScript, a "Router Agent" that chose between them, JSON-LD

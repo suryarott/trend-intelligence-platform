@@ -71,6 +71,7 @@ SCHEDULE: dict[str, Cadence] = {
     "collect_amazon_reviews": Cadence("daily", 36, silent_when_off=True),
     "collect_amazon_bestsellers": Cadence("daily", 36, silent_when_off=True),
     "collect_store_catalogs": Cadence("daily", 36, silent_when_off=True),
+    "collect_flipkart_listings": Cadence("daily", 36, silent_when_off=True),
 }
 
 # Recorded in job_runs but not on a schedule worth watching: started by a person or an upload, or pollers that run every minute and
