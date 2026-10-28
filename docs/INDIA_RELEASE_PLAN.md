@@ -20,7 +20,7 @@ India sources by group (the owner's four groups):
 | | Flipkart search rankings | Apify (`piotrv1001/flipkart-listings-scraper`, ~$1 per 1,000 listings) | ~$15–25 |
 | | Competitor prices | DataForSEO Google Shopping India | ~$2 |
 | | Meesho, Ajio, TataCliq | the owner's manual uploads (all three refuse automated requests, section 7) | $0 |
-| Social | YouTube wholesale and reseller channels (Surat, Sadar Bazar, Kolkata…) through creator tracking; Instagram; Reddit 0–3 communities | Apify, built | ~$15–20 |
+| Social | **26 YouTube wholesale and reseller channels approved 2026-10-27** (`apps/api/scripts/india_youtube_creators.json`, loaded with `scripts/seed_creators.py`) through creator tracking; Instagram. Reddit skipped for version 1 (little cheap/bulk selling there) | Apify, built | ~$15–20 |
 | Macro | X trending topics | later | $0 |
 | Quick commerce | Blinkit, Zepto, Instamart | phase 2; manual uploads by city first | $0 |
 | **Total** | | | **~$40–55 of $100** |
