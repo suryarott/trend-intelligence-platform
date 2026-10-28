@@ -11,7 +11,12 @@ through a screen). Keys must match INDUSTRIES in apps/web/app/onboarding/page.ts
 every category must be in app/llm.py's CATEGORY_TAXONOMY. Each entry is
 (name, category, description); the description is what gets embedded and
 compared with trends, so it names the use and the buyer, not just the product.
+
+An India server (MARKET=IN, India version 1, docs/INDIA_RELEASE_PLAN.md) swaps in Indian lists for the owner's India categories (apparel, home,
+beauty): what an Indian seller in that industry sells. The other industries keep their lists, which are products sold in both markets.
 """
+
+from app.config import settings
 
 INDUSTRY_IDEAS: dict[str, list[tuple[str, str, str]]] = {
     "Fitness & Gym Equipment": [
@@ -173,11 +178,67 @@ INDUSTRY_IDEAS: dict[str, list[tuple[str, str, str]]] = {
     ],
 }
 
+# India version 1 (owner, 2026-10-27): kurtis and ethnic wear, men's t-shirts, home decor, beauty.
+INDIA_INDUSTRY_IDEAS: dict[str, list[tuple[str, str, str]]] = {
+    "Apparel & Footwear": [
+        ("Kurtis and kurta sets", "apparel", "Women's cotton and rayon kurtis and kurta sets for daily, office and festive wear in India"),
+        ("Sarees", "apparel", "Women's sarees in cotton, silk, georgette and Banarasi weaves for festive, wedding and daily wear"),
+        ("Lehenga choli", "apparel", "Lehenga choli and ethnic gowns for weddings, Navratri and festive occasions"),
+        ("Men's kurta and ethnic wear", "apparel", "Men's kurta pyjama sets and Nehru jackets for festivals, pujas and weddings"),
+        ("Men's t-shirts", "apparel", "Men's cotton round neck, polo and oversized t-shirts for everyday casual wear"),
+        ("Women's tops and co-ord sets", "apparel", "Women's western tops, tunics and matching co-ord sets for college and casual wear"),
+        ("Jeans and joggers", "apparel", "Men's and women's jeans, cargo pants and joggers at value prices"),
+        ("Juttis and kolhapuri chappals", "footwear", "Ethnic juttis, mojaris and Kolhapuri chappals to wear with kurtas and sarees"),
+        ("Sports shoes", "footwear", "Men's and women's running and sports shoes at value prices for daily walking and gym"),
+        ("Slippers and flip flops", "footwear", "Everyday slippers, flip flops and sliders for home and outdoor wear"),
+    ],
+    "Home Goods & Furniture": [
+        ("Bedsheets", "home", "Cotton double and king size bedsheets with pillow covers in printed and jaipuri designs"),
+        ("Diwali and festive decor", "home", "Diyas, rangoli, torans and festive lights for Diwali, pooja and festival home decoration"),
+        ("Fairy and string lights", "home", "LED fairy lights, string lights and serial lights for festivals, weddings and room decor"),
+        ("Wall decor and hangings", "home", "Wall hangings, wall stickers, frames and mirrors to decorate the living room and bedroom"),
+        ("Curtains", "home", "Door and window curtains in polyester and cotton for living rooms and bedrooms"),
+        ("Pooja items and idols", "home", "Brass and wooden pooja thali sets, idols, diyas and home mandir accessories"),
+        ("Kitchen storage containers", "home", "Airtight kitchen containers, masala boxes and storage jars for an Indian kitchen"),
+        ("Artificial plants and flowers", "home", "Artificial plants, flower bunches and vases for home and office decoration"),
+        ("Cushion covers", "home", "Printed and embroidered cushion covers for sofas and beds"),
+        ("Showpieces and gift items", "home", "Decorative showpieces, figurines and gift items for homes, Diwali and weddings"),
+    ],
+    "Beauty & Personal Care": [
+        ("Face serums", "beauty_personal_care", "Vitamin C, niacinamide and hyaluronic acid face serums for Indian skin"),
+        ("Sunscreen", "beauty_personal_care", "SPF 50 sunscreen and sunscreen gels for hot and humid Indian weather"),
+        ("Kajal and eyeliner", "beauty_personal_care", "Long-lasting kajal, eyeliner and mascara for everyday eye makeup"),
+        ("Lipstick and lip combos", "beauty_personal_care", "Matte lipsticks, liquid lipsticks and lipstick combo packs"),
+        ("Hair oil", "beauty_personal_care", "Onion, amla, bhringraj and coconut hair oils for hair fall and growth"),
+        ("Face wash", "beauty_personal_care", "Face wash and cleansers for oily, acne-prone and dry skin"),
+        ("Makeup kits", "beauty_personal_care", "Bridal and everyday makeup kits and combo sets for women"),
+        ("Mehendi and hair colour", "beauty_personal_care", "Henna mehendi cones and natural hair colour for festivals and grey hair"),
+        ("Ayurvedic and herbal skincare", "beauty_personal_care", "Ayurvedic and herbal face packs, ubtan and skincare products"),
+        ("Perfumes and deodorants", "beauty_personal_care", "Perfumes, attar, body mists and deodorants for men and women"),
+    ],
+}
+if settings.market == "IN":
+    INDUSTRY_IDEAS = {**INDUSTRY_IDEAS, **INDIA_INDUSTRY_IDEAS}
+
 INDUSTRIES: list[str] = list(INDUSTRY_IDEAS)
 
 # What a shopper would search for, where the idea's name bundles several things.
 # Everything else searches by its own name, lowercased.
 SEARCH_QUERY_OVERRIDES = {
+    # India version 1: the phrases Indian shoppers type (Hindi-English mixes included).
+    "Kurtis and kurta sets": "kurti for women",
+    "Sarees": "saree",
+    "Men's kurta and ethnic wear": "kurta for men",
+    "Women's tops and co-ord sets": "co ord set for women",
+    "Juttis and kolhapuri chappals": "jutti for women",
+    "Diwali and festive decor": "diwali decoration items",
+    "Fairy and string lights": "fairy lights",
+    "Pooja items and idols": "pooja items",
+    "Kitchen storage containers": "kitchen storage containers",
+    "Showpieces and gift items": "showpiece for home decor",
+    "Lipstick and lip combos": "lipstick combo",
+    "Mehendi and hair colour": "mehendi cone",
+    "Ayurvedic and herbal skincare": "ayurvedic face pack",
     "Exercise and yoga mat": "yoga mat",
     "Foam roller and massage gun": "massage gun",
     "Gym bag and shaker bottle": "gym bag",
