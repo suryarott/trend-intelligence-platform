@@ -153,6 +153,20 @@ class Settings(BaseSettings):
     firecrawl_max_parallel_domains: int = 1  # stores read at once, each still one request at a time (Hobby allows 5 requests at a time)
     firecrawl_llm_pages_per_day: int = 0  # AI extraction for flagged stores' pages with no structured price: off until set
     firecrawl_llm_credits_per_page: int = 5  # Firecrawl's billing page: 1 + 4 for the JSON format
+    # Flipkart category listings (app/connectors/flipkart.py): India only, off unless FLIPKART_COLLECTOR_ENABLED and the Admin switch `flipkart`.
+    # Each category page is read about weekly; the default list is the owner's India version 1 categories (2026-10-27), checked 2026-10-28.
+    flipkart_collector_enabled: bool = False
+    flipkart_refresh_days: int = 6
+    flipkart_page_gap_seconds: float = 2.0  # rule 3: one request at a time, at least this far apart
+    flipkart_firecrawl_fallback: bool = True  # a refused page is tried once through Firecrawl (1 credit) when FIRECRAWL_API_KEY is set
+    flipkart_categories_json: str = json.dumps([
+        {"query": "Women's kurtas and kurtis", "url": "https://www.flipkart.com/womens-kurtas-kurtis/pr?sid=clo,cfv,cib,rkt"},
+        {"query": "Women's sarees", "url": "https://www.flipkart.com/womens-sarees/pr?sid=clo,8on,zpd,9og"},
+        {"query": "Men's t-shirts", "url": "https://www.flipkart.com/mens-tshirts/pr?sid=clo,ash,ank,edy"},
+        {"query": "Home decor", "url": "https://www.flipkart.com/home-decor/pr?sid=arb"},
+        {"query": "Beauty and grooming", "url": "https://www.flipkart.com/beauty-and-grooming/pr?sid=g9b"},
+        {"query": "Makeup", "url": "https://www.flipkart.com/beauty-and-grooming/makeup/pr?sid=g9b,ffi"},
+    ])
     amazon_bestsellers_refresh_days: int = 6
     amazon_bestsellers_per_list: int = 30  # the Actor takes at most 60
     amazon_bestsellers_max_lists_per_run: int = 30  # at most about $3 a run

@@ -62,4 +62,7 @@ celery_app.conf.beat_schedule = {
     # Competitor stores (app/connectors/store_catalog.py): daily at 03:00 UTC, only approved stores read 6+ days ago or left unfinished,
     # so each about weekly. Off unless FIRECRAWL_CONNECTOR_ENABLED; the Admin switch `firecrawl` and Admin -> Sources row are seeded OFF.
     "run-store-catalogs": {"task": "app.tasks.run_store_catalogs", "schedule": crontab(minute=0, hour=3)},
+    # Flipkart category listings (app/connectors/flipkart.py): daily at 04:15 UTC (09:45 IST), only categories read 6+ days ago, so each about
+    # weekly. India only; off unless FLIPKART_COLLECTOR_ENABLED, and the Admin switch `flipkart` is seeded OFF (migration 0095).
+    "run-flipkart-listings": {"task": "app.tasks.run_flipkart_listings", "schedule": crontab(minute=15, hour=4)},
 }

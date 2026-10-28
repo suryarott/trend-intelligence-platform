@@ -101,3 +101,16 @@ async def test_adding_an_account_discovery_already_found_approves_it_instead_of_
     added = await web.post("/admin/creators", headers=headers, json={"platform": "TikTok", "profile": "https://www.tiktok.com/@ZZPend"})
     assert added.status_code == 201 and (added.json()["status"], added.json()["source"]) == ("approved", "discovery")
     assert await admin_conn.fetchval("SELECT count(*) FROM tracked_creators WHERE handle = 'zzpend'") == 1
+
+
+def test_the_india_youtube_list_loads_every_channel_as_a_valid_handle():
+    """scripts/india_youtube_creators.json (approved 2026-10-27) parses with the same rule Admin -> Creators uses, with no repeats."""
+    from pathlib import Path
+
+    from scripts.seed_creators import load
+
+    rows = load(Path(__file__).resolve().parents[1] / "scripts" / "india_youtube_creators.json")
+    handles = [r["handle"] for r in rows]
+    assert len(rows) == 26 and len(set(handles)) == 26
+    assert all(r["platform"] == "YouTube" and r["profile_url"] == f"https://www.youtube.com/@{r['handle']}" for r in rows)
+    assert rows[0]["selling_signals"] == ["wholesale / reseller channel", "Kurtis and ethnic wear"]

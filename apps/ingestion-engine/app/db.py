@@ -136,6 +136,36 @@ competitor_product_snapshots = Table(
 )
 
 # INSERT-only (migration 0061) — Amazon US listings per client phrase, from app/connectors/amazon_products.py.
+# Migration 0094 (apps/api): one row per product per captured marketplace listing page per day. The engine writes source='collector' rows.
+marketplace_listing_snapshots = Table(
+    "marketplace_listing_snapshots",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()),
+    Column("marketplace", String, nullable=False),
+    Column("country", String, nullable=False),
+    Column("captured_on", Date, nullable=False),
+    Column("page_type", String, nullable=False),
+    Column("query", String, nullable=False),
+    Column("city", String, nullable=False),
+    Column("pincode", String),
+    Column("rank", Integer, nullable=False),
+    Column("product_id", String, nullable=False),
+    Column("title", String, nullable=False),
+    Column("brand", String),
+    Column("price", Numeric(12, 2), nullable=False),
+    Column("mrp", Numeric(12, 2)),
+    Column("currency", String, nullable=False),
+    Column("rating", Numeric(3, 1)),
+    Column("rating_count", Integer),
+    Column("in_stock", Boolean),
+    Column("badges", ARRAY(String), nullable=False),
+    Column("seller", String),
+    Column("url", Text, nullable=False),
+    Column("image_url", Text),
+    Column("source", String, nullable=False),
+)
+MARKETPLACE_KEY = ["marketplace", "country", "captured_on", "page_type", "query", "city", "product_id"]
+
 amazon_listing_snapshots = Table(
     "amazon_listing_snapshots",
     metadata,
@@ -411,6 +441,25 @@ async def keywords_sampled_recently(keywords: list[str], days: int = 3) -> set[s
 async def insert_amazon_snapshots(rows: list[dict]) -> int:
     """rows from connectors/amazon_products.parse_listings. Idempotent per (day, phrase, ASIN)."""
     return await _insert_snapshot_rows(amazon_listing_snapshots, rows, ["captured_on", "phrase", "asin"])
+
+
+async def insert_marketplace_listings(rows: list[dict]) -> int:
+    """rows from connectors/flipkart.parse_listing. Idempotent per capture key (MARKETPLACE_KEY): a second run the same day adds nothing."""
+    return sum([await _insert_snapshot_rows(marketplace_listing_snapshots, rows[i:i + 1000], MARKETPLACE_KEY) for i in range(0, len(rows), 1000)])
+
+
+async def marketplace_snapshot_dates(marketplace: str, country: str, page_type: str, queries: list[str]) -> dict[str, date]:
+    """{query: date of its newest snapshot} on one marketplace, for the queries that have one."""
+    if not queries:
+        return {}
+    t = marketplace_listing_snapshots.c
+    async with session() as db:
+        rows = await db.execute(
+            select(t.query, func.max(t.captured_on))
+            .where(t.marketplace == marketplace, t.country == country, t.page_type == page_type, t.query.in_(queries))
+            .group_by(t.query)
+        )
+        return {query: day for query, day in rows}
 
 
 async def amazon_snapshot_dates(phrases: list[str]) -> dict[str, date]:

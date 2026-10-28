@@ -1,0 +1,32 @@
+{
+  "_about": "India version 1: YouTube wholesale and reseller channels approved by the owner on 2026-10-27 (docs/INDIA_RELEASE_PLAN.md), found by an Apify YouTube search for Surat, Sadar Bazar, Chandni Chowk and Kolkata wholesale content. Loaded as approved creators on the India copy by scripts/seed_creators.py; their newest videos are read weekly by creator tracking.",
+  "platform": "YouTube",
+  "creators": [
+    {"handle": "@marketselladda", "name": "Market sell adda", "category": "Kurtis and ethnic wear"},
+    {"handle": "@KuchNyaKuchHatke", "name": "Kuch Nya Kuch Hatke", "category": "Kurtis and ethnic wear"},
+    {"handle": "@prernakorgaonkar11", "name": "PRERNA KORGAONKAR", "category": "Kurtis and ethnic wear"},
+    {"handle": "@BUSINESSNEED", "name": "BUSINESS NEED", "category": "Kurtis and ethnic wear"},
+    {"handle": "@WholesaleZone", "name": "Wholesale Zone", "category": "Kurtis and ethnic wear"},
+    {"handle": "@Digitalmarketsurat", "name": "Digital Market Surat", "category": "Kurtis and ethnic wear"},
+    {"handle": "@marketupgrade", "name": "Market Upgrade", "category": "Kurtis and ethnic wear"},
+    {"handle": "@B2CINDIA", "name": "B2C INDIA", "category": "Kurtis and ethnic wear"},
+    {"handle": "@moriyavlogs", "name": "Moriya Vlogs", "category": "Kurtis and ethnic wear"},
+    {"handle": "@OffscreenMedia", "name": "OffscreenMedia", "category": "Kurtis and ethnic wear"},
+    {"handle": "@Help_Business", "name": "Help Business", "category": "Men's t-shirts and garments"},
+    {"handle": "@TheNewsGate", "name": "The News Gate", "category": "Men's t-shirts and garments"},
+    {"handle": "@clothingmafia2", "name": "Clothing Mafia 2", "category": "Men's t-shirts and garments"},
+    {"handle": "@CreativeAman07", "name": "CREATIVE AMAN", "category": "Men's t-shirts and garments"},
+    {"handle": "@sahidaam", "name": "Sahi Daam", "category": "Home decor"},
+    {"handle": "@nlfurnishers7818", "name": "NL Furnishers", "category": "Home decor"},
+    {"handle": "@anilonlineindia", "name": "anil online india", "category": "Home decor"},
+    {"handle": "@VLOGSTAN", "name": "VLOGSTAN", "category": "Home decor"},
+    {"handle": "@VANSHMJ", "name": "VANSHMJ", "category": "Beauty and cosmetics"},
+    {"handle": "@EPICLADKA", "name": "Epic ladka", "category": "Beauty and cosmetics"},
+    {"handle": "@arunvlogs20", "name": "Arun Vlogs", "category": "Beauty and cosmetics"},
+    {"handle": "@frankboyashish", "name": "Frankboy Ashish", "category": "Beauty and cosmetics"},
+    {"handle": "@AshishRaja", "name": "Explore Vlogs AR", "category": "Beauty and cosmetics"},
+    {"handle": "@mytourbucket", "name": "Tour Bucket", "category": "Beauty and cosmetics"},
+    {"handle": "@ShikhaBakshii", "name": "Shikha Bakshi", "category": "Beauty and cosmetics"},
+    {"handle": "@MDVlogsmanisha", "name": "MDVlogs", "category": "Beauty and cosmetics"}
+  ]
+}

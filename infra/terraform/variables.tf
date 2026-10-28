@@ -96,11 +96,14 @@ variable "ec2_instance_type" {
     2026-09-28: t4g.medium (4GB, ~+$12/month) so the ingestion and
     forecasting engines run on the same box. Measured locally: worker
     ~2.0GB, api ~0.4GB, beat ~0.35GB, each engine ~0.2GB, ~3.2GB total.
+    2026-10-28: t4g.large (8GB, ~+$25/month) for the India copy beside the US
+    one (docker-compose.india.yml): the server used 2.8 of 3.8GB, and a
+    second worker loads its own embedding model (docs/INDIA_DEPLOY.md).
     Changing this stops and starts the instance (a few minutes of
     downtime); the Elastic IP and disk are kept.
   EOT
   type        = string
-  default     = "t4g.medium"
+  default     = "t4g.large"
 }
 
 variable "publicly_accessible" {

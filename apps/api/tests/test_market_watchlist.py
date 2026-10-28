@@ -44,6 +44,26 @@ def _vec(v: list[float]) -> str:
     return "[" + ",".join(str(x) for x in v) + "]"
 
 
+def test_an_india_server_lists_indian_ideas_for_the_owners_categories(monkeypatch):
+    import importlib
+
+    from app import market_ideas
+    from app.config import settings
+
+    try:
+        monkeypatch.setattr(settings, "market", "IN")
+        india = importlib.reload(market_ideas)
+        names = [n for n, _, _ in india.INDUSTRY_IDEAS["Apparel & Footwear"]]
+        assert names[:2] == ["Kurtis and kurta sets", "Sarees"] and india.search_query("Kurtis and kurta sets") == "kurti for women"
+        assert india.INDUSTRY_IDEAS["Pet Supplies"] == india.INDIA_INDUSTRY_IDEAS.get("Pet Supplies", india.INDUSTRY_IDEAS["Pet Supplies"])  # others unchanged
+        for industry in india.INDIA_INDUSTRY_IDEAS:
+            assert {c for _, c, _ in india.INDUSTRY_IDEAS[industry]} <= set(CATEGORY_TAXONOMY), industry
+        assert india.INDUSTRIES == list(india.INDUSTRY_IDEAS)  # the same industry names as the US: the onboarding page is shared
+    finally:
+        monkeypatch.setattr(settings, "market", "US")
+        importlib.reload(market_ideas)
+
+
 def test_every_industry_has_ideas_in_a_known_category():
     assert "Fitness & Gym Equipment" in INDUSTRIES and "Pet Supplies" in INDUSTRIES
     for industry, ideas in INDUSTRY_IDEAS.items():

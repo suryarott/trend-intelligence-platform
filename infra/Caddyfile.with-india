@@ -1,0 +1,24 @@
+# TLS reverse proxy for both API copies on the same server (docker-compose.india.yml mounts this instead of ./Caddyfile).
+# Caddy gets and renews a Let's Encrypt certificate for each domain by itself. Both API_DOMAIN and API_DOMAIN_IN must be set in infra/.env,
+# each with a DNS A record pointing at the server's Elastic IP (docs/INDIA_DEPLOY.md).
+{$API_DOMAIN} {
+	encode gzip
+	reverse_proxy api:8000
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}
+
+{$API_DOMAIN_IN} {
+	encode gzip
+	reverse_proxy api-in:8000
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}

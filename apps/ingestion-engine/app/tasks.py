@@ -444,6 +444,37 @@ def run_store_catalogs() -> dict:
     return asyncio.run(track_run("collect_store_catalogs", _run_store_catalogs()))
 
 
+@celery_app.task(name="app.tasks.run_flipkart_listings")
+def run_flipkart_listings() -> dict:
+    return asyncio.run(track_run("collect_flipkart_listings", _run_flipkart_listings()))
+
+
+async def _run_flipkart_listings() -> dict:
+    """Flipkart category listings (app/connectors/flipkart.py), each category page about every `flipkart_refresh_days` days, into
+    marketplace_listing_snapshots. Not a trend source (nothing goes to raw_signals), so no Admin -> Sources row: the env flag, the India market and
+    the Admin switch `flipkart` (seeded OFF, migration 0095) are its stops. Free (our own fetch) unless a refused page falls back to Firecrawl."""
+    if not settings.flipkart_collector_enabled:
+        return {"skipped_disabled": True}
+    if settings.market != "IN":
+        return {"skipped_disabled": True, "reason": f"Flipkart is India only; this server's market is {settings.market}"}
+    if not await switch_is_on("flipkart"):
+        return {"skipped_disabled": True}
+    from app.connectors import flipkart
+    from app.db import insert_marketplace_listings, marketplace_snapshot_dates
+
+    today = datetime.now(timezone.utc).date()
+    cats = flipkart.categories()
+    last = await marketplace_snapshot_dates(flipkart.MARKETPLACE, flipkart.COUNTRY, "category", [c["query"] for c in cats])
+    due = [c for c in cats if c["query"] not in last or (today - last[c["query"]]).days >= settings.flipkart_refresh_days]
+    if not due:
+        return {"categories": len(cats), "due": 0}
+    result = await flipkart.fetch_categories(due, today)
+    summary = {"categories": len(cats), "due": len(due), "read": result.read, "inserted": await insert_marketplace_listings(result.rows),
+               "products": len(result.rows), "failed": result.failed[:10], "firecrawl_credits": result.firecrawl_credits, "lean_retries": result.lean_retries}
+    logger.info("flipkart_listings: %s", summary)
+    return summary
+
+
 async def _run_store_catalogs() -> dict:
     """Competitor store catalogues through Firecrawl (app/connectors/store_catalog.py): the approved stores (Admin -> Stores) due for their
     weekly read. A trend source (new products become "New at <store>" signals), so it has an Admin -> Sources row as well as the Admin

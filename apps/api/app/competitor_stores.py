@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models import CollectorScrapeTarget
 from app.price_events import money
+from app.pricing_markets import HOME
 from app.price_position import _tokens, closest_matches
 
 HISTORY_DAYS = 21  # a weekly read plus slack: the newest read and the one before it
@@ -123,7 +124,8 @@ def store_events(match: dict, new_within_days: int = WEEK, today: date | None = 
     """Events for one matched store product from its newest read and the one before it: [{kind, headline, details}]."""
     where = match["domain"]
     title = match.get("title") or "a product"
-    price = money(float(match["price"]), match.get("currency")) if match.get("price") is not None else None
+    currency = match.get("currency") or HOME.currency  # a Shopify store's product list has no currency: the market's
+    price = money(float(match["price"]), currency) if match.get("price") is not None else None
     details = {"source": "firecrawl", "store": where, "url": match.get("url"), "title": title, "captured_on": str(match["captured_on"]),
                "price": float(match["price"]) if match.get("price") is not None else None, "match": match.get("match")}
     found = []
@@ -132,7 +134,7 @@ def store_events(match: dict, new_within_days: int = WEEK, today: date | None = 
         drop = (float(before) - float(match["price"])) / float(before) * 100
         if drop >= settings.competitor_store_price_drop_pct:
             found.append({"kind": "competitor_price_drop", "headline": f"{where} cut “{title}” by {drop:.0f}%, from "
-                          f"{money(float(before), match.get('currency'))} to {price}.", "details": {**details, "previous_price": float(before), "drop_pct": round(drop, 1)}})
+                          f"{money(float(before), currency)} to {price}.", "details": {**details, "previous_price": float(before), "drop_pct": round(drop, 1)}})
     was = match.get("previous_availability")
     if was is not None and _out(match.get("availability")) and not _out(was) and was != "unknown":
         found.append({"kind": "competitor_out_of_stock", "headline": f"{where} is out of stock of “{title}”; in stock on {match['previous_on']}.",

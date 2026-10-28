@@ -2061,6 +2061,38 @@ class CompetitorProductSnapshot(Base):
     __table_args__ = (UniqueConstraint("captured_on", "domain", "product_key", name="uq_competitor_snapshots_day_product"),)
 
 
+class MarketplaceListingSnapshot(Base):
+    """Migration 0094 — one product on one captured marketplace listing page (search, category, best-seller, new arrivals) on one day. Market data
+    shared by every client of the market, no RLS. source: upload (Admin -> Market data) | collector (our own fetch) | apify."""
+
+    __tablename__ = "marketplace_listing_snapshots"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    marketplace: Mapped[str] = mapped_column(String(40), nullable=False)
+    country: Mapped[str] = mapped_column(String(2), nullable=False)
+    captured_on: Mapped[date] = mapped_column(Date, nullable=False)
+    page_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    query: Mapped[str] = mapped_column(String(200), nullable=False)
+    city: Mapped[str] = mapped_column(String(80), nullable=False, server_default="")
+    pincode: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    rank: Mapped[int] = mapped_column(Integer, nullable=False)
+    product_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    brand: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    price: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    mrp: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    rating: Mapped[float | None] = mapped_column(Numeric(3, 1), nullable=True)
+    rating_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    in_stock: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    badges: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False, server_default="{}")
+    seller: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str] = mapped_column(String(20), nullable=False)
+    captured_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
 class PlatformSwitch(Base):
     """Migration 0060 — an on/off lever for an admin (app/switches.py). Platform-wide, no RLS."""
 
