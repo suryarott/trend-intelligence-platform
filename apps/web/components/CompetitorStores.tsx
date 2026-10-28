@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { ExternalLink, Store } from "lucide-react";
 import { GlassCard } from "./GlassCard";
 import { getCompetitorStoreWeek, getStoreMatches, StoreMatch, StoreWeek } from "@/lib/api";
+import { MARKET } from "@/lib/market";
 
 // Competitor stores read through Firecrawl (apps/api app/competitor_stores.py): what the stores' own pages showed. A Shopify store's product
 // list has no currency, so a missing one is shown in the market's currency.
@@ -12,9 +13,9 @@ function money(value: number | string | null | undefined, currency: string | nul
   const n = typeof value === "string" ? Number(value) : value;
   if (n === null || n === undefined || Number.isNaN(n)) return "—";
   try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency: currency || "USD" }).format(n);
+    return new Intl.NumberFormat(undefined, { style: "currency", currency: currency || MARKET.currency }).format(n);
   } catch {
-    return `${n} ${currency ?? ""}`;
+    return `${n} ${currency || MARKET.currency}`;
   }
 }
 

@@ -45,6 +45,14 @@ def test_a_price_cut_of_ten_percent_or_more_is_an_event_with_its_source_and_a_sm
     assert cs.store_events(match(price=120.0)) == []  # a rise is not an event
 
 
+def test_a_store_price_without_a_currency_is_shown_in_the_markets_currency(monkeypatch):
+    from app.pricing_markets import MARKETS
+
+    monkeypatch.setattr(cs, "HOME", MARKETS["IN"])
+    (event,) = cs.store_events(match(currency=None))  # a Shopify store's product list carries no currency
+    assert event["headline"] == "zzshop.com cut “Wool Runner” by 20%, from ₹100.00 to ₹80.00."
+
+
 def test_stock_changes_and_a_new_product_are_events_and_one_read_alone_says_nothing_changed():
     kinds = lambda **o: [e["kind"] for e in cs.store_events(match(price=100.0, **o))]  # noqa: E731
     assert kinds(availability="out_of_stock") == ["competitor_out_of_stock"]
