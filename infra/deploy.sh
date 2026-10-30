@@ -33,6 +33,13 @@ sudo -u ec2-user git -C "$APP_DIR" pull --ff-only
 after="$(sudo -u ec2-user git -C "$APP_DIR" rev-parse --short HEAD)"
 echo "now at $after"
 
+echo "== log retention (4 days)"
+if ! cmp -s journald-retention.conf /etc/systemd/journald.conf.d/retention.conf; then
+  install -D -m 644 journald-retention.conf /etc/systemd/journald.conf.d/retention.conf
+  systemctl restart systemd-journald
+fi
+journalctl --vacuum-time=4d 2>&1 | tail -1
+
 echo "== check the compose file"
 $COMPOSE "${FILES[@]}" --profile tls config -q
 
