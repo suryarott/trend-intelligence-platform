@@ -26,13 +26,12 @@
 
 name: trend-intelligence-platform-aws
 
-# Docker's default json-file log driver has no size limit, so on this single small server logs
-# grow until the disk is full. Every service keeps at most 3 files of 10 MB (30 MB per container).
+# Container logs go to the system journal, which keeps 4 days and at most 1 GB (infra/journald-retention.conf,
+# installed by deploy.sh). `docker logs <container>` still works; `journalctl CONTAINER_NAME=<container>` too.
 x-logging: &default-logging
-  driver: json-file
+  driver: journald
   options:
-    max-size: "10m"
-    max-file: "3"
+    tag: "{{.Name}}"
 
 services:
   redis:
