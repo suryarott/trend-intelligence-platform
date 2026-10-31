@@ -111,12 +111,12 @@ class Settings(BaseSettings):
     amazon_poll_seconds: int = 240  # how long to wait for the queued searches
 
     # Amazon reviews (app/connectors/amazon_reviews.py): the most recent reviews of the best-selling listing of a client phrase, read by the
-    # API worker into "what buyers say" on the Discover page (docs/SENTIMENT_PLAN.md). Apify junglee/amazon-reviews-scraper charges $0.005 a
-    # review (measured 2026-10-08), so a phrase costs about $0.20 and is read once a month. The Admin switch `amazon_reviews` is seeded OFF
+    # API worker into "what buyers say" on the Discover page (docs/SENTIMENT_PLAN.md). Apify axesso_data/amazon-reviews-scraper charges $0.0009 a
+    # review (measured 2026-10-30), so a phrase costs about $0.036 and is read every 60 days (owner, 2026-10-30: was $0.20 a month with junglee). The Admin switch `amazon_reviews` is seeded OFF
     # by migration 0064: nothing is bought until an admin turns it on in Admin -> Sources, and turning it off stops it at once.
     amazon_reviews_enabled: bool = True
     amazon_reviews_per_phrase: int = 40
-    amazon_reviews_refresh_days: int = 30
+    amazon_reviews_refresh_days: int = 60
     amazon_reviews_max_phrases_per_run: int = 5  # at most about $1 a run
     amazon_reviews_daily_budget: int = 200  # reviews a day across all runs (a second stop, in Redis)
     amazon_reviews_min_listing_reviews: int = 100  # a listing with fewer reviews is not read: too few to say anything
