@@ -13,6 +13,10 @@ const SOURCE_INFO: Record<string, { label: string; purpose: string }> = {
   apify_youtube: { label: "YouTube", purpose: "Video search, collected through Apify" },
   apify_pinterest: { label: "Pinterest", purpose: "Pins, collected through Apify" },
   apify_threads: { label: "Threads", purpose: "Posts, collected through Apify" },
+  scrape_generic_product: { label: "Product listings (our scraper)", purpose: "Price drops and stock-outs on the pages the team tracks" },
+  scrape_amazon_charts: { label: "Amazon charts (our scraper)", purpose: "Rank climbs and new entries on Amazon New Releases" },
+  scrape_youtube_search: { label: "YouTube (our scraper)", purpose: "This week's uploads for the tracked keywords" },
+  scrape_pinterest_trends: { label: "Pinterest Trends (our scraper)", purpose: "Pinterest's top trending searches" },
   seed_list_editorial: { label: "Editorial seed list", purpose: "Hand-picked trend observations kept in the app" },
   seed_list_industry_newsletter: { label: "Industry newsletter seed list", purpose: "Hand-picked newsletter trends kept in the app" },
 };

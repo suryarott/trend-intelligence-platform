@@ -167,6 +167,15 @@ class Settings(BaseSettings):
         {"query": "Beauty and grooming", "url": "https://www.flipkart.com/beauty-and-grooming/pr?sid=g9b"},
         {"query": "Makeup", "url": "https://www.flipkart.com/beauty-and-grooming/makeup/pr?sid=g9b,ffi"},
     ])
+    # The product scraper's daily feed (app/connectors/scrape_feed.py): days it published to s3://<bucket>/scrape/<source>/dt=<day>/,
+    # read once their _SUCCESS exists. Off unless SCRAPE_FEED_ENABLED and the Admin switch `scrape_feed` (seeded OFF, migration 0096).
+    # US only: the scraper reads US pages. SCRAPE_FEED_DIR reads a local copy instead of S3 (local compose, tests).
+    scrape_feed_enabled: bool = False
+    scrape_feed_bucket: str = ""  # empty = raw_archive_bucket (the same bucket)
+    scrape_feed_prefix: str = "scrape"
+    scrape_feed_dir: str = ""
+    scrape_feed_sources: str = "amazon_charts,youtube_search,pinterest_trends,signals"
+    scrape_feed_lookback_days: int = 3  # re-read the last few days: a late or re-published day is picked up, rows are idempotent
     amazon_bestsellers_refresh_days: int = 6
     amazon_bestsellers_per_list: int = 30  # the Actor takes at most 60
     amazon_bestsellers_max_lists_per_run: int = 30  # at most about $3 a run

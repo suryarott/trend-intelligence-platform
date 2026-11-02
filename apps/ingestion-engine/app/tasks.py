@@ -30,6 +30,7 @@ from app.db import (
     insert_review_samples,
     insert_social_counters,
     insert_trending_hashtags,
+    enabled_in_admin,
     is_enabled_in_admin,
     keyword_volume_signals_known,
     keywords_sampled_recently,
@@ -472,6 +473,30 @@ async def _run_flipkart_listings() -> dict:
     summary = {"categories": len(cats), "due": len(due), "read": result.read, "inserted": await insert_marketplace_listings(result.rows),
                "products": len(result.rows), "failed": result.failed[:10], "firecrawl_credits": result.firecrawl_credits, "lean_retries": result.lean_retries}
     logger.info("flipkart_listings: %s", summary)
+    return summary
+
+
+@celery_app.task(name="app.tasks.run_scrape_feed")
+def run_scrape_feed() -> dict:
+    return asyncio.run(track_run("collect_scrape_feed", _run_scrape_feed()))
+
+
+async def _run_scrape_feed() -> dict:
+    """The product scraper's daily feed (app/connectors/scrape_feed.py): complete days from S3 into staged_raw_signals and
+    marketplace_listing_snapshots. Free (it reads our own bucket). Its stops: SCRAPE_FEED_ENABLED, the US market, the Admin switch
+    `scrape_feed` (seeded OFF, migration 0096), and per source its Admin -> Sources row."""
+    if not settings.scrape_feed_enabled:
+        return {"skipped_disabled": True}
+    if settings.market != "US":
+        return {"skipped_disabled": True, "reason": f"the scraper's feed is US pages; this server's market is {settings.market}"}
+    if not (settings.scrape_feed_dir or settings.scrape_feed_bucket or settings.raw_archive_bucket):
+        return {"skipped_disabled": True, "reason": "no SCRAPE_FEED_BUCKET, RAW_ARCHIVE_BUCKET or SCRAPE_FEED_DIR"}
+    if not await switch_is_on("scrape_feed"):
+        return {"skipped_disabled": True}
+    from app.connectors import scrape_feed
+
+    summary = await scrape_feed.collect(datetime.now(timezone.utc).date(), await enabled_in_admin(scrape_feed.STAGED_SOURCES))
+    logger.info("scrape_feed: %s", summary)
     return summary
 
 

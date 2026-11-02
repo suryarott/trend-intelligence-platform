@@ -23,6 +23,13 @@ SOURCE_APIFY_YOUTUBE = "apify_youtube"
 SOURCE_APIFY_PINTEREST = "apify_pinterest"
 SOURCE_APIFY_THREADS = "apify_threads"
 SOURCE_FIRECRAWL_STORE = "firecrawl_store"  # competitor stores read through Firecrawl Cloud (migration 0091): "new at <store>" signals
+# The product scraper's daily feed (repo product-scraper, read by the engine's app/connectors/scrape_feed.py, migration 0096):
+# its own direct reads of public pages, one name per scraper source.
+SOURCE_SCRAPE_GENERIC_PRODUCT = "scrape_generic_product"  # the team's product listing projects (signals only: price drops, stock-outs)
+SOURCE_SCRAPE_AMAZON_CHARTS = "scrape_amazon_charts"  # Amazon New Releases / Best Sellers (rank climbs, new on chart)
+SOURCE_SCRAPE_YOUTUBE_SEARCH = "scrape_youtube_search"  # this week's YouTube uploads per keyword
+SOURCE_SCRAPE_PINTEREST_TRENDS = "scrape_pinterest_trends"  # Pinterest's top trending searches
+SOURCE_PINTEREST = "pinterest"  # family label only (no collector has this name)
 
 # Collectors removed 2026-10-03 (migrations 0043, 0044): reddit (official
 # API, access rejected), youtube (Data API), keyword_planner, etsy, slack,
@@ -43,6 +50,10 @@ ENGINE_SOURCES = (
     SOURCE_APIFY_PINTEREST,
     SOURCE_APIFY_THREADS,
     SOURCE_FIRECRAWL_STORE,
+    SOURCE_SCRAPE_GENERIC_PRODUCT,
+    SOURCE_SCRAPE_AMAZON_CHARTS,
+    SOURCE_SCRAPE_YOUTUBE_SEARCH,
+    SOURCE_SCRAPE_PINTEREST_TRENDS,
 )
 
 # Connectors can observe the SAME underlying platform through different
@@ -57,6 +68,10 @@ SOURCE_FAMILIES = {
     SOURCE_APIFY_REDDIT: SOURCE_REDDIT,
     SOURCE_APIFY_YOUTUBE: SOURCE_YOUTUBE,
     SOURCE_DATAFORSEO_KEYWORDS: SOURCE_KEYWORD_PLANNER,
+    # The scraper reads YouTube and Pinterest itself; Apify reads them too. One platform, one family.
+    SOURCE_SCRAPE_YOUTUBE_SEARCH: SOURCE_YOUTUBE,
+    SOURCE_SCRAPE_PINTEREST_TRENDS: SOURCE_PINTEREST,
+    SOURCE_APIFY_PINTEREST: SOURCE_PINTEREST,
 }
 
 

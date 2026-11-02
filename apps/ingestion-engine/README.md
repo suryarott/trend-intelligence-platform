@@ -76,6 +76,17 @@ both price shapes are read, and a page with no ratings or stock on any card is r
 once through Firecrawl when `FIRECRAWL_API_KEY` is set (`FLIPKART_FIRECRAWL_FALLBACK`). Off unless `FLIPKART_COLLECTOR_ENABLED`, `MARKET=IN` and
 the Admin switch `flipkart` (seeded OFF, migration 0095). First live run: 6 categories, 237 products, $0.
 
+## The product scraper's feed (2026-11-02)
+
+`collect_scrape_feed` (daily 11:00 UTC, `app/connectors/scrape_feed.py`) reads the days the product scraper (repo
+`suryarott/product-scraper`, its `docs/FEED_SCHEMA.md`) published to `s3://<bucket>/scrape/<source>/dt=<day>/`, the last
+`SCRAPE_FEED_LOOKBACK_DAYS` (3) days, each only once its `_SUCCESS` exists and each part only when its sha256 matches the manifest.
+YouTube and Pinterest rows and the daily signals (price drops, rank climbs, new on chart, ...) go to `staged_raw_signals` as
+`scrape_<source>`; Amazon chart entries go to `marketplace_listing_snapshots` (`source = 'scraper'`); product-crawl rows stay in S3.
+Re-reading a day adds nothing. Its stops: `SCRAPE_FEED_ENABLED`, the US market, the Admin switch `scrape_feed` (seeded OFF,
+migration 0096) and each source's Admin -> Sources row. Reading S3 needs the app role's `scrape-feed-read` policy
+(`infra/terraform/s3.tf`); `SCRAPE_FEED_DIR` reads a local copy instead (local compose). Free: our own bucket.
+
 ## The web scraper was removed (2026-10-08)
 
 The generic scraper (`app/scraping/`: httpx first, Playwright for pages that need JavaScript, a "Router Agent" that chose between them, JSON-LD
