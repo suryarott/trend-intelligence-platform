@@ -9,7 +9,8 @@ decision 2026-11-02, the scraper's UPSCALE_PLAN.md D4):
   Amazon chart entries                      -> marketplace_listing_snapshots (page_type new_arrivals / bestseller)
   product-crawl rows                        -> not read: they stay in S3 (that table needs a rank, the crawl has none)
 
-Staged source names are `scrape_<scraper source>`; each has an Admin -> Sources row (migration 0096) and is skipped while an
+Each server reads its own market's rows: a record's `market` (feed schema v3, signals v2; `us` or `in`) must match MARKET,
+and a record from before v3 has none and counts as `us`. Staged source names are `scrape_<scraper source>`; each has an Admin -> Sources row (migration 0096) and is skipped while an
 admin has it off (chart snapshots too). Re-reading a day adds nothing: staged rows are unique per (source, external_id),
 snapshots per capture. ponytail: staged rows take the database's scraped_at (when we staged them, the same day or a day or
 two after the reading); the reading's own time is in the external_id's day and in collector_run_id.
@@ -73,6 +74,11 @@ def read_day(source: str, day: str) -> tuple[dict | None, list[dict], str]:
     return manifest, records, "ok"
 
 
+def market_of(rec: dict) -> str:
+    """The record's market as this platform writes it (US, IN); feed records from before schema v3 are all US."""
+    return (rec.get("market") or "us").upper()
+
+
 def staged_row(rec: dict, manifest: dict) -> dict:
     """A feed record (post, search_term, hashtag) as a staged_raw_signals row: the scraper's documented 1:1 mapping. A post
     is one mention however many days it is seen (its id alone); a search term or hashtag is a reading per day."""
@@ -131,12 +137,12 @@ def signal_row(sig: dict, manifest: dict) -> dict:
 
 def snapshot_row(rec: dict, rank_fallback: int) -> dict | None:
     """An Amazon chart entry as a marketplace_listing_snapshots row, or None when it can't be one (no price, an unknown chart)."""
-    market, _, chart = (rec["query"] or "").partition(":")
+    _, _, chart = (rec["query"] or "").partition(":")
     page_type = CHART_PAGE_TYPES.get(chart.split("/", 1)[0])
     m = rec["metrics"]
     if page_type is None or m.get("price") is None or not m.get("currency"):
         return None
-    return {"marketplace": "amazon", "country": market.upper() or "US", "captured_on": date.fromisoformat(rec["observed_at"][:10]),
+    return {"marketplace": "amazon", "country": market_of(rec), "captured_on": date.fromisoformat(rec["observed_at"][:10]),
             "page_type": page_type, "query": chart, "city": "", "pincode": None, "rank": m.get("rank") or rank_fallback,
             "product_id": rec["entity_id"], "title": rec["title_or_snippet"][:300], "brand": None, "price": m["price"], "mrp": None,
             "currency": m["currency"], "rating": m.get("rating"), "rating_count": m.get("review_count"), "in_stock": None,
@@ -148,7 +154,7 @@ async def collect(today: date, enabled_sources: set[str]) -> dict:
     `enabled_sources`: the staged source names an admin has on (Admin -> Sources)."""
     from app.db import insert_marketplace_listings, insert_raw_signals
 
-    summary = {"days": {}, "staged": 0, "snapshots": 0, "skipped_rows": 0}
+    summary = {"days": {}, "staged": 0, "snapshots": 0, "skipped_rows": 0, "other_market": 0}
     for source in [s.strip() for s in settings.scrape_feed_sources.split(",") if s.strip()]:
         for back in range(settings.scrape_feed_lookback_days):
             day = (today - timedelta(days=back)).isoformat()
@@ -157,7 +163,9 @@ async def collect(today: date, enabled_sources: set[str]) -> dict:
             if status != "ok":
                 continue
             staged, snapshots = [], []
-            for rec in records:
+            mine = [r for r in records if market_of(r) == settings.market]  # the other market's server reads the rest
+            summary["other_market"] += len(records) - len(mine)
+            for rec in mine:
                 if source == "signals":
                     staged.append(signal_row(rec, manifest))
                 elif rec.get("entity_type") in ("post", "search_term", "hashtag"):
