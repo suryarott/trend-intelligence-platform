@@ -19,6 +19,10 @@ def test_source_families():
     assert source_family("dataforseo_keywords") == "keyword_planner"
     assert source_family("apify_tiktok") == "apify_tiktok"
     assert distinct_source_families(["reddit", "apify_reddit", "youtube", "apify_youtube"]) == {"reddit", "youtube"}
+    # The product scraper reads YouTube and Pinterest itself (migration 0096): it can't confirm Apify's reading of the same platform.
+    assert distinct_source_families(["scrape_youtube_search", "apify_youtube"]) == {"youtube"}
+    assert distinct_source_families(["scrape_pinterest_trends", "apify_pinterest"]) == {"pinterest"}
+    assert source_family("scrape_amazon_charts") == "scrape_amazon_charts"
 
 
 class _FakeEmbedder:

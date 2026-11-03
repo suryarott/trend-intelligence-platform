@@ -161,6 +161,7 @@ on our behalf, like Apify, but only pages we name, of stores an admin approved. 
 | Source | Where | Tier | Notes |
 |---|---|---|---|
 | Firecrawl competitor stores (`firecrawl_store`) | `apps/ingestion-engine/app/connectors/store_catalog.py`, `firecrawl.py` | **Tier 2** ⚠️ | Off by default: `FIRECRAWL_CONNECTOR_ENABLED`, the `firecrawl` switch and the Admin → Sources row (both seeded OFF). Day and month credit budgets in Redis and a credit reserve stop a run before a call that does not fit. |
+| Product scraper feed (`scrape_generic_product`, `scrape_amazon_charts`, `scrape_youtube_search`, `scrape_pinterest_trends`) | `apps/ingestion-engine/app/connectors/scrape_feed.py` reads what the separate product scraper (repo `product-scraper`) publishes to S3 | **Tier 2, direct** ⚠️ | Our own logged-out fetches from a Hetzner server: plain HTTP with an honest user agent for the charts, YouTube and Pinterest; a block is rested and reported, never forced; no logins or cookies. The owner accepted the terms risk for Amazon, YouTube and Pinterest and made robots.txt advisory on 2026-11-02 (the scraper's `docs/UPSCALE_PLAN.md` D3, D12; `legal_basis` in migration 0096). Off by default: `SCRAPE_FEED_ENABLED` and the `scrape_feed` switch (seeded OFF). |
 
 ## Open gaps (not closed in this pass)
 
