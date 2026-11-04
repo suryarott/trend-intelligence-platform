@@ -174,6 +174,7 @@ amazon_listing_snapshots = Table(
     Column("phrase", String, nullable=False),
     Column("asin", String, nullable=False),
     Column("rank", Integer, nullable=True),
+    Column("organic_rank", Integer, nullable=True),  # migration 0097: place among organic results only
     Column("title", Text, nullable=True),
     Column("price", Numeric(10, 2), nullable=True),
     Column("rating", Numeric(3, 1), nullable=True),

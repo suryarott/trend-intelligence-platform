@@ -35,6 +35,15 @@ def test_the_response_becomes_one_row_per_asin_with_the_best_rank_and_organic_li
     assert (b2["rating"], b2["reviews"], b2["bought_past_month"], b2["best_seller"]) == (None, None, None, True)  # missing fields stay empty
 
 
+def test_the_organic_place_is_kept_apart_from_the_page_place_that_counts_sponsored_slots():
+    rows = ap.parse_listings("jhumka earrings", DAY, [
+        {"type": "amazon_paid", "data_asin": "B000000009", "rank_absolute": 1, "rank_group": 1},  # an ad on top
+        item("B000000001", 2, rank_group=1), item("B000000002", 4, rank_group=2),
+        item("B000000003", 5),  # an older response without rank_group: organic place unknown
+    ])
+    assert [(r["asin"], r["rank"], r["organic_rank"]) for r in rows] == [("B000000001", 2, 1), ("B000000002", 4, 2), ("B000000003", 5, None)]
+
+
 def test_amazon_deal_labels_are_kept_tidied_and_capped():
     rows = ap.parse_listings("standing desk", DAY, [
         item("B000000001", 1, special_offers=["You pay $109.99  with coupon (some sizes/colors)", "Save 7%", "Save 7%", "", 5, "Exclusive Prime price", "Fourth"]),

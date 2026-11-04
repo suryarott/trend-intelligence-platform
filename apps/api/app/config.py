@@ -247,6 +247,8 @@ class Settings(BaseSettings):
     # call (~$0.00012 a keyword); Apify and Google Trends cap themselves per run.
     client_seed_keywords_per_org: int = 25
     client_seed_keywords_total: int = 100
+    # Rank tracker (app/rank_tracking.py): phrases a client may add to track beyond its products' own phrases.
+    tracked_keywords_per_org: int = 50
     # S3 bucket for the raw data archive (app/raw_archive.py). Empty = off.
     raw_archive_bucket: str = ""
 

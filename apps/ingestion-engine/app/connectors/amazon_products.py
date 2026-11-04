@@ -5,6 +5,9 @@ review count, Amazon's own rounded "bought in the past month" (on 91% of listing
 Deal labels (special_offers: coupons, "Save 7%", Prime prices) were on 21 of 59 results in the 2026-10-13 archive; kept since 2026-10-15.
 Task based: POST .../task_post (up to 100 searches a call), then GET .../task_get/advanced/{id}; status 40601/40602 means still queued.
 The same ASIN repeats inside one search (sponsored and variation rows): the best-ranked row is kept.
+`rank` is the place on the whole page (`rank_absolute`, sponsored slots included); `organic_rank` is the place among organic results only
+(`rank_group`), what the rank tracker shows (checked 2026-11-01: on amazon.in most organic listings sit 3 to 7 places lower on the page than
+among organic results).
 """
 
 from __future__ import annotations
@@ -60,7 +63,7 @@ def parse_listings(phrase: str, captured_on: date, items: list[dict]) -> list[di
             continue
         rating = item.get("rating") or {}
         best[asin] = {
-            "captured_on": captured_on, "phrase": phrase, "asin": asin, "rank": rank, "title": (item.get("title") or "")[:300] or None,
+            "captured_on": captured_on, "phrase": phrase, "asin": asin, "rank": rank, "organic_rank": item.get("rank_group"), "title": (item.get("title") or "")[:300] or None,
             "price": item.get("price_from"), "rating": rating.get("value"), "reviews": rating.get("votes_count"),
             "bought_past_month": item.get("bought_past_month"),
             "best_seller": bool(item.get("is_best_seller")), "amazon_choice": bool(item.get("is_amazon_choice")),

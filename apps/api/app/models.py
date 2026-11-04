@@ -2136,7 +2136,8 @@ class AmazonListingSnapshot(Base):
     captured_on: Mapped[date] = mapped_column(Date, nullable=False)
     phrase: Mapped[str] = mapped_column(String, nullable=False)
     asin: Mapped[str] = mapped_column(String, nullable=False)
-    rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rank: Mapped[int | None] = mapped_column(Integer, nullable=True)  # place on the whole page, sponsored slots included
+    organic_rank: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 0097: place among organic results; NULL before then
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
     price: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
     rating: Mapped[float | None] = mapped_column(Numeric(3, 1), nullable=True)
@@ -2207,3 +2208,18 @@ class AdminAlert(Base):
     acknowledged_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     acknowledged_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
     resolved_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
+class TrackedKeyword(Base):
+    """Migration 0097 — a phrase a client follows for one of its products in the rank tracker (app/rank_tracking.py), beyond the
+    product's own phrase, which is always tracked. Tenant-scoped (RLS)."""
+
+    __tablename__ = "tracked_keywords"
+    __table_args__ = (UniqueConstraint("product_id", "phrase", name="uq_tracked_keywords_product_phrase"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    phrase: Mapped[str] = mapped_column(String(100), nullable=False)  # lower case, trimmed
+    tag: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
