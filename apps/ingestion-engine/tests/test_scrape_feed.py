@@ -111,13 +111,42 @@ def test_a_part_that_does_not_match_its_sha256_is_not_read(tmp_path, monkeypatch
     assert records == [] and status.startswith("bad_part")
 
 
-def test_the_task_does_nothing_while_off_outside_the_us_or_switched_off(monkeypatch):
+def test_each_server_reads_only_its_markets_rows(tmp_path, monkeypatch):
+    write_day(tmp_path, "amazon_charts", [
+        {**rec("amazon_charts", "marketplace", "chart_entry", "B0US", "us:new-releases/kitchen", "Kettle", rank=1, price=20.0,
+               currency="USD"), "schema_version": 3, "market": "us"},
+        {**rec("amazon_charts", "marketplace", "chart_entry", "B0IN", "in:new-releases/kitchen", "Tawa", rank=1, price=499.0,
+               currency="INR"), "schema_version": 3, "market": "in"}])
+    write_day(tmp_path, "youtube_search", [  # a pre-v3 row has no market: it is a US row
+        rec("youtube_search", "social", "search_term", "dog bed", "dog bed", "dog bed", post_count=2)])
+    monkeypatch.setattr(settings, "scrape_feed_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "scrape_feed_lookback_days", 1)
+    staged, snaps = [], []
+
+    async def fake_staged(rows):
+        staged.extend(rows)
+        return len(rows)
+
+    async def fake_snaps(rows):
+        snaps.extend(rows)
+        return len(rows)
+    monkeypatch.setattr(db, "insert_raw_signals", fake_staged)
+    monkeypatch.setattr(db, "insert_marketplace_listings", fake_snaps)
+
+    monkeypatch.setattr(settings, "market", "IN")
+    summary = asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES)))
+    assert [(s["product_id"], s["country"], s["currency"]) for s in snaps] == [("B0IN", "IN", "INR")]
+    assert staged == [] and summary["other_market"] == 2
+    snaps.clear()
+    monkeypatch.setattr(settings, "market", "US")
+    asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES)))
+    assert [(s["product_id"], s["country"]) for s in snaps] == [("B0US", "US")] and len(staged) == 1
+
+
+def test_the_task_does_nothing_while_off_or_switched_off(monkeypatch):
     monkeypatch.setattr(settings, "scrape_feed_enabled", False)
     assert asyncio.run(tasks._run_scrape_feed()) == {"skipped_disabled": True}
     monkeypatch.setattr(settings, "scrape_feed_enabled", True)
-    monkeypatch.setattr(settings, "market", "IN")
-    assert "US pages" in asyncio.run(tasks._run_scrape_feed())["reason"]
-    monkeypatch.setattr(settings, "market", "US")
     monkeypatch.setattr(settings, "scrape_feed_dir", "/tmp/feed")
 
     async def off(name):

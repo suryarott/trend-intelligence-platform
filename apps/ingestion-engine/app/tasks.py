@@ -483,12 +483,10 @@ def run_scrape_feed() -> dict:
 
 async def _run_scrape_feed() -> dict:
     """The product scraper's daily feed (app/connectors/scrape_feed.py): complete days from S3 into staged_raw_signals and
-    marketplace_listing_snapshots. Free (it reads our own bucket). Its stops: SCRAPE_FEED_ENABLED, the US market, the Admin switch
-    `scrape_feed` (seeded OFF, migration 0096), and per source its Admin -> Sources row."""
+    marketplace_listing_snapshots. Free (it reads our own bucket). Each server reads its own market's rows (US or IN). Its stops: SCRAPE_FEED_ENABLED,
+    the Admin switch `scrape_feed` (seeded OFF, migration 0096), and per source its Admin -> Sources row."""
     if not settings.scrape_feed_enabled:
         return {"skipped_disabled": True}
-    if settings.market != "US":
-        return {"skipped_disabled": True, "reason": f"the scraper's feed is US pages; this server's market is {settings.market}"}
     if not (settings.scrape_feed_dir or settings.scrape_feed_bucket or settings.raw_archive_bucket):
         return {"skipped_disabled": True, "reason": "no SCRAPE_FEED_BUCKET, RAW_ARCHIVE_BUCKET or SCRAPE_FEED_DIR"}
     if not await switch_is_on("scrape_feed"):
