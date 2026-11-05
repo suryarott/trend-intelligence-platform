@@ -35,6 +35,7 @@ ASIN = re.compile(r"[A-Z0-9]{10}")  # Amazon's ids: the page links to /dp/<asin>
 @dataclass
 class AmazonResult:
     rows: list[dict] = field(default_factory=list)
+    sponsored: list[dict] = field(default_factory=list)  # parse_sponsored rows, for amazon_sponsored_snapshots
     failed: list[str] = field(default_factory=list)
     cost_usd: float = 0.0
 
@@ -70,6 +71,18 @@ def parse_listings(phrase: str, captured_on: date, items: list[dict]) -> list[di
             "special_offers": deal_labels(item.get("special_offers")), "image_url": image_link(item.get("image_url")),
         }
     return sorted(best.values(), key=lambda r: r["rank"] or 10**6)
+
+
+def parse_sponsored(phrase: str, captured_on: date, items: list[dict]) -> list[dict]:
+    """The sponsored (ad) listings of one search: one row per valid ASIN, its best place on the whole page, best first. Kept apart from the
+    organic rows so the pages that read listings never see an ad; the rank tracker shows them as "sponsored #n"."""
+    best: dict[str, int] = {}
+    for item in items or []:
+        asin, rank = item.get("data_asin"), item.get("rank_absolute")
+        if item.get("type") != "amazon_paid" or not ASIN.fullmatch(asin or "") or not isinstance(rank, int):
+            continue
+        best[asin] = min(rank, best.get(asin, rank))
+    return [{"captured_on": captured_on, "phrase": phrase, "asin": a, "page_rank": r} for a, r in sorted(best.items(), key=lambda kv: kv[1])]
 
 
 class AmazonProductsConnector:
@@ -116,6 +129,8 @@ class AmazonProductsConnector:
                     if task.get("status_code") != READY:
                         result.failed.append(f"{phrase}: {task.get('status_code')} {task.get('status_message')}"[:160])
                         continue
-                    result.rows += parse_listings(phrase, captured_on, ((task.get("result") or [{}])[0]).get("items") or [])
+                    items = ((task.get("result") or [{}])[0]).get("items") or []
+                    result.rows += parse_listings(phrase, captured_on, items)
+                    result.sponsored += parse_sponsored(phrase, captured_on, items)
             result.failed += [f"{p}: still queued after {settings.amazon_poll_seconds} s" for p in pending]
         return result

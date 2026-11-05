@@ -3,11 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, getRankTracker: vi.fn(), getRankHistory: vi.fn(), trackPhrase: vi.fn(), untrackPhrase: vi.fn() };
+  return { ...actual, getRankTracker: vi.fn(), getRankHistory: vi.fn(), trackPhrase: vi.fn(), untrackPhrase: vi.fn(), getRankEvents: vi.fn().mockResolvedValue([]), addCompetitor: vi.fn(), downloadRankCsv: vi.fn() };
 });
 
-import { ApiError, getRankHistory, getRankTracker, trackPhrase, untrackPhrase, type RankTracker as Tracker, type TrackedRank } from "@/lib/api";
-import { changeCell, HistoryChart, rankCell, RankTracker } from "@/components/RankTracker";
+import { addCompetitor, ApiError, downloadRankCsv, getRankEvents, getRankHistory, getRankTracker, trackPhrase, untrackPhrase, type RankTracker as Tracker, type TrackedRank } from "@/lib/api";
+import { changeCell, competitorLine, HistoryChart, rankCell, RankTracker } from "@/components/RankTracker";
 
 const ranked = (over: Partial<TrackedRank> = {}): TrackedRank => ({
   tracked_id: null, phrase: "cork yoga mat", tag: null, status: "ranked", rank: 4, depth: 50, organic: true, captured_on: "2026-11-02",
@@ -26,7 +26,7 @@ const tracker = (over: Partial<Tracker> = {}): Tracker => ({
   available_phrases: ["cork yoga mat", "yoga block", "yoga strap"], tracked: 2, cap: 50, refresh_days: 6, as_of: "2026-11-02", ...over,
 });
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => { vi.clearAllMocks(); vi.mocked(getRankEvents).mockResolvedValue([]); });
 
 describe("the cells", () => {
   it("never show a missing listing as rank 0 and say why a phrase has no rank", () => {
@@ -82,5 +82,35 @@ describe("the page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Stop tracking yoga block" }));
     await waitFor(() => expect(untrackPhrase).toHaveBeenCalledWith("t", "t1"));
     expect(screen.queryByRole("button", { name: "Stop tracking cork yoga mat" })).toBeNull(); // the product's own phrase stays
+  });
+});
+
+describe("phase 2", () => {
+  it("shows my ad place, my competitors next to me, the rank changes, and offers the listings above me to follow", async () => {
+    const t = tracker();
+    t.products[0].competitors = [{ id: "c1", asin: "B0RIVAL001", label: "Rival" }];
+    t.products[0].phrases[0] = ranked({
+      sponsored_rank: 2, above: [{ asin: "B0OTHER009", title: "Another mat", rank: 2 }],
+      competitors: [{ asin: "B0RIVAL001", label: "Rival", rank: 1, change: 1, sponsored_rank: 1 }],
+    });
+    vi.mocked(getRankTracker).mockResolvedValue(t);
+    vi.mocked(getRankEvents).mockResolvedValue([{ id: "e1", product_id: "p1", phrase: "cork yoga mat", kind: "moved_up", captured_on: "2026-11-02",
+      headline: "Cork Mat moved up 6 places under “cork yoga mat” on Amazon: #4 (was #10)", notify_status: "sent" }]);
+    vi.mocked(getRankHistory).mockResolvedValue([]);
+    vi.mocked(addCompetitor).mockResolvedValue({ id: "c2" });
+    vi.mocked(downloadRankCsv).mockResolvedValue(undefined);
+    render(<RankTracker token="t" />);
+    expect(await screen.findByText("ad #2")).toBeTruthy();
+    expect(screen.getByText("Rival #1 ▲1 · ad #1")).toBeTruthy();
+    expect(screen.getByText(/moved up 6 places/)).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: /History/ })[0]);
+    fireEvent.click(await screen.findByRole("button", { name: "Follow as competitor" }));
+    await waitFor(() => expect(addCompetitor).toHaveBeenCalledWith("t", "p1", "B0OTHER009"));
+    fireEvent.click(screen.getByRole("button", { name: /Export CSV/ }));
+    expect(downloadRankCsv).toHaveBeenCalledWith("t");
+  });
+
+  it("words a competitor that is not in the results without a rank 0", () => {
+    expect(competitorLine({ asin: "B0RIVAL001", label: null, rank: null, change: null, sponsored_rank: null }, 50)).toBe("B0RIVAL001 not in top 50");
   });
 });

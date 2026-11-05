@@ -5,8 +5,10 @@ the client's own phrases."""
 
 from __future__ import annotations
 
+import csv
+import io
 import uuid
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
@@ -16,11 +18,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.config import settings
 from app.db import get_db
-from app.models import Product, TrackedKeyword
-from app.rank_tracking import ProductRanks, RankPoint, clean_phrase, history, tracker
+from app.models import Product, RankEvent, TrackedCompetitor, TrackedKeyword
+from app.rank_tracking import ASIN, ProductRanks, RankPoint, asin_of, clean_phrase, history, tracker
+from app.tasks.rank_events import headline
 
 router = APIRouter(prefix="/rank-tracker", tags=["rank-tracker"])
 REFRESH_DAYS = 6  # how often the collectors read a phrase (the ingestion engine's amazon_refresh_days), shown to the client
+COMPETITORS_PER_PRODUCT = 10
+EVENTS_DAYS = 30
 
 
 class TrackerOut(BaseModel):
@@ -36,6 +41,29 @@ class TrackIn(BaseModel):
     product_id: uuid.UUID
     phrase: str = Field(min_length=2, max_length=100)
     tag: str | None = Field(default=None, max_length=40)
+
+
+class CompetitorIn(BaseModel):
+    product_id: uuid.UUID
+    asin: str = Field(min_length=10, max_length=10)
+    label: str | None = Field(default=None, max_length=80)
+
+
+class CompetitorOut(BaseModel):
+    id: str
+    product_id: str
+    asin: str
+    label: str | None
+
+
+class EventOut(BaseModel):
+    id: str
+    product_id: str
+    phrase: str
+    kind: str
+    captured_on: date
+    headline: str
+    notify_status: str | None
 
 
 class TrackedOut(BaseModel):
@@ -96,3 +124,75 @@ async def untrack(
     await db.delete(row)
     await db.commit()
     return Response(status_code=204)
+
+
+@router.post("/competitors", response_model=CompetitorOut, status_code=201)
+async def add_competitor(
+    payload: CompetitorIn, current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)), db: AsyncSession = Depends(get_db),
+) -> CompetitorOut:
+    asin = payload.asin.strip().upper()
+    if not ASIN.match(asin):
+        raise HTTPException(status_code=422, detail="That is not an Amazon ASIN (10 characters, usually starting with B0).")
+    product = await db.get(Product, payload.product_id)
+    if product is None:
+        raise HTTPException(status_code=404, detail="Product not found")
+    if asin == asin_of(product):
+        raise HTTPException(status_code=422, detail="That is this product's own ASIN.")
+    existing = await db.scalar(select(TrackedCompetitor).where(TrackedCompetitor.product_id == product.id, TrackedCompetitor.asin == asin))
+    if existing is None:
+        if (await db.scalar(select(func.count()).select_from(TrackedCompetitor).where(TrackedCompetitor.product_id == product.id)) or 0) >= COMPETITORS_PER_PRODUCT:
+            raise HTTPException(status_code=409, detail=f"A product can follow {COMPETITORS_PER_PRODUCT} competitors: remove one to add another.")
+        existing = TrackedCompetitor(organization_id=current_user.organization_id, product_id=product.id, asin=asin,
+                                     label=(payload.label or "").strip() or None)
+        db.add(existing)
+        await db.commit()
+    return CompetitorOut(id=str(existing.id), product_id=str(existing.product_id), asin=existing.asin, label=existing.label)
+
+
+@router.delete("/competitors/{competitor_id}", status_code=204, response_class=Response)
+async def remove_competitor(
+    competitor_id: uuid.UUID, current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)), db: AsyncSession = Depends(get_db),
+) -> Response:
+    row = await db.get(TrackedCompetitor, competitor_id)  # RLS: another client's row is not found
+    if row is None:
+        raise HTTPException(status_code=404, detail="Not followed")
+    await db.delete(row)
+    await db.commit()
+    return Response(status_code=204)
+
+
+@router.get("/events", response_model=list[EventOut])
+async def events(current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> list[EventOut]:
+    """The rank changes of the last EVENTS_DAYS days, newest first (app/tasks/rank_events.py keeps them)."""
+    rows = (await db.execute(select(RankEvent, Product.name).join(Product, Product.id == RankEvent.product_id)
+                             .where(RankEvent.captured_on >= date.today() - timedelta(days=EVENTS_DAYS))
+                             .order_by(RankEvent.captured_on.desc(), RankEvent.created_at.desc()).limit(100))).all()
+    return [EventOut(id=str(e.id), product_id=str(e.product_id), phrase=e.phrase, kind=e.kind, captured_on=e.captured_on,
+                     headline=headline(name, e), notify_status=e.notify_status) for e, name in rows]
+
+
+@router.get("/export.csv")
+async def export_csv(current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> Response:
+    """Every tracked phrase's current reading, then each phrase's history, for the client's own listings and its competitors."""
+    products, _ = await tracker(db)
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["product", "listing", "asin", "phrase", "tag", "captured_on", "organic_rank", "not_in_top", "sponsored_rank", "change_week",
+                "monthly_searches", "status"])
+    for p in products:
+        product = await db.get(Product, uuid.UUID(p.product_id))
+        for r in p.phrases:
+            w.writerow([p.product, "yours", p.asin or "", r.phrase, r.tag or "", r.captured_on or "", r.rank or "",
+                        r.depth if r.rank is None and r.depth else "", r.sponsored_rank or "", r.change if r.change is not None else "",
+                        r.monthly_searches or "", r.status])
+            for c in r.competitors:
+                w.writerow([p.product, c.label or "competitor", c.asin, r.phrase, r.tag or "", r.captured_on or "", c.rank or "",
+                            r.depth if c.rank is None and r.depth else "", c.sponsored_rank or "", c.change if c.change is not None else "",
+                            r.monthly_searches or "", "competitor"])
+            if r.status in ("ranked", "not_found") and product is not None:
+                for pt in await history(db, product, r.phrase):
+                    if pt.captured_on != r.captured_on:
+                        w.writerow([p.product, "yours (history)", p.asin or "", r.phrase, r.tag or "", pt.captured_on, pt.rank or "",
+                                    pt.depth if pt.rank is None else "", "", "", "", "organic" if pt.organic else "page place (ads counted)"])
+    return Response(content=out.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="rank-tracker-{date.today().isoformat()}.csv"'})

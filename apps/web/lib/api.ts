@@ -2284,6 +2284,27 @@ export interface TrackedRank {
   before_on: string | null;
   change: number | null; // places moved up (positive) since about a week before
   monthly_searches: number | null;
+  sponsored_rank?: number | null; // the client's own listing as an ad: its best place on the page
+  competitors?: CompetitorRank[];
+  above?: { asin: string; title: string | null; rank: number }[]; // listings ranking above the client's own, to pick competitors from
+}
+
+export interface CompetitorRank {
+  asin: string;
+  label: string | null;
+  rank: number | null; // null: not in the organic results read
+  change: number | null;
+  sponsored_rank: number | null;
+}
+
+export interface RankEvent {
+  id: string;
+  product_id: string;
+  phrase: string;
+  kind: "moved_up" | "moved_down" | "entered_top10" | "left_top10" | "dropped_out" | "found";
+  captured_on: string;
+  headline: string;
+  notify_status: string | null;
 }
 
 export interface ProductRanks {
@@ -2296,6 +2317,7 @@ export interface ProductRanks {
   not_read: number;
   top10_before: number;
   phrases: TrackedRank[];
+  competitors?: { id: string; asin: string; label: string | null }[];
 }
 
 export interface RankTracker {
@@ -2328,6 +2350,29 @@ export function trackPhrase(token: string, productId: string, phrase: string, ta
 
 export function untrackPhrase(token: string, trackedId: string) {
   return request<void>(`/rank-tracker/keywords/${trackedId}`, { token, method: "DELETE" });
+}
+
+export function addCompetitor(token: string, productId: string, asin: string, label?: string) {
+  return request<{ id: string }>("/rank-tracker/competitors", { token, json: { product_id: productId, asin, label: label || null } });
+}
+
+export function removeCompetitor(token: string, competitorId: string) {
+  return request<void>(`/rank-tracker/competitors/${competitorId}`, { token, method: "DELETE" });
+}
+
+export function getRankEvents(token: string) {
+  return request<RankEvent[]>("/rank-tracker/events", { token });
+}
+
+export async function downloadRankCsv(token: string): Promise<void> {
+  const res = await fetch(`${API_URL}/rank-tracker/export.csv`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new ApiError(res.status, res.statusText);
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `rank-tracker-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export function writeListingCopy(token: string, productId: string) {

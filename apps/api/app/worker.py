@@ -171,6 +171,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.demand_sensing.sense_demand_task",
         "schedule": crontab(minute=40, hour=6),
     },
+    "evaluate-rank-events": {
+        # Rank tracker alerts (app/tasks/rank_events.py): a tracked phrase's rank moved, crossed the top 10, dropped out or came back.
+        # Daily, after the Amazon reads (ingestion engine) of the night; each change is kept and sent once.
+        "task": "app.tasks.rank_events.evaluate_rank_events_task",
+        "schedule": crontab(minute=10, hour=7),
+    },
     "plan-price-checks": {
         # Competitor pricing (app/tasks/price_checks.py): posts a Google Shopping search for each
         # tracked phrase whose reading is a week old; reads the shared cache otherwise (free).
@@ -241,6 +247,7 @@ from app.tasks import onboarding  # noqa: E402,F401 — registers run_onboarding
 from app.tasks import trend_cleanup  # noqa: E402,F401 — registers retire_unrelated_rising_signals_task (run on demand)
 from app.tasks import price_checks  # noqa: E402,F401 — registers plan_price_checks_task / poll_price_checks_task
 from app.tasks import price_events  # noqa: E402,F401 — registers evaluate_price_events_task
+from app.tasks import rank_events  # noqa: E402,F401 — registers evaluate_rank_events_task
 from app.tasks import product_enrichment  # noqa: E402,F401 — registers poll_product_enrichments_task
 from app.tasks import purchase_recommendation  # noqa: E402,F401 — registers compute_purchase_recommendations_task
 from app.tasks import relevance  # noqa: E402,F401 — registers score_trend_relevance_task

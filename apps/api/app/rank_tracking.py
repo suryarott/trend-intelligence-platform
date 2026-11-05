@@ -27,7 +27,7 @@ from sqlalchemy import func, select
 
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
-from app.models import AmazonListingSnapshot, KeywordSearchVolume, Product, TrackedKeyword
+from app.models import AmazonListingSnapshot, AmazonSponsoredSnapshot, KeywordSearchVolume, Product, TrackedCompetitor, TrackedKeyword
 
 ASIN = re.compile(r"^(B0[A-Z0-9]{8}|\d{9}[\dX])$")  # Amazon's own ids (B0...) and the ISBN-10 ids of books
 WINDOW_DAYS = 35  # enough history for the four-week change
@@ -37,6 +37,8 @@ EMAIL_MOVE = 5  # places moved before the email mentions it
 WEEK_GAP_DAYS = 6  # the rank tracker compares with the capture about a week before (captures come about every 6 days)
 HISTORY_DAYS = 180
 TOP = 10
+MIN_MOVE = 3  # places moved before a rank event is kept at all; an alert rule can ask for more (app/tasks/rank_events.py)
+ABOVE_SHOWN = 3  # listings shown above the client's own, to pick competitors from
 S = AmazonListingSnapshot
 PLACE = func.coalesce(S.organic_rank, S.rank)  # the organic place, else (rows written before migration 0097) the page place
 
@@ -121,6 +123,26 @@ def clean_phrase(raw: str) -> str:
     return " ".join(str(raw or "").lower().split())
 
 
+class CompetitorRank(BaseModel):
+    asin: str
+    label: str | None
+    rank: int | None  # None: not in the organic results read
+    change: int | None
+    sponsored_rank: int | None  # its best place as an ad on the page, if it had one
+
+
+class Listing(BaseModel):
+    asin: str
+    title: str | None
+    rank: int
+
+
+class Competitor(BaseModel):
+    id: str
+    asin: str
+    label: str | None
+
+
 class TrackedRank(BaseModel):
     tracked_id: str | None  # None: the product's own phrase, always tracked
     phrase: str
@@ -134,6 +156,9 @@ class TrackedRank(BaseModel):
     before_on: date | None = None
     change: int | None = None  # places moved up (positive) since about a week before
     monthly_searches: int | None = None
+    sponsored_rank: int | None = None  # the client's own listing as an ad: its best place on the page
+    competitors: list[CompetitorRank] = []
+    above: list[Listing] = []  # the listings ranking above the client's own (the top ones when it is not found), to pick competitors from
 
 
 class ProductRanks(BaseModel):
@@ -146,6 +171,7 @@ class ProductRanks(BaseModel):
     not_read: int
     top10_before: int  # phrases in the top 10 about a week before
     phrases: list[TrackedRank]
+    competitors: list[Competitor] = []
 
 
 async def readable_phrases(db) -> set[str]:
@@ -168,9 +194,27 @@ async def tracker(db, today: date | None = None) -> tuple[list[ProductRanks], se
         pairs = [(None, own, None)] if own else []
         pairs += [(str(t.id), t.phrase, t.tag) for t in chosen.get(str(p.id), []) if t.phrase != own]
         wanted[str(p.id)] = pairs
+    rivals: dict[str, list[TrackedCompetitor]] = defaultdict(list)
+    for c in (await db.execute(select(TrackedCompetitor).order_by(TrackedCompetitor.created_at))).scalars().all():
+        rivals[str(c.product_id)].append(c)
     all_phrases = {ph for pairs in wanted.values() for _, ph, _ in pairs}
-    asins = {a for p in products if (a := asin_of(p))}
-    depths, organic, days = await _captures(db, sorted(all_phrases & readable), asins, today - timedelta(days=WINDOW_DAYS))
+    to_read = sorted(all_phrases & readable)
+    asins = {a for p in products if (a := asin_of(p))} | {c.asin for cs in rivals.values() for c in cs}
+    since = today - timedelta(days=WINDOW_DAYS)
+    depths, organic, days = await _captures(db, to_read, asins, since)
+    newest = {ph: max(d) for ph, d in depths.items() if d}
+    ads: dict[str, dict[str, int]] = defaultdict(dict)  # phrase -> {asin: sponsored page place} on the phrase's newest capture
+    tops: dict[str, list[Listing]] = defaultdict(list)  # phrase -> the top listings of its newest capture
+    if newest:
+        for phrase, day, asin, page in (await db.execute(select(AmazonSponsoredSnapshot.phrase, AmazonSponsoredSnapshot.captured_on,
+                AmazonSponsoredSnapshot.asin, AmazonSponsoredSnapshot.page_rank).where(AmazonSponsoredSnapshot.phrase.in_(list(newest)),
+                AmazonSponsoredSnapshot.captured_on >= since))).all():
+            if day == newest[phrase]:
+                ads[phrase][asin] = page
+        for phrase, day, asin, title, place in (await db.execute(select(S.phrase, S.captured_on, S.asin, S.title, PLACE).where(
+                S.phrase.in_(list(newest)), S.captured_on >= since, PLACE <= TOP).order_by(PLACE))).all():
+            if day == newest[phrase]:
+                tops[phrase].append(Listing(asin=asin, title=(title or "")[:120] or None, rank=place))
     volumes = {v.keyword: v.search_volume for v in (await db.execute(
         select(KeywordSearchVolume).where(KeywordSearchVolume.keyword.in_(all_phrases))
     )).scalars().all()} if all_phrases else {}
@@ -186,16 +230,49 @@ async def tracker(db, today: date | None = None) -> tuple[list[ProductRanks], se
             elif phrase not in readable or not depths.get(phrase):
                 rows.append(TrackedRank(**base, status="not_read"))
             else:
-                (r,) = ranks_from(days[phrase], depths[phrase], [(str(p.id), p.name, asin)], WEEK_GAP_DAYS, organic[phrase])
-                rows.append(TrackedRank(**base, status="ranked" if r.rank is not None else "not_found", rank=r.rank, depth=r.depth,
-                                        organic=r.organic, captured_on=r.captured_on, rank_before=r.rank_before, before_on=r.before_on, change=r.change))
+                mine = rivals.get(str(p.id), [])
+                ranked = ranks_from(days[phrase], depths[phrase], [(str(p.id), p.name, asin)] + [(str(c.id), c.label or c.asin, c.asin) for c in mine],
+                                    WEEK_GAP_DAYS, organic[phrase])
+                r, theirs = ranked[0], ranked[1:]
+                skip = {asin} | {c.asin for c in mine}
+                above = [x for x in tops[phrase] if x.asin not in skip and (r.rank is None or x.rank < r.rank)][:ABOVE_SHOWN]
+                rows.append(TrackedRank(
+                    **base, status="ranked" if r.rank is not None else "not_found", rank=r.rank, depth=r.depth, organic=r.organic,
+                    captured_on=r.captured_on, rank_before=r.rank_before, before_on=r.before_on, change=r.change,
+                    sponsored_rank=ads[phrase].get(asin), above=above,
+                    competitors=[CompetitorRank(asin=c.asin, label=c.label, rank=t.rank, change=t.change, sponsored_rank=ads[phrase].get(c.asin))
+                                 for c, t in zip(mine, theirs)],
+                ))
         out.append(ProductRanks(
             product_id=str(p.id), product=p.name, asin=asin, phrases=rows,
             top10=sum(1 for r in rows if r.rank is not None and r.rank <= TOP), top50=sum(1 for r in rows if r.rank is not None),
             not_found=sum(1 for r in rows if r.status == "not_found"), not_read=sum(1 for r in rows if r.status == "not_read"),
             top10_before=sum(1 for r in rows if r.rank_before is not None and r.rank_before <= TOP),
+            competitors=[Competitor(id=str(c.id), asin=c.asin, label=c.label) for c in rivals.get(str(p.id), [])],
         ))
     return out, readable
+
+
+def event_kinds(r: TrackedRank) -> list[str]:
+    """The rank events one tracked phrase's newest reading raises against the one about a week before. A move, or crossing into or out of
+    the top 10, needs two readings of the same kind (`change` is set only then); dropping out of or coming back into the results does not."""
+    if r.status not in ("ranked", "not_found") or r.before_on is None:
+        return []
+    kinds = []
+    if r.change is not None:
+        if r.change >= MIN_MOVE:
+            kinds.append("moved_up")
+        elif r.change <= -MIN_MOVE:
+            kinds.append("moved_down")
+        if r.rank <= TOP < r.rank_before:
+            kinds.append("entered_top10")
+        elif r.rank_before <= TOP < r.rank:
+            kinds.append("left_top10")
+    elif r.rank is None and r.rank_before is not None:
+        kinds.append("dropped_out")
+    elif r.rank is not None and r.rank_before is None:
+        kinds.append("found")
+    return kinds
 
 
 class RankPoint(BaseModel):

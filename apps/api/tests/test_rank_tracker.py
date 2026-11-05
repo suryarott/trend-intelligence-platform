@@ -48,13 +48,17 @@ async def shop(admin_conn, make_org):
         (TODAY, mat, "B0OTHER001", 52, 50),
         (TODAY, block, "B0OTHER002", 51, 50),  # my listing is not in this read
         (TODAY, secret, "B0MINE0001", 3, 3),  # another client's phrase: must never show for this client
+        (TODAY - timedelta(days=7), mat, "B0RIVAL001", 3, 2), (TODAY, mat, "B0RIVAL001", 3, 1),  # a listing above mine
     ]:
         await admin_conn.execute("INSERT INTO amazon_listing_snapshots (captured_on, phrase, asin, rank, organic_rank) VALUES ($1, $2, $3, $4, $5)",
                                  day, phrase, asin, page, organic)
     await admin_conn.execute("INSERT INTO keyword_search_volume (keyword, search_volume) VALUES ($1, 9000)", mat)
+    for asin, page in (("B0RIVAL001", 1), ("B0MINE0001", 2)):  # both also bought an ad on the newest read
+        await admin_conn.execute("INSERT INTO amazon_sponsored_snapshots (captured_on, phrase, asin, page_rank) VALUES ($1, $2, $3, $4)", TODAY, mat, asin, page)
     yield type("Shop", (), dict(org=org, other=other, pid=pid, strap_pid=strap_pid, other_pid=other_pid, mat=mat, strap=strap, block=block, secret=secret, tag=tag))
     await admin_conn.execute("DELETE FROM amazon_listing_snapshots WHERE phrase = ANY($1)", [mat, block, secret])
     await admin_conn.execute("DELETE FROM keyword_search_volume WHERE keyword = $1", mat)
+    await admin_conn.execute("DELETE FROM amazon_sponsored_snapshots WHERE phrase = $1", mat)
 
 
 async def call(org, fn, *args, role="client_admin"):
@@ -118,3 +122,103 @@ async def test_the_keywords_page_and_email_now_use_the_organic_place(shop):
         mine = type("P", (), dict(id=shop.pid, name="Cork Mat", external_id=None, sku="B0MINE0001"))
         (r,) = (await rt.listing_ranks(db, {shop.mat: [mine]}, gap_days=6))[shop.mat]
     assert (r.rank, r.organic, r.change) == (4, True, 6)
+
+
+# --- phase 2: competitors, sponsored places, rank events and alerts, export -----------------------------------------------------------
+
+
+def _r(**over):
+    base = dict(tracked_id=None, phrase="p", tag=None, status="ranked", rank=4, depth=50, organic=True, captured_on=TODAY, rank_before=10,
+                before_on=TODAY - timedelta(days=7), change=6)
+    return rt.TrackedRank(**{**base, **over})
+
+
+@pytest.mark.parametrize("over,kinds", [
+    ({}, ["moved_up"]),  # 10 -> 4: already in the top 10 a week before
+    ({"rank_before": 12, "change": 8}, ["moved_up", "entered_top10"]),
+    ({"rank": 9, "rank_before": 10, "change": 1}, []),  # a small move is not an event
+    ({"rank": 14, "rank_before": 8, "change": -6}, ["moved_down", "left_top10"]),
+    ({"rank": None, "status": "not_found", "change": None}, ["dropped_out"]),
+    ({"rank_before": None, "change": None}, ["found"]),
+    ({"rank_before": 30, "change": None}, []),  # readings of different kinds (old page place): no move, no top-10 crossing
+    ({"before_on": None, "rank_before": None, "change": None}, []),  # nothing a week before to compare with
+    ({"status": "not_read"}, []),
+])
+def test_rank_events_are_raised_only_for_real_changes(over, kinds):
+    assert rt.event_kinds(_r(**over)) == kinds
+
+
+async def test_competitors_and_sponsored_places_sit_next_to_my_rank_and_listings_above_me_are_offered(shop):
+    added = await call(shop.org, rk.add_competitor, rk.CompetitorIn(product_id=shop.pid, asin="b0rival001", label="Rival"))
+    out = await call(shop.org, rk.get_tracker)
+    mat = out.products[0]
+    own = next(r for r in mat.phrases if r.phrase == shop.mat)
+    assert own.sponsored_rank == 2
+    assert [(c.asin, c.label, c.rank, c.change, c.sponsored_rank) for c in own.competitors] == [("B0RIVAL001", "Rival", 1, 1, 1)]
+    assert own.above == []  # the only listing above me is already followed
+    assert [c.asin for c in mat.competitors] == ["B0RIVAL001"]
+    await call(shop.org, rk.remove_competitor, uuid.UUID(added.id))
+    own = next(r for r in (await call(shop.org, rk.get_tracker)).products[0].phrases if r.phrase == shop.mat)
+    assert [(x.asin, x.rank) for x in own.above] == [("B0RIVAL001", 1)]  # offered again to pick from
+
+
+async def test_a_competitor_must_be_a_real_asin_not_my_own_and_stays_private(shop):
+    for asin in ("NOTANASIN1", "B0MINE0001"):
+        with pytest.raises(HTTPException) as e:
+            await call(shop.org, rk.add_competitor, rk.CompetitorIn(product_id=shop.pid, asin=asin))
+        assert e.value.status_code == 422
+    added = await call(shop.org, rk.add_competitor, rk.CompetitorIn(product_id=shop.pid, asin="B0RIVAL001"))
+    with pytest.raises(HTTPException) as e:
+        await call(shop.other, rk.remove_competitor, uuid.UUID(added.id))  # another client cannot remove it
+    assert e.value.status_code == 404
+    with pytest.raises(HTTPException) as e:
+        await call(shop.org, rk.add_competitor, rk.CompetitorIn(product_id=shop.other_pid, asin="B0RIVAL001"))  # nor I follow on theirs
+    assert e.value.status_code == 404
+
+
+async def test_rank_events_are_kept_once_and_sent_only_through_a_rule_that_wants_them(shop, admin_conn, monkeypatch):
+    from app.tasks import rank_events as re_task
+
+    sent = []
+
+    async def fake_deliver(db, rule, message):
+        sent.append((rule.name, message))
+        return "sent", ""
+
+    monkeypatch.setattr(re_task, "_attempt_channel_delivery", fake_deliver)
+    for name, rule in (("big moves", {"metric": "rank_event", "move": 10}), ("small moves", {"metric": "rank_event", "move": 5}),
+                       ("top 10 only", {"metric": "rank_event", "kinds": ["entered_top10"]}), ("other", {"metric": "demand_event"})):
+        await admin_conn.execute("INSERT INTO alert_rules (organization_id, name, rule_json, channel, active) VALUES ($1, $2, $3::jsonb, 'email', true)",
+                                 shop.org, name, json.dumps(rule))
+    try:
+        async def run():
+            async with fresh_worker_session() as db:
+                await set_tenant(db, shop.org)
+                created = await re_task.record_events(db, shop.org)
+                delivered = await re_task.deliver(db, shop.org, created) if created else 0
+                await db.commit()
+            return [e.kind for _, e in created], delivered
+
+        kinds, delivered = await run()
+        assert kinds == ["moved_up"]  # 10 -> 4, organic both weeks; #10 was already in the top 10
+        assert delivered == 1
+        assert sent == [("small moves", f"Cork Mat moved up 6 places under “{shop.mat}” on Amazon: #4 (was #10)")]  # not "big moves" (10+), not "top 10 only"
+        sent.clear()
+        assert await run() == ([], 0) and sent == []  # the next day's run sends nothing again
+        listed = await call(shop.org, rk.events)
+        assert [(e.kind, e.notify_status) for e in listed] == [("moved_up", "sent")]
+        assert await call(shop.other, rk.events) == []  # nothing of another client
+    finally:
+        await admin_conn.execute("DELETE FROM alert_rules WHERE organization_id = $1", shop.org)
+
+
+async def test_the_export_has_my_rows_my_competitors_and_the_history(shop):
+    await call(shop.org, rk.add_competitor, rk.CompetitorIn(product_id=shop.pid, asin="B0RIVAL001", label="Rival"))
+    body = (await call(shop.org, rk.export_csv)).body.decode()
+    lines = body.splitlines()
+    assert lines[0].startswith("product,listing,asin,phrase")
+    assert f"Cork Mat,yours,B0MINE0001,{shop.mat},,{TODAY},4,,2,6,9000,ranked" in lines
+    assert f"Cork Mat,Rival,B0RIVAL001,{shop.mat},,{TODAY},1,,1,1,9000,competitor" in lines
+    assert any(line.startswith(f"Cork Mat,yours (history),B0MINE0001,{shop.mat},,{TODAY - timedelta(days=14)},30") and line.endswith("page place (ads counted)")
+               for line in lines)
+    assert shop.secret not in body

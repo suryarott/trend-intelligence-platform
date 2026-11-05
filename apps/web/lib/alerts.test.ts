@@ -67,3 +67,11 @@ describe("price change rules", () => {
     expect(describeRule({ metric: "price_event", kinds: ["cheapest_gone"] })).toBe("For a product I follow: the cheapest competitor disappears");
   });
 });
+
+describe("rank alerts", () => {
+  it("save the smallest move asked for, never below what the tracker keeps, and read back in plain words", () => {
+    expect(buildRuleJson("rank_event", { minOpportunity: 90, category: "x", rankMove: 8 })).toEqual({ metric: "rank_event", move: 8 });
+    expect(buildRuleJson("rank_event", { minOpportunity: 90, category: "x", rankMove: 1 })).toEqual({ metric: "rank_event", move: 3 });
+    expect(describeRule({ metric: "rank_event", move: 8 })).toBe("My Amazon ranks move: 8+ places, into or out of the top 10, or out of the results");
+  });
+});

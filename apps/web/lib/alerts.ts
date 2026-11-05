@@ -2,7 +2,7 @@
  *  app/tasks/demand_sensing.py), and a plain-words description of any saved rule. Until 2026-10-06 the screen saved
  *  {category, min_opportunity}, a shape the evaluator never read, so a rule made there could never fire. */
 
-export type AlertTrigger = "opportunity" | "demand_event" | "price_event";
+export type AlertTrigger = "opportunity" | "demand_event" | "price_event" | "rank_event";
 
 export const PRICE_KINDS = [
   "undercut", "market_moved", "cheapest_gone", "market_lost", "competitor_out_of_stock", "competitor_discount",
@@ -23,6 +23,8 @@ export const PRICE_KIND_LABEL: Record<PriceKind, string> = {
 /** The smallest gap and move that raise a price change at all (apps/api/app/price_events.py): a rule can ask for more, never less. */
 export const MIN_UNDERCUT_PCT = 5;
 export const MIN_MOVE_PCT = 10;
+/** The smallest Amazon rank move (places) kept as a rank event at all (apps/api/app/rank_tracking.py MIN_MOVE). */
+export const MIN_RANK_MOVE = 3;
 
 export interface RuleOptions {
   minOpportunity: number;
@@ -30,10 +32,12 @@ export interface RuleOptions {
   priceKinds?: PriceKind[];
   undercutPct?: number;
   movePct?: number;
+  rankMove?: number;
 }
 
 export function buildRuleJson(trigger: AlertTrigger, opts: RuleOptions): Record<string, unknown> {
   if (trigger === "demand_event") return { metric: "demand_event" };
+  if (trigger === "rank_event") return { metric: "rank_event", move: Math.max(MIN_RANK_MOVE, Number(opts.rankMove ?? 5) || MIN_RANK_MOVE) };
   if (trigger === "price_event") {
     const kinds = (opts.priceKinds ?? [...PRICE_KINDS]).filter((k) => PRICE_KINDS.includes(k));
     return {
@@ -50,6 +54,9 @@ export function buildRuleJson(trigger: AlertTrigger, opts: RuleOptions): Record<
 export function describeRule(rule: Record<string, unknown>): string {
   const category = typeof rule.category === "string" && rule.category.trim() ? ` in ${rule.category.trim()}` : "";
   if (rule.metric === "demand_event") return "A product of mine has a demand signal: selling faster, searches rising or a trend accelerating";
+  if (rule.metric === "rank_event") {
+    return `My Amazon ranks move: ${Number(rule.move) || MIN_RANK_MOVE}+ places, into or out of the top 10, or out of the results`;
+  }
   if (rule.metric === "price_event") {
     const kinds = Array.isArray(rule.kinds) ? (rule.kinds as string[]).filter((k): k is PriceKind => (PRICE_KINDS as readonly string[]).includes(k)) : [...PRICE_KINDS];
     const parts = (kinds.length > 0 ? kinds : [...PRICE_KINDS]).map((k) => {
