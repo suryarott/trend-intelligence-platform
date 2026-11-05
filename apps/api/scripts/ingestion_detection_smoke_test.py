@@ -166,11 +166,9 @@ async def main() -> None:
         print(f"PASS: total_engagement is the sum of member signals' engagement ({trend.total_engagement})")
 
         aliases = (await db.execute(select(TrendAlias).where(TrendAlias.trend_id == trend.id))).scalars().all()
-        # signal_count - 1 if canonicalize() fell back to the raw
-        # representative text (no ANTHROPIC_API_KEY here, so this is the
-        # expected branch); signal_count if it produced a genuinely new
-        # title, in which case even the representative's own raw text
-        # becomes an alias too.
+        # signal_count when the model produced a genuinely new title (even the representative's own raw text becomes an alias);
+        # signal_count - 1 if the title equals one signal's text. Since 2026-10-25 a trend is not created at all without a usable
+        # model title (app/tasks/detection.py::trend_name), so this script needs a working LLM key.
         assert len(aliases) in (trend.signal_count - 1, trend.signal_count), (
             f"FAIL: expected {trend.signal_count - 1} or {trend.signal_count} aliases, got {len(aliases)}"
         )

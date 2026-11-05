@@ -19,6 +19,10 @@ def test_source_families():
     assert source_family("dataforseo_keywords") == "keyword_planner"
     assert source_family("apify_tiktok") == "apify_tiktok"
     assert distinct_source_families(["reddit", "apify_reddit", "youtube", "apify_youtube"]) == {"reddit", "youtube"}
+    # The product scraper reads YouTube and Pinterest itself (migration 0096): it can't confirm Apify's reading of the same platform.
+    assert distinct_source_families(["scrape_youtube_search", "apify_youtube"]) == {"youtube"}
+    assert distinct_source_families(["scrape_pinterest_trends", "apify_pinterest"]) == {"pinterest"}
+    assert source_family("scrape_amazon_charts") == "scrape_amazon_charts"
 
 
 class _FakeEmbedder:
@@ -48,6 +52,30 @@ def no_llm(monkeypatch):
     monkeypatch.setattr(detection, "get_llm_client", _raise)
 
 
+class _Namer:
+    """A stand-in model whose canonicalize answers come from a list, one per call, the last one repeated once the list runs out
+    (another test's cluster may be named in the same run); records the prompts it was given."""
+
+    def __init__(self, *answers):
+        self.answers, self.prompts, self.last = list(answers), [], answers[-1]
+
+    async def canonicalize(self, text):
+        self.prompts.append(text)
+        answer = self.last = self.answers.pop(0) if self.answers else self.last
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+@pytest.fixture
+def namer(monkeypatch):
+    def use(*answers):
+        model = _Namer(*answers)
+        monkeypatch.setattr(detection, "get_llm_client", lambda: model)
+        return model
+    return use
+
+
 async def _ingest(sources, tag):
     items = [
         (source, f"{tag}-{i}", f"Shoppers keep asking about {tag} trail running shoes number {i}", 10)
@@ -66,7 +94,8 @@ async def _cleanup(admin_conn, tag):
         await admin_conn.execute("DELETE FROM trends WHERE id = $1", trend_id)
 
 
-async def test_same_platform_via_two_connectors_does_not_confirm_itself(admin_conn, fake_embedder, no_llm):
+async def test_same_platform_via_two_connectors_does_not_confirm_itself(admin_conn, fake_embedder, namer):
+    namer("Trail Running Shoes", "Trail Running Shoes")
     tag = f"fam{uuid.uuid4().hex[:8]}"
     try:
         # Five signals, but only one real platform (Reddit via two paths).
@@ -82,6 +111,50 @@ async def test_same_platform_via_two_connectors_does_not_confirm_itself(admin_co
             "SELECT t.source_count, t.signal_count FROM raw_signals s JOIN trends t ON t.id = s.trend_id "
             "WHERE s.external_id LIKE $1 LIMIT 1", f"{tag}-%")
         assert row is not None and row["source_count"] == 2 and row["signal_count"] == 6
+    finally:
+        await _cleanup(admin_conn, tag)
+
+
+@pytest.mark.parametrize("name, ok", [
+    ("Trail Running Shoes", True), ("Bicycle Lighting and Visibility Gear", True), ("Protein", True),
+    ("", False), ("   ", False), (None, False),
+    ("One Two Three Four Five Six Seven", False),  # 7 words
+    ("Instagram post: Thank you! We sincerely appreciate your support", False),
+    ('"learn golang" is a rising search', False), ("r/HomeDecorating update", False), ("TikTok: Cork Yoga Mats", False),
+])
+def test_a_usable_trend_name_is_short_and_not_a_copied_post(name, ok):
+    assert detection.usable_trend_name(name) is ok
+
+
+async def test_an_unusable_name_is_asked_for_once_more_with_a_hint(namer):
+    model = namer("Instagram post: Thank you for the support", "Treadmill Walking Pads")
+    assert await detection.trend_name("Instagram post: Thank you! ...") == "Treadmill Walking Pads"
+    assert len(model.prompts) == 2 and model.prompts[1].endswith(detection._NAME_RETRY_HINT) and model.prompts[0] == "Instagram post: Thank you! ..."
+
+
+async def test_no_name_when_the_second_answer_is_still_unusable_or_the_model_fails(namer, no_llm):
+    assert await detection.trend_name("anything") is None  # no model at all (no_llm)
+    namer("A Title That Runs Far Too Long To Read", "Still: a copied post")
+    assert await detection.trend_name("anything") is None
+    model = namer(RuntimeError("LLM daily call limit reached"))
+    assert await detection.trend_name("anything") is None and len(model.prompts) == 1  # a failure is not asked again
+
+
+async def test_a_cluster_without_a_usable_name_waits_for_a_later_run_instead_of_taking_the_raw_text(admin_conn, fake_embedder, namer):
+    tag = f"nam{uuid.uuid4().hex[:8]}"
+    try:
+        await _ingest(["reddit", "youtube", "reddit", "youtube", "reddit"], tag)
+        namer(RuntimeError("model down"))
+        result = await detection._detect_trends()
+        assert result["unnamed"] >= 1
+        assert await admin_conn.fetchval(
+            "SELECT count(*) FROM raw_signals WHERE external_id LIKE $1 AND trend_id IS NOT NULL", f"{tag}-%") == 0  # still unclustered
+
+        namer("Trail Running Shoes")  # the next run names it
+        await detection._detect_trends()
+        names = await admin_conn.fetch(
+            "SELECT DISTINCT t.name FROM raw_signals s JOIN trends t ON t.id = s.trend_id WHERE s.external_id LIKE $1", f"{tag}-%")
+        assert [r["name"] for r in names] == ["Trail Running Shoes"]
     finally:
         await _cleanup(admin_conn, tag)
 

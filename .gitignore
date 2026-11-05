@@ -4,6 +4,8 @@ node_modules/
 out/
 .env
 .env.local
+.env.in
+.env.bak-*
 *.tsbuildinfo
 
 # Python

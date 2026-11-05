@@ -86,6 +86,10 @@ jobs:
         run: python -m alembic upgrade head
       - name: Newest migrations downgrade and re-apply cleanly
         run: python -m alembic downgrade -3 && python -m alembic upgrade head
+      # Every table with organization_id must carry RLS + FORCE RLS + a policy (and no platform-wide table RLS), read from the
+      # live catalogue, so a new tenant table without row-level security fails the build (readiness report M6).
+      - name: Every tenant table has row-level security
+        run: python -m scripts.rls_audit
       - run: python -m pytest -q
 
   forecasting-engine:

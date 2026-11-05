@@ -111,12 +111,12 @@ class Settings(BaseSettings):
     amazon_poll_seconds: int = 240  # how long to wait for the queued searches
 
     # Amazon reviews (app/connectors/amazon_reviews.py): the most recent reviews of the best-selling listing of a client phrase, read by the
-    # API worker into "what buyers say" on the Discover page (docs/SENTIMENT_PLAN.md). Apify junglee/amazon-reviews-scraper charges $0.005 a
-    # review (measured 2026-10-08), so a phrase costs about $0.20 and is read once a month. The Admin switch `amazon_reviews` is seeded OFF
+    # API worker into "what buyers say" on the Discover page (docs/SENTIMENT_PLAN.md). Apify axesso_data/amazon-reviews-scraper charges $0.0009 a
+    # review (measured 2026-10-30), so a phrase costs about $0.036 and is read every 60 days (owner, 2026-10-30: was $0.20 a month with junglee). The Admin switch `amazon_reviews` is seeded OFF
     # by migration 0064: nothing is bought until an admin turns it on in Admin -> Sources, and turning it off stops it at once.
     amazon_reviews_enabled: bool = True
     amazon_reviews_per_phrase: int = 40
-    amazon_reviews_refresh_days: int = 30
+    amazon_reviews_refresh_days: int = 60
     amazon_reviews_max_phrases_per_run: int = 5  # at most about $1 a run
     amazon_reviews_daily_budget: int = 200  # reviews a day across all runs (a second stop, in Redis)
     amazon_reviews_min_listing_reviews: int = 100  # a listing with fewer reviews is not read: too few to say anything
@@ -133,6 +133,49 @@ class Settings(BaseSettings):
     creator_tracking_max_per_platform: int = 150  # creators read per platform per run
 
     amazon_bestsellers_enabled: bool = False
+
+    # Competitor stores through Firecrawl Cloud (app/connectors/store_catalog.py, migration 0091). Off and zero by default.
+    # Hobby plan: 5,000 credits a month, 5 requests at a time, 100 scrapes a minute. Measured 2026-10-25: 1 credit per page, per
+    # products.json page (up to 250 products) and per map (docs/FIRECRAWL_PROBE_2026-10-25.md).
+    firecrawl_connector_enabled: bool = False
+    firecrawl_api_key: str = ""
+    firecrawl_credits_per_day: int = 0  # Hobby: 150
+    firecrawl_credits_per_month: int = 0  # Hobby: 4500, below the plan's 5,000
+    firecrawl_credit_reserve: int = 500  # stop when the account's remainingCredits falls below this
+    firecrawl_max_domains_per_run: int = 0  # Hobby: 10
+    firecrawl_max_pages_per_domain: int = 100  # product pages read per generic store per read
+    firecrawl_refresh_days: int = 6
+    firecrawl_generic_refresh_days: int = 14  # a generic store costs a credit per product page: read it half as often (phase 3)
+    firecrawl_max_consecutive_failures: int = 3
+    firecrawl_page_gap_seconds: float = 2.0  # rule 3: one request at a time per site, at least this far apart
+    firecrawl_timeout_seconds: int = 45
+    firecrawl_stealth_credits_per_page: int = 5  # what a page through the anti-bot proxy is budgeted at (Firecrawl's billing page: +0; the real charge is settled)
+    firecrawl_max_parallel_domains: int = 1  # stores read at once, each still one request at a time (Hobby allows 5 requests at a time)
+    firecrawl_llm_pages_per_day: int = 0  # AI extraction for flagged stores' pages with no structured price: off until set
+    firecrawl_llm_credits_per_page: int = 5  # Firecrawl's billing page: 1 + 4 for the JSON format
+    # Flipkart category listings (app/connectors/flipkart.py): India only, off unless FLIPKART_COLLECTOR_ENABLED and the Admin switch `flipkart`.
+    # Each category page is read about weekly; the default list is the owner's India version 1 categories (2026-10-27), checked 2026-10-28.
+    flipkart_collector_enabled: bool = False
+    flipkart_refresh_days: int = 6
+    flipkart_page_gap_seconds: float = 2.0  # rule 3: one request at a time, at least this far apart
+    flipkart_firecrawl_fallback: bool = True  # a refused page is tried once through Firecrawl (1 credit) when FIRECRAWL_API_KEY is set
+    flipkart_categories_json: str = json.dumps([
+        {"query": "Women's kurtas and kurtis", "url": "https://www.flipkart.com/womens-kurtas-kurtis/pr?sid=clo,cfv,cib,rkt"},
+        {"query": "Women's sarees", "url": "https://www.flipkart.com/womens-sarees/pr?sid=clo,8on,zpd,9og"},
+        {"query": "Men's t-shirts", "url": "https://www.flipkart.com/mens-tshirts/pr?sid=clo,ash,ank,edy"},
+        {"query": "Home decor", "url": "https://www.flipkart.com/home-decor/pr?sid=arb"},
+        {"query": "Beauty and grooming", "url": "https://www.flipkart.com/beauty-and-grooming/pr?sid=g9b"},
+        {"query": "Makeup", "url": "https://www.flipkart.com/beauty-and-grooming/makeup/pr?sid=g9b,ffi"},
+    ])
+    # The product scraper's daily feed (app/connectors/scrape_feed.py): days it published to s3://<bucket>/scrape/<source>/dt=<day>/,
+    # read once their _SUCCESS exists. Off unless SCRAPE_FEED_ENABLED and the Admin switch `scrape_feed` (seeded OFF, migration 0096).
+    # US only: the scraper reads US pages. SCRAPE_FEED_DIR reads a local copy instead of S3 (local compose, tests).
+    scrape_feed_enabled: bool = False
+    scrape_feed_bucket: str = ""  # empty = raw_archive_bucket (the same bucket)
+    scrape_feed_prefix: str = "scrape"
+    scrape_feed_dir: str = ""
+    scrape_feed_sources: str = "amazon_charts,youtube_search,pinterest_trends,signals"
+    scrape_feed_lookback_days: int = 3  # re-read the last few days: a late or re-published day is picked up, rows are idempotent
     amazon_bestsellers_refresh_days: int = 6
     amazon_bestsellers_per_list: int = 30  # the Actor takes at most 60
     amazon_bestsellers_max_lists_per_run: int = 30  # at most about $3 a run
@@ -185,12 +228,14 @@ class Market:
     amazon_domain: str
     tiktok: bool  # TikTok is banned in India (since 2020): nothing to collect there
     news_feeds: tuple[dict, ...] = ()
+    currency: str = "USD"  # the currency competitor store prices must be in; a reading in another is dropped (2026-10-25 probe)
+    locale_tokens: tuple[str, ...] = ("/us/", "/en-us/", "/en/us/")  # an international store's pages for this market contain one of these
 
 
 MARKETS = {
     "US": Market(2840, "US", "en-US", 360, "en_US", "www.amazon.com", tiktok=True),
     # Each feed read 10+ items on 2026-10-17.
-    "IN": Market(2356, "IN", "en-IN", -330, "en_IN", "www.amazon.in", tiktok=False, news_feeds=(
+    "IN": Market(2356, "IN", "en-IN", -330, "en_IN", "www.amazon.in", tiktok=False, currency="INR", locale_tokens=("/in/", "/en-in/", "/en/in/"), news_feeds=(
         {"name": "ET Retail", "url": "https://retail.economictimes.indiatimes.com/rss/topstories"},
         {"name": "ET Retail E-commerce", "url": "https://retail.economictimes.indiatimes.com/rss/e-commerce"},
         {"name": "Inc42", "url": "https://inc42.com/feed/"},

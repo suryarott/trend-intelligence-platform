@@ -17,7 +17,13 @@ set -euo pipefail
 APP_DIR="${APP_DIR:-/home/ec2-user/app}"
 COMPOSE="${COMPOSE:-docker-compose}"
 PROJECT="${PROJECT:-trend-intelligence-platform-aws}"
-FILE="docker-compose.aws.yml"
+FILES=(-f docker-compose.aws.yml)
+COPIES=("")  # container-name suffixes to check: "" = the US copy
+# The India copy (docs/INDIA_DEPLOY.md) joins the deploy once its settings files exist on the server.
+if [ -f "$APP_DIR/apps/api/.env.in" ]; then
+  FILES+=(-f docker-compose.india.yml)
+  COPIES+=("-in")
+fi
 
 cd "$APP_DIR/infra"
 
@@ -27,36 +33,45 @@ sudo -u ec2-user git -C "$APP_DIR" pull --ff-only
 after="$(sudo -u ec2-user git -C "$APP_DIR" rev-parse --short HEAD)"
 echo "now at $after"
 
+echo "== log retention (4 days)"
+if ! cmp -s journald-retention.conf /etc/systemd/journald.conf.d/retention.conf; then
+  install -D -m 644 journald-retention.conf /etc/systemd/journald.conf.d/retention.conf
+  systemctl restart systemd-journald
+fi
+journalctl --vacuum-time=4d 2>&1 | tail -1
+
 echo "== check the compose file"
-$COMPOSE -f "$FILE" --profile tls config -q
+$COMPOSE "${FILES[@]}" --profile tls config -q
 
 echo "== build and start"
-$COMPOSE -f "$FILE" --profile tls up -d --build
+$COMPOSE "${FILES[@]}" --profile tls up -d --build
 
-echo "== migrations"
-code="$(docker inspect -f '{{.State.ExitCode}}' "$PROJECT-migrate-1")"
-if [ "$code" != "0" ]; then
-  echo "MIGRATION FAILED (exit $code). The API was not started. Logs:"
-  docker logs --tail 40 "$PROJECT-migrate-1" || true
-  echo "Previous commit was $before."
-  exit 1
-fi
-echo "ok"
+for copy in "${COPIES[@]}"; do
+  echo "== migrations${copy:+ (India)}"
+  code="$(docker inspect -f '{{.State.ExitCode}}' "$PROJECT-migrate$copy-1")"
+  if [ "$code" != "0" ]; then
+    echo "MIGRATION FAILED (exit $code). The API was not started. Logs:"
+    docker logs --tail 40 "$PROJECT-migrate$copy-1" || true
+    echo "Previous commit was $before."
+    exit 1
+  fi
+  echo "ok"
 
-echo "== wait for the API to be healthy (up to 3 minutes)"
-status="unknown"
-for _ in $(seq 1 36); do
-  status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$PROJECT-api-1")"
-  [ "$status" = "healthy" ] && break
-  sleep 5
+  echo "== wait for the API${copy:+ (India)} to be healthy (up to 3 minutes)"
+  status="unknown"
+  for _ in $(seq 1 36); do
+    status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$PROJECT-api$copy-1")"
+    [ "$status" = "healthy" ] && break
+    sleep 5
+  done
+  if [ "$status" != "healthy" ]; then
+    echo "API${copy:+ (India)} is '$status' after 3 minutes. Last logs:"
+    docker logs --tail 40 "$PROJECT-api$copy-1" || true
+    echo "Previous commit was $before."
+    exit 1
+  fi
+  echo "healthy"
 done
-if [ "$status" != "healthy" ]; then
-  echo "API is '$status' after 3 minutes. Last logs:"
-  docker logs --tail 40 "$PROJECT-api-1" || true
-  echo "Previous commit was $before."
-  exit 1
-fi
-echo "healthy"
 
 echo "== clean up old images and build cache"
 docker image prune -f | tail -1

@@ -10,7 +10,7 @@ with the reasons ("runs small", "great grip"), shown on the Discover page.
 
 | Source | Actor | Probe result | Decision |
 |---|---|---|---|
-| Amazon reviews | `junglee/amazon-reviews-scraper` | $0.005 a review; 20 reviews agreed with the stars 17 times; reasons matched the text | **Built.** 40 recent reviews of the phrase's best-selling listing, once a month per phrase (about $0.20) |
+| Amazon reviews | `axesso_data/amazon-reviews-scraper` (since 2026-10-30; was `junglee/amazon-reviews-scraper`, $0.005 a review, 17 of 20 agreed) | $0.0009 a review; 40 amazon.in reviews agreed with the stars 32 times; reasons matched the text | **Built.** 40 recent reviews of the phrase's best-selling listing, every 60 days per phrase (about $0.036) |
 | TikTok comments | `clockworks/tiktok-comments-scraper` | $0.001 a comment; 18 of 30 labelled "negative" for "t shirt" were jokes about one $780 designer shirt | **Dropped.** Comments on a viral video are about the video |
 | YouTube comments | `streamers/youtube-comments-scraper` | $0.0015 a comment; the sampled video was about British accents: 30 of 30 comments off topic | **Dropped.** The video sample can be entirely off topic |
 
@@ -39,8 +39,8 @@ with the reasons ("runs small", "great grip"), shown on the Discover page.
 
 ## Cost shape
 
-At $0.005 a review, 40 reviews are $0.20 a phrase, read once a month: a client with 12 phrases costs about $2.40 a month, and the engine reads at most 5 phrases
-(about $1) a run. Two other costs: one LLM call per phrase, and nothing for the star average.
+At $0.0009 a review, 40 reviews are $0.036 a phrase, read every 60 days: a client with 12 phrases costs about $0.22 a month, and the engine reads at most 5 phrases
+(about $0.18) a run. (With junglee, until 2026-10-30: $0.20 a phrase a month.) Two other costs: one LLM call per phrase, and nothing for the star average.
 
 ## Not built
 

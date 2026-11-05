@@ -23,6 +23,12 @@ from app.models import Organization
 SUSPENDED = "suspended"
 SUSPENDED_DETAIL = "This organization is suspended. Please contact support."
 
+# A member removed from their organisation on the Team page (app/routers/team.py) keeps their user row with this status, so
+# what they did keeps its author; the API refuses their sessions and sign-in with REMOVED_DETAIL until an admin restores them.
+ACTIVE_USER = "active"
+REMOVED_USER = "removed"
+REMOVED_DETAIL = "This account was removed from its organization. Ask your organization's admin to restore it."
+
 
 def active_organization_ids():
     """select() of every organisation id that is not suspended, for per-organisation job loops."""

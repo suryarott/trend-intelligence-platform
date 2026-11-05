@@ -35,3 +35,17 @@ def test_the_industries_clients_chose_add_their_sets_after_the_configured_ones(m
     assert len(keywords) == len({k.lower() for k in keywords})
     query_sets.set_chosen_industries(set())
     assert len(query_sets.active_keywords()) == 6
+
+
+def test_an_india_server_searches_indian_phrases_for_the_owners_categories(monkeypatch):
+    monkeypatch.setattr(settings, "market", "IN")
+    monkeypatch.setattr(settings, "ingestion_query_categories", "generic")
+    query_sets.set_chosen_industries([])
+    assert query_sets.active_keywords()[:2] == ["kurti for women", "saree"]  # the default never searches US phrases in India
+    query_sets.set_chosen_industries(["Apparel & Footwear", "Pet Supplies"])
+    words = query_sets.active_keywords()
+    assert "banarasi saree" in words and "oversized t shirt men" in words and "dog bed" not in words  # no India set for pets: market ideas only
+    assert query_sets.active_subreddits() == []  # Reddit is skipped in India
+    monkeypatch.setattr(settings, "market", "US")
+    query_sets.set_chosen_industries(["Apparel & Footwear"])
+    assert "linen pants" in query_sets.active_keywords() and "kurti for women" not in query_sets.active_keywords()

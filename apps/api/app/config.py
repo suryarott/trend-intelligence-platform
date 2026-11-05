@@ -109,6 +109,10 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.8-flash"
     # Hidden "thinking" tokens allowed per call (billed). 0 = off: right for short structured extraction.
     gemini_thinking_budget: int = 0
+    # Hosted model calls (Gemini, and the OpenRouter backup) allowed per UTC day across the API, worker and beat; past it the call
+    # is refused and the caller degrades as for a failed call (app/llm.py::_check_daily_limit). 0 = no limit. Production made about
+    # 720-890 a day in October 2026; 2,000 was the owner's choice (2026-10-25).
+    llm_daily_call_limit: int = 2000
     clerk_secret_key: str = ""
     # Clerk Frontend API URL (e.g. https://your-app.clerk.accounts.dev) — used
     # to build the JWKS endpoint for verifying real Clerk session tokens.
@@ -232,6 +236,11 @@ class Settings(BaseSettings):
     # ($0.002 each, probed 2026-10-14), so about $0.006 a followed product a week. Off with competitor_pricing_enabled too.
     competitor_stock_checks_enabled: bool = True
     stock_checks_per_day: int = 300
+    # Competitor stores read through Firecrawl (app/competitor_stores.py). A store product matches a client's product when its title holds
+    # this share of the product's title words; a matched product's price falling by this percent between two reads is an event. Not
+    # scoring inputs, so config rather than scoring_rules.
+    competitor_store_match_min: float = 0.6
+    competitor_store_price_drop_pct: float = 10.0
     # What the clients' catalogues ask the collectors to search (app/tasks/client_keywords.py):
     # at most this many phrases per client, and this many in the shared pool (shared
     # round-robin across clients). The DataForSEO collector takes the whole pool in one

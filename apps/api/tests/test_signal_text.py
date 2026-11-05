@@ -42,3 +42,10 @@ def test_two_unrelated_rising_searches_no_longer_share_their_wording():
     """The reason this exists: the frame around the keyword was most of what the embedding saw."""
     other = RISING.replace("viasox compression socks", "madebyolo cricket bat").replace("compression socks", "cricket bat")
     assert "rising search" not in topic_text(RISING) + topic_text(other)
+
+
+def test_a_competitor_stores_new_product_is_embedded_as_its_name_without_the_store_or_the_price():
+    assert topic_text("New at allbirds.com: Tree Dasher 2, 135.00 USD") == "Tree Dasher 2"
+    assert topic_text("New at wildone.com: Custom Dog Tag, 20.00") == "Custom Dog Tag"  # a Shopify price has no currency
+    assert topic_text("New at x.com: a product") == "a product"
+    assert topic_text("New at ikea.com: BROR Shelving unit - black 33 1/2x21, 160 USD") == "BROR Shelving unit - black 33 1/2x21"

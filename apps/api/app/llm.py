@@ -70,6 +70,7 @@ import functools
 import json
 import logging
 import time
+from datetime import datetime, timezone
 from typing import NamedTuple
 
 import httpx
@@ -81,14 +82,72 @@ from app.raw_archive import archive
 logger = logging.getLogger(__name__)
 
 
+class LLMDailyLimitReached(RuntimeError):
+    """The day's LLM_DAILY_CALL_LIMIT of hosted model calls is used up. Raised like any failed call, so every call site degrades
+    the way it already does when the model is down."""
+
+
+async def _count_call() -> int:
+    """This call's number today (UTC). Counted in Redis so the API, the worker and beat share one count; the key expires after 2 days."""
+    import redis.asyncio as aioredis
+
+    key = f"llm_calls:{datetime.now(timezone.utc):%Y-%m-%d}"
+    client = aioredis.from_url(settings.redis_url)
+    try:
+        count = await client.incr(key)
+        if count == 1:
+            await client.expire(key, 2 * 86400)
+        return count
+    finally:
+        await client.aclose()
+
+
+async def _record_limit_reached(limit: int) -> None:
+    """A failed `llm_daily_limit` job run, written once a day (by the first refused call): the batch alerts email the platform admins
+    a "Paid call skipped" for it (app/batch_alerts.py matches "budget" and "used up")."""
+    from app.db import fresh_worker_session
+    from app.models import JobRun
+
+    now = datetime.now(timezone.utc)
+    async with fresh_worker_session() as db:
+        db.add(JobRun(job_name="llm_daily_limit", status="failed", started_at=now, finished_at=now, duration_seconds=0.0,
+                      error_message=f"LLM daily call budget used up: {limit} hosted model calls today (LLM_DAILY_CALL_LIMIT). "
+                                    "Model steps are skipped until 00:00 UTC."))
+        await db.commit()
+
+
+async def _check_daily_limit(provider: str) -> None:
+    """Refuses a hosted model call once LLM_DAILY_CALL_LIMIT calls were made today (readiness report M7: nothing capped what the
+    model calls could cost). Ollama is self-hosted and free, so not counted. Fails open: if Redis cannot be reached the call goes
+    ahead (with Redis down the queue is down too, so little runs)."""
+    limit = settings.llm_daily_call_limit
+    if limit <= 0 or provider == "ollama":
+        return
+    try:
+        count = await _count_call()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("LLM daily call count unavailable (%s); the call goes ahead", exc)
+        return
+    if count <= limit:
+        return
+    if count == limit + 1:  # the first refused call today: tell the admins once
+        try:
+            await _record_limit_reached(limit)
+        except Exception as exc:  # noqa: BLE001 — the refusal stands either way
+            logger.warning("could not record the LLM daily limit: %s", exc)
+    raise LLMDailyLimitReached(f"LLM daily call limit reached ({limit} calls today, LLM_DAILY_CALL_LIMIT)")
+
+
 def _archived(provider: str):
     """Saves every LLM call to the raw archive (S3): the prompt, the answer or the error, the model
     and the time it took, whatever the outcome. One object per call, under api/llm_<provider>/.
-    The API key travels in a request header and is never part of what is saved."""
+    The API key travels in a request header and is never part of what is saved.
+    A hosted call is first counted against the daily limit (_check_daily_limit); a refused call is not made and not archived."""
 
     def decorate(call):
         @functools.wraps(call)
         async def wrapper(self, name, description, parameters, prompt, max_tokens):
+            await _check_daily_limit(provider)
             started = time.monotonic()
             record = {"provider": provider, "model": self._model, "call": name, "prompt": prompt, "max_tokens": max_tokens}
             try:

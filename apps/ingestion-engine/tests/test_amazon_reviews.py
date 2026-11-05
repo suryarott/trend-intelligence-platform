@@ -6,13 +6,13 @@ from datetime import date, timedelta
 import pytest
 
 from app import tasks
-from app.config import settings
+from app.config import MARKETS, settings
 from app.connectors import amazon_reviews as ar
 from app.connectors.apify_social import ApifyBudgetReached, RunOutcome
 
 
-def item(review_id="R1", stars=5, body="Great bed, my dog loves it", title="Love it", day="2026-09-22"):
-    return {"reviewId": review_id, "ratingScore": stars, "reviewDescription": body, "reviewTitle": title, "date": day}
+def item(review_id="R1", stars="5.0 out of 5 stars", body="Great bed, my dog loves it", title="Love it", day="Reviewed in the United States on September 22, 2026"):
+    return {"reviewId": review_id, "rating": stars, "text": body, "title": title, "date": day}  # the shape axesso_data/amazon-reviews-scraper returns
 
 
 # --- parsing ---------------------------------------------------------------------------------------------------------------------
@@ -40,7 +40,16 @@ def test_a_long_review_is_cut_to_the_limit():
 
 
 def test_the_run_asks_for_the_most_recent_reviews_of_one_listing():
-    assert ar.review_input("B0759JPRKY", 40) == {"productUrls": [{"url": "https://www.amazon.com/dp/B0759JPRKY"}], "maxReviews": 40, "sort": "recent"}
+    (one,) = ar.review_input("B0759JPRKY", 40)["input"]
+    assert (one["asin"], one["domainCode"], one["sortBy"], one["maxPages"]) == ("B0759JPRKY", "com", "recent", 4)  # 10 reviews a page
+    assert ar.review_input("B0759JPRKY", 25)["input"][0]["maxPages"] == 3
+
+
+def test_the_india_copy_reads_amazon_in_and_its_dates(monkeypatch):
+    monkeypatch.setattr(ar, "MARKET", MARKETS["IN"])
+    assert ar.review_input("B09PVFJ2P4", 40)["input"][0]["domainCode"] == "in"
+    (row,) = ar.parse_reviews([item(day="Reviewed in India on 28 October 2026")], "canvas sneakers", "B09PVFJ2P4")
+    assert row["reviewed_on"] == date(2026, 10, 28) and row["rating"] == 5
 
 
 # --- the runs --------------------------------------------------------------------------------------------------------------------
@@ -56,8 +65,9 @@ class FakeApify:
         monkeypatch.setattr(settings, "amazon_reviews_timeout_seconds", 150)
 
         async def run_actor(client, actor_id, run_input, max_items, timeout_seconds):
-            outer.runs.append((actor_id, run_input["productUrls"][0]["url"].rsplit("/", 1)[-1], max_items, timeout_seconds))
-            outcome = outcomes[run_input["productUrls"][0]["url"].rsplit("/", 1)[-1]]
+            asin = run_input["input"][0]["asin"]
+            outer.runs.append((actor_id, asin, max_items, timeout_seconds))
+            outcome = outcomes[asin]
             if isinstance(outcome, Exception):
                 raise outcome
             return outcome

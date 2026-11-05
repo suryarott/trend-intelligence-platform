@@ -105,6 +105,58 @@ def test_amazon_snapshots_are_stored_once_per_day_phrase_and_asin_and_the_newest
         _admin("DELETE FROM amazon_listing_snapshots WHERE phrase = $1", phrase)
 
 
+def test_a_store_whose_read_finished_is_not_due_again_and_an_unfinished_one_is():
+    from datetime import datetime, timezone
+
+    domain = f"zz{uuid.uuid4().hex[:8]}.com"
+    _admin("INSERT INTO collector_scrape_targets (domain, source, status, crawl_cursor) VALUES ($1, 'admin', 'approved', '{\"page\": 2}')", domain)
+    try:
+        now = datetime.now(timezone.utc)
+        due = lambda: [t["domain"] for t in asyncio.run(db.due_store_targets(6, 1000, now))]  # noqa: E731
+        (target_id,) = [t["id"] for t in asyncio.run(db.due_store_targets(6, 1000, now)) if t["domain"] == domain]
+        assert domain in due()  # unfinished
+        asyncio.run(db.update_store_target(target_id, crawl_cursor=None, last_crawled_at=now))
+        assert domain not in due()  # finished today: SQL NULL, not a JSON null that still looks unfinished
+        with pytest.raises(ValueError):
+            asyncio.run(db.update_store_target(target_id, status="approved"))  # admin-only columns are refused before the database
+    finally:
+        _admin("DELETE FROM collector_scrape_targets WHERE domain = $1", domain)
+
+
+def test_a_generic_store_is_due_after_its_own_longer_refresh_and_a_shopify_store_after_the_short_one():
+    from datetime import datetime, timedelta, timezone
+
+    tag = uuid.uuid4().hex[:8]
+    shop, generic = f"zzshop{tag}.com", f"zzgen{tag}.com"
+    eight_days_ago = datetime.now(timezone.utc) - timedelta(days=8)
+    for domain, kind in ((shop, "shopify"), (generic, "generic")):
+        _admin("INSERT INTO collector_scrape_targets (domain, source, status, kind, last_crawled_at) VALUES ($1, 'admin', 'approved', $2, $3)",
+               domain, kind, eight_days_ago)
+    try:
+        due = [t["domain"] for t in asyncio.run(db.due_store_targets(6, 1000, datetime.now(timezone.utc), 14))]
+        assert shop in due and generic not in due  # 8 days: past the 6-day refresh, not the 14-day one
+    finally:
+        _admin("DELETE FROM collector_scrape_targets WHERE domain = ANY($1)", [shop, generic])
+
+
+def test_marketplace_listings_are_stored_once_per_capture_and_the_newest_day_is_found():
+    from datetime import date, timedelta
+    from decimal import Decimal
+
+    query = f"zz kurtis {uuid.uuid4().hex[:6]}"
+    today = date.today()
+    row = lambda day, pid: {"marketplace": "flipkart", "country": "IN", "captured_on": day, "page_type": "category", "query": query, "city": "",  # noqa: E731
+                            "pincode": None, "rank": 1, "product_id": pid, "title": "Kurta", "brand": None, "price": Decimal("405"), "mrp": None,
+                            "currency": "INR", "rating": None, "rating_count": None, "in_stock": True, "badges": [], "seller": None,
+                            "url": "https://www.flipkart.com/k/p/itm1", "image_url": None, "source": "collector"}
+    try:
+        assert asyncio.run(db.insert_marketplace_listings([row(today - timedelta(days=7), "A"), row(today, "A"), row(today, "B")])) == 3
+        assert asyncio.run(db.insert_marketplace_listings([row(today, "A")])) == 0  # the same capture again adds nothing
+        assert asyncio.run(db.marketplace_snapshot_dates("flipkart", "IN", "category", [query, "never read"])) == {query: today}
+    finally:
+        _admin("DELETE FROM marketplace_listing_snapshots WHERE query = $1", query)
+
+
 def test_the_engine_reads_the_admin_switch_and_a_missing_row_counts_as_on():
     try:
         assert asyncio.run(db.switch_is_on("amazon_snapshots")) is True  # seeded on by the migration

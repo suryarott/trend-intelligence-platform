@@ -193,11 +193,18 @@ export default function RelevantTrendsPage() {
             <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">
               Product Opportunities
             </h1>
-            <p className="text-xs text-white/50">
-              See demand signals for products you sell and potential additions linked to products already in your catalog.
+            <p className="text-xs text-white/50 max-w-2xl leading-relaxed mt-1">
+              Demand signals for products in your catalog, high-upside market additions, and related category trends.
             </p>
           </div>
-
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-500/10 border border-teal-500/20 text-[11px] font-mono text-teal-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-teal-400" /> Market Upside
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-[11px] font-mono text-indigo-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" /> Catalog Expansion
+            </span>
+          </div>
         </div>
 
 

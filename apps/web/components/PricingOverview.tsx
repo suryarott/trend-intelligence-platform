@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Download, Loader2, Radar } from "lucide-react";
+import { Download, Loader2, Radar, RotateCw } from "lucide-react";
 import { GlassCard } from "@/components/GlassCard";
 import { StatusBadge, StatusVariant } from "@/components/StatusBadge";
 import {
@@ -26,6 +26,9 @@ export const EVENT_LABEL: Record<PriceEventKind, string> = {
   market_lost: "Market lost",
   competitor_out_of_stock: "Competitor out of stock",
   competitor_discount: "Competitor discount",
+  competitor_price_drop: "Competitor store price cut",
+  competitor_back_in_stock: "Competitor back in stock",
+  new_competitor_product: "New at a competitor store",
 };
 
 const CONFIDENCE: Record<string, string> = { high: "high confidence", medium: "medium confidence", low: "low confidence" };
@@ -58,7 +61,10 @@ function Row({ r }: { r: PricingRow }) {
       <td className="px-3 py-3 font-mono">{r.own_price === null ? <span className="text-amber-200/80">Add a price</span> : money(r.own_price)}</td>
       {r.state !== "ready" ? (
         <td colSpan={5} className="px-3 py-3 text-xs text-white/50">
-          {r.message}
+          <div className="flex items-center gap-2">
+            {r.state === "waiting" && <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-400 shrink-0" />}
+            <span className={r.state === "waiting" ? "text-teal-200 font-medium" : ""}>{r.message}</span>
+          </div>
         </td>
       ) : (
         <>
@@ -91,7 +97,13 @@ function Row({ r }: { r: PricingRow }) {
           </td>
         </>
       )}
-      <td className="px-3 py-3 text-[11px] font-mono text-white/40">{formatRelativeTime(r.checked_at)}</td>
+      <td className="px-3 py-3 text-[11px] font-mono text-white/40">
+        {r.state === "waiting" && !r.checked_at ? (
+          <span className="text-teal-400 font-medium">In progress</span>
+        ) : (
+          formatRelativeTime(r.checked_at)
+        )}
+      </td>
     </tr>
   );
 }
@@ -107,11 +119,13 @@ export function PricingOverview({ token, role }: { token: string; role: string }
   const [bulkFollowBusy, setBulkFollowBusy] = useState(false);
   const [bulkFollowMessage, setBulkFollowMessage] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const canEdit = EDITOR_ROLES.includes(role);
   const followableProducts = data?.not_followed_products ?? [];
   const followCount = data ? Math.min(followableProducts.length, Math.max(0, data.tracked_limit - data.tracked)) : 0;
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (isManual = false) => {
+    if (isManual) setRefreshing(true);
     try {
       const [overview, changes] = await Promise.all([
         getPricingOverview(token, { position: position || undefined, sort }),
@@ -122,12 +136,24 @@ export function PricingOverview({ token, role }: { token: string; role: string }
       setError(null);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not load the prices. Try again.");
+    } finally {
+      if (isManual) setRefreshing(false);
     }
   }, [token, position, sort]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const waitingRowsCount = data?.rows.filter((r) => r.state === "waiting").length ?? 0;
+
+  useEffect(() => {
+    if (waitingRowsCount === 0) return;
+    const interval = setInterval(() => {
+      void load();
+    }, 6000);
+    return () => clearInterval(interval);
+  }, [waitingRowsCount, load]);
 
   async function acknowledge(id: string) {
     setBusy(id);
@@ -227,6 +253,29 @@ export function PricingOverview({ token, role }: { token: string; role: string }
       {error && <div className="text-sm text-rose-300">{error}</div>}
       {bulkFollowMessage && <div className="text-sm text-teal-300">{bulkFollowMessage}</div>}
 
+      {waitingRowsCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-teal-500/10 border border-teal-500/25 text-xs text-teal-200 animate-fade-in">
+          <div className="flex items-center gap-2.5">
+            <Loader2 className="h-4 w-4 animate-spin text-teal-400 shrink-0" />
+            <div>
+              <span className="font-semibold text-white">Reading Google Shopping market prices</span>
+              <span className="text-teal-300/80 ml-1.5">
+                for {waitingRowsCount} {plural(waitingRowsCount, "product")}. Provider checks take ~1 minute to compile ~50 merchant offers. Auto-refreshing…
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void load(true)}
+            disabled={refreshing}
+            className="flex items-center gap-1.5 rounded-lg bg-teal-500/20 hover:bg-teal-500/30 px-3 py-1.5 font-medium text-teal-200 border border-teal-500/30 transition-colors"
+          >
+            <RotateCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
+            <span>Refresh now</span>
+          </button>
+        </div>
+      )}
+
       {events.length > 0 && (
         <GlassCard className="p-5 space-y-3 border-amber-500/20">
           <div className="flex items-center gap-2">
@@ -314,6 +363,15 @@ export function PricingOverview({ token, role }: { token: string; role: string }
                 <option value="name" className="bg-[#0d1117]">Name</option>
               </select>
             </label>
+            <button
+              type="button"
+              onClick={() => void load(true)}
+              disabled={refreshing}
+              className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] px-3 py-1.5 text-white/80 hover:text-white disabled:opacity-50"
+            >
+              <RotateCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+              <span>Refresh</span>
+            </button>
             <button
               type="button"
               onClick={download}

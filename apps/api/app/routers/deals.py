@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import CurrentUser, get_current_user
 from app.db import get_db
 from app.bestsellers import charts_for
-from app.deals import PER_PRODUCT, action, amazon_deals, chart_deals, google_discounts, idea_deals, key_deal, rank_outside
+from app.deals import PER_PRODUCT, action, amazon_deals, chart_deals, google_discounts, idea_deals, idea_industry, key_deal, rank_outside
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.models import AmazonListingSnapshot, MerchantSearchPrice, Organization, Product, ProductPriceTracking
@@ -58,6 +58,7 @@ class OutsideDeal(Deal):
     where: str  # the market idea's Amazon results, or the chart
     demand: str  # what shows demand behind the deal
     rising: bool  # bought more than at the check before, or climbing the chart
+    category: str | None = None  # the client's industry: the chart's, or the one the market idea comes from (None: in none of them now)
 
 
 class DealsOut(BaseModel):
@@ -138,10 +139,15 @@ async def deals(current_user: CurrentUser = Depends(get_current_user), db: Async
     out.sort(key=lambda p: -(p.deals[0].pct or 0))
 
     catalog_asins = {x for p in products for x in (p.external_id, p.sku) if x}
-    outside = [{**d, "seen_on": amazon[ph][0]} for ph in ideas if ph in amazon for d in idea_deals(ph, amazon[ph][1], amazon[ph][2], catalog_asins)]
+    industry_of: dict[str, str | None] = {}  # {idea phrase: its industry}; two ideas with one phrase: the first
+    for p in everything:
+        if p.status == WATCH_STATUS and (ph := search_keyword(p)) in ideas:
+            industry_of.setdefault(ph, idea_industry(p.name, list(org.industries or [])))
+    outside = [{**d, "seen_on": amazon[ph][0], "category": industry_of.get(ph)}
+               for ph in ideas if ph in amazon for d in idea_deals(ph, amazon[ph][1], amazon[ph][2], catalog_asins)]
     charts = await charts_for(db, list(org.industries)) if org.industries else []
     labels = await _labels(db, {i.asin for c in charts for i in c.items})
-    outside += [{**d, "seen_on": chart.captured_on} for chart in charts for d in chart_deals(chart, labels, catalog_asins)]
+    outside += [{**d, "seen_on": chart.captured_on, "category": chart.industry} for chart in charts for d in chart_deals(chart, labels, catalog_asins)]
     return DealsOut(currency=org.currency, followed=len(trackings), amazon_checked=sum(1 for p in products if phrase_of[p.id] in amazon), products=out,
                     ideas_checked=sum(1 for ph in ideas if ph in amazon), charts_checked=len(charts), outside=[OutsideDeal(**d) for d in rank_outside(outside)])
 

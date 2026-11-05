@@ -26,18 +26,12 @@
 
 name: trend-intelligence-platform-aws
 
-# Every container's log goes to CloudWatch Logs (log group from infra/terraform/ops.tf, kept 30 days, one stream per container),
-# so it survives a recreate (docs/PILOT_READINESS_REPORT.md H4). `docker logs` still works: Docker keeps a local copy (dual logging).
-# non-blocking: a CloudWatch hiccup drops log lines from a 4 MB buffer rather than stalling the app.
-# Needs the instance role's container-logs-write policy (ops.tf) applied BEFORE this is deployed, or containers fail to start.
+# Container logs go to the system journal, which keeps 4 days and at most 1 GB (infra/journald-retention.conf,
+# installed by deploy.sh). `docker logs <container>` still works; `journalctl CONTAINER_NAME=<container>` too.
 x-logging: &default-logging
-  driver: awslogs
+  driver: journald
   options:
-    awslogs-region: us-east-2
-    awslogs-group: /nexsys/pilot/containers
     tag: "{{.Name}}"
-    mode: non-blocking
-    max-buffer-size: 4m
 
 services:
   redis:

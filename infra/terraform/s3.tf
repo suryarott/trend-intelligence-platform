@@ -90,6 +90,30 @@ resource "aws_iam_role_policy" "app_raw_archive_write" {
   })
 }
 
+# The one read the app server does: the product scraper's daily feed under scrape/ (apps/ingestion-engine
+# app/connectors/scrape_feed.py). Read-only and only that prefix: the rest of the bucket stays write-only for
+# the app. ListBucket (limited to scrape/) makes a missing day answer "not found" instead of "access denied".
+resource "aws_iam_role_policy" "app_scrape_feed_read" {
+  name = "scrape-feed-read"
+  role = aws_iam_role.app.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = "s3:GetObject"
+        Resource = "${aws_s3_bucket.raw.arn}/scrape/*"
+      },
+      {
+        Effect    = "Allow"
+        Action    = "s3:ListBucket"
+        Resource  = aws_s3_bucket.raw.arn
+        Condition = { StringLike = { "s3:prefix" = ["scrape/*"] } }
+      },
+    ]
+  })
+}
+
 resource "aws_iam_instance_profile" "app" {
   name = "${var.project_name}-${var.environment}-app"
   role = aws_iam_role.app.name

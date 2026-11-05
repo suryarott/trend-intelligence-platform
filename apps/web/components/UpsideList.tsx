@@ -65,21 +65,26 @@ const PART_LABEL: Record<UpsideMeasurement["part"], string> = { sales_speed: "Sa
 export function Breakdown({ item }: { item: UpsideItem }) {
   const parts = (["sales_speed", "virality", "returns"] as const).map((part) => ({ part, rows: item.breakdown.filter((m) => m.part === part) }));
   return (
-    <div className="space-y-2 rounded-lg bg-black/20 p-3 text-[11px]">
-      {parts.map(({ part, rows }) => (
-        <div key={part}>
-          <div className="flex justify-between font-medium text-white/70"><span>{PART_LABEL[part]}{part === "returns" ? " (not in the score)" : ""}</span><span className="font-mono">{item[part] == null ? (part === "returns" ? "no data" : "no data → counts as 50") : part === "virality" ? `${item[part]}/100 = 100 × the sum below` : `${item[part]}/100 = average of the ranks below`}</span></div>
-          <ul className="mt-1 space-y-0.5">
-            {rows.map((m) => (
-              <li key={m.name} className="flex justify-between gap-3 text-white/45">
-                <span>{MEASUREMENT[m.name]?.label ?? m.name}{m.basis ? <span className="block text-[10px] text-white/30">{m.basis}</span> : null}</span>
-                <span className="shrink-0 font-mono text-white/60">{m.value == null ? "no data" : m.weight != null ? `${MEASUREMENT[m.name]?.format(m.value) ?? m.value} × ${m.weight > 0 ? "" : "−"}${Math.round(Math.abs(m.weight) * 100)}%` : `${MEASUREMENT[m.name]?.format(m.value) ?? m.value} · rank ${m.percentile}/100`}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-      <p className="border-t border-white/[0.06] pt-2 text-white/40">Score = (sales speed + virality) ÷ 2 = ({item.sales_speed ?? 50} + {item.virality ?? 50}) ÷ 2 = {item.score}. Est. returns is shown for reference and is not part of the score. A rank is where the value sits among the products in this list (100 = highest). Virality is the trend-strength formula for {item.social_phrase ? `“${item.social_phrase}”` : "the product's phrase"}, from the signals we collect for it, so every product under one phrase shares it.</p>
+    <div className="space-y-3 rounded-xl bg-black/35 border border-white/[0.06] p-4 text-[11px]">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        {parts.map(({ part, rows }) => (
+          <div key={part} className="space-y-1.5 rounded-lg bg-white/[0.02] p-2.5 border border-white/[0.04]">
+            <div className="flex justify-between font-semibold text-white/80 border-b border-white/[0.06] pb-1 text-xs">
+              <span>{PART_LABEL[part]}{part === "returns" ? " (not in the score)" : ""}</span>
+              <span className="font-mono text-teal-300">{item[part] == null ? (part === "returns" ? "no data" : "no data → counts as 50") : part === "virality" ? `${item[part]}/100 = 100 × the sum below` : `${item[part]}/100 = average of the ranks below`}</span>
+            </div>
+            <ul className="mt-1 space-y-1 text-[11px]">
+              {rows.map((m) => (
+                <li key={m.name} className="flex justify-between gap-2 text-white/50">
+                  <span className="truncate">{MEASUREMENT[m.name]?.label ?? m.name}{m.basis ? <span className="block text-[10px] text-white/30 truncate">{m.basis}</span> : null}</span>
+                  <span className="shrink-0 font-mono text-white/70">{m.value == null ? "no data" : m.weight != null ? `${MEASUREMENT[m.name]?.format(m.value) ?? m.value} × ${m.weight > 0 ? "" : "−"}${Math.round(Math.abs(m.weight) * 100)}%` : `${MEASUREMENT[m.name]?.format(m.value) ?? m.value} · rank ${m.percentile}/100`}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+      <p className="border-t border-white/[0.06] pt-2 text-white/40 leading-relaxed text-[10px]">Score = (sales speed + virality) ÷ 2 = ({item.sales_speed ?? 50} + {item.virality ?? 50}) ÷ 2 = {item.score}. Est. returns is shown for reference and is not part of the score. A rank is where the value sits among the products in this list (100 = highest). Virality is the trend-strength formula for {item.social_phrase ? `“${item.social_phrase}”` : "the product's phrase"}, from the signals we collect for it, so every product under one phrase shares it.</p>
     </div>
   );
 }
@@ -103,15 +108,17 @@ export function checksLine(c: UpsideChecks): string {
 
 function Part({ label, value, line }: { label: string; value: number | null; line: string }) {
   return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between gap-2 text-[11px]">
-        <span className="text-white/55">{label}</span>
-        <span className="font-mono text-white/80">{value == null ? "no data" : `${value}/100`}</span>
+    <div className="rounded-xl bg-black/25 border border-white/[0.05] p-3 space-y-1.5 flex flex-col justify-between">
+      <div>
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="font-medium text-white/70">{label}</span>
+          <span className="font-mono text-xs font-semibold text-teal-300">{value == null ? "no data" : `${value}/100`}</span>
+        </div>
+        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/[0.08]" role="progressbar" aria-label={`${label} part`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value ?? 50}>
+          <div className={`h-full rounded-full transition-all ${value == null ? "bg-white/20" : "bg-gradient-to-r from-teal-400 to-indigo-400"}`} style={{ width: `${value ?? 50}%` }} />
+        </div>
       </div>
-      <div className="h-1 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label={`${label} part`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value ?? 50}>
-        <div className={`h-full rounded-full ${value == null ? "bg-white/20" : "bg-teal-400"}`} style={{ width: `${value ?? 50}%` }} />
-      </div>
-      <p className="text-[11px] leading-4 text-white/45">{line}</p>
+      <p className="text-[11px] leading-relaxed text-white/50 pt-1 border-t border-white/[0.04]">{line}</p>
     </div>
   );
 }
@@ -129,7 +136,7 @@ export function UpsideList({ token }: { token: string }) {
 
   const items = data ? (all ? data.items : data.items.slice(0, SHOWN)) : [];
   return (
-    <section className="space-y-3">
+    <section className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="max-w-3xl">
           <h2 className="flex items-center gap-2 text-base font-semibold text-white"><TrendingUp className="h-4 w-4 text-teal-300" />Products with upside in your industries</h2>
@@ -151,33 +158,61 @@ export function UpsideList({ token }: { token: string }) {
       {items.length > 0 && (
         <div className="grid gap-4 md:grid-cols-2">
           {items.map((item) => (
-            <GlassCard key={item.asin} className="flex flex-col gap-3 p-5">
-              <div className="flex items-start justify-between gap-3">
-                <ProductImage src={item.image_url} category={null} alt="" contain className="h-16 w-16 shrink-0 rounded-lg" iconClassName="h-6 w-6" />
-                <div className="min-w-0 flex-1">
-                  <a href={item.url} target="_blank" rel="noopener noreferrer" title={item.title} className="line-clamp-2 text-sm font-semibold leading-5 text-white hover:text-teal-200">{item.title} <ExternalLink className="inline h-3 w-3" /></a>
-                  <p className="mt-1 text-[11px] text-white/40">{item.phrase ? `Found under “${item.phrase}”` : item.chart ? `On the ${item.chart} Best Sellers chart` : MARKET.amazon}{item.price != null ? ` · ${formatCurrency(item.price)}` : ""}</p>
-                  <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-white/45">
-                    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${STAGE_STYLE[item.stage]}`}>{item.stage}</span>
-                    <span>{item.stage_reason}</span>
-                  </p>
+            <GlassCard key={item.asin} hoverEffect className="flex flex-col justify-between gap-4 p-5 rounded-2xl border border-white/[0.08] hover:border-teal-500/25 transition-all">
+              <div className="space-y-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                    <ProductImage src={item.image_url} category={null} alt="" contain className="h-16 w-16 shrink-0 rounded-xl bg-black/40 border border-white/[0.08] p-1" iconClassName="h-6 w-6" />
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <a href={item.url} target="_blank" rel="noopener noreferrer" title={item.title} className="line-clamp-2 text-sm font-semibold leading-snug text-white hover:text-teal-300 transition-colors inline-flex items-center gap-1.5">
+                        <span>{item.title}</span>
+                        <ExternalLink className="inline h-3 w-3 shrink-0 text-white/40" />
+                      </a>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="text-white/50 font-medium">{item.phrase ? `Found under “${item.phrase}”` : item.chart ? `On the ${item.chart} Best Sellers chart` : MARKET.amazon}</span>
+                        {item.price != null && (
+                          <span className="px-2 py-0.5 rounded-md bg-white/[0.06] text-white/90 font-mono font-medium">
+                            {formatCurrency(item.price)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-mono font-medium ${STAGE_STYLE[item.stage]}`}>{item.stage}</span>
+                        <span className="text-white/45 text-[11px]">{item.stage_reason}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-center rounded-2xl bg-teal-500/10 border border-teal-500/20 px-3.5 py-2.5 min-w-[96px]">
+                    <div className="text-[10px] font-mono text-teal-400 uppercase tracking-wider">Upside Score</div>
+                    <div className="text-2xl font-black text-white font-mono mt-0.5 tracking-tight">{item.score}<span className="text-xs font-normal text-white/40">/100</span></div>
+                    <div className={`text-[10px] mt-0.5 font-medium ${data?.checks.enough ? "text-emerald-300" : "text-amber-300"}`} title={data ? checksLine(data.checks) : undefined}>{data?.checks.enough ? `checked on ${data.checks.checked} picks` : "not yet checked"}</div>
+                  </div>
                 </div>
-                <div className="shrink-0 text-right">
-                  <div className="text-2xl font-bold text-white">{item.score}<span className="text-xs font-normal text-white/35">/100</span></div>
-                  <div className={`text-[10px] ${data?.checks.enough ? "text-emerald-200/70" : "text-amber-200/70"}`} title={data ? checksLine(data.checks) : undefined}>{data?.checks.enough ? `checked on ${data.checks.checked} picks` : "not yet checked"}</div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 border-t border-white/[0.06] pt-3.5">
+                  <Part label="Sales speed" value={item.sales_speed} line={salesLine(item)} />
+                  <Part label="Virality" value={item.virality} line={viralityLine(item)} />
+                  <div className="rounded-xl bg-black/25 border border-white/[0.05] p-3 space-y-1.5 flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-medium text-white/70">Est. returns (not in the score)</span>
+                        <span className="font-mono text-xs font-semibold text-emerald-300">{returnsValue(item)}</span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/[0.08]" role="progressbar" aria-label="Est. returns part" aria-valuemin={0} aria-valuemax={100} aria-valuenow={item.returns ?? 50}>
+                        <div className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-teal-400 transition-all" style={{ width: `${item.returns ?? 50}%` }} />
+                      </div>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-white/50 pt-1 border-t border-white/[0.04]">{returnsLine(item)}</p>
+                  </div>
                 </div>
               </div>
-              <div className="space-y-2.5 border-t border-white/[0.06] pt-3">
-                <Part label="Sales speed" value={item.sales_speed} line={salesLine(item)} />
-                <Part label="Virality" value={item.virality} line={viralityLine(item)} />
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-[11px]"><span className="text-white/55">Est. returns (not in the score)</span><span className="font-mono text-white/80">{returnsValue(item)}</span></div>
-                  <p className="text-[11px] leading-4 text-white/45">{returnsLine(item)}</p>
-                </div>
-              </div>
-              <details className="group">
-                <summary className="cursor-pointer text-[11px] text-teal-300 hover:text-teal-200">How the score is worked out</summary>
-                <div className="mt-2"><Breakdown item={item} /></div>
+
+              <details className="group rounded-xl bg-white/[0.015] border border-white/[0.05] p-3 transition-colors">
+                <summary className="cursor-pointer text-[11px] font-medium text-teal-300 hover:text-teal-200 list-none flex items-center justify-between">
+                  <span>How the score is worked out</span>
+                  <span className="text-white/40 text-[10px] group-open:rotate-180 transition-transform">▼</span>
+                </summary>
+                <div className="mt-3"><Breakdown item={item} /></div>
               </details>
             </GlassCard>
           ))}

@@ -24,7 +24,7 @@ from dataclasses import dataclass
 
 from app.config import settings
 
-QUERY_SET_VERSION = "2026-09-27.1"
+QUERY_SET_VERSION = "2026-10-28.1"  # India version 1 sets added
 
 
 @dataclass(frozen=True)
@@ -83,6 +83,21 @@ QUERY_SETS: dict[str, QuerySet] = {
 }
 
 
+# India version 1 (owner, 2026-10-27): the owner's India categories, in the phrases Indian shoppers type. No subreddits: Reddit is skipped in India.
+QUERY_SETS.update({
+    "india_generic": QuerySet(
+        keywords=("kurti for women", "saree", "oversized t shirt men", "home decor items", "face serum", "lipstick combo"), subreddits=()),
+    "india_ethnic_wear": QuerySet(
+        keywords=("kurti for women", "cotton kurti", "anarkali kurta", "saree", "banarasi saree", "lehenga choli", "kurta set for women",
+                  "kurta for men"), subreddits=()),
+    "india_mens_tshirts": QuerySet(keywords=("oversized t shirt men", "polo t shirt men", "printed t shirt men", "cotton t shirt men"), subreddits=()),
+    "india_home_decor": QuerySet(
+        keywords=("home decor items", "wall decor", "diwali decoration items", "fairy lights", "bedsheet double bed", "curtains", "pooja items"),
+        subreddits=()),
+    "india_beauty": QuerySet(
+        keywords=("face serum", "sunscreen spf 50", "lipstick combo", "kajal", "onion hair oil", "face wash", "makeup kit"), subreddits=()),
+})
+
 # Onboarding industries (apps/api app/market_ideas.py INDUSTRIES) -> the query sets that cover them. Industries with no set of their own
 # (toys, baby, automotive, office, travel, tools, crafts) still reach the collectors through their market ideas (collector_seed_keywords).
 INDUSTRY_SETS: dict[str, tuple[str, ...]] = {
@@ -97,17 +112,26 @@ INDUSTRY_SETS: dict[str, tuple[str, ...]] = {
     "Food & Beverage": ("food_beverage",),
     "Jewelry & Accessories": ("accessories",),
 }
+# On an India server the owner's India categories map to the India sets; other industries reach the collectors through their market ideas.
+INDIA_INDUSTRY_SETS: dict[str, tuple[str, ...]] = {
+    "Apparel & Footwear": ("india_ethnic_wear", "india_mens_tshirts"),
+    "Home Goods & Furniture": ("india_home_decor",),
+    "Beauty & Personal Care": ("india_beauty",),
+}
 _industry_keys: list[str] = []  # refreshed from the clients' chosen industries at the start of each run (app/client_keywords.py)
 
 
 def set_chosen_industries(industries) -> None:
     global _industry_keys
-    _industry_keys = _dedupe(k for i in sorted(industries) for k in INDUSTRY_SETS.get(i, ()))
+    sets = INDIA_INDUSTRY_SETS if settings.market == "IN" else INDUSTRY_SETS
+    _industry_keys = _dedupe(k for i in sorted(industries) for k in sets.get(i, ()))
 
 
 def _active() -> list[QuerySet]:
     """INGESTION_QUERY_CATEGORIES (default generic), then the sets of the industries some client chose."""
     keys = [k.strip() for k in settings.ingestion_query_categories.split(",") if k.strip()] or ["generic"]
+    if settings.market == "IN" and keys == ["generic"]:
+        keys = ["india_generic"]  # an India server left on the default must not search US phrases
     unknown = [k for k in keys if k not in QUERY_SETS]
     if unknown:
         raise RuntimeError(f"Unknown INGESTION_QUERY_CATEGORIES {unknown} — valid: {sorted(QUERY_SETS)}")

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.db import get_db
 from app.models import BusinessProfile
+from app.routers.admin_stores import publish_competitor_domains
 
 router = APIRouter(prefix="/business-profiles", tags=["business-profiles"])
 
@@ -77,6 +78,8 @@ async def update_business_profile(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business profile not found")
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(profile, field, value)
+    if payload.competitors:
+        await publish_competitor_domains(db, payload.competitors)  # competitor domains queue for Admin -> Stores (pending)
     await db.commit()
     # §16 "Update triggers: ... business profile edit" — event-driven graph
     # rebuild, not waiting for a scheduled job to notice. Imported here, not

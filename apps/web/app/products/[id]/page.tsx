@@ -10,6 +10,7 @@ import { ProductImage, categoryLabel } from "@/components/ProductImage";
 import { ProductEnrichmentCard } from "@/components/ProductEnrichmentCard";
 import { MarketTrendCard } from "@/components/MarketTrendCard";
 import { PricePositionCard } from "@/components/PricePositionCard";
+import { StoreMatchesCard } from "@/components/CompetitorStores";
 import { ForecastCard } from "@/components/ForecastCard";
 import { DemandEvents } from "@/components/DemandEvents";
 import {
@@ -257,6 +258,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
             {session && <ForecastCard token={session.accessToken} productId={product.id} role={session.role} />}
 
             {session && <PricePositionCard token={session.accessToken} productId={product.id} role={session.role} />}
+            {session && <StoreMatchesCard token={session.accessToken} productId={product.id} />}
 
             {session && (
               <ProductEnrichmentCard

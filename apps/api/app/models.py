@@ -1907,6 +1907,8 @@ class CompetitorStockCheck(Base):
     captured_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     sellers: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str] = mapped_column(String, nullable=False, server_default="dataforseo")  # dataforseo | firecrawl (migration 0092)
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)  # the seller's own product page (firecrawl rows)
 
 
 class PriceEvent(Base):
@@ -2000,6 +2002,95 @@ class SocialHashtagCounter(Base):
     captured_on: Mapped[date] = mapped_column(Date, nullable=False)
     captured_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
     collector_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class CollectorScrapeTarget(Base):
+    """Migration 0091 — a competitor store domain the Firecrawl collector may read (apps/ingestion-engine app/connectors/store_catalog.py).
+    Platform-wide, no RLS. Admins decide status and allow_stealth; the engine writes only its crawl columns."""
+
+    __tablename__ = "collector_scrape_targets"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    domain: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    kind: Mapped[str] = mapped_column(String, nullable=False, server_default="unknown")  # unknown | shopify | generic
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="pending")  # pending | approved | rejected | blocked
+    source: Mapped[str] = mapped_column(String, nullable=False)  # client | admin
+    allow_stealth: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    use_llm: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")  # migration 0093: read pages by AI extraction
+    product_url_pattern: Mapped[str | None] = mapped_column(Text, nullable=True)
+    locale_path: Mapped[str | None] = mapped_column(String, nullable=True)
+    suggested_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    robots_checked_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    robots_allows: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    last_crawled_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    blocked_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    crawl_cursor: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    product_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    catalogue_complete: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    added_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class CompetitorProductSnapshot(Base):
+    """Migration 0091 — one competitor store product on one day, from the Firecrawl collector. Platform-wide, INSERT-only."""
+
+    __tablename__ = "competitor_product_snapshots"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    captured_on: Mapped[date] = mapped_column(Date, nullable=False)
+    domain: Mapped[str] = mapped_column(String, nullable=False)
+    product_key: Mapped[str] = mapped_column(String, nullable=False)
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    title: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    brand: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    product_type: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    tags: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False, server_default="{}")
+    price: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    compare_at_price: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    availability: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    rating: Mapped[float | None] = mapped_column(Numeric(3, 1), nullable=True)
+    reviews: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    collector_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    captured_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+    __table_args__ = (UniqueConstraint("captured_on", "domain", "product_key", name="uq_competitor_snapshots_day_product"),)
+
+
+class MarketplaceListingSnapshot(Base):
+    """Migration 0094 — one product on one captured marketplace listing page (search, category, best-seller, new arrivals) on one day. Market data
+    shared by every client of the market, no RLS. source: upload (Admin -> Market data) | collector (our own fetch) | apify."""
+
+    __tablename__ = "marketplace_listing_snapshots"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    marketplace: Mapped[str] = mapped_column(String(40), nullable=False)
+    country: Mapped[str] = mapped_column(String(2), nullable=False)
+    captured_on: Mapped[date] = mapped_column(Date, nullable=False)
+    page_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    query: Mapped[str] = mapped_column(String(200), nullable=False)
+    city: Mapped[str] = mapped_column(String(80), nullable=False, server_default="")
+    pincode: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    rank: Mapped[int] = mapped_column(Integer, nullable=False)
+    product_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    brand: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    price: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    mrp: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    rating: Mapped[float | None] = mapped_column(Numeric(3, 1), nullable=True)
+    rating_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    in_stock: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    badges: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False, server_default="{}")
+    seller: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str] = mapped_column(String(20), nullable=False)
+    captured_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
 class PlatformSwitch(Base):

@@ -23,7 +23,7 @@ from app.auth.session import issue_app_token
 from app.config import settings
 from app.db import get_db, set_current_identity, set_tenant
 from app.models import BusinessProfile, Organization, OrganizationInvite, Role, User
-from app.org_status import SUSPENDED, SUSPENDED_DETAIL
+from app.org_status import ACTIVE_USER, REMOVED_DETAIL, SUSPENDED, SUSPENDED_DETAIL
 from app.pricing_markets import HOME
 from app.rate_limit import limiter
 from app.routers.team import open_invite
@@ -265,6 +265,8 @@ async def login(
     await set_tenant(db, user.organization_id)
     if await db.scalar(select(Organization.status).where(Organization.id == user.organization_id)) == SUSPENDED:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SUSPENDED_DETAIL)
+    if user.status != ACTIVE_USER:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=REMOVED_DETAIL)
 
     token = issue_app_token(user.id, user.organization_id, role_name)
     return SessionResponse(access_token=token, organization_id=user.organization_id, role=role_name)

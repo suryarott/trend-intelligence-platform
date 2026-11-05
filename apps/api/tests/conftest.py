@@ -22,6 +22,8 @@ _SAFE_SUFFIXES = ("_ci", "_test")
 
 # The analysis a catalog upload starts (app/pipeline.py) calls the engines and paid APIs: off for every test but its own.
 settings.onboarding_pipeline_enabled = False
+# The LLM daily call limit counts in Redis (app/llm.py), which CI does not run: off for every test but its own.
+settings.llm_daily_call_limit = 0
 
 
 def _db_name(url: str) -> str:
@@ -123,10 +125,12 @@ async def make_trend(admin_conn):
 async def asgi_app():
     """The FastAPI app for tests that call it over ASGI. Its module-level database engine
     binds its pool to the first test's event loop, and every test runs in its own loop,
-    so the pool is thrown away after each such test."""
-    from app.db import engine
+    so the pool is thrown away after each such test. The platform-admin pool too: a route using
+    get_admin_db (Admin -> Stores) otherwise leaves it on a dead loop, and the next admin route fails."""
+    from app.db import admin_engine, engine
     from app.main import app
 
     yield app
     await engine.dispose()
+    await admin_engine.dispose()
 

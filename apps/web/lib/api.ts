@@ -11,8 +11,9 @@ import { clearSession } from "@/lib/session";
 const API_URL = process.env.NODE_ENV === "development"
   ? "/backend-api"
   : process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
-// Start of the API's SUSPENDED_DETAIL (apps/api/app/org_status.py).
+// Start of the API's SUSPENDED_DETAIL and REMOVED_DETAIL (apps/api/app/org_status.py).
 const SUSPENDED_MESSAGE = "This organization is suspended";
+const REMOVED_MESSAGE = "This account was removed";
 
 export class ApiError extends Error {
   status: number;
@@ -63,9 +64,10 @@ async function handleResponse<T>(res: Response): Promise<T> {
     } catch {
       // body wasn't JSON — fall back to statusText above
     }
-    // An admin suspended this organization while the user was signed in: end the session and
-    // go to sign-in, which shows the same message when Clerk signs them straight back in.
-    if (res.status === 403 && typeof detail === "string" && detail.startsWith(SUSPENDED_MESSAGE) && typeof window !== "undefined") {
+    // An admin suspended this organization, or removed this member from it, while the user was signed in: end the session
+    // and go to sign-in, which shows the same message when Clerk signs them straight back in.
+    if (res.status === 403 && typeof detail === "string" && (detail.startsWith(SUSPENDED_MESSAGE) || detail.startsWith(REMOVED_MESSAGE))
+        && typeof window !== "undefined") {
       clearSession();
       // A full reload on purpose (this module has no router): it resets every page's state.
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination
@@ -96,7 +98,7 @@ export function signup(identityToken: string, organizationName: string | null, e
 
 // --- team (apps/api app/routers/team.py) ---
 
-export interface TeamMember { email: string; role: string; status: string; joined_at: string }
+export interface TeamMember { id: string; email: string; role: string; status: string; joined_at: string; you: boolean } // status: active | removed
 export interface TeamInvite { id: string; email: string; role: string; created_at: string; expires_at: string }
 export interface Team { members: TeamMember[]; invites: TeamInvite[] }
 export interface InviteCreated extends TeamInvite { link: string; emailed: boolean } // the link is shown once
@@ -111,6 +113,18 @@ export function createInvite(token: string, email: string, role: string) {
 
 export function revokeInvite(token: string, id: string) {
   return request<void>(`/team/invites/${id}`, { method: "DELETE", token });
+}
+
+export function changeMemberRole(token: string, id: string, role: string) {
+  return request<TeamMember>(`/team/members/${id}`, { method: "PATCH", token, json: { role } });
+}
+
+export function removeMember(token: string, id: string) {
+  return request<TeamMember>(`/team/members/${id}`, { method: "DELETE", token });
+}
+
+export function restoreMember(token: string, id: string) {
+  return request<TeamMember>(`/team/members/${id}/restore`, { method: "POST", token });
 }
 
 export function login(identityToken: string) {
@@ -1921,7 +1935,8 @@ export interface PricingOverview {
   rows: PricingRow[];
 }
 
-export type PriceEventKind = "undercut" | "market_moved" | "cheapest_gone" | "market_lost" | "competitor_out_of_stock" | "competitor_discount";
+export type PriceEventKind = "undercut" | "market_moved" | "cheapest_gone" | "market_lost" | "competitor_out_of_stock" | "competitor_discount"
+  | "competitor_price_drop" | "competitor_back_in_stock" | "new_competitor_product";
 
 export interface PriceEvent {
   id: string;
@@ -1946,6 +1961,49 @@ export async function downloadPricingCsv(token: string): Promise<void> {
   const a = document.createElement("a");
   a.href = url;
   a.download = `price-position-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// --- Admin -> Market data: manual marketplace uploads (apps/api app/routers/admin_market_data.py) ---
+
+export interface MarketUploadResult {
+  filename: string;
+  read: number;
+  inserted: number;
+  already_stored: number;
+  duplicates: number;
+  rejected: number;
+  errors: { line: number; message: string }[];
+  captures: { marketplace: string; country: string; captured_on: string; rows: number }[];
+}
+
+export interface MarketCapture {
+  marketplace: string;
+  country: string;
+  source: "upload" | "collector" | "apify";
+  captured_on: string;
+  queries: number;
+  rows: number;
+}
+
+export function uploadMarketListings(token: string, file: File) {
+  const formData = new FormData();
+  formData.append("file", file);
+  return request<MarketUploadResult>("/admin/market-data/listings", { method: "POST", token, formData });
+}
+
+export function listMarketCaptures(token: string) {
+  return request<MarketCapture[]>("/admin/market-data", { token });
+}
+
+export async function downloadMarketTemplate(token: string): Promise<void> {
+  const res = await fetch(`${API_URL}/admin/market-data/template.csv`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new ApiError(res.status, res.statusText);
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "marketplace-listings-template.csv";
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -1979,6 +2037,103 @@ export function addTrackedCreator(token: string, body: { platform: CreatorPlatfo
 
 export function setTrackedCreatorStatus(token: string, id: string, status: CreatorStatus) {
   return request<TrackedCreator>(`/admin/creators/${id}`, { method: "PATCH", token, json: { status } });
+}
+
+// --- competitor stores read through Firecrawl, client side (apps/api app/competitor_stores.py) ---
+
+export interface StoreMatch {
+  domain: string;
+  title: string | null;
+  url: string | null;
+  price: number | null;
+  compare_at_price: number | null;
+  currency: string | null; // null for a Shopify store: its product list carries no currency
+  availability: string | null;
+  image_url: string | null;
+  captured_on: string;
+  previous_price: number | null;
+  previous_availability: string | null;
+  previous_on: string | null;
+  match: number;
+}
+
+export interface StoreWeekItem {
+  domain: string;
+  product_key: string;
+  url: string | null;
+  title: string | null;
+  price: number | null;
+  currency: string | null;
+  availability: string | null;
+  captured_on: string;
+  previous_price: number | null;
+  previous_on: string | null;
+  change_pct?: number;
+}
+
+export interface StoreWeek {
+  stores: string[];
+  new_products: { domain: string; url: string | null; title: string; price: string | null; seen_on: string }[];
+  price_moves: StoreWeekItem[];
+  stockouts: StoreWeekItem[];
+}
+
+export function getStoreMatches(token: string, productId: string) {
+  return request<StoreMatch[]>(`/products/${productId}/store-matches`, { token });
+}
+
+export function getCompetitorStoreWeek(token: string) {
+  return request<StoreWeek>("/pricing/competitor-stores", { token });
+}
+
+// --- Admin -> Stores: competitor stores read through Firecrawl (apps/api app/routers/admin_stores.py) ---
+
+export type StoreStatus = "pending" | "approved" | "rejected";
+
+export interface CompetitorStore {
+  id: string;
+  domain: string;
+  kind: "unknown" | "shopify" | "generic";
+  status: StoreStatus;
+  source: "client" | "admin";
+  allow_stealth: boolean;
+  use_llm: boolean; // read its product pages by Firecrawl's AI extraction (5 credits a page)
+  product_url_pattern: string | null;
+  locale_path: string | null;
+  suggested_name: string | null;
+  notes: string | null;
+  robots_allows: boolean | null;
+  robots_checked_at: string | null;
+  last_crawled_at: string | null;
+  product_count: number | null;
+  consecutive_failures: number;
+  last_error: string | null;
+  blocked_at: string | null;
+  unfinished: boolean;
+  credits_30d: number;
+}
+
+export interface CompetitorStores {
+  counts: Record<StoreStatus | "blocked", number>;
+  credits_30d: number;
+  credits_this_month: number;
+  budget_stops: { this_month: number; last_month: number }; // runs the month credit budget stopped
+  stores: CompetitorStore[];
+  competitor_names: string[];
+}
+
+export type StoreUpdate = Partial<Pick<CompetitorStore, "status" | "allow_stealth" | "use_llm" | "product_url_pattern" | "locale_path" | "notes">> & { unblock?: boolean };
+
+export function listCompetitorStores(token: string, filters: { status?: StoreStatus } = {}) {
+  return request<CompetitorStores>(`/admin/stores${query(filters)}`, { token });
+}
+
+export function addCompetitorStore(token: string, body: { domain: string; notes?: string }) {
+  return request<CompetitorStore>("/admin/stores", { method: "POST", token, json: body });
+}
+
+export function updateCompetitorStore(token: string, id: string, body: StoreUpdate) {
+  return request<CompetitorStore>(`/admin/stores/${id}`, { method: "PATCH", token, json: body });
 }
 
 // --- products with upside in the client's industries (apps/api app/upside.py) ---
@@ -2150,6 +2305,7 @@ export interface OutsideDeal extends Deal {
   where: string;
   demand: string;
   rising: boolean;
+  category: string | null; // the client's industry (the chart's, or the market idea's); null: an idea in none of them now
 }
 
 export interface Deals {
