@@ -2,6 +2,7 @@
 # (app/connectors/dataforseo_clickstream.py). Sprint 16 adds lightgbm for
 # the trained Phase-2 model — not needed yet, kept out on purpose.
 celery==5.4.0
+kombu==5.6.2  # pinned: 5.7.0 (2026-11-03) needs redis-py 6.1+, and the workers crashed on start
 redis==5.0.8
 sqlalchemy==2.0.35
 asyncpg==0.29.0
