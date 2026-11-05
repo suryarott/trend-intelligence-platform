@@ -45,6 +45,7 @@ SCHEDULE: dict[str, Cadence] = {
     "export_keywords": Cadence("daily", 36),
     "score_outcomes": Cadence("daily", 36),
     "sense_demand": Cadence("daily", 36),
+    "evaluate_rank_events": Cadence("daily", 36),
     "send_batch_summary": Cadence("daily", 36),
     "snapshot_forecasts": Cadence("weekly", 8 * 24),
     "record_upside_picks": Cadence("weekly", 8 * 24),
