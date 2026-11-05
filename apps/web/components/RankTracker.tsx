@@ -5,7 +5,7 @@ import { Download, LineChart, Loader2, Plus, X } from "lucide-react";
 import { GlassCard } from "@/components/GlassCard";
 import {
   addCompetitor, ApiError, CompetitorRank, downloadRankCsv, getRankEvents, getRankHistory, getRankTracker, ProductRanks, RankEvent, RankPoint,
-  RankTracker as Tracker, removeCompetitor, TrackedRank, trackPhrase, untrackPhrase,
+  RankTracker as Tracker, removeCompetitor, RisingPhrase, TrackedRank, trackPhrase, untrackPhrase,
 } from "@/lib/api";
 import { MARKET } from "@/lib/market";
 import { count } from "@/lib/utils";
@@ -36,10 +36,22 @@ export function changeCell(r: TrackedRank): string {
   return `${r.change > 0 ? "▲" : "▼"} ${Math.abs(r.change)}`;
 }
 
-const NOTES: Record<string, string> = {
-  not_read: "Not one of your catalogue or market-idea phrases yet, so it is not read. Reading new phrases is coming as a paid option.",
-  no_asin: "Add the product's ASIN as its external ID or SKU in the Product Catalog to track it.",
-};
+/** Why a phrase has no rank yet, in one line. A phrase beyond the client's own products is only read while the paid option is on. */
+export function noteFor(r: TrackedRank, newPhrasesOn: boolean): string | null {
+  if (r.status === "no_asin") return "Add the product's ASIN as its external ID or SKU in the Product Catalog to track it.";
+  if (r.status !== "not_read") return null;
+  if (r.tracked_id === null) return "Waiting for its first Amazon read.";
+  return newPhrasesOn
+    ? "Waiting for its first Amazon read after you added it (new phrases are read daily or weekly, as set)."
+    : "Not read yet: phrases beyond your own products are read once the paid “new phrases” option is switched on (ask your admin).";
+}
+
+/** "+80% · 5,000/mo" for a surging Google keyword, "Amazon suggests" for one of Amazon's related searches. */
+export function risingLine(r: RisingPhrase): string {
+  if (r.source === "amazon") return "Amazon suggests";
+  const parts = [r.change_pct != null ? `${r.change_pct > 0 ? "+" : ""}${Math.round(r.change_pct)}%` : null, r.search_volume != null ? `${count(r.search_volume)}/mo` : null];
+  return parts.filter(Boolean).join(" · ");
+}
 
 /** Rank over time; a gap where the listing was not in that read's results. Lower is better, so #1 is at the top. */
 export function HistoryChart({ points }: { points: RankPoint[] }) {
@@ -81,8 +93,8 @@ export function HistoryChart({ points }: { points: RankPoint[] }) {
   );
 }
 
-function PhraseRow({ r, productId, token, onRemove, onFollow }: {
-  r: TrackedRank; productId: string; token: string; onRemove: () => void; onFollow: (asin: string) => void;
+function PhraseRow({ r, productId, token, onRemove, onFollow, note }: {
+  r: TrackedRank; productId: string; token: string; onRemove: () => void; onFollow: (asin: string) => void; note: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [points, setPoints] = useState<RankPoint[] | null>(null);
@@ -98,7 +110,7 @@ function PhraseRow({ r, productId, token, onRemove, onFollow }: {
           <span className="text-white/85">{r.phrase}</span>
           {r.tracked_id === null && <span className="ml-2 rounded-full border border-white/10 px-1.5 text-[10px] text-white/40">product phrase</span>}
           {r.tag && <span className="ml-2 rounded-full bg-white/[0.06] px-1.5 text-[10px] text-white/55">{r.tag}</span>}
-          {NOTES[r.status] && <p className="mt-0.5 text-[10px] text-white/40">{NOTES[r.status]}</p>}
+          {note && <p className="mt-0.5 text-[10px] text-white/40">{note}</p>}
         </td>
         <td className={`${TD} tabular-nums ${r.rank === null ? "text-white/45" : "text-white"}`}>
           {rankCell(r)}
@@ -218,6 +230,24 @@ function Competitors({ p, token, onChange }: { p: ProductRanks; token: string; o
   );
 }
 
+function Rising({ items, onTrack }: { items: RisingPhrase[]; onTrack: (phrase: string) => void }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="px-5 pt-3 text-xs">
+      <p className="text-[10px] uppercase tracking-wider text-white/40">Rising around this product</p>
+      <ul className="mt-1 flex flex-wrap gap-2">
+        {items.map((r) => (
+          <li key={r.phrase} className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.02] px-2 py-1">
+            <span className="text-white/80">{r.phrase}</span>
+            <span className={r.source === "google" ? "text-teal-300 tabular-nums" : "text-amber-200/70"}>{risingLine(r)}</span>
+            <button type="button" onClick={() => onTrack(r.phrase)} className="text-teal-300 hover:underline" aria-label={`Track ${r.phrase}`}>Track</button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function Changes({ events }: { events: RankEvent[] }) {
   if (events.length === 0) return null;
   return (
@@ -266,6 +296,8 @@ export function RankTracker({ token }: { token: string }) {
   useEffect(load, [load]);
 
   const remove = (id: string) => untrackPhrase(token, id).then(load).catch(() => setError("Could not remove the phrase; try again."));
+  const trackRising = (productId: string, phrase: string) => trackPhrase(token, productId, phrase).then(load)
+    .catch((e) => setError(e instanceof ApiError ? e.message : "Could not track that phrase; try again."));
   const follow = (productId: string, asin: string) => addCompetitor(token, productId, asin).then(load)
     .catch((e) => setError(e instanceof ApiError ? e.message : "Could not follow that listing; try again."));
 
@@ -293,13 +325,14 @@ export function RankTracker({ token }: { token: string }) {
           </div>
           <Overview p={p} />
           <Competitors p={p} token={token} onChange={load} />
+          <Rising items={data.rising?.[p.product_id] ?? []} onTrack={(phrase) => trackRising(p.product_id, phrase)} />
           <div className="mt-3 overflow-x-auto">
             <table className="w-full min-w-[760px]">
               <thead><tr><th className={TH}>Phrase</th><th className={TH}>Rank</th><th className={TH}>Week</th><th className={TH}>Searches / month</th><th className={TH}>Competitors</th><th className={TH}>Read</th><th className={TH} /></tr></thead>
               <tbody>
                 {p.phrases.map((r) => (
                   <PhraseRow key={r.phrase} r={r} productId={p.product_id} token={token} onRemove={() => r.tracked_id && remove(r.tracked_id)}
-                             onFollow={(asin) => follow(p.product_id, asin)} />
+                             onFollow={(asin) => follow(p.product_id, asin)} note={noteFor(r, data.new_phrases_on ?? false)} />
                 ))}
               </tbody>
             </table>

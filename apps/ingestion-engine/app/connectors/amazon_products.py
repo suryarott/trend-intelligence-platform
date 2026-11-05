@@ -36,6 +36,7 @@ ASIN = re.compile(r"[A-Z0-9]{10}")  # Amazon's ids: the page links to /dp/<asin>
 class AmazonResult:
     rows: list[dict] = field(default_factory=list)
     sponsored: list[dict] = field(default_factory=list)  # parse_sponsored rows, for amazon_sponsored_snapshots
+    related: list[dict] = field(default_factory=list)  # parse_related rows, for amazon_related_searches
     failed: list[str] = field(default_factory=list)
     cost_usd: float = 0.0
 
@@ -85,6 +86,20 @@ def parse_sponsored(phrase: str, captured_on: date, items: list[dict]) -> list[d
     return [{"captured_on": captured_on, "phrase": phrase, "asin": a, "page_rank": r} for a, r in sorted(best.items(), key=lambda kv: kv[1])]
 
 
+def parse_related(phrase: str, captured_on: date, items: list[dict]) -> list[dict]:
+    """Amazon's own "related searches" on one search, lower case, in Amazon's order, at most 100 characters, each once and never the phrase
+    itself: the rank tracker suggests them as phrases to track."""
+    seen: dict[str, int] = {}
+    for block in items or []:
+        if block.get("type") != "related_searches":
+            continue
+        for element in block.get("items") or []:
+            text = " ".join(str((element or {}).get("title") or "").lower().split())[:100] if isinstance(element, dict) else ""
+            if text and text != phrase and text not in seen:
+                seen[text] = len(seen)
+    return [{"captured_on": captured_on, "phrase": phrase, "related": t, "position": i} for t, i in seen.items()]
+
+
 class AmazonProductsConnector:
     def __init__(self) -> None:
         if not settings.dataforseo_login or not settings.dataforseo_password:
@@ -132,5 +147,6 @@ class AmazonProductsConnector:
                     items = ((task.get("result") or [{}])[0]).get("items") or []
                     result.rows += parse_listings(phrase, captured_on, items)
                     result.sponsored += parse_sponsored(phrase, captured_on, items)
+                    result.related += parse_related(phrase, captured_on, items)
             result.failed += [f"{p}: still queued after {settings.amazon_poll_seconds} s" for p in pending]
         return result

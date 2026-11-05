@@ -108,6 +108,11 @@ class Settings(BaseSettings):
     amazon_max_phrases_per_run: int = 60  # at most about $0.18 a run
     amazon_depth: int = 50  # listings asked for per search (about 54 come back)
     amazon_daily_search_budget: int = 100  # searches a day across all runs (a second stop, in Redis)
+    # Rank tracker phase 3: the phrases clients track beyond their own products (collector_rank_phrases), read only while the Admin switch
+    # `rank_tracker_new_phrases` (seeded OFF) is on, about $0.003 a phrase a read. AMAZON_RANK_REFRESH_DAYS=1 reads them daily.
+    amazon_rank_refresh_days: int = 6
+    amazon_rank_max_phrases_per_run: int = 100  # at most about $0.30 a run
+    amazon_rank_daily_budget: int = 200  # searches a day for these phrases (in Redis, apart from the client phrases' budget)
     amazon_poll_seconds: int = 240  # how long to wait for the queued searches
 
     # Amazon reviews (app/connectors/amazon_reviews.py): the most recent reviews of the best-selling listing of a client phrase, read by the

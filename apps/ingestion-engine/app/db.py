@@ -60,6 +60,22 @@ collector_seed_keywords = Table(
     Column("keyword", String, primary_key=True),
     Column("rank", Integer, nullable=False),
 )
+# Read-only (migration 0099) — the phrases clients track in the rank tracker beyond their own products, published by the API.
+collector_rank_phrases = Table(
+    "collector_rank_phrases",
+    metadata,
+    Column("phrase", String, primary_key=True),
+    Column("rank", Integer, nullable=False),
+)
+# INSERT-only (migration 0099) — Amazon's related searches on each Amazon search (connectors/amazon_products.parse_related).
+amazon_related_searches = Table(
+    "amazon_related_searches",
+    metadata,
+    Column("captured_on", Date, primary_key=True),
+    Column("phrase", String, primary_key=True),
+    Column("related", String, primary_key=True),
+    Column("position", Integer, nullable=False),
+)
 
 # SELECT-only (migration 0069) — the industries some active client chose, published by apps/api. No organisation id by design.
 collector_industries = Table("collector_industries", metadata, Column("industry", String, primary_key=True))
@@ -453,6 +469,17 @@ async def keywords_sampled_recently(keywords: list[str], days: int = 3) -> set[s
 async def insert_amazon_snapshots(rows: list[dict]) -> int:
     """rows from connectors/amazon_products.parse_listings. Idempotent per (day, phrase, ASIN)."""
     return await _insert_snapshot_rows(amazon_listing_snapshots, rows, ["captured_on", "phrase", "asin"])
+
+
+async def rank_phrases() -> list[str]:
+    """The phrases clients track in the rank tracker beyond their own products, oldest tracking first (lowest rank)."""
+    async with session() as db:
+        return list((await db.execute(select(collector_rank_phrases.c.phrase).order_by(collector_rank_phrases.c.rank))).scalars().all())
+
+
+async def insert_amazon_related(rows: list[dict]) -> int:
+    """rows from connectors/amazon_products.parse_related. Idempotent per (day, phrase, related search)."""
+    return await _insert_snapshot_rows(amazon_related_searches, rows, ["captured_on", "phrase", "related"])
 
 
 async def insert_amazon_sponsored(rows: list[dict]) -> int:

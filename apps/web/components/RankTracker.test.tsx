@@ -7,7 +7,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 import { addCompetitor, ApiError, downloadRankCsv, getRankEvents, getRankHistory, getRankTracker, trackPhrase, untrackPhrase, type RankTracker as Tracker, type TrackedRank } from "@/lib/api";
-import { changeCell, competitorLine, HistoryChart, rankCell, RankTracker } from "@/components/RankTracker";
+import { changeCell, competitorLine, HistoryChart, noteFor, rankCell, RankTracker, risingLine } from "@/components/RankTracker";
 
 const ranked = (over: Partial<TrackedRank> = {}): TrackedRank => ({
   tracked_id: null, phrase: "cork yoga mat", tag: null, status: "ranked", rank: 4, depth: 50, organic: true, captured_on: "2026-11-02",
@@ -112,5 +112,29 @@ describe("phase 2", () => {
 
   it("words a competitor that is not in the results without a rank 0", () => {
     expect(competitorLine({ asin: "B0RIVAL001", label: null, rank: null, change: null, sponsored_rank: null }, 50)).toBe("B0RIVAL001 not in top 50");
+  });
+});
+
+describe("phase 3", () => {
+  it("explains a phrase without a rank by whether the paid new-phrases option is on", () => {
+    const fresh = ranked({ tracked_id: "t9", status: "not_read", rank: null });
+    expect(noteFor(fresh, false)).toMatch(/once the paid “new phrases” option is switched on/);
+    expect(noteFor(fresh, true)).toMatch(/Waiting for its first Amazon read after you added it/);
+    expect(noteFor(ranked({ status: "not_read", rank: null }), false)).toBe("Waiting for its first Amazon read.");
+    expect(noteFor(ranked(), false)).toBeNull();
+  });
+
+  it("shows the phrases rising around a product and tracks one in a click", async () => {
+    vi.mocked(getRankTracker).mockResolvedValue(tracker({ rising: { p1: [
+      { phrase: "cork yoga mat thick", source: "google", search_volume: 5000, change_pct: 80 },
+      { phrase: "cork yoga mat non slip", source: "amazon", search_volume: null, change_pct: null },
+    ] } }));
+    vi.mocked(trackPhrase).mockResolvedValue({ id: "t3" });
+    render(<RankTracker token="t" />);
+    expect(await screen.findByText("+80% · 5,000/mo")).toBeTruthy();
+    expect(screen.getByText("Amazon suggests")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Track cork yoga mat thick" }));
+    await waitFor(() => expect(trackPhrase).toHaveBeenCalledWith("t", "p1", "cork yoga mat thick"));
+    expect(risingLine({ phrase: "x", source: "google", search_volume: null, change_pct: 35.4 })).toBe("+35%");
   });
 });

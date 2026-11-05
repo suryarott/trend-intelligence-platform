@@ -25,7 +25,7 @@ from app.jobs import track_job
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.org_status import active_organization_ids
-from app.models import CollectorIndustry, CollectorSeedKeyword, Organization, Product
+from app.models import CollectorIndustry, CollectorRankPhrase, CollectorSeedKeyword, Organization, Product, TrackedKeyword
 from app.worker import celery_app
 
 MAX_KEYWORD_LENGTH = 100  # longer than any real search phrase: a description pasted into a name
@@ -79,8 +79,29 @@ async def publish_client_seed_keywords() -> dict:
         for industry in industries:
             await db.execute(pg_insert(CollectorIndustry).values(industry=industry).on_conflict_do_nothing())
         await db.commit()
+    rank_published = await publish_rank_phrases(org_ids, set(keywords))
     return {"organizations": len(org_ids), "keywords_published": len(keywords), "own_products": sum(1 for k in keywords if k in own_published),
-            "industries_published": len(industries)}
+            "industries_published": len(industries), "rank_phrases_published": rank_published}
+
+
+async def publish_rank_phrases(org_ids, seeds: set[str]) -> int:
+    """The phrases clients track in the rank tracker that the collectors do not already search (rank tracker phase 3), oldest tracking
+    first and round-robin across clients, into collector_rank_phrases. Only the Amazon snapshot collector reads that list, and only while
+    the `rank_tracker_new_phrases` switch is on, so nothing else is searched (or paid for) because a client tracks a phrase."""
+    lists: list[list[str]] = []
+    for org_id in org_ids:
+        async with fresh_worker_session() as db:
+            await set_tenant(db, org_id)
+            rows = (await db.execute(select(TrackedKeyword.phrase).order_by(TrackedKeyword.created_at))).scalars().all()
+        lists.append([p for p in dict.fromkeys(rows) if p not in seeds])
+    phrases = list(dict.fromkeys(_round_robin(lists)))[: settings.rank_new_phrases_total]
+    async with fresh_worker_session() as db:
+        await db.execute(delete(CollectorRankPhrase).where(CollectorRankPhrase.phrase.not_in(phrases)))
+        for position, phrase in enumerate(phrases):
+            stmt = pg_insert(CollectorRankPhrase).values(phrase=phrase, rank=position)
+            await db.execute(stmt.on_conflict_do_update(index_elements=["phrase"], set_={"rank": position}))
+        await db.commit()
+    return len(phrases)
 
 
 def _round_robin(lists: list[list[str]]) -> list[str]:

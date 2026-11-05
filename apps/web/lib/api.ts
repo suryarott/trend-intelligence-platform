@@ -2320,8 +2320,17 @@ export interface ProductRanks {
   competitors?: { id: string; asin: string; label: string | null }[];
 }
 
+export interface RisingPhrase {
+  phrase: string;
+  source: "google" | "amazon"; // surging on Google (weekly keyword read) | Amazon's own related searches
+  search_volume: number | null;
+  change_pct: number | null;
+}
+
 export interface RankTracker {
   products: ProductRanks[];
+  rising?: Record<string, RisingPhrase[]>; // product id -> rising phrases it does not track yet
+  new_phrases_on?: boolean; // the paid read of phrases beyond the client's own products is switched on
   available_phrases: string[]; // the client's own phrases, read at no extra cost
   tracked: number;
   cap: number;
