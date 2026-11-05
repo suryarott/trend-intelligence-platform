@@ -17,7 +17,6 @@ import asyncio
 import json
 import logging
 import re
-import urllib.robotparser
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -25,6 +24,7 @@ from decimal import Decimal, InvalidOperation
 import httpx
 
 from app.config import settings
+from app.robots import Robots
 
 logger = logging.getLogger(__name__)
 
@@ -138,8 +138,7 @@ async def fetch_categories(due: list[dict], today: date) -> Result:
     async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=30) as client:
         try:
             robots = await client.get(BASE + "/robots.txt")
-            rp = urllib.robotparser.RobotFileParser()
-            rp.parse(robots.text.splitlines() if robots.status_code == 200 else [])
+            rp = Robots(robots.text if robots.status_code == 200 else "")
         except httpx.HTTPError as exc:
             out.failed.append(f"robots.txt: {exc}")
             return out  # no robots.txt read: nothing is fetched

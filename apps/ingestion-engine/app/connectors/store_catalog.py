@@ -28,7 +28,6 @@ import ipaddress
 import json
 import logging
 import re
-import urllib.robotparser
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
@@ -42,6 +41,7 @@ from app.connectors import firecrawl
 from app.db import approved_store_domains, due_store_targets, insert_raw_signals, insert_store_snapshots, known_store_products, update_store_target
 from app.quota import release, try_reserve
 from app.raw_archive import archive
+from app.robots import Robots
 
 logger = logging.getLogger(__name__)
 
@@ -300,10 +300,8 @@ def blocked(page: firecrawl.Page) -> bool:
     return page.status in BLOCK_STATUSES or (len(page.html) < 20_000 and bool(BOT_PAGE.search(page.html)))
 
 
-def robots_for(text: str) -> urllib.robotparser.RobotFileParser:
-    rp = urllib.robotparser.RobotFileParser()
-    rp.parse(re.sub(r"<[^>]+>", "\n", text).splitlines())
-    return rp
+def robots_for(text: str) -> Robots:
+    return Robots(re.sub(r"<[^>]+>", "\n", text))
 
 
 def new_product_signal(row: dict) -> dict:
