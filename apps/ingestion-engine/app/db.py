@@ -174,6 +174,7 @@ amazon_listing_snapshots = Table(
     Column("phrase", String, nullable=False),
     Column("asin", String, nullable=False),
     Column("rank", Integer, nullable=True),
+    Column("organic_rank", Integer, nullable=True),  # migration 0097: place among organic results only
     Column("title", Text, nullable=True),
     Column("price", Numeric(10, 2), nullable=True),
     Column("rating", Numeric(3, 1), nullable=True),
@@ -183,6 +184,17 @@ amazon_listing_snapshots = Table(
     Column("amazon_choice", Boolean, nullable=False, server_default="false"),
     Column("special_offers", ARRAY(String), nullable=False, server_default="{}"),  # migration 0078
     Column("image_url", Text, nullable=True),  # migration 0079
+    Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
+)
+# INSERT-only (migration 0098) — the sponsored listings of each Amazon search, apart from the organic ones (connectors/amazon_products.parse_sponsored).
+amazon_sponsored_snapshots = Table(
+    "amazon_sponsored_snapshots",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()),
+    Column("captured_on", Date, nullable=False),
+    Column("phrase", String, nullable=False),
+    Column("asin", String(10), nullable=False),
+    Column("page_rank", Integer, nullable=False),
     Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
 )
 # INSERT-only (migration 0068) — Amazon US Best Sellers charts, one row per product per chart per collection, from app/connectors/amazon_bestsellers.py.
@@ -441,6 +453,11 @@ async def keywords_sampled_recently(keywords: list[str], days: int = 3) -> set[s
 async def insert_amazon_snapshots(rows: list[dict]) -> int:
     """rows from connectors/amazon_products.parse_listings. Idempotent per (day, phrase, ASIN)."""
     return await _insert_snapshot_rows(amazon_listing_snapshots, rows, ["captured_on", "phrase", "asin"])
+
+
+async def insert_amazon_sponsored(rows: list[dict]) -> int:
+    """rows from connectors/amazon_products.parse_sponsored. Idempotent per (day, phrase, ASIN)."""
+    return await _insert_snapshot_rows(amazon_sponsored_snapshots, rows, ["captured_on", "phrase", "asin"])
 
 
 async def insert_marketplace_listings(rows: list[dict]) -> int:

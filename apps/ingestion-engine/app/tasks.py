@@ -24,6 +24,7 @@ from app.db import (
     hashtags_counted_today,
     hashtag_sizes,
     insert_amazon_snapshots,
+    insert_amazon_sponsored,
     insert_bestseller_snapshots,
     insert_news_articles,
     insert_raw_signals,
@@ -349,6 +350,7 @@ async def _run_amazon_snapshots() -> dict:
     result = await AmazonProductsConnector().fetch_for(due, today)
     summary = {
         "phrases": len(phrases), "due": len(due), "inserted": await insert_amazon_snapshots(result.rows),
+        "sponsored": await insert_amazon_sponsored(result.sponsored),
         "failed": result.failed[:10], "cost_usd": round(result.cost_usd, 4),
     }
     logger.info("amazon_snapshots: %s", summary)

@@ -28,10 +28,10 @@ from app.email import EmailDeliveryError, EmailNotConfiguredError, app_url, org_
 from app.jobs import track_job
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
-from app.models import GeneratedReport, Opportunity, Product, ScheduledReport, Trend, TrendRelevanceScore
+from app.models import GeneratedReport, Opportunity, Product, ScheduledReport, TrackedKeyword, Trend, TrendRelevanceScore
 from app.outcome_ledger import scored_rows
 from app.outcomes import accuracy_record
-from app.rank_tracking import EMAIL_GAP_DAYS, EMAIL_MOVE, ListingRank, listing_ranks
+from app.rank_tracking import EMAIL_GAP_DAYS, EMAIL_MOVE, ListingRank, listing_ranks, readable_phrases
 from app.org_status import active_organization_ids
 from app.routers.discovery import discovery_for_client
 from app.price_events import money
@@ -203,9 +203,15 @@ async def _ranks_section(db) -> list[tuple[str, ListingRank]]:
     try:
         async with db.begin_nested():
             phrases: dict[str, list] = {}
-            for p in (await db.execute(select(Product).where(Product.status != WATCH_STATUS))).scalars().all():
+            own = (await db.execute(select(Product).where(Product.status != WATCH_STATUS))).scalars().all()
+            for p in own:
                 if phrase := search_keyword(p):
                     phrases.setdefault(phrase, []).append(p)
+            # and the phrases the client tracks in the rank tracker, when they are among its own read phrases (app/rank_tracking.py)
+            readable, by_id = await readable_phrases(db), {p.id: p for p in own}
+            for t in (await db.execute(select(TrackedKeyword))).scalars().all():
+                if t.phrase in readable and t.product_id in by_id and by_id[t.product_id] not in phrases.setdefault(t.phrase, []):
+                    phrases[t.phrase].append(by_id[t.product_id])
             found = await listing_ranks(db, phrases, gap_days=EMAIL_GAP_DAYS)
     except Exception:  # noqa: BLE001
         logger.exception("digest: rank moves section left out")

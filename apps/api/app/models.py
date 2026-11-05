@@ -2136,7 +2136,8 @@ class AmazonListingSnapshot(Base):
     captured_on: Mapped[date] = mapped_column(Date, nullable=False)
     phrase: Mapped[str] = mapped_column(String, nullable=False)
     asin: Mapped[str] = mapped_column(String, nullable=False)
-    rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rank: Mapped[int | None] = mapped_column(Integer, nullable=True)  # place on the whole page, sponsored slots included
+    organic_rank: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 0097: place among organic results; NULL before then
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
     price: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
     rating: Mapped[float | None] = mapped_column(Numeric(3, 1), nullable=True)
@@ -2207,3 +2208,68 @@ class AdminAlert(Base):
     acknowledged_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     acknowledged_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
     resolved_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
+class TrackedKeyword(Base):
+    """Migration 0097 — a phrase a client follows for one of its products in the rank tracker (app/rank_tracking.py), beyond the
+    product's own phrase, which is always tracked. Tenant-scoped (RLS)."""
+
+    __tablename__ = "tracked_keywords"
+    __table_args__ = (UniqueConstraint("product_id", "phrase", name="uq_tracked_keywords_product_phrase"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    phrase: Mapped[str] = mapped_column(String(100), nullable=False)  # lower case, trimmed
+    tag: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class AmazonSponsoredSnapshot(Base):
+    """Migration 0098 — a sponsored (ad) listing in an Amazon search the ingestion engine already buys, its best place on the whole page.
+    Kept apart from amazon_listing_snapshots so pages that read organic listings never see an ad. Market data, no organization_id, no RLS."""
+
+    __tablename__ = "amazon_sponsored_snapshots"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    captured_on: Mapped[date] = mapped_column(Date, nullable=False)
+    phrase: Mapped[str] = mapped_column(String, nullable=False)
+    asin: Mapped[str] = mapped_column(String(10), nullable=False)
+    page_rank: Mapped[int] = mapped_column(Integer, nullable=False)
+    captured_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class TrackedCompetitor(Base):
+    """Migration 0098 — a competitor ASIN a client follows next to one of its products in the rank tracker. Tenant-scoped (RLS)."""
+
+    __tablename__ = "tracked_competitors"
+    __table_args__ = (UniqueConstraint("product_id", "asin", name="uq_tracked_competitors_product_asin"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    asin: Mapped[str] = mapped_column(String(10), nullable=False)
+    label: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class RankEvent(Base):
+    """Migration 0098 — a change in where a client's listing ranks under a tracked phrase (app/tasks/rank_events.py), kept so it is sent
+    once through the client's alert rules and shown in the app. Tenant-scoped (RLS)."""
+
+    __tablename__ = "rank_events"
+    __table_args__ = (UniqueConstraint("product_id", "phrase", "captured_on", "kind", name="uq_rank_events_capture"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    phrase: Mapped[str] = mapped_column(String(100), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)  # moved_up | moved_down | entered_top10 | left_top10 | dropped_out | found
+    captured_on: Mapped[date] = mapped_column(Date, nullable=False)
+    rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rank_before: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    before_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    depth: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    notified_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    notify_status: Mapped[str | None] = mapped_column(String(10), nullable=True)  # sent | failed | skipped
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())

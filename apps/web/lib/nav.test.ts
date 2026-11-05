@@ -31,7 +31,7 @@ describe("the menu", () => {
     expect(entries.length).toBeLessThanOrEqual(12);
     const reachable = new Set(entries.flatMap((i) => [i.href, ...(i.tabs ?? []).map((t) => t.href)]));
     for (const href of ["/", "/trends", "/trends/relevant", "/research", "/keywords", "/discover", "/news", "/catalog", "/sales", "/pricing", "/deals",
-      "/opportunities", "/buy-list", "/alerts", "/reports", "/team"]) {
+      "/opportunities", "/buy-list", "/alerts", "/reports", "/team", "/rank-tracker"]) {
       expect(reachable.has(href)).toBe(true);
     }
   });
@@ -43,10 +43,11 @@ describe("section tabs", () => {
     expect(sectionTabs("/trends/relevant", CLIENT_NAVIGATION)?.active).toBe("/trends/relevant");
     expect(sectionTabs("/trends/abc-123", CLIENT_NAVIGATION)?.active).toBe("/trends"); // a trend's page sits under the explorer
     expect(sectionTabs("/deals", CLIENT_NAVIGATION)?.tabs.map((t) => t.name)).toEqual(["Pricing", "Deals"]);
+    expect(sectionTabs("/rank-tracker", CLIENT_NAVIGATION)).toEqual({ tabs: [{ name: "Keywords", href: "/keywords" }, { name: "Rank Tracker", href: "/rank-tracker" }], active: "/rank-tracker" });
   });
 
   it("are absent on a page without siblings", () => {
-    expect(sectionTabs("/keywords", CLIENT_NAVIGATION)).toBeNull();
+    expect(sectionTabs("/team", CLIENT_NAVIGATION)).toBeNull();
     expect(sectionTabs("/buy-list", CLIENT_NAVIGATION)).toBeNull();
   });
 });

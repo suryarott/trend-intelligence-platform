@@ -2243,6 +2243,7 @@ export interface ListingRank {
   before_on: string | null; // the capture about four weeks earlier
   rank_before: number | null;
   change: number | null; // places moved up (positive) or down (negative)
+  organic?: boolean; // the place among organic results (sponsored slots not counted); false on captures from before 2026-11
 }
 
 export interface SurgingKeyword extends KeywordRow {
@@ -2267,6 +2268,111 @@ export interface ListingCopy {
   bullets: string[];
   description: string;
   faqs: { question: string; answer: string }[];
+}
+
+/** Rank tracker (apps/api app/routers/rank_tracker.py): one phrase a product is tracked under. */
+export interface TrackedRank {
+  tracked_id: string | null; // null: the product's own phrase, always tracked
+  phrase: string;
+  tag: string | null;
+  status: "ranked" | "not_found" | "not_read" | "no_asin";
+  rank: number | null;
+  depth: number | null;
+  organic: boolean;
+  captured_on: string | null;
+  rank_before: number | null;
+  before_on: string | null;
+  change: number | null; // places moved up (positive) since about a week before
+  monthly_searches: number | null;
+  sponsored_rank?: number | null; // the client's own listing as an ad: its best place on the page
+  competitors?: CompetitorRank[];
+  above?: { asin: string; title: string | null; rank: number }[]; // listings ranking above the client's own, to pick competitors from
+}
+
+export interface CompetitorRank {
+  asin: string;
+  label: string | null;
+  rank: number | null; // null: not in the organic results read
+  change: number | null;
+  sponsored_rank: number | null;
+}
+
+export interface RankEvent {
+  id: string;
+  product_id: string;
+  phrase: string;
+  kind: "moved_up" | "moved_down" | "entered_top10" | "left_top10" | "dropped_out" | "found";
+  captured_on: string;
+  headline: string;
+  notify_status: string | null;
+}
+
+export interface ProductRanks {
+  product_id: string;
+  product: string;
+  asin: string | null;
+  top10: number;
+  top50: number;
+  not_found: number;
+  not_read: number;
+  top10_before: number;
+  phrases: TrackedRank[];
+  competitors?: { id: string; asin: string; label: string | null }[];
+}
+
+export interface RankTracker {
+  products: ProductRanks[];
+  available_phrases: string[]; // the client's own phrases, read at no extra cost
+  tracked: number;
+  cap: number;
+  refresh_days: number;
+  as_of: string | null;
+}
+
+export interface RankPoint {
+  captured_on: string;
+  rank: number | null; // null: not in the top `depth` that day
+  depth: number;
+  organic: boolean;
+}
+
+export function getRankTracker(token: string) {
+  return request<RankTracker>("/rank-tracker", { token });
+}
+
+export function getRankHistory(token: string, productId: string, phrase: string) {
+  return request<RankPoint[]>(`/rank-tracker/history${query({ product_id: productId, phrase })}`, { token });
+}
+
+export function trackPhrase(token: string, productId: string, phrase: string, tag?: string) {
+  return request<{ id: string }>("/rank-tracker/keywords", { token, json: { product_id: productId, phrase, tag: tag || null } });
+}
+
+export function untrackPhrase(token: string, trackedId: string) {
+  return request<void>(`/rank-tracker/keywords/${trackedId}`, { token, method: "DELETE" });
+}
+
+export function addCompetitor(token: string, productId: string, asin: string, label?: string) {
+  return request<{ id: string }>("/rank-tracker/competitors", { token, json: { product_id: productId, asin, label: label || null } });
+}
+
+export function removeCompetitor(token: string, competitorId: string) {
+  return request<void>(`/rank-tracker/competitors/${competitorId}`, { token, method: "DELETE" });
+}
+
+export function getRankEvents(token: string) {
+  return request<RankEvent[]>("/rank-tracker/events", { token });
+}
+
+export async function downloadRankCsv(token: string): Promise<void> {
+  const res = await fetch(`${API_URL}/rank-tracker/export.csv`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new ApiError(res.status, res.statusText);
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `rank-tracker-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export function writeListingCopy(token: string, productId: string) {
