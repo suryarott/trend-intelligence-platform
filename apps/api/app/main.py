@@ -41,6 +41,7 @@ from app.routers import (
     pricing,
     pricing_overview,
     products,
+    rank_tracker,
     team,
     reports,
     research,
@@ -86,6 +87,7 @@ app.include_router(discovery.router)
 app.include_router(upside.router)
 app.include_router(deals.router)
 app.include_router(keywords.router)
+app.include_router(rank_tracker.router)
 app.include_router(sales.router)
 app.include_router(admin_dashboard.router)
 app.include_router(admin_creators.router)

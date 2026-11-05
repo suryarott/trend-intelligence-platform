@@ -35,6 +35,31 @@ def test_the_response_becomes_one_row_per_asin_with_the_best_rank_and_organic_li
     assert (b2["rating"], b2["reviews"], b2["bought_past_month"], b2["best_seller"]) == (None, None, None, True)  # missing fields stay empty
 
 
+def test_the_organic_place_is_kept_apart_from_the_page_place_that_counts_sponsored_slots():
+    rows = ap.parse_listings("jhumka earrings", DAY, [
+        {"type": "amazon_paid", "data_asin": "B000000009", "rank_absolute": 1, "rank_group": 1},  # an ad on top
+        item("B000000001", 2, rank_group=1), item("B000000002", 4, rank_group=2),
+        item("B000000003", 5),  # an older response without rank_group: organic place unknown
+    ])
+    assert [(r["asin"], r["rank"], r["organic_rank"]) for r in rows] == [("B000000001", 2, 1), ("B000000002", 4, 2), ("B000000003", 5, None)]
+
+
+async def _zero():
+    return 0
+
+
+def test_sponsored_listings_are_kept_apart_with_their_best_page_place():
+    items = [
+        {"type": "amazon_paid", "data_asin": "B000000009", "rank_absolute": 21, "rank_group": 1},
+        {"type": "amazon_paid", "data_asin": "B000000009", "rank_absolute": 60, "rank_group": 2},  # the same ad again lower down
+        {"type": "amazon_paid", "data_asin": "B000000008", "rank_absolute": 3, "rank_group": 3},
+        {"type": "amazon_paid", "data_asin": "not-asin", "rank_absolute": 4},
+        item("B000000001", 1, rank_group=1),  # organic: not a sponsored row
+    ]
+    assert [(r["asin"], r["page_rank"]) for r in ap.parse_sponsored("dog bed", DAY, items)] == [("B000000008", 3), ("B000000009", 21)]
+    assert [r["asin"] for r in ap.parse_listings("dog bed", DAY, items)] == ["B000000001"]  # and the organic rows hold no ad
+
+
 def test_amazon_deal_labels_are_kept_tidied_and_capped():
     rows = ap.parse_listings("standing desk", DAY, [
         item("B000000001", 1, special_offers=["You pay $109.99  with coupon (some sizes/colors)", "Save 7%", "Save 7%", "", 5, "Exclusive Prime price", "Fourth"]),
@@ -139,6 +164,7 @@ class Stub:
         monkeypatch.setattr(tasks, "switch_is_on", on)
         monkeypatch.setattr(tasks, "try_reserve", reserve)
         monkeypatch.setattr(tasks, "insert_amazon_snapshots", insert)
+        monkeypatch.setattr(tasks, "insert_amazon_sponsored", lambda rows: _zero())
         monkeypatch.setattr(ap, "AmazonProductsConnector", FakeConnector)
 
 

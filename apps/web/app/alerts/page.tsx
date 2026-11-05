@@ -18,7 +18,7 @@ import {
 } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
 import { formatRelativeTime } from "@/lib/utils";
-import { AlertTrigger, MIN_MOVE_PCT, MIN_UNDERCUT_PCT, PRICE_KINDS, PRICE_KIND_LABEL, PriceKind, buildRuleJson, describeRule } from "@/lib/alerts";
+import { AlertTrigger, MIN_MOVE_PCT, MIN_RANK_MOVE, MIN_UNDERCUT_PCT, PRICE_KINDS, PRICE_KIND_LABEL, PriceKind, buildRuleJson, describeRule } from "@/lib/alerts";
 
 const CHANNEL_OPTIONS = [
   { value: "webhook", label: "Webhook (HTTP POST)" },
@@ -45,6 +45,7 @@ export default function AlertsPage() {
   const [priceKinds, setPriceKinds] = useState<PriceKind[]>([...PRICE_KINDS]);
   const [undercutPct, setUndercutPct] = useState(MIN_UNDERCUT_PCT);
   const [movePct, setMovePct] = useState(MIN_MOVE_PCT);
+  const [rankMove, setRankMove] = useState(5);
   const [channel, setChannel] = useState<"webhook" | "email">("webhook");
   const [webhookUrl, setWebhookUrl] = useState("");
 
@@ -97,7 +98,7 @@ export default function AlertsPage() {
         setSubmitting(false);
         return;
       }
-      const rule_json = buildRuleJson(trigger, { minOpportunity, category, priceKinds, undercutPct, movePct });
+      const rule_json = buildRuleJson(trigger, { minOpportunity, category, priceKinds, undercutPct, movePct, rankMove });
 
       const created = await createAlertRule(session.accessToken, {
         name,
@@ -359,6 +360,7 @@ export default function AlertsPage() {
                     <option value="opportunity" className="bg-[#0d1117]">A trend scores high enough for me</option>
                     <option value="demand_event" className="bg-[#0d1117]">A product of mine has a demand signal</option>
                     <option value="price_event" className="bg-[#0d1117]">The market for a product I follow changes</option>
+                    <option value="rank_event" className="bg-[#0d1117]">My Amazon ranks move</option>
                   </select>
                   {trigger === "demand_event" && (
                     <p className="mt-1 text-[11px] text-white/40">
@@ -410,6 +412,24 @@ export default function AlertsPage() {
                       screen whether or not you set up an alert. Prices are read weekly; this only advises and never changes a price.
                     </p>
                   </fieldset>
+                )}
+
+                {trigger === "rank_event" && (
+                  <div className="space-y-1">
+                    <label htmlFor="rank-move" className="block text-white/60">Tell me when a rank moves at least (places)</label>
+                    <input
+                      id="rank-move"
+                      type="number"
+                      min={MIN_RANK_MOVE}
+                      value={rankMove}
+                      onChange={(e) => setRankMove(Number(e.target.value))}
+                      className="w-full rounded-lg bg-white/[0.04] border border-white/[0.1] px-2.5 py-1.5 text-sm text-white"
+                    />
+                    <p className="text-[11px] text-white/40">
+                      For the phrases in your Rank Tracker. You are also told when a listing gets into or drops out of the top 10, or out of the results.
+                      Ranks are read about weekly; each change is sent once.
+                    </p>
+                  </div>
                 )}
 
                 {trigger === "opportunity" && (

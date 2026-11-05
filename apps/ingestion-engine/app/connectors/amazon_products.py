@@ -5,6 +5,9 @@ review count, Amazon's own rounded "bought in the past month" (on 91% of listing
 Deal labels (special_offers: coupons, "Save 7%", Prime prices) were on 21 of 59 results in the 2026-10-13 archive; kept since 2026-10-15.
 Task based: POST .../task_post (up to 100 searches a call), then GET .../task_get/advanced/{id}; status 40601/40602 means still queued.
 The same ASIN repeats inside one search (sponsored and variation rows): the best-ranked row is kept.
+`rank` is the place on the whole page (`rank_absolute`, sponsored slots included); `organic_rank` is the place among organic results only
+(`rank_group`), what the rank tracker shows (checked 2026-11-01: on amazon.in most organic listings sit 3 to 7 places lower on the page than
+among organic results).
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ ASIN = re.compile(r"[A-Z0-9]{10}")  # Amazon's ids: the page links to /dp/<asin>
 @dataclass
 class AmazonResult:
     rows: list[dict] = field(default_factory=list)
+    sponsored: list[dict] = field(default_factory=list)  # parse_sponsored rows, for amazon_sponsored_snapshots
     failed: list[str] = field(default_factory=list)
     cost_usd: float = 0.0
 
@@ -60,13 +64,25 @@ def parse_listings(phrase: str, captured_on: date, items: list[dict]) -> list[di
             continue
         rating = item.get("rating") or {}
         best[asin] = {
-            "captured_on": captured_on, "phrase": phrase, "asin": asin, "rank": rank, "title": (item.get("title") or "")[:300] or None,
+            "captured_on": captured_on, "phrase": phrase, "asin": asin, "rank": rank, "organic_rank": item.get("rank_group"), "title": (item.get("title") or "")[:300] or None,
             "price": item.get("price_from"), "rating": rating.get("value"), "reviews": rating.get("votes_count"),
             "bought_past_month": item.get("bought_past_month"),
             "best_seller": bool(item.get("is_best_seller")), "amazon_choice": bool(item.get("is_amazon_choice")),
             "special_offers": deal_labels(item.get("special_offers")), "image_url": image_link(item.get("image_url")),
         }
     return sorted(best.values(), key=lambda r: r["rank"] or 10**6)
+
+
+def parse_sponsored(phrase: str, captured_on: date, items: list[dict]) -> list[dict]:
+    """The sponsored (ad) listings of one search: one row per valid ASIN, its best place on the whole page, best first. Kept apart from the
+    organic rows so the pages that read listings never see an ad; the rank tracker shows them as "sponsored #n"."""
+    best: dict[str, int] = {}
+    for item in items or []:
+        asin, rank = item.get("data_asin"), item.get("rank_absolute")
+        if item.get("type") != "amazon_paid" or not ASIN.fullmatch(asin or "") or not isinstance(rank, int):
+            continue
+        best[asin] = min(rank, best.get(asin, rank))
+    return [{"captured_on": captured_on, "phrase": phrase, "asin": a, "page_rank": r} for a, r in sorted(best.items(), key=lambda kv: kv[1])]
 
 
 class AmazonProductsConnector:
@@ -113,6 +129,8 @@ class AmazonProductsConnector:
                     if task.get("status_code") != READY:
                         result.failed.append(f"{phrase}: {task.get('status_code')} {task.get('status_message')}"[:160])
                         continue
-                    result.rows += parse_listings(phrase, captured_on, ((task.get("result") or [{}])[0]).get("items") or [])
+                    items = ((task.get("result") or [{}])[0]).get("items") or []
+                    result.rows += parse_listings(phrase, captured_on, items)
+                    result.sponsored += parse_sponsored(phrase, captured_on, items)
             result.failed += [f"{p}: still queued after {settings.amazon_poll_seconds} s" for p in pending]
         return result

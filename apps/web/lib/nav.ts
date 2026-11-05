@@ -75,7 +75,10 @@ export const CLIENT_NAVIGATION: NavGroup[] = [
         { name: "Discover", href: "/discover" },
         { name: "E-commerce News", href: "/news" },
       ] },
-      { name: "Keywords", href: "/keywords", icon: KeyRound },
+      { name: "Keywords", href: "/keywords", icon: KeyRound, tabs: [
+        { name: "Keywords", href: "/keywords" },
+        { name: "Rank Tracker", href: "/rank-tracker" },
+      ] },
     ],
   },
   {
