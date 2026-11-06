@@ -134,25 +134,10 @@ class Settings(BaseSettings):
 
     amazon_bestsellers_enabled: bool = False
 
-    # Competitor stores through Firecrawl Cloud (app/connectors/store_catalog.py, migration 0091). Off and zero by default.
-    # Hobby plan: 5,000 credits a month, 5 requests at a time, 100 scrapes a minute. Measured 2026-10-25: 1 credit per page, per
-    # products.json page (up to 250 products) and per map (docs/FIRECRAWL_PROBE_2026-10-25.md).
-    firecrawl_connector_enabled: bool = False
+    # Firecrawl Cloud: only Flipkart's fallback for a refused page now (flipkart_firecrawl_fallback). The competitor store reads moved
+    # to the product scraper on 2026-11-06 (its adapters/stores.py, with their credit budgets); this engine loads what it publishes.
     firecrawl_api_key: str = ""
-    firecrawl_credits_per_day: int = 0  # Hobby: 150
-    firecrawl_credits_per_month: int = 0  # Hobby: 4500, below the plan's 5,000
-    firecrawl_credit_reserve: int = 500  # stop when the account's remainingCredits falls below this
-    firecrawl_max_domains_per_run: int = 0  # Hobby: 10
-    firecrawl_max_pages_per_domain: int = 100  # product pages read per generic store per read
-    firecrawl_refresh_days: int = 6
-    firecrawl_generic_refresh_days: int = 14  # a generic store costs a credit per product page: read it half as often (phase 3)
-    firecrawl_max_consecutive_failures: int = 3
-    firecrawl_page_gap_seconds: float = 2.0  # rule 3: one request at a time per site, at least this far apart
     firecrawl_timeout_seconds: int = 45
-    firecrawl_stealth_credits_per_page: int = 5  # what a page through the anti-bot proxy is budgeted at (Firecrawl's billing page: +0; the real charge is settled)
-    firecrawl_max_parallel_domains: int = 1  # stores read at once, each still one request at a time (Hobby allows 5 requests at a time)
-    firecrawl_llm_pages_per_day: int = 0  # AI extraction for flagged stores' pages with no structured price: off until set
-    firecrawl_llm_credits_per_page: int = 5  # Firecrawl's billing page: 1 + 4 for the JSON format
     # Flipkart category listings (app/connectors/flipkart.py): India only, off unless FLIPKART_COLLECTOR_ENABLED and the Admin switch `flipkart`.
     # Each category page is read about weekly; the default list is the owner's India version 1 categories (2026-10-27), checked 2026-10-28.
     flipkart_collector_enabled: bool = False
@@ -174,7 +159,7 @@ class Settings(BaseSettings):
     scrape_feed_bucket: str = ""  # empty = raw_archive_bucket (the same bucket)
     scrape_feed_prefix: str = "scrape"
     scrape_feed_dir: str = ""
-    scrape_feed_sources: str = "amazon_charts,youtube_search,pinterest_trends,signals"
+    scrape_feed_sources: str = "amazon_charts,youtube_search,pinterest_trends,signals,stores"
     scrape_feed_lookback_days: int = 3  # re-read the last few days: a late or re-published day is picked up, rows are idempotent
     amazon_bestsellers_refresh_days: int = 6
     amazon_bestsellers_per_list: int = 30  # the Actor takes at most 60

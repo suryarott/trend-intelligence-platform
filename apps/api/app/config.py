@@ -252,6 +252,10 @@ class Settings(BaseSettings):
     keyword_export_prefix: str = "output/keywords"
     keyword_export_dir: str = ""
     keyword_export_limit: int = 300
+    # The approved competitor stores as JSON for the product scraper (app/tasks/store_export.py), the same way: under this prefix in
+    # RAW_ARCHIVE_BUCKET, or under store_export_dir locally.
+    store_export_prefix: str = "output/stores"
+    store_export_dir: str = ""
     # Rank tracker (app/rank_tracking.py): phrases a client may add to track beyond its products' own phrases.
     tracked_keywords_per_org: int = 50
     # S3 bucket for the raw data archive (app/raw_archive.py). Empty = off.

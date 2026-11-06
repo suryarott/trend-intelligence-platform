@@ -22,7 +22,7 @@ LABELS = {
     AMAZON: "Amazon snapshots: the weekly paid read of Amazon's results for each client phrase (about $0.003 a phrase)",
     AMAZON_REVIEWS: "Amazon reviews: a paid read of 40 recent reviews of a phrase's best seller, every two months per phrase (about $0.04 a phrase)",
     AMAZON_BESTSELLERS: "Amazon best sellers: a weekly paid read of the top 30 of 22 Amazon charts (about $2 a week in all)",
-    FIRECRAWL: "Competitor stores: the daily Firecrawl read of approved store domains (Firecrawl credits: 1 per 250 Shopify products or per product page, at most 100 pages a store a week)",
+    FIRECRAWL: "Competitor stores: loading the product scraper's weekly reads of the approved store domains (its own fetch is free; Firecrawl credits only for a blocked page or AI extraction)",
     FLIPKART: "Flipkart listings: the weekly read of Flipkart category pages for the India market (our own fetch, free)",
     SCRAPE_FEED: "Product scraper feed: the daily read of our own scraper's files in S3 (Amazon charts, YouTube, Pinterest, signals; free)",
 }

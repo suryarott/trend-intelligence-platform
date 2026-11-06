@@ -2005,7 +2005,8 @@ class SocialHashtagCounter(Base):
 
 
 class CollectorScrapeTarget(Base):
-    """Migration 0091 — a competitor store domain the Firecrawl collector may read (apps/ingestion-engine app/connectors/store_catalog.py).
+    """Migration 0091 — a competitor store domain that may be read. Since 2026-11-06 the product scraper reads the approved ones (it gets
+    them from app/tasks/store_export.py) and apps/ingestion-engine app/connectors/scrape_feed.py writes back what each read learned.
     Platform-wide, no RLS. Admins decide status and allow_stealth; the engine writes only its crawl columns."""
 
     __tablename__ = "collector_scrape_targets"

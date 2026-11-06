@@ -442,11 +442,6 @@ async def _run_amazon_bestsellers() -> dict:
     return summary
 
 
-@celery_app.task(name="app.tasks.run_store_catalogs")
-def run_store_catalogs() -> dict:
-    return asyncio.run(track_run("collect_store_catalogs", _run_store_catalogs()))
-
-
 @celery_app.task(name="app.tasks.run_flipkart_listings")
 def run_flipkart_listings() -> dict:
     return asyncio.run(track_run("collect_flipkart_listings", _run_flipkart_listings()))
@@ -485,8 +480,9 @@ def run_scrape_feed() -> dict:
 
 async def _run_scrape_feed() -> dict:
     """The product scraper's daily feed (app/connectors/scrape_feed.py): complete days from S3 into staged_raw_signals and
-    marketplace_listing_snapshots. Free (it reads our own bucket). Each server reads its own market's rows (US or IN). Its stops: SCRAPE_FEED_ENABLED,
-    the Admin switch `scrape_feed` (seeded OFF, migration 0096), and per source its Admin -> Sources row."""
+    marketplace_listing_snapshots, and the competitor store reads into competitor_product_snapshots and Admin -> Stores. Free (it reads
+    our own bucket). Each server reads its own market's rows (US or IN). Its stops: SCRAPE_FEED_ENABLED, the Admin switch `scrape_feed`
+    (seeded OFF, migration 0096), per source its Admin -> Sources row, and for the stores the Admin switch `firecrawl` (competitor stores)."""
     if not settings.scrape_feed_enabled:
         return {"skipped_disabled": True}
     if not (settings.scrape_feed_dir or settings.scrape_feed_bucket or settings.raw_archive_bucket):
@@ -495,27 +491,9 @@ async def _run_scrape_feed() -> dict:
         return {"skipped_disabled": True}
     from app.connectors import scrape_feed
 
-    summary = await scrape_feed.collect(datetime.now(timezone.utc).date(), await enabled_in_admin(scrape_feed.STAGED_SOURCES))
+    summary = await scrape_feed.collect(datetime.now(timezone.utc).date(), await enabled_in_admin(scrape_feed.STAGED_SOURCES),
+                                        stores_on=await switch_is_on("firecrawl"))
     logger.info("scrape_feed: %s", summary)
-    return summary
-
-
-async def _run_store_catalogs() -> dict:
-    """Competitor store catalogues through Firecrawl (app/connectors/store_catalog.py): the approved stores (Admin -> Stores) due for their
-    weekly read. A trend source (new products become "New at <store>" signals), so it has an Admin -> Sources row as well as the Admin
-    switch `firecrawl` (both seeded OFF, migration 0091); the day and month credit budgets and the credit reserve are its other stops."""
-    if not settings.firecrawl_connector_enabled:
-        return {"skipped_disabled": True}
-    if not settings.firecrawl_api_key:
-        return {"skipped_disabled": True, "reason": "firecrawl_connector_enabled but FIRECRAWL_API_KEY is not set"}
-    if not await switch_is_on("firecrawl"):
-        return {"skipped_disabled": True}
-    if not await is_enabled_in_admin("firecrawl_store"):
-        return _DISABLED_IN_ADMIN
-    from app.connectors.store_catalog import run_store_catalogs as run
-
-    summary = await run()
-    logger.info("store_catalogs: %s", {k: v for k, v in summary.items() if k != "domains"})
     return summary
 
 

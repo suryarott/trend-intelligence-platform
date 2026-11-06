@@ -90,7 +90,7 @@ export default function AdminStoresPage() {
     setNotice(null);
     try {
       const added = await addCompetitorStore(token, { domain: domain.trim() });
-      setNotice(`${added.domain} is read from the next daily run (03:00 UTC), if the collector is on.`);
+      setNotice(`${added.domain} is read from the next daily run (the product scraper reads the list exported at 02:05 UTC), if stores are on.`);
       setDomain("");
       await load();
     } catch (err) {
@@ -109,16 +109,17 @@ export default function AdminStoresPage() {
           <div className="mb-1 flex items-center gap-2 text-xs font-mono text-teal-400"><Store className="h-3.5 w-3.5" /> STORES</div>
           <h1 className="text-2xl font-extrabold tracking-tight text-white">Competitor stores we read</h1>
           <p className="mt-1 max-w-3xl text-xs leading-5 text-white/50">
-            Each approved store&apos;s public catalogue is read about once a week through Firecrawl: prices, discounts and stock, and a
+            Each approved store&apos;s public catalogue is read about once a week by our product scraper: prices, discounts and stock, and a
             “New at” signal for a product it did not have before. Competitor domains your clients enter wait here for review. Only public
-            pages are read, robots.txt is respected, and a store that blocks us three times is dropped until you unblock it. A Shopify store
-            costs about 1 credit per 250 products, any other store about 1 credit per product page (up to 100).
+            pages are read, robots.txt is respected, and a store that blocks us three times is dropped until you unblock it. The scraper&apos;s
+            own reads are free; Firecrawl credits are spent only on a page that blocked us (1 a page, 5 with the anti-bot proxy), a store
+            without a sitemap (1 for its map) and AI extraction (5 a page).
           </p>
           <p className="mt-2 text-xs text-white/60">Firecrawl credits used in the last 30 days: <span className="font-mono text-white">{count(data.credits)}</span>
             {" "}· this month: <span className="font-mono text-white">{count(data.month)}</span>
             {data.counts.blocked ? <> · <span className="text-rose-300">{data.counts.blocked} approved store(s) dropped</span></> : null}</p>
           <p className="mt-1 text-xs text-white/50">
-            Runs stopped by the month credit budget: this month <span className="font-mono text-white">{data.stops.this_month}</span>, last month{" "}
+            Days the month credit budget stopped Firecrawl: this month <span className="font-mono text-white">{data.stops.this_month}</span>, last month{" "}
             <span className="font-mono text-white">{data.stops.last_month}</span>.
             {data.stops.this_month > 0 && data.stops.last_month > 0 ? <span className="text-amber-300"> Two months in a row: time to weigh a bigger Firecrawl plan, after reading big stores less often.</span> : null}
           </p>

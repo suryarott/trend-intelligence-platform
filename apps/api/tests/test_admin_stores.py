@@ -131,19 +131,25 @@ async def test_the_engine_role_writes_only_its_crawl_columns_and_snapshots_are_i
     assert (row["status"], row["allow_stealth"]) == ("pending", False) and row["blocked_at"] is not None
 
 
-async def test_the_month_summary_counts_this_months_credits_and_the_runs_the_month_budget_stopped(web, admin_conn, admin):
+async def test_the_month_summary_counts_each_store_day_once_and_the_days_the_month_budget_stopped(web, admin_conn, admin):
+    from datetime import date, timedelta
+
     _, headers = admin
     before = (await web.get("/admin/stores", headers=headers)).json()
+    today, old = date.today().isoformat(), (date.today() - timedelta(days=40)).isoformat()
+    store = lambda credits, stopped: {"domains": {"zzcredits.com": {"credits": credits}}, "credits_used": credits, "stopped": stopped}  # noqa: E731
     ids = []
-    for days_ago, result in ((0, {"credits_used": 40, "stopped": "month budget"}), (0, {"credits_used": 7, "stopped": None}),
-                             (40, {"credits_used": 500, "stopped": "month budget"})):
+    # The loader re-reads a day on each run: the second record of today replaces the first, it does not add to it.
+    for days_ago, result in ((0, {"stores": {today: store(40, None)}}), (0, {"stores": {today: store(47, "month budget")}}),
+                             (40, {"stores": {old: store(500, "month budget")}}), (0, {"days": {}})):
         ids.append(await admin_conn.fetchval(
-            "INSERT INTO job_runs (job_name, status, started_at, result_json) VALUES ('collect_store_catalogs', 'ok', now() - make_interval(days => $1), $2::jsonb) RETURNING id",
+            "INSERT INTO job_runs (job_name, status, started_at, result_json) VALUES ('collect_scrape_feed', 'ok', now() - make_interval(days => $1), $2::jsonb) RETURNING id",
             days_ago, json.dumps(result)))
     try:
         after = (await web.get("/admin/stores", headers=headers)).json()
         assert after["credits_this_month"] - before["credits_this_month"] == 47
         assert after["budget_stops"]["this_month"] - before["budget_stops"]["this_month"] == 1
+        assert after["credits_30d"] - before["credits_30d"] == 47
     finally:
         await admin_conn.execute("DELETE FROM job_runs WHERE id = ANY($1)", ids)
 

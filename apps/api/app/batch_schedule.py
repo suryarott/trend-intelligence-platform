@@ -43,6 +43,7 @@ SCHEDULE: dict[str, Cadence] = {
     "evaluate_alerts": Cadence("every 2 hours", 6),
     "compute_lifecycle": Cadence("daily", 36),
     "export_keywords": Cadence("daily", 36),
+    "export_store_targets": Cadence("daily", 36),  # the approved competitor stores for the product scraper
     "score_outcomes": Cadence("daily", 36),
     "sense_demand": Cadence("daily", 36),
     "evaluate_rank_events": Cadence("daily", 36),
@@ -72,7 +73,6 @@ SCHEDULE: dict[str, Cadence] = {
     "collect_amazon_snapshots": Cadence("daily", 36, silent_when_off=True),
     "collect_amazon_reviews": Cadence("daily", 36, silent_when_off=True),
     "collect_amazon_bestsellers": Cadence("daily", 36, silent_when_off=True),
-    "collect_store_catalogs": Cadence("daily", 36, silent_when_off=True),
     "collect_flipkart_listings": Cadence("daily", 36, silent_when_off=True),
     "collect_scrape_feed": Cadence("daily", 36, silent_when_off=True),  # the product scraper's feed, off until switched on
 }

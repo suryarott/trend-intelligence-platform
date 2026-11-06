@@ -8,6 +8,8 @@ decision 2026-11-02, the scraper's UPSCALE_PLAN.md D4):
   the daily signals file (price drops, rank climbs, new on chart, ...) -> staged_raw_signals, one short sentence each
   Amazon chart entries                      -> marketplace_listing_snapshots (page_type new_arrivals / bestseller)
   product-crawl rows                        -> not read: they stay in S3 (that table needs a rank, the crawl has none)
+  competitor store products (`stores`)      -> competitor_product_snapshots, "New at <store>" signals (source firecrawl_store),
+                                               and each store's read outcome onto its collector_scrape_targets row (Admin -> Stores)
 
 Each server reads its own market's rows: a record's `market` (feed schema v3, signals v2; `us` or `in`) must match MARKET,
 and a record from before v3 has none and counts as `us`. Staged source names are `scrape_<scraper source>`; each has an Admin -> Sources row (migration 0096) and is skipped while an
@@ -23,6 +25,7 @@ import hashlib
 import json
 import logging
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
@@ -32,7 +35,11 @@ logger = logging.getLogger(__name__)
 
 CHART_PAGE_TYPES = {"new-releases": "new_arrivals", "bestsellers": "bestseller"}  # Movers & Shakers is blocked: never published
 # The scraper's sources whose rows can reach the platform, as Admin -> Sources names (apps/api app/ingestion/sources.py).
-STAGED_SOURCES = ("scrape_generic_product", "scrape_amazon_charts", "scrape_youtube_search", "scrape_pinterest_trends")
+# firecrawl_store: the "New at <store>" signals from the scraper's `stores` reads keep the name they had when this engine read the
+# stores through Firecrawl itself (moved to the scraper 2026-11-06), so their history and Admin -> Sources row carry on.
+NEW_AT_SOURCE = "firecrawl_store"
+STAGED_SOURCES = ("scrape_generic_product", "scrape_amazon_charts", "scrape_youtube_search", "scrape_pinterest_trends", NEW_AT_SOURCE)
+STORES = "stores"
 
 
 def staged_source(scraper_source: str) -> str:
@@ -149,14 +156,89 @@ def snapshot_row(rec: dict, rank_fallback: int) -> dict | None:
             "badges": [], "seller": None, "url": rec["url"], "image_url": None, "source": "scraper"}
 
 
-async def collect(today: date, enabled_sources: set[str]) -> dict:
-    """Read the last `scrape_feed_lookback_days` days of every configured feed source and stage what is new.
-    `enabled_sources`: the staged source names an admin has on (Admin -> Sources)."""
+def _money(value) -> Decimal | None:
+    return Decimal(str(value)).quantize(Decimal("0.01")) if value is not None else None
+
+
+def store_snapshot_row(rec: dict, manifest: dict) -> dict:
+    """A `stores` record as a competitor_product_snapshots row (the scraper's adapters/stores.py to_record, reversed)."""
+    m, a = rec["metrics"], rec.get("attributes") or {}
+    return {"captured_on": date.fromisoformat(rec["observed_at"][:10]), "domain": rec["query"], "product_key": rec["entity_id"],
+            "url": rec["url"], "title": rec["title_or_snippet"][:300], "brand": a.get("brand"), "product_type": a.get("product_type"),
+            "tags": a.get("tags") or [], "price": _money(m.get("price")), "compare_at_price": _money(m.get("list_price")),
+            "currency": m.get("currency"),
+            "availability": a.get("availability") or {True: "in_stock", False: "out_of_stock"}.get(m.get("in_stock"), "unknown"),
+            "rating": Decimal(str(m["rating"])) if m.get("rating") is not None else None, "reviews": m.get("review_count"),
+            "image_url": a.get("image_url"), "collector_run_id": f"{rec['run_id']}@{manifest['day']}#{manifest['attempt']}"}
+
+
+def new_product_signal(row: dict) -> dict:
+    """A product seen at a store for the first time, as one short factual sentence ("New at allbirds.com: Tree Dasher 2, 135.00 USD")."""
+    price = f", {row['price']} {row['currency'] or ''}".rstrip() if row.get("price") is not None else ""
+    return {"source": NEW_AT_SOURCE, "external_id": f"{row['domain']}:{row['product_key']}",
+            "raw_text": " ".join(f"New at {row['domain']}: {row['title'] or 'a product'}{price}".split())[:300],
+            "engagement": None, "url": row.get("url"), "query": row["domain"], "collector": "product_scraper/stores",
+            "collector_run_id": row.get("collector_run_id"),
+            "metrics": {"price": str(row["price"]) if row.get("price") is not None else None,
+                        "compare_at_price": str(row["compare_at_price"]) if row.get("compare_at_price") is not None else None,
+                        "availability": row.get("availability")}}
+
+
+async def load_store_day(manifest: dict, records: list[dict], new_at_on: bool) -> dict:
+    """One day of the scraper's store reads: snapshots, "New at" signals, and each store's outcome onto its Admin -> Stores row.
+    A store's outcome is applied once: only when its read is newer than the row's robots_checked_at (which it then becomes), so a
+    re-read of the day, or an older day read after a newer one, changes nothing, and an admin's unblock is not undone. "New at" needs
+    this read and the previous one to have seen the whole catalogue: a product missing from a sample is not new at the store."""
+    from app.db import insert_raw_signals, insert_store_snapshots, known_store_products, store_targets, update_store_target
+
+    rows: dict[str, list[dict]] = {}
+    for rec in records:
+        rows.setdefault(rec["query"], []).append(store_snapshot_row(rec, manifest))
+    targets = await store_targets()
+    out = {"domains": {}, "credits_used": 0, "stopped": None, "inserted": 0, "new_product_signals": 0}
+    for t in manifest.get("targets") or []:
+        s = t.get("store")
+        if not s or (s.get("market") or "us").upper() != settings.market:
+            continue
+        domain, target = t["target"], targets.get(t["target"])
+        read_at = datetime.fromisoformat(s["read_at"])
+        domain_rows = rows.get(domain, [])
+        known = await known_store_products(domain) if domain_rows else set()
+        inserted = await insert_store_snapshots(domain_rows)
+        new = 0
+        fresh = target is not None and (target["robots_checked_at"] is None or read_at > target["robots_checked_at"])
+        if fresh:
+            if new_at_on and target["catalogue_complete"] and s["complete"]:
+                new = await insert_raw_signals([new_product_signal(r) for r in domain_rows if r["product_key"] not in known and r["title"]])
+            values = {"kind": s["kind"] or target["kind"], "robots_checked_at": read_at, "robots_allows": s["robots_allows"],
+                      "consecutive_failures": s["consecutive_failures"], "last_error": s["last_error"],
+                      "crawl_cursor": {"unfinished": True} if s["unfinished"] else None}
+            if s["finished"]:
+                values.update(last_crawled_at=read_at, product_count=s["product_count"], catalogue_complete=s["complete"])
+            if s["blocked"] and target["blocked_at"] is None:
+                values["blocked_at"] = read_at  # dropped from the published list until an admin unblocks it
+            await update_store_target(target["id"], **values)
+        out["domains"][domain] = {k: s.get(k) for k in ("credits", "pages", "blocks", "refused", "other_currency", "network_errors",
+                                                        "llm_pages", "finished", "capped", "kind")} | {
+            "products": len(domain_rows), "inserted": inserted, "new_products": new}
+        out["credits_used"] += int(s.get("credits") or 0)
+        out["stopped"] = out["stopped"] or s.get("stopped")
+        out["inserted"] += inserted
+        out["new_product_signals"] += new
+    return out
+
+
+async def collect(today: date, enabled_sources: set[str], stores_on: bool = True) -> dict:
+    """Read the last `scrape_feed_lookback_days` days of every configured feed source, oldest first, and stage what is new.
+    `enabled_sources`: the staged source names an admin has on (Admin -> Sources). `stores_on`: the Admin switch `firecrawl`
+    (competitor stores). summary["stores"] holds each store day's outcome by day, which Admin -> Stores reads for credits."""
     from app.db import insert_marketplace_listings, insert_raw_signals
 
-    summary = {"days": {}, "staged": 0, "snapshots": 0, "skipped_rows": 0, "other_market": 0}
+    summary = {"days": {}, "staged": 0, "snapshots": 0, "skipped_rows": 0, "other_market": 0, "stores": {}}
     for source in [s.strip() for s in settings.scrape_feed_sources.split(",") if s.strip()]:
-        for back in range(settings.scrape_feed_lookback_days):
+        if source == STORES and not stores_on:
+            continue
+        for back in reversed(range(settings.scrape_feed_lookback_days)):
             day = (today - timedelta(days=back)).isoformat()
             manifest, records, status = await asyncio.to_thread(read_day, source, day)
             summary["days"][f"{source}/{day}"] = status
@@ -165,6 +247,9 @@ async def collect(today: date, enabled_sources: set[str]) -> dict:
             staged, snapshots = [], []
             mine = [r for r in records if market_of(r) == settings.market]  # the other market's server reads the rest
             summary["other_market"] += len(records) - len(mine)
+            if source == STORES:
+                summary["stores"][day] = await load_store_day(manifest, mine, NEW_AT_SOURCE in enabled_sources)
+                continue
             for rec in mine:
                 if source == "signals":
                     staged.append(signal_row(rec, manifest))
