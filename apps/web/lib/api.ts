@@ -2117,7 +2117,7 @@ export interface CompetitorStores {
   counts: Record<StoreStatus | "blocked", number>;
   credits_30d: number;
   credits_this_month: number;
-  budget_stops: { this_month: number; last_month: number }; // runs the month credit budget stopped
+  budget_stops: { this_month: number; last_month: number }; // days the month credit budget stopped Firecrawl calls
   stores: CompetitorStore[];
   competitor_names: string[];
 }

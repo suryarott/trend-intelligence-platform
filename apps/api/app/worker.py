@@ -64,6 +64,11 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.keyword_export.export_keywords_task",
         "schedule": crontab(minute=0, hour=2),
     },
+    # The approved competitor stores as JSON in S3 for the product scraper, which reads them (app/tasks/store_export.py).
+    "export-store-targets": {
+        "task": "app.tasks.store_export.export_store_targets_task",
+        "schedule": crontab(minute=5, hour=2),
+    },
     # Tag news articles (collected by apps/ingestion-engine at :40 every 6 hours) with the
     # categories they are about. Hourly so a failed call is retried; a no-op when nothing is untagged.
     "classify-news": {
@@ -241,6 +246,7 @@ from app.tasks import catalog  # noqa: E402,F401 — registers parse_catalog_csv
 from app.tasks import client_graph  # noqa: E402,F401 — registers build_client_graph_task
 from app.tasks import client_keywords  # noqa: E402,F401 — registers publish_client_seed_keywords_task
 from app.tasks import keyword_export  # noqa: E402,F401 — registers export_keywords_task
+from app.tasks import store_export  # noqa: E402,F401 — registers export_store_targets_task
 from app.tasks import detection  # noqa: E402,F401 — registers the ingestion/detection pipeline
 from app.tasks import lifecycle  # noqa: E402,F401 — registers compute_lifecycle_task
 from app.tasks import mapping  # noqa: E402,F401 — registers map_products_to_trends_task

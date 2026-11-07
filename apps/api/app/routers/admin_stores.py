@@ -1,5 +1,5 @@
-"""Admin -> Stores: the competitor store domains the Firecrawl collector may read (migration 0091, apps/ingestion-engine
-app/connectors/store_catalog.py). Competitor domains clients type in their business profile arrive as `pending`; an admin approves or
+"""Admin -> Stores: the competitor store domains that may be read (migration 0091; the product scraper reads the approved ones, and
+apps/ingestion-engine app/connectors/scrape_feed.py loads its reads back). Competitor domains clients type in their business profile arrive as `pending`; an admin approves or
 rejects them, or adds a domain by hand (approved at once). Only approved stores are read. allow_stealth (the anti-bot proxy), use_llm (AI
 extraction, 5 credits a page) and unblocking a store the collector dropped are admin decisions too. Every change is written to the audit log.
 The credit summary feeds the plan decision: a month budget that stops runs two months in a row is the sign to weigh a bigger plan."""
@@ -102,26 +102,34 @@ def _out(t: CollectorScrapeTarget, credits: dict[str, int]) -> StoreOut:
     )
 
 
+async def _store_days(db: AsyncSession, since: datetime) -> dict[str, dict]:
+    """The product scraper's store days from `since` on, as the feed loader (collect_scrape_feed) last recorded each: {day: {domains:
+    {domain: {credits, ...}}, credits_used, stopped}}. The loader re-reads recent days, so a day counts once, at its latest record."""
+    rows = (await db.execute(select(JobRun.result_json).where(JobRun.job_name == "collect_scrape_feed", JobRun.started_at >= since)
+                             .order_by(JobRun.started_at))).scalars()
+    days: dict[str, dict] = {}
+    for result in rows:
+        days.update((result or {}).get("stores") or {})
+    return {day: v for day, v in days.items() if day >= since.date().isoformat()}
+
+
 async def _credits_by_domain(db: AsyncSession) -> dict[str, int]:
-    since = datetime.now(timezone.utc) - timedelta(days=30)
-    results = (await db.execute(select(JobRun.result_json).where(JobRun.job_name == "collect_store_catalogs", JobRun.started_at >= since))).scalars()
     credits: dict[str, int] = {}
-    for result in results:
-        for domain, store in ((result or {}).get("domains") or {}).items():
+    for day in (await _store_days(db, datetime.now(timezone.utc) - timedelta(days=30))).values():
+        for domain, store in (day.get("domains") or {}).items():
             credits[domain] = credits.get(domain, 0) + int(store.get("credits") or 0)
     return credits
 
 
 async def _month_summary(db: AsyncSession) -> tuple[int, dict[str, int]]:
-    """Credits the collector's runs used this calendar month (UTC), and how many runs the month budget stopped this month and last."""
+    """Firecrawl credits the store reads used this calendar month (UTC), and on how many days the month budget stopped Firecrawl calls,
+    this month and last."""
     now = datetime.now(timezone.utc)
     this_month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     last_month = (this_month - timedelta(days=1)).replace(day=1)
-    rows = (await db.execute(select(JobRun.started_at, JobRun.result_json).where(JobRun.job_name == "collect_store_catalogs", JobRun.started_at >= last_month))).all()
     used, stops = 0, {"this_month": 0, "last_month": 0}
-    for started, result in rows:
-        result = result or {}
-        current = started >= this_month
+    for day, result in (await _store_days(db, last_month)).items():
+        current = day >= this_month.date().isoformat()
         used += int(result.get("credits_used") or 0) if current else 0
         if result.get("stopped") == "month budget":
             stops["this_month" if current else "last_month"] += 1

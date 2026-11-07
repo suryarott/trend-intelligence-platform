@@ -1,7 +1,7 @@
-"""Competitor stores read through Firecrawl (Firecrawl phase 2): what the store collector's snapshots say about a client's products.
+"""Competitor stores (Firecrawl phase 2): what the store snapshots say about a client's products.
 
-The collector (apps/ingestion-engine app/connectors/store_catalog.py) writes one competitor_product_snapshots row per store product per read
-(about weekly). This module reads them for the client side:
+The product scraper reads the approved stores (since 2026-11-06; before, the engine's own Firecrawl collector) and
+apps/ingestion-engine app/connectors/scrape_feed.py writes one competitor_product_snapshots row per store product per read (about weekly). This module reads them for the client side:
 
 - store_matches(): the store products whose titles hold most of a product's title words (closest_matches' word overlap, the way
   COMPETITOR_PRICING_PLAN D1 ranks Google Shopping offers), each with its previous read, for Product Detail and for the price events.

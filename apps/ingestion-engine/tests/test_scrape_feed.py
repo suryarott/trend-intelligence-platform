@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 from datetime import date
+from decimal import Decimal
 
 import pytest
 
@@ -21,14 +22,14 @@ def rec(source, kind, etype, eid, query, title, **metrics):
             "collector": f"product_scraper/{source}@abc", "run_id": "7", "watchlist_version": "w1"}
 
 
-def write_day(root, source, rows, complete=True, corrupt=False):
+def write_day(root, source, rows, complete=True, corrupt=False, targets=None):
     folder = root / "scrape" / source / f"dt={DAY}"
     folder.mkdir(parents=True)
     part = gzip.compress("".join(json.dumps(r) + "\n" for r in rows).encode(), mtime=0)
     (folder / "part-0000.jsonl.gz").write_bytes(part if not corrupt else part + b"x")
     manifest = {"schema_version": 2, "source": source, "day": DAY, "attempt": 3, "collector": f"product_scraper/{source}@abc",
                 "parts": [{"key": f"scrape/{source}/dt={DAY}/part-0000.jsonl.gz", "rows": len(rows),
-                           "sha256": hashlib.sha256(part).hexdigest()}]}
+                           "sha256": hashlib.sha256(part).hexdigest()}], "targets": targets or []}
     (folder / "manifest.json").write_text(json.dumps(manifest))
     if complete:
         (folder / "_SUCCESS").write_text("")
@@ -76,7 +77,8 @@ def test_a_complete_day_is_routed_by_kind(feed):
     _, staged, snaps = feed
     summary = asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES)))
     assert summary["days"] == {f"amazon_charts/{DAY}": "ok", f"youtube_search/{DAY}": "ok",
-                               f"pinterest_trends/{DAY}": "not_complete", f"signals/{DAY}": "ok"}
+                               f"pinterest_trends/{DAY}": "not_complete", f"signals/{DAY}": "ok",
+                               f"stores/{DAY}": "not_complete"}  # in the default sources: no store day was written here
     by_id = {r["external_id"]: r for r in staged}
     post = by_id["post:vid00000001"]  # a post is one mention, whatever day it is seen
     assert post["source"] == "scrape_youtube_search" and post["raw_text"] == "Dog bed review"
@@ -141,6 +143,101 @@ def test_each_server_reads_only_its_markets_rows(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "market", "US")
     asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES)))
     assert [(s["product_id"], s["country"]) for s in snaps] == [("B0US", "US")] and len(staged) == 1
+
+
+READ_AT = f"{DAY}T04:35:00-05:00"
+
+
+def store_rec(pid, title, price, market="us"):
+    return {**rec("stores", "marketplace", "product", f"shopify:{pid}", "acme.com", title, price=price, list_price=None, currency=None,
+                  rating=None, review_count=None, in_stock=True),
+            "schema_version": 4, "market": market, "url": f"https://acme.com/products/{pid}",
+            "attributes": {"brand": "Acme", "product_type": "Tee", "tags": ["a"], "image_url": None, "availability": "in_stock"}}
+
+
+def store_target(complete=True, blocked=False, failures=0, market="us", read_at=READ_AT):
+    return {"target": "acme.com", "url": "https://acme.com/", "status": "ok", "run_id": "7", "rows": 2, "error": "", "store": {
+        "market": market, "read_at": read_at, "stopped": None, "kind": "shopify", "robots_allows": True, "finished": True,
+        "complete": complete, "unfinished": False, "product_count": 2, "consecutive_failures": failures, "blocked": blocked,
+        "last_error": None, "credits": 3, "pages": 4, "blocks": 0, "refused": 0, "other_currency": 0, "network_errors": 0,
+        "llm_pages": 0, "capped": False}}
+
+
+@pytest.fixture
+def store_db(monkeypatch):
+    """The store tables, faked: one approved store whose last read saw its whole catalogue; product 1 seen before."""
+    from datetime import datetime
+    state = {"targets": {"acme.com": {"id": "t1", "domain": "acme.com", "kind": "unknown", "catalogue_complete": True,
+                                      "blocked_at": None, "robots_checked_at": datetime.fromisoformat(f"{DAY}T00:00:00-05:00")}},
+             "known": {"shopify:1"}, "snaps": [], "signals": [], "updates": []}
+
+    async def store_targets():
+        return state["targets"]
+
+    async def known(domain):
+        return set(state["known"])
+
+    async def snaps(rows):
+        new = [r for r in rows if r["product_key"] not in state["known"]]
+        state["snaps"].extend(rows)
+        state["known"] |= {r["product_key"] for r in rows}
+        return len(new)
+
+    async def signals(rows):
+        state["signals"].extend(rows)
+        return len(rows)
+
+    async def update(target_id, **values):
+        state["updates"].append(values)
+        state["targets"]["acme.com"].update(values)
+
+    for name, fn in (("store_targets", store_targets), ("known_store_products", known), ("insert_store_snapshots", snaps),
+                     ("insert_raw_signals", signals), ("update_store_target", update)):
+        monkeypatch.setattr(db, name, fn)
+    monkeypatch.setattr(settings, "scrape_feed_sources", "stores")
+    monkeypatch.setattr(settings, "scrape_feed_lookback_days", 1)
+    monkeypatch.setattr(settings, "market", "US")
+    return state
+
+
+def test_a_store_day_becomes_snapshots_new_at_signals_and_the_stores_row_once(tmp_path, monkeypatch, store_db):
+    write_day(tmp_path, "stores", [store_rec(1, "Old tee", 20.0), store_rec(2, "New tee", 135.0)], targets=[store_target()])
+    monkeypatch.setattr(settings, "scrape_feed_dir", str(tmp_path))
+    summary = asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES)))
+    snap = {r["product_key"]: r for r in store_db["snaps"]}["shopify:2"]
+    assert snap["price"] == Decimal("135.00") and snap["domain"] == "acme.com" and snap["brand"] == "Acme" and snap["tags"] == ["a"]
+    assert snap["availability"] == "in_stock" and snap["captured_on"] == date(2026, 11, 2) and snap["collector_run_id"] == f"7@{DAY}#3"
+    assert [(r["source"], r["external_id"], r["raw_text"]) for r in store_db["signals"]] ==         [("firecrawl_store", "acme.com:shopify:2", "New at acme.com: New tee, 135.00")]
+    (values,) = store_db["updates"]
+    assert values["kind"] == "shopify" and values["product_count"] == 2 and values["crawl_cursor"] is None and "blocked_at" not in values
+    assert summary["stores"][DAY]["domains"]["acme.com"]["credits"] == 3 and summary["stores"][DAY]["credits_used"] == 3
+
+    asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES)))  # the same day again: nothing new, the row untouched
+    assert len(store_db["signals"]) == 1 and len(store_db["updates"]) == 1
+
+
+def test_no_new_at_from_a_sample_and_a_blocked_read_marks_the_store(tmp_path, monkeypatch, store_db):
+    write_day(tmp_path, "stores", [store_rec(2, "New tee", 135.0)], targets=[store_target(complete=False, blocked=True, failures=3)])
+    monkeypatch.setattr(settings, "scrape_feed_dir", str(tmp_path))
+    asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES)))
+    assert store_db["signals"] == []  # a capped or partly refused read is a sample: a product missing from it is not new
+    (values,) = store_db["updates"]
+    assert values["consecutive_failures"] == 3 and values["blocked_at"].isoformat() == "2026-11-02T04:35:00-05:00"
+
+
+def test_stores_wait_while_the_switch_is_off_and_the_other_markets_store_is_left(tmp_path, monkeypatch, store_db):
+    write_day(tmp_path, "stores", [store_rec(2, "Kurta", 499.0, market="in")], targets=[store_target(market="in")])
+    monkeypatch.setattr(settings, "scrape_feed_dir", str(tmp_path))
+    assert asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES), stores_on=False))["days"] == {}
+    asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES)))
+    assert store_db["snaps"] == [] and store_db["updates"] == []
+
+
+def test_new_at_waits_while_its_source_is_off_but_the_snapshots_still_land(tmp_path, monkeypatch, store_db):
+    write_day(tmp_path, "stores", [store_rec(2, "New tee", 135.0)], targets=[store_target()])
+    monkeypatch.setattr(settings, "scrape_feed_dir", str(tmp_path))
+    asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES) - {"firecrawl_store"}))
+    assert store_db["signals"] == [] and len(store_db["snaps"]) == 1
 
 
 def test_the_task_does_nothing_while_off_or_switched_off(monkeypatch):

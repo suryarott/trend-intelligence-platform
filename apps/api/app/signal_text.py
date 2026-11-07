@@ -17,7 +17,7 @@ _LABEL = re.compile(r"^(?:TikTok|X post|Instagram post|Pinterest pin|Threads pos
 _RISING = re.compile(r'^"(?P<query>.+?)" is a rising search query related to "(?P<seed>.+?)"', re.DOTALL)
 _INTEREST = re.compile(r'^Search interest in "(?P<keyword>.+?)" is at ')
 _VOLUME = re.compile(r'^"(?P<keyword>.+?)" gets an estimated ')
-# A competitor store's new product (apps/ingestion-engine store_catalog.new_product_signal): "New at allbirds.com: Tree Dasher 2, 135.00 USD".
+# A competitor store's new product (apps/ingestion-engine scrape_feed.new_product_signal): "New at allbirds.com: Tree Dasher 2, 135.00 USD".
 _NEW_AT = re.compile(r'^New at [^\s:]+:\s*(?P<title>.+?)(?:,\s*[\d.,]+(?:\s*[A-Z]{3})?)?$', re.DOTALL)
 
 

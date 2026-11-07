@@ -84,8 +84,8 @@ tracked_creators = Table(
     Column("last_tracked_on", Date),
 )
 
-# SELECT, and UPDATE on the crawl columns only (migration 0091) — the competitor store domains the Firecrawl collector may read.
-# An admin approves; this service records what it learned and may mark a store blocked, never approve one or allow stealth.
+# SELECT, and UPDATE on the crawl columns only (migration 0091) — the competitor stores an admin approved. The product scraper reads
+# them (since 2026-11-06); this service writes back what each read learned and may mark a store blocked, never approve one.
 collector_scrape_targets = Table(
     "collector_scrape_targets",
     metadata,
@@ -111,7 +111,7 @@ collector_scrape_targets = Table(
 TARGET_ENGINE_COLUMNS = {"kind", "robots_checked_at", "robots_allows", "last_crawled_at", "consecutive_failures", "last_error", "blocked_at",
                          "crawl_cursor", "product_count", "catalogue_complete"}
 
-# INSERT-only (migration 0091) — one competitor store product per day, from app/connectors/store_catalog.py.
+# INSERT-only (migration 0091) — one competitor store product per day, from the product scraper's `stores` feed (connectors/scrape_feed.py).
 competitor_product_snapshots = Table(
     "competitor_product_snapshots",
     metadata,
@@ -640,32 +640,17 @@ async def save_creator_candidates(candidates: list[dict]) -> int:
         return new
 
 
-async def due_store_targets(refresh_days: int, limit: int, now: datetime, generic_refresh_days: int | None = None) -> list[dict]:
-    """Approved, not blocked stores due for a read: never read, read `refresh_days` ago or more (`generic_refresh_days` for a generic store,
-    which costs a credit per product page), or an unfinished read waiting (a cursor). Unfinished reads first, then the longest waiting."""
-    t = collector_scrape_targets
-    generic_days = refresh_days if generic_refresh_days is None else generic_refresh_days
-    stale = ((t.c.kind != "generic") & (t.c.last_crawled_at <= now - timedelta(days=refresh_days))) | \
-            ((t.c.kind == "generic") & (t.c.last_crawled_at <= now - timedelta(days=generic_days)))
-    async with session() as db:
-        rows = await db.execute(
-            select(t).where(t.c.status == "approved", t.c.blocked_at.is_(None),
-                            t.c.crawl_cursor.is_not(None) | t.c.last_crawled_at.is_(None) | stale)
-            .order_by(t.c.crawl_cursor.is_(None), t.c.last_crawled_at.asc().nulls_first(), t.c.domain)
-            .limit(limit)
-        )
-        return [dict(r._mapping) for r in rows]
-
-
-async def approved_store_domains() -> set[str]:
-    """Every approved store domain: the only hosts a store read may fetch or be redirected to."""
+async def store_targets() -> dict[str, dict]:
+    """The approved stores by domain, with what the scraper's feed is checked against before it is written back."""
     t = collector_scrape_targets
     async with session() as db:
-        return set((await db.execute(select(t.c.domain).where(t.c.status == "approved"))).scalars().all())
+        rows = await db.execute(select(t.c.id, t.c.domain, t.c.kind, t.c.catalogue_complete, t.c.blocked_at, t.c.robots_checked_at)
+                                .where(t.c.status == "approved"))
+        return {r.domain: dict(r._mapping) for r in rows}
 
 
 async def update_store_target(target_id, **values) -> None:
-    """Write what a read learned. Only the engine's own columns (migration 0091 grants no others)."""
+    """Write what a store read learned (from the scraper's feed). Only the engine's own columns (migration 0091 grants no others)."""
     unknown = set(values) - TARGET_ENGINE_COLUMNS
     if unknown:
         raise ValueError(f"not an engine column: {sorted(unknown)}")
@@ -683,7 +668,7 @@ async def known_store_products(domain: str) -> set[str]:
 
 
 async def insert_store_snapshots(rows: list[dict]) -> int:
-    """rows from connectors/store_catalog. Idempotent per (day, domain, product key): a second read the same day adds nothing."""
+    """rows from connectors/scrape_feed (stores). Idempotent per (day, domain, product key): a second read the same day adds nothing."""
     # A big Shopify store has thousands of products: chunks keep each INSERT under Postgres's 32,767-parameter limit.
     return sum([await _insert_snapshot_rows(competitor_product_snapshots, rows[i:i + 1000], ["captured_on", "domain", "product_key"])
                 for i in range(0, len(rows), 1000)])

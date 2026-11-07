@@ -40,6 +40,17 @@ def _admin(sql, *args):
     return asyncio.run(run())
 
 
+def _admin_val(sql, *args):
+    async def run():
+        conn = await asyncpg.connect(ADMIN_DSN.replace("postgresql+asyncpg://", "postgresql://"))
+        try:
+            return await conn.fetchval(sql, *args)
+        finally:
+            await conn.close()
+
+    return asyncio.run(run())
+
+
 def test_repeated_task_runs_in_one_process():
     """Each Celery task body runs under its own asyncio.run(). With the old
     pooled engine the second run failed with 'attached to a different loop'
@@ -105,38 +116,24 @@ def test_amazon_snapshots_are_stored_once_per_day_phrase_and_asin_and_the_newest
         _admin("DELETE FROM amazon_listing_snapshots WHERE phrase = $1", phrase)
 
 
-def test_a_store_whose_read_finished_is_not_due_again_and_an_unfinished_one_is():
+def test_approved_stores_are_found_by_domain_and_only_the_engines_columns_can_be_written():
     from datetime import datetime, timezone
 
-    domain = f"zz{uuid.uuid4().hex[:8]}.com"
-    _admin("INSERT INTO collector_scrape_targets (domain, source, status, crawl_cursor) VALUES ($1, 'admin', 'approved', '{\"page\": 2}')", domain)
-    try:
-        now = datetime.now(timezone.utc)
-        due = lambda: [t["domain"] for t in asyncio.run(db.due_store_targets(6, 1000, now))]  # noqa: E731
-        (target_id,) = [t["id"] for t in asyncio.run(db.due_store_targets(6, 1000, now)) if t["domain"] == domain]
-        assert domain in due()  # unfinished
-        asyncio.run(db.update_store_target(target_id, crawl_cursor=None, last_crawled_at=now))
-        assert domain not in due()  # finished today: SQL NULL, not a JSON null that still looks unfinished
-        with pytest.raises(ValueError):
-            asyncio.run(db.update_store_target(target_id, status="approved"))  # admin-only columns are refused before the database
-    finally:
-        _admin("DELETE FROM collector_scrape_targets WHERE domain = $1", domain)
-
-
-def test_a_generic_store_is_due_after_its_own_longer_refresh_and_a_shopify_store_after_the_short_one():
-    from datetime import datetime, timedelta, timezone
-
     tag = uuid.uuid4().hex[:8]
-    shop, generic = f"zzshop{tag}.com", f"zzgen{tag}.com"
-    eight_days_ago = datetime.now(timezone.utc) - timedelta(days=8)
-    for domain, kind in ((shop, "shopify"), (generic, "generic")):
-        _admin("INSERT INTO collector_scrape_targets (domain, source, status, kind, last_crawled_at) VALUES ($1, 'admin', 'approved', $2, $3)",
-               domain, kind, eight_days_ago)
+    approved, pending = f"zz{tag}.com", f"zzp{tag}.com"
+    _admin("INSERT INTO collector_scrape_targets (domain, source, status, crawl_cursor) VALUES ($1, 'admin', 'approved', '{\"unfinished\": true}')", approved)
+    _admin("INSERT INTO collector_scrape_targets (domain, source, status) VALUES ($1, 'client', 'pending')", pending)
     try:
-        due = [t["domain"] for t in asyncio.run(db.due_store_targets(6, 1000, datetime.now(timezone.utc), 14))]
-        assert shop in due and generic not in due  # 8 days: past the 6-day refresh, not the 14-day one
+        targets = asyncio.run(db.store_targets())
+        assert approved in targets and pending not in targets
+        now = datetime.now(timezone.utc)
+        asyncio.run(db.update_store_target(targets[approved]["id"], crawl_cursor=None, robots_checked_at=now))
+        assert asyncio.run(db.store_targets())[approved]["robots_checked_at"] == now
+        assert _admin_val("SELECT crawl_cursor IS NULL FROM collector_scrape_targets WHERE domain = $1", approved)  # SQL NULL, not JSON null
+        with pytest.raises(ValueError):
+            asyncio.run(db.update_store_target(targets[approved]["id"], status="approved"))  # admin-only columns are refused first
     finally:
-        _admin("DELETE FROM collector_scrape_targets WHERE domain = ANY($1)", [shop, generic])
+        _admin("DELETE FROM collector_scrape_targets WHERE domain = ANY($1)", [approved, pending])
 
 
 def test_marketplace_listings_are_stored_once_per_capture_and_the_newest_day_is_found():
