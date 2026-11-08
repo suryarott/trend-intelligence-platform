@@ -39,7 +39,7 @@ export default function ShopifyCallbackPage() {
   }, [router]);
 
   return (
-    <div className="min-h-screen bg-[#06080f] text-white flex items-center justify-center p-4">
+    <div className="min-h-screen bg-surface-base text-white flex items-center justify-center p-4">
       <div className="max-w-md w-full rounded-2xl border border-white/[0.1] bg-white/[0.03] p-8 text-center space-y-4">
         {state === "working" && <Loader2 className="h-8 w-8 mx-auto animate-spin text-teal-400" />}
         {state === "done" && <CheckCircle2 className="h-8 w-8 mx-auto text-emerald-400" />}

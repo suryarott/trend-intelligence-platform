@@ -3,6 +3,7 @@
 import { ClerkProvider } from "@clerk/nextjs";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React, { useState } from "react";
+import { ThemeProvider, useTheme } from "@/components/ThemeToggle";
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(
@@ -37,18 +38,36 @@ export function Providers({ children }: { children: React.ReactNode }) {
   // harmless if unsupported, but the input fields stay Clerk's default
   // white-with-dark-text, which is already readable (just not dark-
   // themed) so isn't chased further here.
-  const variables = {
+  return (
+    <ThemeProvider>
+      <ThemedClerk>
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      </ThemedClerk>
+    </ThemeProvider>
+  );
+}
+
+const CLERK_VARIABLES = {
+  dark: {
     colorPrimary: "#2dd4bf",
     colorBackground: "#0b0f1a",
     colorInputBackground: "#161b22",
     colorInputText: "#f5f5f5",
     colorText: "#f5f5f5",
     colorTextSecondary: "rgba(245,245,245,0.7)",
-  } as Record<string, string>;
+  },
+  light: {
+    colorPrimary: "#0f766e",
+    colorBackground: "#ffffff",
+    colorInputBackground: "#f4f6fa",
+    colorInputText: "#0f172a",
+    colorText: "#0f172a",
+    colorTextSecondary: "rgba(15,23,42,0.7)",
+  },
+} as Record<string, Record<string, string>>;
 
-  return (
-    <ClerkProvider appearance={{ variables }}>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    </ClerkProvider>
-  );
+/** The sign-in widget in the page's theme (light or dark, components/ThemeToggle.tsx). */
+function ThemedClerk({ children }: { children: React.ReactNode }) {
+  const { theme } = useTheme();
+  return <ClerkProvider appearance={{ variables: CLERK_VARIABLES[theme] }}>{children}</ClerkProvider>;
 }

@@ -30,7 +30,7 @@ export function ConfirmDialog({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => !busy && onCancel()}>
       <div role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md space-y-4 rounded-2xl border border-rose-500/30 bg-[#0d1117] p-6 shadow-2xl">
+        className="w-full max-w-md space-y-4 rounded-2xl border border-rose-500/30 bg-surface-raised p-6 shadow-2xl">
         <div className="flex items-start gap-3">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-300" />
           <div className="space-y-2">

@@ -84,7 +84,7 @@ export default function SignupPage() {
       <div className="w-full max-w-md space-y-6 relative z-10 animate-fade-in">
         <div className="text-center space-y-2">
           <div className="inline-flex items-center justify-center h-12 w-12 rounded-2xl bg-gradient-to-tr from-teal-400 to-indigo-600 p-[1px] shadow-xl shadow-teal-500/20 mb-2">
-            <div className="h-full w-full rounded-2xl bg-[#06080f] flex items-center justify-center">
+            <div className="h-full w-full rounded-2xl bg-surface-base flex items-center justify-center">
               <span className="font-mono font-black text-transparent bg-clip-text bg-gradient-to-r from-teal-400 to-indigo-400 text-xl">
                 N
               </span>

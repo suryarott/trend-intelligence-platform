@@ -29,7 +29,7 @@ export function TimelineItem({
       )}
 
       {/* Node icon */}
-      <div className="relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#161b22] border border-white/[0.12] text-teal-400 shadow-sm">
+      <div className="relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface-overlay border border-white/[0.12] text-teal-400 shadow-sm">
         {icon || <div className="h-2 w-2 rounded-full bg-teal-400" />}
       </div>
 

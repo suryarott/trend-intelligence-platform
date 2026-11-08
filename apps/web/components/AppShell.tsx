@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useClerk } from "@clerk/nextjs";
 import { Menu, X, Search, LogOut } from "lucide-react";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { getSession, clearSession, Session } from "@/lib/session";
 import { activeHref, navForRole, sectionTabs, ADMIN_ROLES } from "@/lib/nav";
 import { CommandPalette } from "./CommandPalette";
@@ -52,11 +53,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isActive = (href: string) => href === current;
 
   return (
-    <div className="min-h-screen bg-[#06080f] text-white flex flex-col antialiased selection:bg-teal-500/30 selection:text-teal-200">
+    <div className="min-h-screen bg-surface-base text-white flex flex-col antialiased selection:bg-teal-500/30 selection:text-teal-200">
       <CommandPalette isOpen={cmdOpen} onClose={() => setCmdOpen(false)} navigation={navigation} />
 
       {/* Top Header */}
-      <header className="sticky top-0 z-40 h-16 border-b border-white/[0.08] bg-[#06080f]/80 backdrop-blur-xl flex items-center justify-between px-4 lg:px-8">
+      <header className="sticky top-0 z-40 h-16 border-b border-white/[0.08] bg-surface-base/80 backdrop-blur-xl flex items-center justify-between px-4 lg:px-8">
         <div className="flex items-center gap-4">
           <button
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
@@ -70,7 +71,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="flex items-center gap-3 cursor-pointer group"
           >
             <div className="h-9 w-9 rounded-xl bg-gradient-to-tr from-teal-400 to-indigo-600 p-[1px] shadow-lg shadow-teal-500/20 group-hover:shadow-teal-500/40 transition-all">
-              <div className="h-full w-full rounded-xl bg-[#06080f] flex items-center justify-center">
+              <div className="h-full w-full rounded-xl bg-surface-base flex items-center justify-center">
                 <span className="font-mono font-black text-transparent bg-clip-text bg-gradient-to-r from-teal-400 to-indigo-400 text-lg">
                   N
                 </span>
@@ -99,6 +100,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <div className="flex items-center gap-4">
+          <ThemeToggle />
           {session ? (
             <div className="flex items-center gap-3 pl-3 border-l border-white/[0.08]">
               <div className="text-right hidden sm:block">
@@ -130,7 +132,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <div className="flex-1 flex overflow-hidden">
         {/* Desktop Sidebar */}
-        <aside className="hidden lg:flex flex-col w-64 border-r border-white/[0.08] bg-[#080c14]/60 backdrop-blur-md p-4 space-y-6 overflow-y-auto">
+        <aside className="hidden lg:flex flex-col w-64 border-r border-white/[0.08] bg-surface-base/60 backdrop-blur-md p-4 space-y-6 overflow-y-auto">
           {navigation.map((group) => (
             <div key={group.label} className="space-y-1">
               <h4 className="text-[11px] font-mono uppercase tracking-wider text-white/30 px-3 mb-2">
@@ -205,7 +207,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         )}
 
-        <main className="flex-1 overflow-y-auto bg-[#06080f] p-4 lg:p-8">
+        <main className="flex-1 overflow-y-auto bg-surface-base p-4 lg:p-8">
           <div className="max-w-7xl mx-auto">
             {tabs && (
               <nav aria-label="Section" className="mb-5 flex gap-1 overflow-x-auto border-b border-white/[0.06]">

@@ -240,7 +240,7 @@ export default function OnboardingWizardPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#06080f] text-white flex flex-col items-center justify-center p-4">
+    <div className="min-h-screen bg-surface-base text-white flex flex-col items-center justify-center p-4">
       <div className={`w-full ${step === 5 ? "max-w-4xl" : "max-w-2xl"} space-y-8 animate-fade-in`}>
         <div className="text-center space-y-3">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-500/10 border border-teal-500/20 text-teal-400 text-xs font-mono">

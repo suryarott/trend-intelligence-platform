@@ -373,7 +373,7 @@ export default function CatalogPage() {
 
         {addOpen && session && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
-            <div className="w-full max-w-4xl rounded-2xl bg-[#0d1117] border border-white/[0.12] p-6 space-y-5 shadow-2xl">
+            <div className="w-full max-w-4xl rounded-2xl bg-surface-raised border border-white/[0.12] p-6 space-y-5 shadow-2xl">
               <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
                 <h3 className="font-bold text-white text-base">Add products</h3>
                 <button onClick={() => setAddOpen(false)} aria-label="Close" className="rounded-lg p-1 text-white/40 hover:text-white">

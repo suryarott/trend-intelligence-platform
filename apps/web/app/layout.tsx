@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { Providers } from "@/components/Providers";
+import { THEME_SCRIPT } from "@/lib/theme";
 
 export const metadata: Metadata = {
   title: "Nexsys Trend Intelligence — Autonomous Market & Trend Discovery",
@@ -13,8 +14,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className="dark h-full">
-      <body className="min-h-full bg-[#06080f] text-white flex flex-col antialiased">
+    <html lang="en" className="dark h-full" data-theme="dark" suppressHydrationWarning>
+      <head>
+        {/* Light or dark before the first paint (lib/theme.ts), so a light page never flashes dark. */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
+      <body className="min-h-full bg-surface-base text-white flex flex-col antialiased">
         <Providers>{children}</Providers>
       </body>
     </html>
