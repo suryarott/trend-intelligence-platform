@@ -1965,47 +1965,19 @@ export async function downloadPricingCsv(token: string): Promise<void> {
   URL.revokeObjectURL(url);
 }
 
-// --- Admin -> Market data: manual marketplace uploads (apps/api app/routers/admin_market_data.py) ---
-
-export interface MarketUploadResult {
-  filename: string;
-  read: number;
-  inserted: number;
-  already_stored: number;
-  duplicates: number;
-  rejected: number;
-  errors: { line: number; message: string }[];
-  captures: { marketplace: string; country: string; captured_on: string; rows: number }[];
-}
+// --- Admin -> Market data: what the product scraper and our collectors stored (apps/api app/routers/admin_market_data.py) ---
 
 export interface MarketCapture {
   marketplace: string;
   country: string;
-  source: "upload" | "collector" | "apify";
+  source: "scraper" | "collector" | "apify" | "upload"; // upload: the manual CSV of India v1, removed 2026-11-08
   captured_on: string;
   queries: number;
   rows: number;
 }
 
-export function uploadMarketListings(token: string, file: File) {
-  const formData = new FormData();
-  formData.append("file", file);
-  return request<MarketUploadResult>("/admin/market-data/listings", { method: "POST", token, formData });
-}
-
 export function listMarketCaptures(token: string) {
   return request<MarketCapture[]>("/admin/market-data", { token });
-}
-
-export async function downloadMarketTemplate(token: string): Promise<void> {
-  const res = await fetch(`${API_URL}/admin/market-data/template.csv`, { headers: { Authorization: `Bearer ${token}` } });
-  if (!res.ok) throw new ApiError(res.status, res.statusText);
-  const url = URL.createObjectURL(await res.blob());
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "marketplace-listings-template.csv";
-  a.click();
-  URL.revokeObjectURL(url);
 }
 
 // --- Admin -> Creators: e-commerce creators tracked weekly (apps/api app/routers/admin_creators.py) ---
