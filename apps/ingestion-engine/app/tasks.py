@@ -24,7 +24,9 @@ from app.db import (
     hashtags_counted_today,
     hashtag_sizes,
     insert_amazon_snapshots,
+    insert_amazon_related,
     insert_amazon_sponsored,
+    rank_phrases,
     insert_bestseller_snapshots,
     insert_news_articles,
     insert_raw_signals,
@@ -338,19 +340,28 @@ async def _run_amazon_snapshots() -> dict:
     from app.connectors.amazon_products import AmazonProductsConnector
 
     phrases = await client_seed_keywords()  # the clients' own products first
-    if not phrases:
+    # Rank tracker phase 3: the phrases clients track beyond their own products, behind their own switch, refresh and budget.
+    extra = [p for p in await rank_phrases() if p not in set(phrases)] if await switch_is_on("rank_tracker_new_phrases") else []
+    if not phrases and not extra:
         return {"phrases": 0}
     today = datetime.now(timezone.utc).date()
-    last = await amazon_snapshot_dates(phrases)
+    last = await amazon_snapshot_dates(phrases + extra)
     due = [p for p in phrases if p not in last or (today - last[p]).days >= settings.amazon_refresh_days][: settings.amazon_max_phrases_per_run]
-    if not due:
+    rank_due = [p for p in extra if p not in last or (today - last[p]).days >= settings.amazon_rank_refresh_days][: settings.amazon_rank_max_phrases_per_run]
+    if not due and not rank_due:
         return {"phrases": len(phrases), "due": 0}
-    if not await try_reserve("dataforseo_amazon", settings.amazon_daily_search_budget, period="day", cost=len(due)):
-        return {"skipped_disabled": True, "reason": "the daily Amazon search budget is used up"}
-    result = await AmazonProductsConnector().fetch_for(due, today)
+    if due and not await try_reserve("dataforseo_amazon", settings.amazon_daily_search_budget, period="day", cost=len(due)):
+        if not rank_due:
+            return {"skipped_disabled": True, "reason": "the daily Amazon search budget is used up"}
+        due = []
+    if rank_due and not await try_reserve("dataforseo_amazon_rank", settings.amazon_rank_daily_budget, period="day", cost=len(rank_due)):
+        rank_due = []
+    if not due and not rank_due:
+        return {"skipped_disabled": True, "reason": "the daily Amazon search budgets are used up"}
+    result = await AmazonProductsConnector().fetch_for(due + rank_due, today)
     summary = {
-        "phrases": len(phrases), "due": len(due), "inserted": await insert_amazon_snapshots(result.rows),
-        "sponsored": await insert_amazon_sponsored(result.sponsored),
+        "phrases": len(phrases), "due": len(due), "rank_phrases_due": len(rank_due), "inserted": await insert_amazon_snapshots(result.rows),
+        "sponsored": await insert_amazon_sponsored(result.sponsored), "related": await insert_amazon_related(result.related),
         "failed": result.failed[:10], "cost_usd": round(result.cost_usd, 4),
     }
     logger.info("amazon_snapshots: %s", summary)

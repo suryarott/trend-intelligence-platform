@@ -18,18 +18,31 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.config import settings
 from app.db import get_db
-from app.models import Product, RankEvent, TrackedCompetitor, TrackedKeyword
+from app.models import AmazonRelatedSearch, KeywordDynamic, Product, RankEvent, TrackedCompetitor, TrackedKeyword
+from app.market_trend import search_keyword
+from app.routers.keywords import SURGE_MIN_VOLUME, SURGE_PCT
+from app.switches import RANK_NEW_PHRASES, is_on
 from app.rank_tracking import ASIN, ProductRanks, RankPoint, asin_of, clean_phrase, history, tracker
 from app.tasks.rank_events import headline
 
 router = APIRouter(prefix="/rank-tracker", tags=["rank-tracker"])
-REFRESH_DAYS = 6  # how often the collectors read a phrase (the ingestion engine's amazon_refresh_days), shown to the client
+RISING_SHOWN = 8  # rising phrases suggested per product
+RISING_DAYS = 21  # how recent a keyword read or Amazon search must be to suggest from it
 COMPETITORS_PER_PRODUCT = 10
 EVENTS_DAYS = 30
 
 
+class RisingPhrase(BaseModel):
+    phrase: str
+    source: str  # google (surging on Google, the weekly keyword read) | amazon (Amazon's own related searches)
+    search_volume: int | None
+    change_pct: float | None  # Google's 3-month change
+
+
 class TrackerOut(BaseModel):
     products: list[ProductRanks]
+    rising: dict[str, list[RisingPhrase]] = {}  # product id -> rising phrases it does not track yet
+    new_phrases_on: bool = False  # the paid read of phrases beyond the client's own products is switched on
     available_phrases: list[str]  # the client's own phrases, read at no extra cost
     tracked: int  # phrases added by the client (the products' own phrases are not counted)
     cap: int
@@ -75,11 +88,50 @@ class TrackedOut(BaseModel):
 
 @router.get("", response_model=TrackerOut)
 async def get_tracker(current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> TrackerOut:
-    products, readable = await tracker(db)
+    products, readable, gap = await tracker(db)
     tracked = await db.scalar(select(func.count()).select_from(TrackedKeyword)) or 0
     days = [r.captured_on for p in products for r in p.phrases if r.captured_on]
     return TrackerOut(products=products, available_phrases=sorted(readable), tracked=tracked, cap=settings.tracked_keywords_per_org,
-                      refresh_days=REFRESH_DAYS, as_of=max(days, default=None))
+                      refresh_days=gap, as_of=max(days, default=None), rising=await rising_phrases(db, products),
+                      new_phrases_on=await is_on(db, RANK_NEW_PHRASES))
+
+
+async def rising_phrases(db, products: list[ProductRanks]) -> dict[str, list[RisingPhrase]]:
+    """Per product, the phrases rising around its own phrase that it does not track yet: Google keywords surging in the weekly keyword read
+    (the Keywords page's rule) first, by growth, then Amazon's own related searches on the newest Amazon read. Only the client's own
+    phrases are looked up (its products, RLS)."""
+    by_id = {str(p.id): p for p in (await db.execute(select(Product).where(Product.id.in_([uuid.UUID(x.product_id) for x in products])))).scalars().all()}
+    own = {pid: ph for pid, p in by_id.items() if (ph := search_keyword(p))}
+    if not own:
+        return {}
+    since = date.today() - timedelta(days=RISING_DAYS)
+    k, a = KeywordDynamic, AmazonRelatedSearch
+    google = (await db.execute(select(k).where(k.phrase.in_(set(own.values())), k.marketplace == "google", k.captured_on >= since,
+                                                k.change_3m_pct >= SURGE_PCT, k.search_volume >= SURGE_MIN_VOLUME)
+                               .order_by(k.change_3m_pct.desc()))).scalars().all()
+    related = (await db.execute(select(a).where(a.phrase.in_(set(own.values())), a.captured_on >= since)
+                                .order_by(a.captured_on.desc(), a.position))).scalars().all()
+    newest = {}
+    for r in related:
+        newest.setdefault(r.phrase, r.captured_on)
+    out: dict[str, list[RisingPhrase]] = {}
+    for p in products:
+        phrase = own.get(p.product_id)
+        if not phrase:
+            continue
+        taken = {r.phrase for r in p.phrases}
+        picks: dict[str, RisingPhrase] = {}
+        for g in google:
+            kw = clean_phrase(g.keyword)
+            if g.phrase == phrase and kw not in taken and kw not in picks:
+                picks[kw] = RisingPhrase(phrase=kw, source="google", search_volume=g.search_volume, change_pct=float(g.change_3m_pct))
+        for r in related:
+            kw = clean_phrase(r.related)
+            if r.phrase == phrase and r.captured_on == newest[phrase] and kw not in taken and kw not in picks:
+                picks[kw] = RisingPhrase(phrase=kw, source="amazon", search_volume=None, change_pct=None)
+        if picks:
+            out[p.product_id] = list(picks.values())[:RISING_SHOWN]
+    return out
 
 
 @router.get("/history", response_model=list[RankPoint])
@@ -174,7 +226,7 @@ async def events(current_user: CurrentUser = Depends(get_current_user), db: Asyn
 @router.get("/export.csv")
 async def export_csv(current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> Response:
     """Every tracked phrase's current reading, then each phrase's history, for the client's own listings and its competitors."""
-    products, _ = await tracker(db)
+    products, _, _ = await tracker(db)
     out = io.StringIO()
     w = csv.writer(out)
     w.writerow(["product", "listing", "asin", "phrase", "tag", "captured_on", "organic_rank", "not_in_top", "sponsored_rank", "change_week",

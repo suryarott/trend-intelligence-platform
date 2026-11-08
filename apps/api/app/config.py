@@ -258,6 +258,7 @@ class Settings(BaseSettings):
     store_export_dir: str = ""
     # Rank tracker (app/rank_tracking.py): phrases a client may add to track beyond its products' own phrases.
     tracked_keywords_per_org: int = 50
+    rank_new_phrases_total: int = 500  # at most this many new phrases published for the Amazon collector, across all clients
     # S3 bucket for the raw data archive (app/raw_archive.py). Empty = off.
     raw_archive_bucket: str = ""
 

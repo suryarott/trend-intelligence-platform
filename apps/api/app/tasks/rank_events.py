@@ -66,7 +66,7 @@ async def _attempt_channel_delivery(db, rule, message: str) -> tuple[str, str]:
 
 async def record_events(db, organization_id: uuid.UUID) -> list[tuple[str, RankEvent]]:
     """(product name, new event) for every change not kept before. The session is scoped to the organization."""
-    products, _ = await tracker(db)
+    products, _, _ = await tracker(db)
     created = []
     for p in products:
         for r in p.phrases:

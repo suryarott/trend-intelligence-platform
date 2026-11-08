@@ -1596,6 +1596,30 @@ class CollectorIndustry(Base):
     updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
 
 
+class CollectorRankPhrase(Base):
+    """Migration 0099 — the phrases clients track in the rank tracker that are not among the clients' own product phrases, published by
+    app/tasks/client_keywords.py for the Amazon snapshot collector only (while the `rank_tracker_new_phrases` switch is on). Platform-wide,
+    phrase only, no organisation id."""
+
+    __tablename__ = "collector_rank_phrases"
+
+    phrase: Mapped[str] = mapped_column(String(100), primary_key=True)
+    rank: Mapped[int] = mapped_column(Integer, nullable=False)  # lower is read first
+    updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class AmazonRelatedSearch(Base):
+    """Migration 0099 — Amazon's own "related searches" on a search the ingestion engine bought: suggestions for the rank tracker.
+    Market data, platform-wide, no RLS."""
+
+    __tablename__ = "amazon_related_searches"
+
+    captured_on: Mapped[date] = mapped_column(Date, primary_key=True)
+    phrase: Mapped[str] = mapped_column(String, primary_key=True)
+    related: Mapped[str] = mapped_column(String(100), primary_key=True)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class CollectorSeedKeyword(Base):
     """Migration 0051 — the generic search phrases of every client's products and
     market ideas, published hourly by app/tasks/client_keywords.py for the

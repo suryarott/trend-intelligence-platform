@@ -222,3 +222,60 @@ async def test_the_export_has_my_rows_my_competitors_and_the_history(shop):
     assert any(line.startswith(f"Cork Mat,yours (history),B0MINE0001,{shop.mat},,{TODAY - timedelta(days=14)},30") and line.endswith("page place (ads counted)")
                for line in lines)
     assert shop.secret not in body
+
+
+# --- phase 3: new phrases read for the client, rising phrases, the publish list ---------------------------------------------------
+
+
+async def test_a_new_tracked_phrase_shows_only_reads_made_after_the_client_started_tracking_it(shop, admin_conn):
+    new = f"cork mat thick {shop.tag}"
+    await admin_conn.execute("INSERT INTO tracked_keywords (organization_id, product_id, phrase, created_at) VALUES ($1, $2, $3, now() - interval '3 days')",
+                             shop.org, shop.pid, new)
+    for day, place in ((TODAY - timedelta(days=5), 30), (TODAY - timedelta(days=3), 20), (TODAY - timedelta(days=1), 7)):
+        await admin_conn.execute("INSERT INTO amazon_listing_snapshots (captured_on, phrase, asin, rank, organic_rank) VALUES ($1, $2, 'B0MINE0001', $3, $3)",
+                                 day, new, place)
+    try:
+        out = await call(shop.org, rk.get_tracker)
+        r = next(x for x in out.products[0].phrases if x.phrase == new)
+        assert (r.status, r.rank, r.rank_before, r.change) == ("ranked", 7, None, None)  # the reads 5 and 3 days ago (tracking day) are not shown
+        assert [(p.captured_on, p.rank) for p in await call(shop.org, rk.get_history, shop.pid, new)] == [(TODAY - timedelta(days=1), 7)]
+        assert out.new_phrases_on is False  # the paid read is seeded off
+        theirs = await call(shop.other, rk.get_history, shop.other_pid, new)
+        assert theirs == []  # another client that does not track it sees nothing
+    finally:
+        await admin_conn.execute("DELETE FROM amazon_listing_snapshots WHERE phrase = $1", new)
+
+
+async def test_rising_phrases_are_surging_google_keywords_then_amazons_related_searches_not_already_tracked(shop, admin_conn):
+    for keyword, volume, change in ((f"cork yoga mat thick {shop.tag}", 5000, 80), (f"best {shop.mat}", 900, 35), (f"cheap {shop.mat}", 50, 300),
+                                    (shop.block, 4000, 60)):
+        await admin_conn.execute("INSERT INTO keyword_dynamics (captured_on, phrase, marketplace, keyword, search_volume, change_3m_pct) "
+                                 "VALUES ($1, $2, 'google', $3, $4, $5)", TODAY, shop.mat, keyword, volume, change)
+    for position, related in enumerate([f"cork yoga mat non slip {shop.tag}", f"best {shop.mat}"]):
+        await admin_conn.execute("INSERT INTO amazon_related_searches (captured_on, phrase, related, position) VALUES ($1, $2, $3, $4)",
+                                 TODAY, shop.mat, related, position)
+    await call(shop.org, rk.track, rk.TrackIn(product_id=shop.pid, phrase=shop.block))
+    try:
+        rising = (await call(shop.org, rk.get_tracker)).rising[str(shop.pid)]
+        assert [(r.phrase, r.source) for r in rising] == [
+            (f"cork yoga mat thick {shop.tag}", "google"), (f"best {shop.mat}", "google"),  # surging, by growth; "cheap" is too small
+            (f"cork yoga mat non slip {shop.tag}", "amazon"),  # Amazon's suggestion; "best ..." already listed; the tracked block is left out
+        ]
+        assert (await call(shop.other, rk.get_tracker)).rising == {}  # nothing of the first client
+    finally:
+        await admin_conn.execute("DELETE FROM keyword_dynamics WHERE phrase = $1", shop.mat)
+        await admin_conn.execute("DELETE FROM amazon_related_searches WHERE phrase = $1", shop.mat)
+
+
+async def test_only_tracked_phrases_the_collectors_do_not_already_search_are_published_and_without_an_organisation(shop, admin_conn):
+    from app.tasks import client_keywords
+
+    a, b = f"new phrase a {shop.tag}", f"new phrase b {shop.tag}"
+    for org, pid, phrase in ((shop.org, shop.pid, a), (shop.org, shop.pid, shop.mat), (shop.other, shop.other_pid, b)):
+        await admin_conn.execute("INSERT INTO tracked_keywords (organization_id, product_id, phrase) VALUES ($1, $2, $3)", org, pid, phrase)
+    published = await client_keywords.publish_rank_phrases([shop.org, shop.other], seeds={shop.mat})
+    rows = [r["phrase"] for r in await admin_conn.fetch("SELECT phrase FROM collector_rank_phrases ORDER BY rank")]
+    assert published == 2 and rows == [a, b]  # round-robin across clients; the client's own product phrase is already searched
+    columns = {r["column_name"] for r in await admin_conn.fetch("SELECT column_name FROM information_schema.columns WHERE table_name = 'collector_rank_phrases'")}
+    assert columns == {"phrase", "rank", "updated_at"}  # no organisation, no product
+    await admin_conn.execute("DELETE FROM collector_rank_phrases")

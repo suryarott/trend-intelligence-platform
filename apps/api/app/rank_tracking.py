@@ -11,9 +11,10 @@ expect. Captures written before 0097 only have the place on the whole page (`ran
 
 The rank tracker: per catalogue product, its own phrase plus the phrases the client chose to track (tracked_keywords), with the change since
 about a week before, a top-10 / top-50 overview, the phrase's monthly searches and each phrase's history. Only the client's own phrases (its
-catalogue products' and market ideas', which the collectors already search: no extra cost) are read. A phrase typed in that is not one of
-them shows as "not read yet", even when another client's phrase happens to match it: reading new phrases is a paid option for later, and
-whether a phrase is read must not tell one client what another sells.
+catalogue products' and market ideas', which the collectors already search: no extra cost) are read, plus (phase 3) the phrases the client
+tracks itself, which the Amazon collector reads while the paid `rank_tracker_new_phrases` switch is on. For a tracked phrase only reads dated
+after the day the client started tracking it are shown (a read earlier that same day was not made for it): another client may track the same phrase, and whether a phrase was already
+being read must not tell one client what another follows.
 """
 
 from __future__ import annotations
@@ -105,6 +106,26 @@ async def _captures(db, phrases: list[str], asins: set[str], since: date):
     return depths, organic, days
 
 
+def _trim(captures, since_by_phrase: dict[str, date]):
+    """Drop the reads of a tracked phrase dated on or before the day the client started tracking it (see the module note)."""
+    depths, organic, days = captures
+    for phrase, since in since_by_phrase.items():
+        for d in [d for d in depths.get(phrase, {}) if d <= since]:
+            depths[phrase].pop(d)
+            days[phrase].pop(d, None)
+            organic[phrase].discard(d)
+    return depths, organic, days
+
+
+async def tracked_since(db, readable: set[str]) -> dict[str, date]:
+    """{phrase: the day this client started tracking it} for its tracked phrases that are not among its own phrases (RLS: this client)."""
+    out: dict[str, date] = {}
+    for phrase, created in (await db.execute(select(TrackedKeyword.phrase, TrackedKeyword.created_at))).all():
+        if phrase not in readable:
+            out[phrase] = min(out.get(phrase, created.date()), created.date())
+    return out
+
+
 async def listing_ranks(db, phrase_products: dict[str, list], gap_days: int = PAGE_GAP_DAYS, today: date | None = None) -> dict[str, list[ListingRank]]:
     """{phrase: ranks} for the client's phrases whose products have an ASIN. `phrase_products` = {phrase: [Product]}."""
     listings = {ph: [(str(p.id), p.name, a) for p in products if (a := asin_of(p))] for ph, products in phrase_products.items()}
@@ -180,8 +201,15 @@ async def readable_phrases(db) -> set[str]:
     return {ph for p in rows if (ph := search_keyword(p))}
 
 
-async def tracker(db, today: date | None = None) -> tuple[list[ProductRanks], set[str]]:
-    """Every catalogue product with its tracked phrases ranked, and the phrases that can be tracked for free."""
+def typical_gap(depths: dict[str, dict[date, int]], default: int = WEEK_GAP_DAYS) -> int:
+    """The most common number of days between a phrase's last two reads: how often phrases are really read (weekly unless set daily)."""
+    gaps = [(a - b).days for d in depths.values() if len(d) >= 2 for a, b in [sorted(d, reverse=True)[:2]]]
+    return max(set(gaps), key=gaps.count) if gaps else default
+
+
+async def tracker(db, today: date | None = None) -> tuple[list[ProductRanks], set[str], int]:
+    """Every catalogue product with its tracked phrases ranked, the phrases that can be tracked for free, and how many days apart
+    phrases are read."""
     today = today or date.today()
     products = (await db.execute(select(Product).where(Product.status == "active").order_by(Product.name))).scalars().all()
     readable = await readable_phrases(db)
@@ -198,10 +226,11 @@ async def tracker(db, today: date | None = None) -> tuple[list[ProductRanks], se
     for c in (await db.execute(select(TrackedCompetitor).order_by(TrackedCompetitor.created_at))).scalars().all():
         rivals[str(c.product_id)].append(c)
     all_phrases = {ph for pairs in wanted.values() for _, ph, _ in pairs}
-    to_read = sorted(all_phrases & readable)
+    since_by_phrase = await tracked_since(db, readable)
+    to_read = sorted((all_phrases & readable) | set(since_by_phrase))
     asins = {a for p in products if (a := asin_of(p))} | {c.asin for cs in rivals.values() for c in cs}
     since = today - timedelta(days=WINDOW_DAYS)
-    depths, organic, days = await _captures(db, to_read, asins, since)
+    depths, organic, days = _trim(await _captures(db, to_read, asins, since), since_by_phrase)
     newest = {ph: max(d) for ph, d in depths.items() if d}
     ads: dict[str, dict[str, int]] = defaultdict(dict)  # phrase -> {asin: sponsored page place} on the phrase's newest capture
     tops: dict[str, list[Listing]] = defaultdict(list)  # phrase -> the top listings of its newest capture
@@ -227,7 +256,7 @@ async def tracker(db, today: date | None = None) -> tuple[list[ProductRanks], se
             base = {"tracked_id": tracked_id, "phrase": phrase, "tag": tag, "monthly_searches": volumes.get(phrase)}
             if not asin:
                 rows.append(TrackedRank(**base, status="no_asin"))
-            elif phrase not in readable or not depths.get(phrase):
+            elif not depths.get(phrase):  # a new phrase not read yet (or its switch is off)
                 rows.append(TrackedRank(**base, status="not_read"))
             else:
                 mine = rivals.get(str(p.id), [])
@@ -250,7 +279,7 @@ async def tracker(db, today: date | None = None) -> tuple[list[ProductRanks], se
             top10_before=sum(1 for r in rows if r.rank_before is not None and r.rank_before <= TOP),
             competitors=[Competitor(id=str(c.id), asin=c.asin, label=c.label) for c in rivals.get(str(p.id), [])],
         ))
-    return out, readable
+    return out, readable, typical_gap(depths)
 
 
 def event_kinds(r: TrackedRank) -> list[str]:
@@ -286,8 +315,10 @@ async def history(db, product, phrase: str, today: date | None = None) -> list[R
     """One product's place under one phrase at every capture of the last HISTORY_DAYS, oldest first. Empty for a phrase the client does
     not own (see the module note) or a product without an ASIN."""
     asin = asin_of(product)
-    if not asin or phrase not in await readable_phrases(db):
+    readable = await readable_phrases(db)
+    since_by_phrase = {k: v for k, v in (await tracked_since(db, readable)).items() if k == phrase}
+    if not asin or (phrase not in readable and not since_by_phrase):
         return []
-    depths, organic, days = await _captures(db, [phrase], {asin}, (today or date.today()) - timedelta(days=HISTORY_DAYS))
+    depths, organic, days = _trim(await _captures(db, [phrase], {asin}, (today or date.today()) - timedelta(days=HISTORY_DAYS)), since_by_phrase)
     return [RankPoint(captured_on=d, rank=days[phrase].get(d, {}).get(asin), depth=depths[phrase][d], organic=d in organic[phrase])
             for d in sorted(depths[phrase])]

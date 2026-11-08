@@ -60,6 +60,18 @@ def test_sponsored_listings_are_kept_apart_with_their_best_page_place():
     assert [r["asin"] for r in ap.parse_listings("dog bed", DAY, items)] == ["B000000001"]  # and the organic rows hold no ad
 
 
+def test_amazons_related_searches_are_kept_in_order_once_each_and_never_the_phrase_itself():
+    items = [
+        {"type": "related_searches", "items": [{"title": "Band Ring for Women"}, {"title": "band  ring for women"}, {"title": "band ring"},
+                                               {"title": ""}, "junk", {"title": "x" * 150}]},
+        {"type": "related_searches", "items": [{"title": "Silver Band Ring"}]},
+        item("B000000001", 1),
+    ]
+    rows = ap.parse_related("band ring", DAY, items)
+    assert [(r["related"], r["position"]) for r in rows] == [("band ring for women", 0), ("x" * 100, 1), ("silver band ring", 2)]
+    assert rows[0]["phrase"] == "band ring" and rows[0]["captured_on"] == DAY
+
+
 def test_amazon_deal_labels_are_kept_tidied_and_capped():
     rows = ap.parse_listings("standing desk", DAY, [
         item("B000000001", 1, special_offers=["You pay $109.99  with coupon (some sizes/colors)", "Save 7%", "Save 7%", "", 5, "Exclusive Prime price", "Fourth"]),
@@ -126,7 +138,7 @@ def test_searches_are_posted_polled_and_costed_and_one_failure_does_not_stop_the
 class Stub:
     """Replaces the engine's database and quota calls and the connector, and remembers what the task asked."""
 
-    def __init__(self, monkeypatch, phrases, last=None, switch=True, budget=True):
+    def __init__(self, monkeypatch, phrases, last=None, switch=True, budget=True, rank=None, rank_switch=False, rank_budget=True):
         self.asked, self.reserved, self.inserted = [], [], []
         monkeypatch.setattr(settings, "amazon_snapshots_enabled", True)
         monkeypatch.setattr(settings, "dataforseo_connector_enabled", True)
@@ -143,12 +155,15 @@ class Stub:
             return {p: d for p, d in (last or {}).items() if p in ps}
 
         async def on(name):
-            assert name == "amazon_snapshots"
-            return switch
+            assert name in ("amazon_snapshots", "rank_tracker_new_phrases")
+            return switch if name == "amazon_snapshots" else rank_switch
 
         async def reserve(source, limit, period="month", cost=1):
             outer.reserved.append((source, cost))
-            return budget
+            return budget if source == "dataforseo_amazon" else rank_budget
+
+        async def ranked():
+            return rank or []
 
         async def insert(rows):
             outer.inserted.extend(rows)
@@ -165,6 +180,8 @@ class Stub:
         monkeypatch.setattr(tasks, "try_reserve", reserve)
         monkeypatch.setattr(tasks, "insert_amazon_snapshots", insert)
         monkeypatch.setattr(tasks, "insert_amazon_sponsored", lambda rows: _zero())
+        monkeypatch.setattr(tasks, "insert_amazon_related", lambda rows: _zero())
+        monkeypatch.setattr(tasks, "rank_phrases", ranked)
         monkeypatch.setattr(ap, "AmazonProductsConnector", FakeConnector)
 
 
@@ -197,3 +214,21 @@ def test_the_task_does_nothing_and_says_why_when_it_is_off_or_out_of_budget(monk
         monkeypatch.setattr(settings, "dataforseo_login", "")
     out = asyncio.run(tasks._run_amazon_snapshots())
     assert out["skipped_disabled"] is True and stub.asked == [] and stub.inserted == []
+
+
+def test_tracked_new_phrases_are_read_only_while_their_switch_is_on_with_their_own_refresh_and_budget(monkeypatch):
+    today = date.today()
+    off = Stub(monkeypatch, ["own"], rank=["new a", "new b"])
+    asyncio.run(tasks._run_amazon_snapshots())
+    assert off.asked == [["own"]]  # switch off: only the client's own phrase
+
+    monkeypatch.setattr(settings, "amazon_rank_refresh_days", 1)  # daily
+    on = Stub(monkeypatch, ["own"], last={"own": today - timedelta(days=2), "new a": today - timedelta(days=1), "own2": today},
+              rank=["own", "new a", "new b"], rank_switch=True)
+    out = asyncio.run(tasks._run_amazon_snapshots())
+    assert on.asked == [["new a", "new b"]]  # "own" read 2 days ago (weekly), "new a" a day ago (daily: due), a phrase in both lists once
+    assert out["rank_phrases_due"] == 2 and on.reserved == [("dataforseo_amazon_rank", 2)]
+
+    spent = Stub(monkeypatch, ["own"], rank=["new a"], rank_switch=True, rank_budget=False)
+    asyncio.run(tasks._run_amazon_snapshots())
+    assert spent.asked == [["own"]]  # the rank tracker's own budget used up: the client phrases still run
