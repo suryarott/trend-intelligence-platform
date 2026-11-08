@@ -1,6 +1,5 @@
 import {
   Activity,
-  BarChart3,
   Bell,
   Building2,
   Compass,
@@ -8,7 +7,6 @@ import {
   ExternalLink,
   FileText,
   GitMerge,
-  KeyRound,
   LineChart,
   Lightbulb,
   Package,
@@ -52,52 +50,56 @@ export interface NavGroup {
  */
 export const ADMIN_ROLES = new Set(["super_admin", "platform_admin"]);
 
-// Grouped by what the client is doing (docs/IMPROVEMENT_PLAN_2026-10.md item 4): 12 entries, not 15. Pages that used to be
-// separate entries are tabs of their section and keep their URLs, so links in old emails still work.
+// Grouped by what the client is doing (docs/UX_SIMPLIFICATION_PLAN.md, 2026-11-08): 10 entries, not 12, and no page listed twice.
+// Pages that used to be separate entries are tabs of their section and keep their URLs, so links in old emails still work.
 export const CLIENT_NAVIGATION: NavGroup[] = [
   {
     label: "This week",
     items: [
       { name: "Dashboard", href: "/", icon: Activity },
       { name: "Buy List", href: "/buy-list", icon: ShoppingCart },
-      { name: "Opportunities", href: "/opportunities", icon: Sparkles },
+      { name: "Opportunities", href: "/opportunities", icon: Sparkles, tabs: [
+        { name: "Board", href: "/opportunities" },
+        { name: "Matched trends", href: "/trends/relevant" },
+      ] },
     ],
   },
   {
     label: "Market",
     items: [
-      { name: "Trends", href: "/trends", icon: Compass, tabs: [
-        { name: "Trends Explorer", href: "/trends" },
-        { name: "Product Opportunities", href: "/trends/relevant" },
-        { name: "Market Research", href: "/research" },
-      ] },
-      { name: "Discover", href: "/discover", icon: Lightbulb, tabs: [
-        { name: "Discover", href: "/discover" },
-        { name: "E-commerce News", href: "/news" },
-      ] },
-      { name: "Keywords", href: "/keywords", icon: KeyRound, tabs: [
+      { name: "Search", href: "/trends", icon: Compass, tabs: [
+        { name: "Trends", href: "/trends" },
         { name: "Keywords", href: "/keywords" },
         { name: "Rank Tracker", href: "/rank-tracker" },
+      ] },
+      { name: "Social", href: "/discover", icon: Lightbulb, tabs: [
+        { name: "Discover", href: "/discover" },
+        { name: "E-commerce News", href: "/news" },
       ] },
     ],
   },
   {
     label: "Your business",
     items: [
-      { name: "Product Catalog", href: "/catalog", icon: Package },
-      { name: "Sales Data", href: "/sales", icon: BarChart3 },
       { name: "Pricing", href: "/pricing", icon: Tag, tabs: [
         { name: "Pricing", href: "/pricing" },
         { name: "Deals", href: "/deals" },
       ] },
-      { name: "Team", href: "/team", icon: Users },
+      { name: "Catalog", href: "/catalog", icon: Package, tabs: [
+        { name: "Products", href: "/catalog" },
+        { name: "Sales Data", href: "/sales" },
+      ] },
     ],
   },
   {
-    label: "Reports & alerts",
+    label: "More",
     items: [
-      { name: "Intelligence Reports", href: "/reports", icon: FileText },
-      { name: "Alert Rules", href: "/alerts", icon: Bell },
+      { name: "Reports", href: "/reports", icon: FileText, tabs: [
+        { name: "Scheduled reports", href: "/reports" },
+        { name: "Research", href: "/research" },
+      ] },
+      { name: "Alerts", href: "/alerts", icon: Bell },
+      { name: "Team", href: "/team", icon: Users },
     ],
   },
 ];
