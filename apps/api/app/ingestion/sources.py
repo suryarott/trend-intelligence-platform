@@ -29,6 +29,7 @@ SOURCE_SCRAPE_GENERIC_PRODUCT = "scrape_generic_product"  # the team's product l
 SOURCE_SCRAPE_AMAZON_CHARTS = "scrape_amazon_charts"  # Amazon New Releases / Best Sellers (rank climbs, new on chart)
 SOURCE_SCRAPE_YOUTUBE_SEARCH = "scrape_youtube_search"  # this week's YouTube uploads per keyword
 SOURCE_SCRAPE_PINTEREST_TRENDS = "scrape_pinterest_trends"  # Pinterest's top trending searches
+SOURCE_SCRAPE_SEARCH = "scrape_search"  # the day's keywords on the top shopping sites of each market (migration 0099)
 SOURCE_PINTEREST = "pinterest"  # family label only (no collector has this name)
 
 # Collectors removed 2026-10-03 (migrations 0043, 0044): reddit (official
@@ -54,6 +55,7 @@ ENGINE_SOURCES = (
     SOURCE_SCRAPE_AMAZON_CHARTS,
     SOURCE_SCRAPE_YOUTUBE_SEARCH,
     SOURCE_SCRAPE_PINTEREST_TRENDS,
+    SOURCE_SCRAPE_SEARCH,
 )
 
 # Connectors can observe the SAME underlying platform through different

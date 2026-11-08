@@ -164,7 +164,7 @@ class Settings(BaseSettings):
     scrape_feed_bucket: str = ""  # empty = raw_archive_bucket (the same bucket)
     scrape_feed_prefix: str = "scrape"
     scrape_feed_dir: str = ""
-    scrape_feed_sources: str = "amazon_charts,youtube_search,pinterest_trends,signals,stores"
+    scrape_feed_sources: str = "amazon_charts,youtube_search,pinterest_trends,search,signals,stores"
     scrape_feed_lookback_days: int = 3  # re-read the last few days: a late or re-published day is picked up, rows are idempotent
     amazon_bestsellers_refresh_days: int = 6
     amazon_bestsellers_per_list: int = 30  # the Actor takes at most 60
