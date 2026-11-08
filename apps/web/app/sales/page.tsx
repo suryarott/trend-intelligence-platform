@@ -107,7 +107,7 @@ export default function SalesDataPage() {
             </div>
             <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">Sales Data</h1>
             <p className="text-xs text-white/50">
-              Daily units sold per SKU. Forecasting starts once there are 8 weeks; a product&apos;s own demand forecast needs 12 complete weeks.
+              Daily units sold per SKU. Forecasts start after 8 weeks of sales.
             </p>
           </div>
           <div className="flex gap-2">

@@ -185,7 +185,7 @@ function Outside({ data }: { data: Deals }) {
         <GlassCard className="p-6 text-sm text-white/55">
           {data.ideas_checked || data.charts_checked
             ? "No deals with demand behind them right now. This list changes with the weekly Amazon searches and Best Sellers charts."
-            : "Nothing to check yet: add market ideas on Product Opportunities and choose your industries in your organization settings."}
+            : "Nothing to check yet: add market ideas on New product ideas and choose your industries in your organization settings."}
         </GlassCard>
       ) : (
         <>

@@ -60,7 +60,7 @@ export const CLIENT_NAVIGATION: NavGroup[] = [
       { name: "Buy List", href: "/buy-list", icon: ShoppingCart },
       { name: "Opportunities", href: "/opportunities", icon: Sparkles, tabs: [
         { name: "Board", href: "/opportunities" },
-        { name: "Matched trends", href: "/trends/relevant" },
+        { name: "New product ideas", href: "/trends/relevant" },
       ] },
     ],
   },

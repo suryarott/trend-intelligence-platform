@@ -20,10 +20,7 @@ export default function PricingPage() {
             <span>PRICING</span>
           </div>
           <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">Where your prices sit against the market</h1>
-          <p className="text-xs text-white/50 max-w-3xl">
-            Every product you follow, compared with the offers Google Shopping lists for it, re-read every week. Set up an alert on the Alert Rules screen to be told when a
-            competitor undercuts you or the typical price moves.
-          </p>
+          <p className="text-xs text-white/50 max-w-3xl">Your prices against the offers on Google Shopping, read every week.</p>
         </div>
         <CompetitorStoresCard token={session.accessToken} />
         <PricingOverview token={session.accessToken} role={session.role} />

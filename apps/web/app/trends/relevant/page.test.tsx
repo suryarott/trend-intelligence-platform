@@ -42,7 +42,8 @@ describe("the relevant trends page", () => {
     expect(cards).toEqual(["Recovery slides", "Trail running vest"]);
     expect(within(section).getAllByText(/not tied to your catalog/)).toHaveLength(2);
     expect(within(section).getByText(/trend strength 12\/100/)).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Trends affecting products you already sell" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Trends affecting products you already sell" })).toBeNull(); // on the Board, not repeated here
+    expect(screen.queryByText("Portable speakers")).toBeNull();
   });
 
   it("leads with the products with upside in the client's industries", async () => {
@@ -60,10 +61,10 @@ describe("the relevant trends page", () => {
     expect(screen.queryByRole("heading", { name: "Ideas in your industries" })).toBeNull();
   });
 
-  it("shows no linking section when no trend links what they sell to a new product", async () => {
+  it("shows no linking section when no trend links what they sell to a new product, and points to the Board for those", async () => {
     serve([trend("c", "Portable speakers", ["Anker Motion Boom"], [], 15)]);
     render(<RelevantTrendsPage />);
-    await screen.findByRole("heading", { name: "Trends affecting products you already sell" });
+    expect(await screen.findByRole("link", { name: "Board" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Trends linking what you sell to a new product" })).toBeNull();
   });
 });

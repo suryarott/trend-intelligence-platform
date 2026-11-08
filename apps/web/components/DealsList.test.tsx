@@ -151,7 +151,7 @@ describe("DealsList", () => {
     unmount();
     vi.mocked(getDeals).mockResolvedValue(deals({ outside: [], ideas_checked: 0, charts_checked: 0 }));
     render(<DealsList token="t" />);
-    expect(await screen.findByText(/add market ideas on Product Opportunities/)).toBeTruthy();
+    expect(await screen.findByText(/add market ideas on New product ideas/)).toBeTruthy();
   });
 
   it("explains an empty list: nothing on a deal, or nothing followed yet", async () => {

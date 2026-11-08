@@ -19,10 +19,7 @@ export default function RankTrackerPage() {
             <span>RANK TRACKER</span>
           </div>
           <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">Where your listings rank on Amazon</h1>
-          <p className="text-xs text-white/50 max-w-3xl">
-            For each product, its place in Amazon search under the phrases you track, how it moved this week, how much each phrase is searched,
-            and its history.
-          </p>
+          <p className="text-xs text-white/50 max-w-3xl">Your rank under each phrase you track, this week&apos;s move and its history.</p>
         </div>
         <RankTracker token={session.accessToken} />
       </div>

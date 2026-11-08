@@ -19,10 +19,7 @@ export default function DealsPage() {
             <span>DEALS</span>
           </div>
           <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">Deals in your market</h1>
-          <p className="text-xs text-white/50 max-w-3xl">
-            Each of your products with a competitor on a deal, the deals themselves, and one line on what you could do; then deals outside your catalog that are pulling in
-            buyers. Set up an alert on the Alert Rules screen to be told when a competitor marks down a product you follow.
-          </p>
+          <p className="text-xs text-white/50 max-w-3xl">Competitor deals on your products, and deals outside your catalog that are pulling in buyers.</p>
         </div>
         <DealsList token={session.accessToken} />
       </div>

@@ -803,10 +803,7 @@ function ResearchScreen() {
             <span>MARKET RESEARCH</span>
           </div>
           <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">Research a product or market</h1>
-          <p className="text-xs text-white/50 max-w-3xl">
-            See how search interest in a product or brand has moved, whether it is seasonal, where it is strongest and what
-            people search alongside it. Add up to {MAX_KEYWORDS} keywords to compare share of search or category demand.
-          </p>
+          <p className="text-xs text-white/50 max-w-3xl">Search interest, seasons and related searches for any product or brand; compare up to {MAX_KEYWORDS}.</p>
         </div>
 
         {/* Search Input & Controls */}
