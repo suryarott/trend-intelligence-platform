@@ -8,7 +8,8 @@ The US stays market no. 1 (pitch, pricing and billing first); India is built in 
 - **Categories:** kurtis and ethnic wear, men's t-shirts, home décor, beauty.
 - **No visual (image) trend detection** for now.
 - **Social:** YouTube and Reddit focused on sellers of cheap and bulk goods.
-- **Manual uploads:** one universal format for any marketplace the collectors cannot read (Meesho, Ajio, TataCliq, quick commerce).
+- **Marketplaces the collectors cannot read** come from the owner's product scraper (repo `product-scraper`): it puts daily files in S3 and
+  the platform loads them (apps/ingestion-engine `scrape_feed.py`). The manual CSV upload of the first plan was removed on 2026-11-08 (unused).
 
 India sources by group (the owner's four groups):
 
@@ -19,24 +20,14 @@ India sources by group (the owner's four groups):
 | | Flipkart category pages: **built 2026-10-28** (`collect_flipkart_listings`, 6 categories, 237 products on the first live run) | our own fetch (works, section 2) | ~$0 |
 | | Flipkart search rankings | Apify (`piotrv1001/flipkart-listings-scraper`, ~$1 per 1,000 listings) | ~$15–25 |
 | | Competitor prices | DataForSEO Google Shopping India | ~$2 |
-| | Meesho, Ajio, TataCliq | the owner's manual uploads (all three refuse automated requests, section 7) | $0 |
+| | Ajio, Nykaa, Croma, Flipkart search (on); Meesho, TataCliq, Myntra (off in the scraper's `crawler/sites.csv` on 2026-11-07: no usable listings yet) | the product scraper's S3 files (`search` source) | scraper's own cost |
 | Social | **26 YouTube wholesale and reseller channels approved 2026-10-27** (`apps/api/scripts/india_youtube_creators.json`, loaded with `scripts/seed_creators.py`) through creator tracking; Instagram. Reddit skipped for version 1 (little cheap/bulk selling there) | Apify, built | ~$15–20 |
 | Macro | X trending topics | later | $0 |
-| Quick commerce | Blinkit, Zepto, Instamart | phase 2; manual uploads by city first | $0 |
+| Quick commerce | Blinkit, Zepto, Instamart | phase 2, through the product scraper | — |
 | **Total** | | | **~$40–55 of $100** |
 
-**Universal manual upload** (Admin → Market data upload, stored with the Flipkart and Apify rows in one marketplace snapshot table):
-- **Listing snapshots** (required columns marked ✔):
-  - `marketplace` ✔, `country` ✔, `captured_on` ✔
-  - `page_type` ✔ (search, category, bestseller or new_arrivals), `query` ✔
-  - `city`/`pincode` (quick commerce only)
-  - `rank` ✔, `product_id` ✔, `title` ✔, `brand`
-  - `price` ✔, `mrp`, `currency` ✔
-  - `rating`, `rating_count`, `in_stock`, `badges`, `seller`
-  - `url` ✔, `image_url`
-- **Product details** (optional): the same identifiers plus `category_path`, `sizes_available` and `review_count`.
-- One UTF-8 CSV per marketplace per capture.
-- No review text, reviewer names, customer photos or anything behind a login.
+**Removed 2026-11-08: the universal manual upload** (Admin → Market data upload). Admin → Market data now only shows what is stored, from
+the scraper and the collectors, in the same `marketplace_listing_snapshots` table.
 
 **Build order to 6 November:**
 1. Days 1–3: the marketplace snapshot table and Admin upload; the Flipkart collector; ₹ price bands and the currency fix.
