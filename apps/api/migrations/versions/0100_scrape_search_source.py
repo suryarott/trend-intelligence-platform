@@ -1,7 +1,7 @@
 """The product scraper's `search` source (its adapters/search.py, 2026-11-07) in Admin -> Sources with its legal basis.
 
-Revision ID: 0099_scrape_search_source
-Revises: 0098_rank_tracker_phase2
+Revision ID: 0100_scrape_search_source
+Revises: 0099_rank_tracker_phase3
 Create Date: 2026-11-07
 
 The scraper searches the day's keywords (this platform's output/keywords file) on the top shopping sites of each market and publishes
@@ -15,8 +15,8 @@ from typing import Sequence, Union
 
 from alembic import op
 
-revision: str = "0099_scrape_search_source"
-down_revision: Union[str, None] = "0098_rank_tracker_phase2"
+revision: str = "0100_scrape_search_source"
+down_revision: Union[str, None] = "0099_rank_tracker_phase3"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
