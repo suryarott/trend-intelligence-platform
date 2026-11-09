@@ -19,10 +19,7 @@ export default function KeywordsPage() {
             <span>KEYWORDS</span>
           </div>
           <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">How shoppers search for your products</h1>
-          <p className="text-xs text-white/50 max-w-3xl">
-            The keywords rising around your products, how often each is searched on Google and Amazon, and listing copy written around them for your titles,
-            descriptions and FAQs. Refreshed every Monday.
-          </p>
+          <p className="text-xs text-white/50 max-w-3xl">Keywords rising around your products, their search volume, and listing copy built on them. Refreshed Mondays.</p>
         </div>
         <KeywordsReport token={session.accessToken} />
       </div>

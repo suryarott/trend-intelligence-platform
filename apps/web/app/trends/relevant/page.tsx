@@ -137,7 +137,7 @@ export default function RelevantTrendsPage() {
   const [error, setError] = useState<string | null>(null);
   const [marketIdeas, setMarketIdeas] = useState<DiscoveryPhrase[]>([]);
   const [marketIdeasLoaded, setMarketIdeasLoaded] = useState(false);
-  const { additions: expansionItems, catalog: catalogItems, ideas: unlinkedIdeaItems } = splitRelevantTrends(items);
+  const { additions: expansionItems, ideas: unlinkedIdeaItems } = splitRelevantTrends(items);  // the catalog trends are on the Board
 
   // Market ideas, independent of the filter below; a failure here must not hide the matched trends, so it is best effort.
   // (The client's own products' search movement is on Trends Explorer, not repeated here.)
@@ -188,22 +188,15 @@ export default function RelevantTrendsPage() {
           <div>
             <div className="flex items-center gap-2 text-xs font-mono text-teal-400 mb-1">
               <Sparkles className="h-3.5 w-3.5" />
-              <span>CATALOG-BASED OPPORTUNITIES</span>
+              <span>NEW PRODUCT IDEAS</span>
             </div>
             <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">
-              Product Opportunities
+              Products worth adding
             </h1>
             <p className="text-xs text-white/50 max-w-2xl leading-relaxed mt-1">
-              Demand signals for products in your catalog, high-upside market additions, and related category trends.
+              Products you do not sell yet that demand points to. Trends on products you already sell are on the{" "}
+              <Link href="/opportunities" className="text-teal-300 hover:underline">Board</Link>.
             </p>
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-500/10 border border-teal-500/20 text-[11px] font-mono text-teal-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-teal-400" /> Market Upside
-            </span>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-[11px] font-mono text-indigo-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" /> Catalog Expansion
-            </span>
           </div>
         </div>
 
@@ -226,7 +219,7 @@ export default function RelevantTrendsPage() {
               <section className="space-y-3">
                 <div>
                   <h2 className="text-base font-semibold text-white">Trends linking what you sell to a new product</h2>
-                  <p className="text-xs text-white/50">A trend that matches a product you sell also matches one you do not. Opportunity scores summarize market fit and trend signals; they are not profit forecasts.</p>
+                  <p className="text-xs text-white/50">A trend that matches a product you sell also matches one you do not. Scores show market fit, not profit.</p>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {expansionItems.map((item) => <RecommendationCard key={item.trend_id} item={item} expansion marketIdeas={marketIdeas} marketIdeasLoaded={marketIdeasLoaded} />)}
@@ -238,7 +231,7 @@ export default function RelevantTrendsPage() {
               <section className="space-y-3">
                 <div>
                   <h2 className="text-base font-semibold text-white">Ideas in your industries</h2>
-                  <p className="text-xs text-white/50">Products in your industries that people are searching for, strongest demand first. Nothing you sell links to them, so they are leads, not recommendations.</p>
+                  <p className="text-xs text-white/50">Searched-for products in your industries, strongest demand first: leads, not recommendations.</p>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {unlinkedIdeaItems.map((item) => <UnlinkedIdeaCard key={item.trend_id} item={item} marketIdeas={marketIdeas} marketIdeasLoaded={marketIdeasLoaded} />)}
@@ -246,17 +239,6 @@ export default function RelevantTrendsPage() {
               </section>
             )}
 
-            {catalogItems.length > 0 && (
-              <section className="space-y-3">
-                <div>
-                  <h2 className="text-base font-semibold text-white">Trends affecting products you already sell</h2>
-                  <p className="text-xs text-white/50">These are useful for monitoring demand, but they are not suggestions to add a new product.</p>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {catalogItems.map((item) => <RecommendationCard key={item.trend_id} item={item} expansion={false} />)}
-                </div>
-              </section>
-            )}
           </div>
         )}
       </div>

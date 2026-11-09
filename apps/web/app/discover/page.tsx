@@ -99,7 +99,7 @@ export default function DiscoverPage() {
 
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="max-w-3xl rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3 text-xs leading-5 text-white/45">
-            We search public TikTok and YouTube posts using the 100 names in the supplied roster. The roster has no profile URLs, so TikTok keyword hits are not treated as verified roster creators; YouTube creator cards require the channel name to match the searched name. Follow saves a creator in your account. These searches do not fetch every post from a profile.
+            Public TikTok and YouTube posts from e-commerce creators. Follow a creator to keep them in your account.
           </div>
           <button type="button" onClick={() => void refresh()} disabled={loading} className="inline-flex items-center gap-2 rounded-lg border border-white/[0.08] px-3 py-2 text-xs text-white/60 hover:text-white disabled:opacity-50">
             {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Radio className="h-3.5 w-3.5" />} Refresh

@@ -58,7 +58,7 @@ export function SignInPage({ audience }: { audience: Audience }) {
         {/* Brand Header */}
         <div className="text-center space-y-2">
           <div className="inline-flex items-center justify-center h-12 w-12 rounded-2xl bg-gradient-to-tr from-teal-400 to-indigo-600 p-[1px] shadow-xl shadow-teal-500/20 mb-2">
-            <div className="h-full w-full rounded-2xl bg-[#06080f] flex items-center justify-center">
+            <div className="h-full w-full rounded-2xl bg-surface-base flex items-center justify-center">
               {isAdmin ? (
                 <ShieldCheck className="h-5 w-5 text-indigo-300" />
               ) : (

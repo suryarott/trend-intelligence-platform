@@ -344,10 +344,10 @@ export function PricingOverview({ token, role }: { token: string; role: string }
                 onChange={(e) => setPosition(e.target.value as PricePositionName | "")}
                 className="rounded-lg bg-white/[0.04] border border-white/[0.1] px-2 py-1.5 text-white"
               >
-                <option value="" className="bg-[#0d1117]">All products</option>
-                <option value="high" className="bg-[#0d1117]">{POSITION.high.label}</option>
-                <option value="typical" className="bg-[#0d1117]">{POSITION.typical.label}</option>
-                <option value="low" className="bg-[#0d1117]">{POSITION.low.label}</option>
+                <option value="" className="bg-surface-raised">All products</option>
+                <option value="high" className="bg-surface-raised">{POSITION.high.label}</option>
+                <option value="typical" className="bg-surface-raised">{POSITION.typical.label}</option>
+                <option value="low" className="bg-surface-raised">{POSITION.low.label}</option>
               </select>
             </label>
             <label className="space-y-1">
@@ -358,9 +358,9 @@ export function PricingOverview({ token, role }: { token: string; role: string }
                 onChange={(e) => setSort(e.target.value as Sort)}
                 className="rounded-lg bg-white/[0.04] border border-white/[0.1] px-2 py-1.5 text-white"
               >
-                <option value="gap" className="bg-[#0d1117]">Furthest from the typical price</option>
-                <option value="change" className="bg-[#0d1117]">Biggest 30-day move</option>
-                <option value="name" className="bg-[#0d1117]">Name</option>
+                <option value="gap" className="bg-surface-raised">Furthest from the typical price</option>
+                <option value="change" className="bg-surface-raised">Biggest 30-day move</option>
+                <option value="name" className="bg-surface-raised">Name</option>
               </select>
             </label>
             <button

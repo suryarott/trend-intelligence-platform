@@ -227,7 +227,7 @@ export default function ReportsPage() {
                     className="rounded-xl bg-white/[0.04] border border-white/[0.1] px-3 py-2 text-sm text-white focus:outline-none"
                   >
                     {DAY_LABELS.map((label, idx) => (
-                      <option key={idx} value={idx} className="bg-[#0d1117]">
+                      <option key={idx} value={idx} className="bg-surface-raised">
                         {label}
                       </option>
                     ))}
@@ -287,7 +287,7 @@ export default function ReportsPage() {
                       hoverEffect
                       onClick={() => handleSelectReport(rep)}
                       className={`p-4 space-y-2 cursor-pointer transition-all ${
-                        selectedReportId === rep.id ? "border-teal-400/40 bg-[#131a26]" : ""
+                        selectedReportId === rep.id ? "border-teal-400/40 bg-surface-overlay" : ""
                       }`}
                     >
                       <div className="flex items-center justify-between">

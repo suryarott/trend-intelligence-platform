@@ -117,14 +117,12 @@ export default function OpportunitiesKanbanPage() {
           <div>
             <div className="flex items-center gap-2 text-xs font-mono text-teal-400 mb-1">
               <Sparkles className="h-3.5 w-3.5" />
-              <span>STRATEGIC EXECUTION KANBAN</span>
+              <span>OPPORTUNITIES</span>
             </div>
             <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">
-              Opportunities Board
+              Opportunities for your products
             </h1>
-            <p className="text-xs text-white/50 max-w-2xl">
-              Execution board for demand signals matched directly to your catalog products. Click <strong>Act</strong> when your team decides to execute (source, test, or launch) an opportunity. To search and explore wider consumer trends across global markets, visit the Trends Explorer.
-            </p>
+            <p className="text-xs text-white/50 max-w-2xl">Demand matched to what you sell. Click <strong>Act</strong> when your team takes one on.</p>
           </div>
           <Link
             href="/trends"
@@ -184,7 +182,7 @@ export default function OpportunitiesKanbanPage() {
               <div
                 key={col.action}
                 id={col.action.toLowerCase()}
-                className="flex flex-col min-w-[260px] rounded-2xl bg-[#0a0e17]/80 border border-white/[0.08] p-3 space-y-3 scroll-mt-6"
+                className="flex flex-col min-w-[260px] rounded-2xl bg-surface-base/80 border border-white/[0.08] p-3 space-y-3 scroll-mt-6"
               >
                 {/* Column Header */}
                 <div className="flex items-center justify-between px-2 py-1.5 border-b border-white/[0.06]">

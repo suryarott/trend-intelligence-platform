@@ -315,7 +315,7 @@ export default function AlertsPage() {
         {/* Create Modal */}
         {modalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
-            <div className="w-full max-w-md rounded-2xl bg-[#0d1117] border border-white/[0.12] p-6 space-y-6 shadow-2xl">
+            <div className="w-full max-w-md rounded-2xl bg-surface-raised border border-white/[0.12] p-6 space-y-6 shadow-2xl">
               <div className="flex justify-between items-center pb-3 border-b border-white/[0.08]">
                 <h3 className="font-bold text-white text-base">New Alert Rule</h3>
                 <button
@@ -357,10 +357,10 @@ export default function AlertsPage() {
                     onChange={(e) => setTrigger(e.target.value as AlertTrigger)}
                     className="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] px-3 py-2 text-sm text-white focus:outline-none"
                   >
-                    <option value="opportunity" className="bg-[#0d1117]">A trend scores high enough for me</option>
-                    <option value="demand_event" className="bg-[#0d1117]">A product of mine has a demand signal</option>
-                    <option value="price_event" className="bg-[#0d1117]">The market for a product I follow changes</option>
-                    <option value="rank_event" className="bg-[#0d1117]">My Amazon ranks move</option>
+                    <option value="opportunity" className="bg-surface-raised">A trend scores high enough for me</option>
+                    <option value="demand_event" className="bg-surface-raised">A product of mine has a demand signal</option>
+                    <option value="price_event" className="bg-surface-raised">The market for a product I follow changes</option>
+                    <option value="rank_event" className="bg-surface-raised">My Amazon ranks move</option>
                   </select>
                   {trigger === "demand_event" && (
                     <p className="mt-1 text-[11px] text-white/40">
@@ -469,7 +469,7 @@ export default function AlertsPage() {
                     className="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] px-3 py-2 text-sm text-white focus:outline-none"
                   >
                     {CHANNEL_OPTIONS.map((c) => (
-                      <option key={c.value} value={c.value} className="bg-[#0d1117]">
+                      <option key={c.value} value={c.value} className="bg-surface-raised">
                         {c.label}
                       </option>
                     ))}

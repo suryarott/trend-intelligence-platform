@@ -53,11 +53,7 @@ export default function NewsPage() {
             <span>E-COMMERCE NEWS</span>
           </div>
           <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">What is happening in e-commerce</h1>
-          <p className="text-xs text-white/50 max-w-3xl">
-            Headlines from retail and e-commerce publications, refreshed through the day. Stories that name one of
-            your products, or cover a category you sell in, are also listed under “For your catalogue”. Each card opens
-            the publisher’s own page.
-          </p>
+          <p className="text-xs text-white/50 max-w-3xl">Retail and e-commerce headlines through the day; stories about your products and categories are listed first.</p>
         </div>
 
         {articles && mine.length > 0 && (

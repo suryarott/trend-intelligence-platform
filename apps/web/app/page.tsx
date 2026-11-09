@@ -67,7 +67,7 @@ export default function DashboardPage() {
     <AppShell>
       <div className="space-y-8 animate-fade-in pb-12">
         {/* Hero Banner */}
-        <div className="relative rounded-3xl p-6 lg:p-8 overflow-hidden bg-gradient-to-r from-teal-950/40 via-[#0d1117] to-indigo-950/30 border border-teal-500/20 shadow-[0_0_50px_-15px_rgba(45,212,191,0.15)]">
+        <div className="relative rounded-3xl p-6 lg:p-8 overflow-hidden bg-gradient-to-r from-teal-500/10 via-surface-raised to-indigo-500/10 border border-teal-500/20 shadow-[0_0_50px_-15px_rgba(45,212,191,0.15)]">
           <div className="absolute -right-16 -top-16 h-64 w-64 rounded-full bg-teal-500/10 blur-3xl pointer-events-none" />
           <div className="absolute -left-16 -bottom-16 h-64 w-64 rounded-full bg-indigo-500/10 blur-3xl pointer-events-none" />
 
@@ -99,7 +99,7 @@ export default function DashboardPage() {
                 href="/trends/relevant"
                 className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.1] text-white text-xs font-medium hover:bg-white/[0.08] transition-all"
               >
-                <span>Product Opportunities</span>
+                <span>New product ideas</span>
               </Link>
             </div>
           </div>

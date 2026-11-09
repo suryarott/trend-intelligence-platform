@@ -69,7 +69,7 @@ export function CommandPalette({
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center pt-24 px-4 bg-black/70 backdrop-blur-md animate-fade-in">
       <div
-        className="w-full max-w-xl rounded-2xl bg-[#0d1117] border border-white/[0.15] shadow-2xl shadow-black/80 overflow-hidden"
+        className="w-full max-w-xl rounded-2xl bg-surface-raised border border-white/[0.15] shadow-2xl shadow-black/80 overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-3 px-4 py-3.5 border-b border-white/[0.08]">
