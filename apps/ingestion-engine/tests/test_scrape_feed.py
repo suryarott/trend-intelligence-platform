@@ -56,6 +56,13 @@ def feed(tmp_path, monkeypatch):
                                              "query": "lamps", "title": "Desk lamp", "inputs": [{"day": "2026-11-01", "price": 13.99},
                                                                                               {"day": DAY, "price": 9.99}]}])
     write_day(tmp_path, "pinterest_trends", [rec("pinterest_trends", "search", "search_term", "x", "pinterest:US", "x")], complete=False)
+    long_path = "/pet/pdp/" + "very-long-product-slug-" * 8 + "w100.html"
+    write_day(tmp_path, "search", [
+        rec("search", "marketplace", "product", "walmart.com:5257371669", "us:dog bed", "Orthopedic dog bed",
+            rank=1, price=23.99, currency="USD", rating=4.6, review_count=812, in_stock=True),
+        rec("search", "marketplace", "product", f"wayfair.com:{long_path}", "us:dog bed", "Calming dog bed",
+            rank=2, price=32.99, currency="USD", rating=None, review_count=None, in_stock=None),
+        rec("search", "marketplace", "product", "ebay.com:/itm/1", "us:dog bed", "No price", rank=3, price=None, currency="USD")])
     monkeypatch.setattr(settings, "scrape_feed_dir", str(tmp_path))
     monkeypatch.setattr(settings, "scrape_feed_lookback_days", 1)
     staged, snaps = [], []
@@ -77,7 +84,7 @@ def test_a_complete_day_is_routed_by_kind(feed):
     _, staged, snaps = feed
     summary = asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES)))
     assert summary["days"] == {f"amazon_charts/{DAY}": "ok", f"youtube_search/{DAY}": "ok",
-                               f"pinterest_trends/{DAY}": "not_complete", f"signals/{DAY}": "ok",
+                               f"pinterest_trends/{DAY}": "not_complete", f"search/{DAY}": "ok", f"signals/{DAY}": "ok",
                                f"stores/{DAY}": "not_complete"}  # in the default sources: no store day was written here
     by_id = {r["external_id"]: r for r in staged}
     post = by_id["post:vid00000001"]  # a post is one mention, whatever day it is seen
@@ -92,16 +99,27 @@ def test_a_complete_day_is_routed_by_kind(feed):
     drop = by_id[f"signal:price_change_pct:product:SKU1:lamps:{DAY}"]
     assert drop["source"] == "scrape_generic_product" and drop["raw_text"] == "Desk lamp: price down 29% to 9.99"
     assert not any(r["source"] == "scrape_amazon_charts" and r["external_id"].startswith("chart_entry") for r in staged)
-    assert len(snaps) == 1 and summary["skipped_rows"] == 1  # the row without a price can't be a snapshot
+    assert len(snaps) == 3 and summary["skipped_rows"] == 2  # the rows without a price can't be snapshots
     s = snaps[0]
     assert (s["marketplace"], s["country"], s["page_type"], s["query"], s["rank"], s["product_id"], s["source"]) == \
         ("amazon", "US", "new_arrivals", "new-releases/kitchen", 3, "B000000001", "scraper")
     assert s["captured_on"] == date(2026, 11, 2) and s["rating_count"] == 44 and s["badges"] == []
+    walmart, wayfair = snaps[1:]  # a keyword's results on each site: one search page per marketplace
+    assert (walmart["marketplace"], walmart["country"], walmart["page_type"], walmart["query"], walmart["rank"]) == \
+        ("walmart", "US", "search", "dog bed", 1)
+    assert walmart["product_id"] == "5257371669" and walmart["in_stock"] is True and walmart["rating_count"] == 812
+    def long_id(path):
+        return sf.search_row(rec("search", "marketplace", "product", f"wayfair.com:{path}", "us:dog bed", "x", rank=2, price=1,
+                                 currency="USD"))["product_id"]
+    # a long id is cut with a stable hash: the same product every day, and two products that differ only at the end stay two
+    long_path = wayfair["url"].removeprefix("https://x.test/wayfair.com:")
+    assert len(wayfair["product_id"]) == 120 and wayfair["product_id"] == long_id(long_path)
+    assert long_id(long_path.replace("w100", "w200")) != wayfair["product_id"]
 
 
 def test_an_admin_off_switch_drops_that_sources_rows_and_snapshots(feed):
     _, staged, snaps = feed
-    on = set(sf.STAGED_SOURCES) - {"scrape_amazon_charts"}
+    on = set(sf.STAGED_SOURCES) - {"scrape_amazon_charts", "scrape_search"}
     asyncio.run(sf.collect(date(2026, 11, 2), on))
     assert {r["source"] for r in staged} == {"scrape_youtube_search", "scrape_generic_product"} and snaps == []
 

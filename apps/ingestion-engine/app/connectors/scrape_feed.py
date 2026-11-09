@@ -7,6 +7,8 @@ decision 2026-11-02, the scraper's UPSCALE_PLAN.md D4):
   posts, search terms (YouTube, Pinterest)  -> staged_raw_signals -> raw_signals (trend clustering)
   the daily signals file (price drops, rank climbs, new on chart, ...) -> staged_raw_signals, one short sentence each
   Amazon chart entries                      -> marketplace_listing_snapshots (page_type new_arrivals / bestseller)
+  keyword search results (`search`)         -> marketplace_listing_snapshots (page_type search, marketplace = the site's name,
+                                               query = the keyword); their price drops and stock-outs come in the signals file
   product-crawl rows                        -> not read: they stay in S3 (that table needs a rank, the crawl has none)
   competitor store products (`stores`)      -> competitor_product_snapshots, "New at <store>" signals (source firecrawl_store),
                                                and each store's read outcome onto its collector_scrape_targets row (Admin -> Stores)
@@ -38,8 +40,10 @@ CHART_PAGE_TYPES = {"new-releases": "new_arrivals", "bestsellers": "bestseller"}
 # firecrawl_store: the "New at <store>" signals from the scraper's `stores` reads keep the name they had when this engine read the
 # stores through Firecrawl itself (moved to the scraper 2026-11-06), so their history and Admin -> Sources row carry on.
 NEW_AT_SOURCE = "firecrawl_store"
-STAGED_SOURCES = ("scrape_generic_product", "scrape_amazon_charts", "scrape_youtube_search", "scrape_pinterest_trends", NEW_AT_SOURCE)
+STAGED_SOURCES = ("scrape_generic_product", "scrape_amazon_charts", "scrape_youtube_search", "scrape_pinterest_trends",
+                  "scrape_search", NEW_AT_SOURCE)
 STORES = "stores"
+SEARCH = "search"
 
 
 def staged_source(scraper_source: str) -> str:
@@ -156,6 +160,23 @@ def snapshot_row(rec: dict, rank_fallback: int) -> dict | None:
             "badges": [], "seller": None, "url": rec["url"], "image_url": None, "source": "scraper"}
 
 
+def search_row(rec: dict) -> dict | None:
+    """A `search` result (one product on one site's results for a keyword; the scraper's adapters/search.py to_record) as a
+    marketplace_listing_snapshots row, or None without a price. entity_id is `<site>:<id>`; the marketplace is the site's name
+    (amazon.com and amazon.in are both `amazon`, told apart by country). An id longer than the column keeps a stable hash."""
+    m = rec["metrics"]
+    site, _, product_id = rec["entity_id"].partition(":")
+    if m.get("price") is None or not m.get("currency") or not product_id or not m.get("rank"):
+        return None
+    if len(product_id) > 120:
+        product_id = f"{product_id[:99]}#{hashlib.sha1(product_id.encode()).hexdigest()[:20]}"
+    return {"marketplace": site.split(".")[0].lower(), "country": market_of(rec), "captured_on": date.fromisoformat(rec["observed_at"][:10]),
+            "page_type": "search", "query": (rec["query"] or "").partition(":")[2][:200], "city": "", "pincode": None, "rank": m["rank"],
+            "product_id": product_id, "title": rec["title_or_snippet"][:300], "brand": None, "price": m["price"], "mrp": None,
+            "currency": m["currency"], "rating": m.get("rating"), "rating_count": m.get("review_count"), "in_stock": m.get("in_stock"),
+            "badges": [], "seller": None, "url": rec["url"], "image_url": None, "source": "scraper"}
+
+
 def _money(value) -> Decimal | None:
     return Decimal(str(value)).quantize(Decimal("0.01")) if value is not None else None
 
@@ -255,8 +276,8 @@ async def collect(today: date, enabled_sources: set[str], stores_on: bool = True
                     staged.append(signal_row(rec, manifest))
                 elif rec.get("entity_type") in ("post", "search_term", "hashtag"):
                     staged.append(staged_row(rec, manifest))
-                elif rec.get("entity_type") == "chart_entry":
-                    row = snapshot_row(rec, rank_fallback=len(snapshots) + 1)
+                elif rec.get("entity_type") in ("chart_entry", "product") and source in ("amazon_charts", SEARCH):
+                    row = search_row(rec) if source == SEARCH else snapshot_row(rec, rank_fallback=len(snapshots) + 1)
                     if row:
                         snapshots.append(row)
                     else:
