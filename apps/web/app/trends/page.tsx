@@ -3,13 +3,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
+import { KeywordsReport } from "@/components/KeywordsReport";
 import { GlassCard } from "@/components/GlassCard";
 import { isLowVolume, momentumPercent, searchLevel, socialLines } from "@/lib/marketCard";
 import { MARKET } from "@/lib/market";
 import { ApiError, createResearchReport, Discovery, getDiscovery, getPipelineInsights, getResearchReport, listResearchReports, ProductInsight, ResearchLocation, ResearchReport, ResearchReportSummary } from "@/lib/api";
 import { emergingGroups } from "@/lib/emerging";
 import { useRequireSession } from "@/lib/session";
-import { ArrowRight, Globe2, Hash, Loader2, Radio, RefreshCw, Search, ShoppingBag, Sparkles, TrendingUp } from "lucide-react";
+import { ArrowRight, Globe2, Hash, KeyRound, Loader2, Radio, RefreshCw, Search, ShoppingBag, Sparkles, TrendingUp } from "lucide-react";
 import { ProductImage } from "@/components/ProductImage";
 import { GrowthBars, MoodChip, moodLine, moodOf, SearchCurve, SellerCard, SummaryTiles } from "@/components/TrendVisuals";
 
@@ -180,7 +181,7 @@ export default function TrendsExplorerPage() {
               <div className="mb-2 flex items-center gap-2 text-xs font-mono uppercase tracking-[0.18em] text-teal-300"><Radio className="h-4 w-4" /> Market pulse · last 4 weeks</div>
               <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">How searches for your products are moving</h1>
               <p className="mt-2 text-sm leading-6 text-white/65">
-                {loading ? "Reading your catalog…" : read === 0 ? "No search readings for your products yet. They arrive after the catalog analysis runs." : (
+                {loading ? "Reading your catalog…" : read === 0 ? <>No search readings yet. Start the analysis on <Link href="/catalog" className="text-teal-300 hover:underline">Catalog</Link>.</> : (
                   <>
                     Searches for <strong className="text-white">{tally.rising} of your {read}</strong> products are rising.
                     {topRiser && <> Biggest riser: <strong className="text-emerald-300">{topRiser.product.name}</strong> ({pct(topRiser.change)}).</>}
@@ -253,7 +254,7 @@ export default function TrendsExplorerPage() {
             </div>
           ) : (
             <GlassCard className="p-6 text-sm text-white/55">
-              {country === MARKET.code ? "No catalog products have search or social signals yet. Run catalog analysis to collect the first readings." : `No ${countryLabel} reports are saved yet. Explore this market to collect country-specific search signals.`}
+              {country === MARKET.code ? <>No readings yet. Start the analysis on <Link href="/catalog" className="text-teal-300 hover:underline">Catalog</Link>.</> : `Nothing saved for ${countryLabel} yet. Click Explore ${countryLabel} above.`}
             </GlassCard>
           )}
         </section>
@@ -289,6 +290,14 @@ export default function TrendsExplorerPage() {
               </button>
             </GlassCard>
           )}
+        </section>
+
+        <section id="keywords" className="scroll-mt-6 space-y-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-white"><KeyRound className="h-4 w-4 text-teal-300" /> Keywords</h2>
+            <p className="mt-0.5 text-xs text-white/45">The keywords shoppers use for your products, their monthly searches, and listing copy built on them. Refreshed Mondays.</p>
+          </div>
+          {token && <KeywordsReport token={token} />}
         </section>
 
         <p className="text-[11px] leading-5 text-white/35">Search data is Google Trends relative interest (0–100), not sales volume; “Breakout” is Google’s label for a rise above 5,000%. Social reach and hashtag growth are separate observed signals, not a blended virality score; social audience location is not in the source data. A refresh can create up to {phraseCount} research reports at $0.011 each; existing reports are reused from the 24-hour cache.</p>

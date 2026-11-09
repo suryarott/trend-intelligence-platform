@@ -68,8 +68,7 @@ export const CLIENT_NAVIGATION: NavGroup[] = [
     label: "Market",
     items: [
       { name: "Search", href: "/trends", icon: Compass, tabs: [
-        { name: "Trends", href: "/trends" },
-        { name: "Keywords", href: "/keywords" },
+        { name: "Trends & keywords", href: "/trends" },
         { name: "Rank Tracker", href: "/rank-tracker" },
       ] },
       { name: "Social", href: "/discover", icon: Lightbulb, tabs: [
@@ -95,7 +94,7 @@ export const CLIENT_NAVIGATION: NavGroup[] = [
     label: "More",
     items: [
       { name: "Reports", href: "/reports", icon: FileText, tabs: [
-        { name: "Scheduled reports", href: "/reports" },
+        { name: "Weekly report", href: "/reports" },
         { name: "Research", href: "/research" },
       ] },
       { name: "Alerts", href: "/alerts", icon: Bell },

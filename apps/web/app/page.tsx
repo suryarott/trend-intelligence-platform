@@ -150,7 +150,7 @@ export default function DashboardPage() {
             {loading ? (
               <div className="h-full animate-pulse rounded-xl bg-white/[0.03]" />
             ) : openOpportunities.length === 0 ? (
-              <p className="text-sm text-white/40">No open opportunities yet — check back after the next detection cycle.</p>
+              <p className="text-sm text-white/40">None yet. Add your products on <Link href="/catalog" className="text-teal-300 hover:underline">Catalog</Link>; they are matched with trends every 2 hours.</p>
             ) : (
               <div className="space-y-2 pt-1">
                 {actionDistribution.map((d) => (
@@ -192,7 +192,7 @@ export default function DashboardPage() {
             {loading ? (
               <div className="h-full animate-pulse rounded-xl bg-white/[0.03]" />
             ) : topCategories.length === 0 ? (
-              <p className="text-sm text-white/40">No categorized trends yet.</p>
+              <p className="text-sm text-white/40">None yet. Add your products on <Link href="/catalog" className="text-teal-300 hover:underline">Catalog</Link> to see the trends in their categories.</p>
             ) : (
               <div className="space-y-2 pt-1">
                 {topCategories.map(([name, count]) => (
@@ -242,7 +242,7 @@ export default function DashboardPage() {
                 {loading ? (
                   <div className="py-8 text-center text-sm text-white/40">Loading...</div>
                 ) : topOpportunities.length === 0 ? (
-                  <div className="py-8 text-center text-sm text-white/40">No opportunities yet — check back after your first detection cycle.</div>
+                  <div className="py-8 text-center text-sm text-white/40">None yet. Add your products on <Link href="/catalog" className="text-teal-300 hover:underline">Catalog</Link>; they are matched with trends every 2 hours.</div>
                 ) : (
                   topOpportunities.map((opp) => {
                     const style = ACTION_STYLES[opp.action] ?? ACTION_STYLES.IGNORE;
