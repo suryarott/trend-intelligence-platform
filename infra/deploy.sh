@@ -5,11 +5,12 @@
 #   1. pull        fast-forward only, so a deploy can never create a merge on the server
 #   2. check       the compose file parses before anything is touched
 #   3. build + up  recreates only what changed; the migrate service runs the migrations first
-#   4. verify      migrations exited 0, then the API reports healthy (docker health check)
+#   4. verify      migrations exited 0, the API reports healthy (docker health check), and no container
+#                  restarts or stops in the next 60 seconds (catches crash-looping workers)
 #   5. clean up    removes the images and build cache this deploy made obsolete. Without this the
 #                  30 GB disk fills in weeks (each deploy leaves ~1 GB; seen: 8 GB of unused images).
 #
-# Exits non-zero (and says so) on a failed migration or an unhealthy API. It never rolls back by
+# Exits non-zero (and says so) on a failed migration, an unhealthy API or a restarting container. It never rolls back by
 # itself: a half-applied migration is not something to guess about. The previous commit is printed
 # so a code rollback is `git checkout <that commit>` and run this script again.
 set -euo pipefail
@@ -72,6 +73,28 @@ for copy in "${COPIES[@]}"; do
   fi
   echo "healthy"
 done
+
+# Workers have no health endpoint, so a crash loop only shows as restarts: on 2026-11-05 a new kombu release
+# crashed every Celery worker while the API stayed healthy and the deploy reported success.
+echo "== check every container stays up (60 seconds)"
+snapshot() {
+  docker ps -a --filter "label=com.docker.compose.project=$PROJECT" --format '{{.Names}}' | grep -v -- '-migrate' | sort |
+    xargs docker inspect -f '{{.Name}} {{.State.Status}} restarts={{.RestartCount}}'
+}
+first="$(snapshot)"
+sleep 60
+second="$(snapshot)"
+bad="$( { diff <(echo "$first") <(echo "$second") | grep '^>' | cut -c3-; echo "$second" | grep -v ' running '; } | sort -u || true)"
+if [ -n "$bad" ]; then
+  echo "CONTAINERS RESTARTING OR DOWN:"
+  echo "$bad"
+  for name in $(echo "$bad" | awk '{print $1}' | tr -d /); do
+    echo "-- $name"; docker logs --tail 20 "$name" 2>&1 || true
+  done
+  echo "Previous commit was $before."
+  exit 1
+fi
+echo "all $(echo "$second" | wc -l) containers running, no restarts"
 
 echo "== clean up old images and build cache"
 docker image prune -f | tail -1
