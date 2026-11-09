@@ -293,7 +293,7 @@ export default function AlertsPage() {
               columns={ruleColumns}
               data={rules}
               searchPlaceholder="Search alert rules..."
-              emptyMessage="No alert rules configured yet."
+              emptyMessage="No rules yet. Click Create Alert Rule to be emailed when something you care about changes."
             />
 
             {/* Dispatch History */}
@@ -306,7 +306,7 @@ export default function AlertsPage() {
                 columns={historyColumns}
                 data={history}
                 searchable={false}
-                emptyMessage="No alerts have been dispatched yet."
+                emptyMessage="Nothing sent yet. Alerts appear here when one of your rules fires."
               />
             </GlassCard>
           </>

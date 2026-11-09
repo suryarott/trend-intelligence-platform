@@ -2,6 +2,7 @@
 
 import { ReportView } from "@/components/ReportView";
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { GlassCard } from "@/components/GlassCard";
 import { FileText, Sparkles, AlertCircle, CalendarClock } from "lucide-react";
@@ -152,13 +153,14 @@ export default function ReportsPage() {
           <div>
             <div className="flex items-center gap-2 text-xs font-mono text-teal-400 mb-1">
               <FileText className="h-3.5 w-3.5" />
-              <span>EXECUTIVE BRIEFINGS</span>
+              <span>REPORTS</span>
             </div>
             <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">
-              Intelligence Reports
+              Your weekly report
             </h1>
             <p className="text-xs text-white/50">
-              Automated multi-source synthesis summaries delivered on a schedule, or generated on demand.
+              Emailed on the day you choose below, or made now. To look into one product or brand, use{" "}
+              <Link href="/research" className="text-teal-300 hover:underline">Research</Link>.
             </p>
           </div>
 
@@ -168,7 +170,7 @@ export default function ReportsPage() {
             className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-teal-400 to-indigo-500 text-slate-950 font-bold text-xs hover:opacity-90 disabled:opacity-50 transition-all shadow-lg shadow-teal-500/20 cursor-pointer"
           >
             <Sparkles className="h-4 w-4" />
-            <span>{generating ? "Synthesizing..." : "Generate Now"}</span>
+            <span>{generating ? "Writing the report…" : "Make one now"}</span>
           </button>
         </div>
 

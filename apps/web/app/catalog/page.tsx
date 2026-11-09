@@ -126,6 +126,7 @@ export default function CatalogPage() {
             .includes(q)),
     );
   }, [all, query, category]);
+  const emptyText = all.length ? "No products match." : "No products yet. Click Add products above.";
 
   const columns: Column<Product>[] = [
     {
@@ -325,11 +326,11 @@ export default function CatalogPage() {
               <DataTable
                 columns={columns}
                 data={visible}
-                emptyMessage="No products match."
+                emptyMessage={emptyText}
                 onRowClick={(p) => router.push(`/products/${p.id}`)}
               />
             ) : visible.length === 0 ? (
-              <GlassCard className="p-12 text-center text-white/40 text-sm">No products match.</GlassCard>
+              <GlassCard className="p-12 text-center text-white/40 text-sm">{emptyText}</GlassCard>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
                 {visible.map((p) => (
