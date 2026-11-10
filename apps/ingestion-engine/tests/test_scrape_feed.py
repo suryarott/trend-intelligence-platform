@@ -117,6 +117,19 @@ def test_a_complete_day_is_routed_by_kind(feed):
     assert long_id(long_path.replace("w100", "w200")) != wayfair["product_id"]
 
 
+def test_search_signals_read_as_one_site_and_keyword():
+    base = {"source": "search", "query": "us:dog bed", "window": {"from": "2026-11-08", "to": DAY}}
+    climb = {**base, "metric": "rank_climb", "value": 25, "unit": "places", "title": "Orthopedic dog bed",
+             "entity_type": "product", "entity_id": "walmart.com:5257371669", "inputs": [{"rank": 30}, {"rank": 9}, {"rank": 5}]}
+    assert sf.signal_text(climb) == 'Orthopedic dog bed: up 25 places to #5 on walmart.com search for "dog bed"'
+    new = {**climb, "metric": "new_on_chart", "value": 3, "unit": "rank"}
+    assert sf.signal_text(new) == 'Orthopedic dog bed: new at #3 on walmart.com search for "dog bed"'
+    many = {**base, "metric": "top10_newcomers", "value": 4, "unit": "products", "title": "dog bed", "entity_type": "search_term",
+            "entity_id": "walmart.com:dog bed", "inputs": [{"newcomers": 0}, {"newcomers": 4, "products": ["walmart.com:1"]}]}
+    assert sf.signal_text(many) == '4 new products in the top 10 of walmart.com search for "dog bed"'
+    assert sf.signal_text(SIGNAL) == "Pet bed, washable: up 5 places to #3 on Amazon new releases: kitchen"  # charts unchanged
+
+
 def test_an_admin_off_switch_drops_that_sources_rows_and_snapshots(feed):
     _, staged, snaps = feed
     on = set(sf.STAGED_SOURCES) - {"scrape_amazon_charts", "scrape_search"}
