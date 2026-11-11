@@ -113,6 +113,8 @@ def staged_row(rec: dict, manifest: dict) -> dict:
 
 def _where(sig: dict) -> str:
     q = (sig["query"] or "").split(":", 1)[-1].replace("-", " ").replace("/", ": ")
+    if sig["source"] == SEARCH:  # a search signal is one site's results for one keyword; entity_id starts with the site
+        return f'{sig["entity_id"].split(":", 1)[0]} search for "{sig["query"].split(":", 1)[-1]}"'
     return {"amazon_charts": f"Amazon {q}", "pinterest_trends": f"Pinterest trends {q}"}.get(sig["source"], q or sig["source"])
 
 
@@ -126,6 +128,7 @@ def signal_text(sig: dict) -> str:
         "stock_out": f"{t}: out of stock",
         "review_velocity": f"{t}: {v:.1f} new reviews a day",
         "mention_acceleration": f"{t}: {v:.1f}x its usual weekly YouTube uploads",
+        "top10_newcomers": f"{v:g} new products in the top 10 of {_where(sig)}",
     }.get(sig["metric"], f"{t}: {sig['metric']} {v:g} {sig['unit']}")
     return text[:300]
 
