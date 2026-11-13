@@ -68,6 +68,18 @@ def test_repeated_task_runs_in_one_process():
         _admin("DELETE FROM staged_raw_signals WHERE source = $1", source)
 
 
+def test_a_day_of_signals_over_postgres_32767_value_limit_is_written_in_batches():
+    """The scraper's signals file of 2026-11-11 (~10,000 rows, 12 values each) failed the whole feed read in one INSERT."""
+    source = f"test_{uuid.uuid4().hex[:8]}"
+    rows = [{"source": source, "external_id": f"{source}-{i}", "raw_text": "x", "url": "https://example.org/p",
+             "metrics": {"rank": i}} for i in range(3500)]  # 42,000 values
+    try:
+        assert asyncio.run(db.insert_raw_signals(rows)) == 3500
+        assert asyncio.run(db.insert_raw_signals(rows)) == 0  # every batch still skips what's there
+    finally:
+        _admin("DELETE FROM staged_raw_signals WHERE source = $1", source)
+
+
 def test_admin_toggle_is_read_through_the_ingestion_role():
     _admin("UPDATE trend_sources SET enabled = true WHERE name = 'apify_reddit'")
     _admin("UPDATE trend_sources SET enabled = false WHERE name = 'apify_tiktok'")
