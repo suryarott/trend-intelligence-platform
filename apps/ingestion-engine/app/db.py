@@ -281,6 +281,7 @@ _SIGNAL_COLUMNS = (
     "source", "external_id", "raw_text", "engagement",
     "url", "published_at", "query", "metrics", "collector", "collector_run_id", "query_set_version",
 )
+SIGNAL_BATCH = 1000  # rows per INSERT: 12 values each, well under Postgres' 32,767 a statement
 
 # INSERT-only (migration 0053) — headlines from publishers' RSS feeds (app/connectors/news_rss.py).
 news_articles = Table(
@@ -353,24 +354,29 @@ async def insert_raw_signals(rows: list[dict]) -> int:
     collector, collector_run_id, query_set_version)]. Idempotent —
     mirrors raw_signals' own partial unique index (migration 0017), so
     re-running a scrape/pull only ever adds genuinely new items. Returns
-    the number of rows actually inserted."""
+    the number of rows actually inserted. Written in batches of
+    SIGNAL_BATCH rows in one transaction: Postgres takes at most 32,767
+    values a statement, and a row is 12 (the scraper's signals file of
+    2026-11-11, ~10,000 rows, failed the whole feed read on that)."""
     if not rows:
         return 0
     await _archive_by_source("staged-signals", rows)
+    inserted = 0
     async with session() as db:
-        # Every row gets every column (missing -> NULL): a multi-row
-        # INSERT needs identical keys, and connectors differ in which
-        # evidence fields they can supply.
-        stmt = (
-            pg_insert(staged_raw_signals)
-            .values([{**{c: r.get(c) for c in _SIGNAL_COLUMNS}, "id": uuid.uuid4()} for r in rows])
-            .on_conflict_do_nothing(
-                index_elements=["source", "external_id"],
-                index_where=staged_raw_signals.c.external_id.is_not(None),
+        for i in range(0, len(rows), SIGNAL_BATCH):
+            # Every row gets every column (missing -> NULL): a multi-row
+            # INSERT needs identical keys, and connectors differ in which
+            # evidence fields they can supply.
+            stmt = (
+                pg_insert(staged_raw_signals)
+                .values([{**{c: r.get(c) for c in _SIGNAL_COLUMNS}, "id": uuid.uuid4()} for r in rows[i:i + SIGNAL_BATCH]])
+                .on_conflict_do_nothing(
+                    index_elements=["source", "external_id"],
+                    index_where=staged_raw_signals.c.external_id.is_not(None),
+                )
+                .returning(staged_raw_signals.c.id)
             )
-            .returning(staged_raw_signals.c.id)
-        )
-        inserted = len((await db.execute(stmt)).all())
+            inserted += len((await db.execute(stmt)).all())
         await db.commit()
     # Rows skipped as duplicates are NOT counted — this used to return
     # len(rows), so a re-pull of the same posts reported them as new.
