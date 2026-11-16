@@ -73,6 +73,18 @@ async def test_all_six_methods_work_through_the_one_transport(api):
     assert (await client.generate_explanation({"a": 1})).risks == ["One"]
 
 
+async def test_the_model_is_told_what_each_product_category_holds(api):
+    """Without the definitions the same product came back in different categories (a running vest as footwear, socks as footwear)."""
+    api["replies"] = [call("product_attributes", {"category": "apparel", "tags": [], "use_case": [], "material": [], "occasion": [],
+                                                  "target_activity": [], "style_tags": []})]
+    await llm.GeminiLLMClient(api_key=KEY).extract_attributes("Merino Wool Crew Socks\n\nSeller's category: Socks")
+    category = api["requests"][0]["body"]["tools"][0]["functionDeclarations"][0]["parameters"]["properties"]["category"]
+    assert category["enum"] == llm.CATEGORY_TAXONOMY
+    for name in llm.CATEGORY_TAXONOMY:
+        assert f"{name}:" in category["description"]
+    assert "including socks" in category["description"] and "Seller's category" in category["description"]
+
+
 async def test_a_rate_limit_is_retried_with_a_pause_then_succeeds(api):
     api["replies"] = [(429, {"error": {"message": "slow down"}}), call("novelty_score", {"novelty": 0.6})]
     assert await llm.GeminiLLMClient(api_key=KEY).score_novelty("x") == 0.6
@@ -201,4 +213,4 @@ async def test_with_no_fallbacks_a_single_model_is_sent_the_plain_way(api, monke
 def test_the_defaults_are_a_free_model_first_with_the_paid_one_last():
     assert settings.openrouter_model.endswith(":free")
     models = [settings.openrouter_model, *settings.openrouter_fallback_models.split(",")]
-    assert len(models) == 3 and models[-1] == "nex-agi/nex-n2.5-pro" and not models[-1].endswith(":free")
+    assert 2 <= len(models) <= 3 and models[-1] == "nex-agi/nex-n2.5-pro" and not models[-1].endswith(":free")

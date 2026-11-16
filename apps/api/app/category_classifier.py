@@ -54,13 +54,13 @@ from app.llm import ClassificationResult, get_embedding_client
 # of kept as a list: one embed_document() call per category, not one per
 # keyword.
 _CATEGORY_REFERENCE_TEXT: dict[str, str] = {
-    "apparel": "women's clothing, men's clothing, t-shirts, activewear",
+    "apparel": "women's clothing, men's clothing, t-shirts, activewear, socks, running vest",
     "footwear": "running shoes, sneakers, boots, sandals",
-    "fitness_wellness": "yoga mat, resistance bands, home gym equipment, protein powder",
+    "fitness_wellness": "yoga mat, resistance bands, home gym equipment, protein powder, cricket bat, badminton racket",
     "beauty_personal_care": "skincare routine, face serum, moisturizer, makeup",
     "home": "home decor, candles, throw blanket, kitchen gadgets",
     "food_beverage": "meal prep, coffee subscription, snack box",
-    "accessories": "handbags, sunglasses, jewelry",
+    "accessories": "handbags, sunglasses, jewelry, necklace, earrings, watches, wallets",
     "outdoor": "camping gear, hiking backpack, outdoor jacket",
     "tech_accessories": "phone case, wireless earbuds, laptop sleeve, bluetooth speaker, headphones",
     "pet_supplies": "dog bed, cat toys, pet grooming brush, dog bowl, pet supplies",

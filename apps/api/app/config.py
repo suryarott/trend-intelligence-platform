@@ -100,8 +100,10 @@ class Settings(BaseSettings):
     # passed all four (6 of 6 review labels); the others passed the short calls only. Free models are rate limited by their upstream
     # providers (many 429s that day), so OpenRouter is given an ordered list: it moves to the next model when one is retired,
     # rate limited or down. The paid slug is last, so it costs money only when both free models fail. Free endpoints may log prompts.
-    openrouter_model: str = "nvidia/nemotron-3-super-120b-a12b:free"
-    openrouter_fallback_models: str = "nvidia/nemotron-3.5-lightning:free,nex-agi/nex-n2.5-pro"  # CSV, tried in order after openrouter_model; 3 in all
+    # 2026-11-15: nvidia/nemotron-3-super-120b-a12b:free is retired (404 "unavailable for free"); lightning:free still answers and put
+    # all 9 products of a category check in the right category, 3 times out of 3.
+    openrouter_model: str = "nvidia/nemotron-3.5-lightning:free"
+    openrouter_fallback_models: str = "nex-agi/nex-n2.5-pro"  # CSV, tried in order after openrouter_model; at most 3 in all
     # Google Gemini (LLM_PROVIDER=gemini) — the paid hosted option. "gemini-3.8-flash" is
     # what the rolling alias gemini-flash-latest resolved to on 2026-10-04; pinned so a
     # new Google release can't silently change the answers the scores depend on.
