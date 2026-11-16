@@ -28,7 +28,7 @@ import asyncio
 import csv
 import io
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -160,12 +160,16 @@ async def _process_rows(db, upload: SalesUpload, organization_id: str, csv_conte
             row_errors += 1
             entries.append(_row_error(line_number, f"date '{raw_date}' is not a date we can read (try 2026-10-05 or 10/5/2026)"))
             continue
+        if sale_date > datetime.now(timezone.utc).date() + timedelta(days=1):  # a day of slack for time zones ahead of UTC
+            row_errors += 1
+            entries.append(_row_error(line_number, f"date '{raw_date}' is in the future (read as {sale_date.isoformat()})"))
+            continue
 
         try:
             units_sold = parse_units(raw_units)
-        except ValueError:
+        except ValueError as exc:
             row_errors += 1
-            entries.append(_row_error(line_number, f"units sold '{raw_units}' is not a non-negative whole number"))
+            entries.append(_row_error(line_number, str(exc)))
             continue
 
         numeric_optional: dict[str, float | None] = {}

@@ -92,10 +92,18 @@ def split_category(value: str | None) -> tuple[str | None, str | None]:
 # Spreadsheet exports carry "$22.00", "1,200" and "21 days"; accept those.
 
 
+_CURRENCY_WORD = re.compile(r"^(?:rs\.?|inr|usd|eur|gbp)|(?:rs\.?|inr|usd|eur|gbp)$", re.I)
+# The largest amount or count a file may give: prices are stored as Numeric(10, 2) and counts as Integer, and one value past
+# the column's limit used to fail the whole upload with a database error instead of that one row.
+NUMBER_MAX = Decimal(99_999_999)
+LEAD_TIME_MAX_DAYS = 730
+
+
 def _plain_number(raw: str) -> str:
     """"1,200" -> 1200, "89,50" -> 89.50, "1.200,50" -> 1200.50, "1,200,000" -> 1200000: a comma followed by
-    one or two digits at the end is a decimal mark; a comma before exactly three digits is a thousands separator."""
-    text = re.sub(r"[\s$\u20ac\u00a3]", "", raw)
+    one or two digits at the end is a decimal mark; a comma before exactly three digits is a thousands separator.
+    Currency signs and codes go first: "$12", "\u20b91,299", "Rs. 1,299", "1299 INR"."""
+    text = _CURRENCY_WORD.sub("", re.sub(r"[\s$\u20ac\u00a3\u20b9]", "", raw))
     if "," not in text:
         return text
     head, _, tail = text.rpartition(",")
@@ -116,6 +124,8 @@ def _number(value, label: str) -> Decimal | None:
         raise ValueError(f"{label} '{value}' is not a number") from None
     if not number.is_finite() or number < 0:
         raise ValueError(f"{label} '{value}' must be zero or more")
+    if number > NUMBER_MAX:
+        raise ValueError(f"{label} '{value}' is too large")
     return number
 
 
@@ -168,5 +178,10 @@ def clean_lead_time_days(value) -> int | None:
     match = _LEAD_TIME.match(text.replace(",", ""))
     if not match:
         raise ValueError(f"lead time '{value}' not understood: use days (21) or weeks (3 weeks)")
-    days = float(match.group(1)) * (7 if (match.group(2) or "d").startswith("w") else 1)
-    return round(days)
+    try:
+        days = round(float(match.group(1)) * (7 if (match.group(2) or "d").startswith("w") else 1))
+    except ValueError:  # "1.2.3"
+        raise ValueError(f"lead time '{value}' not understood: use days (21) or weeks (3 weeks)") from None
+    if days > LEAD_TIME_MAX_DAYS:
+        raise ValueError(f"lead time '{value}' is more than {LEAD_TIME_MAX_DAYS} days")
+    return days

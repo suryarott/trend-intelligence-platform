@@ -117,7 +117,9 @@ def _rule_matches(rule_json: dict, action: str, opportunity_score: float | None,
     if metric == "opportunity":
         if opportunity_score is None:
             return False
-        if threshold is None:
+        try:  # rule_json is stored as sent: a threshold of "80" or null must not stop every rule of the organization
+            threshold = float(threshold)
+        except (TypeError, ValueError):
             return False
         if operator == ">":
             return opportunity_score > threshold
