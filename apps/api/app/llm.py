@@ -182,6 +182,26 @@ CATEGORY_TAXONOMY = [
     "other",
 ]
 
+# What each category holds, given to the model with the list: without it the same product came back in different
+# categories on different uploads ("Trail Running Vest" as apparel, footwear and outdoor; socks as footwear; earbuds as
+# fitness_wellness, a speaker as outdoor). Decide by what the product is, not by who uses it or where.
+CATEGORY_GUIDE = (
+    "Single best-fit category from the fixed taxonomy, chosen by what the product IS, not by who uses it or where. "
+    "apparel: clothing worn on the body, including socks, underwear, sportswear and running vests. "
+    "footwear: shoes, sneakers, boots, sandals, slides, slippers (never socks). "
+    "fitness_wellness: exercise and sports equipment (yoga mats, weights, rackets, bats, balls), supplements, massage and recovery tools. "
+    "beauty_personal_care: skincare, makeup, hair care, fragrance, shaving and grooming. "
+    "home: furniture, decor, bedding, kitchenware, food storage, cleaning, lighting, candles. "
+    "food_beverage: food and drink to consume, including coffee and tea themselves (not the equipment). "
+    "accessories: jewelry, watches, bags, wallets, belts, sunglasses, hats, scarves. "
+    "outdoor: camping, hiking and garden gear (tents, trekking poles, hiking backpacks, coolers). "
+    "tech_accessories: electronics and gadgets, including earbuds, headphones and speakers (also waterproof or workout ones), "
+    "chargers, cables, phone cases, mice, smartwatches. "
+    "pet_supplies: anything made for pets. "
+    "other: none of the above. "
+    "A line 'Seller's category:' in the text is the seller's own label: follow it when it names one of these."
+)
+
 
 
 def clean_search_query(raw) -> list[str]:
@@ -525,7 +545,7 @@ class OllamaLLMClient(LLMClient):
                 "properties": {
                     "category": {
                         "type": "string", "enum": CATEGORY_TAXONOMY,
-                        "description": "Single best-fit category from the fixed taxonomy.",
+                        "description": CATEGORY_GUIDE,
                     },
                     "tags": {
                         "type": "array", "items": {"type": "string"}, "maxItems": 5,
@@ -956,7 +976,7 @@ class OpenRouterLLMClient(LLMClient):
                 "properties": {
                     "category": {
                         "type": "string", "enum": CATEGORY_TAXONOMY,
-                        "description": "Single best-fit category from the fixed taxonomy.",
+                        "description": CATEGORY_GUIDE,
                     },
                     "tags": {
                         "type": "array", "items": {"type": "string"}, "maxItems": 5,

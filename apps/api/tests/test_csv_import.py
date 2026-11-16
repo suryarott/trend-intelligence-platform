@@ -56,6 +56,29 @@ def test_a_decimal_comma_is_not_read_as_a_thousands_separator():
     assert clean_count("1,200", "stock") == 1200 and clean_count("35", "stock") == 35
 
 
+def test_currency_written_as_letters_or_rupee_sign_is_read():
+    from app.catalog_fields import clean_money, clean_price
+
+    assert clean_price("₹1,299") == Decimal("1299.00")  # Indian exports: the rupee sign was refused
+    assert clean_price("Rs. 1,299") == Decimal("1299.00") and clean_price("1299 INR") == Decimal("1299.00")
+    assert clean_price("USD 20") == Decimal("20.00") and clean_money("Rs.4,20", "unit cost") == Decimal("4.20")
+
+
+def test_values_past_what_the_database_holds_fail_the_row_not_the_upload():
+    from app.catalog_fields import clean_count, clean_lead_time_days, clean_price
+
+    for raw in ("1e309", "1299999999", "100000000"):
+        with pytest.raises(ValueError):
+            clean_price(raw)  # "1e309" used to raise decimal.InvalidOperation, which failed the whole upload
+    assert clean_price("99999999") == Decimal("99999999.00")
+    with pytest.raises(ValueError):
+        clean_count("5000000000", "stock")
+    assert clean_lead_time_days("3 weeks") == 21 and clean_lead_time_days("730") == 730
+    for raw in ("1000000", "200 weeks", "1.2.3"):
+        with pytest.raises(ValueError):
+            clean_lead_time_days(raw)
+
+
 async def test_a_catalog_without_a_description_column_imports_and_uses_the_name(admin_conn, make_org):
     """Most real product exports have no description. It used to refuse the whole file."""
     org_id = await make_org()

@@ -203,13 +203,17 @@ async def _ensure_product_attributes(db, product: Product) -> None:
 
     # Full attribute extraction (tags/material/occasion/use_case) has no
     # local substitute — but category alone does (see
-    # app/category_classifier.py), and the embedding this needs was
-    # already computed above, so an LLM outage (no attrs at all, or attrs
-    # that came back without a category) doesn't have to leave category
-    # unset too.
-    if product.category is None and product.description_embedding is not None:
+    # app/category_classifier.py), so an LLM outage (no attrs at all, or
+    # attrs that came back without a category) doesn't have to leave
+    # category unset too. The name goes in with the description and the
+    # seller's own label (2026-11-15: from the description alone, earrings
+    # described as "Lightweight hoops." came out as apparel and socks as
+    # footwear; a product with no description never got a category).
+    if product.category is None:
+        seller = (product.attributes or {}).get("client_category")
+        text = ". ".join(t for t in (product.name, product.description, seller) if t)
         try:
-            result = await classify_category_by_embedding(product.description_embedding)
+            result = await classify_category_by_embedding(await get_embedding_client().embed_document(text))
             product.category = result.labels[0]
         except Exception:  # noqa: BLE001
             pass

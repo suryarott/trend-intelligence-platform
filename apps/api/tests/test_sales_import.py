@@ -56,7 +56,8 @@ def test_a_file_proves_it_is_day_first_only_when_it_shows_it():
 
 def test_units_and_promo_cells():
     assert (parse_units("12"), parse_units("1,200"), parse_units("12.0"), parse_units("0")) == (12, 1200, 12, 0)
-    for bad in ("-3", "2.5", "abc", ""):
+    assert parse_units("10,000,000") == 10_000_000
+    for bad in ("-3", "2.5", "abc", "", "10000001", "1e12"):  # past UNITS_MAX the Integer column failed the whole upload
         with pytest.raises(ValueError):
             parse_units(bad)
     assert [parse_promo(x) for x in ("", "0", "No", "false", None, "Black Friday", "yes", "1", "TRUE")] == [
@@ -118,10 +119,12 @@ async def test_returns_and_promotions_are_stored_and_summed_per_day(admin_conn, 
 async def test_a_row_with_a_bad_date_or_units_is_rejected_on_its_own_and_says_why(admin_conn, make_org):
     org_id = await make_org()
     try:
-        result = await upload(admin_conn, org_id, "date,sku,units_sold\n2026-10-05,A-1,3\nyesterday,A-1,3\n2026-10-06,A-1,-4\n2026-10-07,,2\n")
-        assert result["success_count"] == 1 and result["error_count"] == 3
+        result = await upload(admin_conn, org_id, "date,sku,units_sold\n2026-10-05,A-1,3\nyesterday,A-1,3\n2026-10-06,A-1,-4\n2026-10-07,,2\n"
+                                                  "2099-01-01,A-1,5\n2026-10-08,A-1,99999999999\n")
+        assert result["success_count"] == 1 and result["error_count"] == 5
         errors = result["errors"]
         assert "yesterday" in errors and "-4" in errors and "missing sku" in errors
+        assert "in the future" in errors and "too large" in errors
     finally:
         await admin_conn.execute("DELETE FROM sales_history WHERE organization_id = $1", org_id)
         await admin_conn.execute("DELETE FROM sales_uploads WHERE organization_id = $1", org_id)

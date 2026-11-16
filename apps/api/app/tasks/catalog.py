@@ -299,7 +299,9 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
     upload.success_count = 0
     await db.commit()
     await set_tenant(db, organization_id)
-    tasks = [asyncio.ensure_future(extract(name, description)) for _, _, name, description, *_ in pending]
+    # The seller's own category label ("Men's Jewelry") goes with the text: the model chose without it before.
+    tasks = [asyncio.ensure_future(extract(name, description + (f"\n\nSeller's category: {client_cat}" if client_cat else "")))
+             for _, _, name, description, _, client_cat, *_ in pending]
     for done, finished in enumerate(asyncio.as_completed(tasks), start=1):
         await finished
         upload.success_count = done

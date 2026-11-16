@@ -97,6 +97,9 @@ def parse_sale_date(raw: str, day_first: bool = False) -> date | None:
     return None
 
 
+UNITS_MAX = 10_000_000  # one row; a day's rows for a SKU are summed into an Integer column, and past it the whole upload failed
+
+
 def parse_units(raw: str, label: str = "units sold") -> int:
     """A whole, non-negative number of units: "12", "1,200", "12.0". Raises ValueError otherwise."""
     text = _plain_number((raw or "").strip())
@@ -106,6 +109,8 @@ def parse_units(raw: str, label: str = "units sold") -> int:
         raise ValueError(f"{label} '{raw}' is not a number") from None
     if not number.is_finite() or number < 0 or number != number.to_integral_value():
         raise ValueError(f"{label} '{raw}' is not a non-negative whole number")
+    if number > UNITS_MAX:
+        raise ValueError(f"{label} '{raw}' is too large")
     return int(number)
 
 

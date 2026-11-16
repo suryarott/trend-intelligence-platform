@@ -25,6 +25,12 @@ def test_which_opportunity_scores_a_rule_fires_on(rule, score, expected):
     assert _rule_matches(rule, "ACT_NOW", score) is expected
 
 
+def test_a_threshold_saved_as_text_still_works_and_a_nonsense_one_never_fires_or_raises():
+    assert _rule_matches({"metric": "opportunity", "operator": ">=", "threshold": "80"}, "TEST", 85) is True
+    for bad in ("high", [80], {"x": 1}):
+        assert _rule_matches({"metric": "opportunity", "operator": ">", "threshold": bad}, "TEST", 85) is False
+
+
 def test_an_action_rule_fires_on_that_action_only():
     assert _rule_matches({"metric": "action", "equals": "ACT_NOW"}, "ACT_NOW", 10) is True
     assert _rule_matches({"metric": "action", "equals": "ACT_NOW"}, "TEST", 90) is False
