@@ -116,13 +116,23 @@ async def _record_limit_reached(limit: int) -> None:
         await db.commit()
 
 
+# The UTC day this process was last refused. Once refused, every later call that day is refused here without touching Redis:
+# before this, each refused call still added one to the counter, so a job looping over thousands of signals (score_opportunities'
+# brand-launch check on India, 2026-11-17) took the count to 52,482 against a limit of 2,000, and every refusal cost a Redis round trip.
+_refused_on: str | None = None
+
+
 async def _check_daily_limit(provider: str) -> None:
     """Refuses a hosted model call once LLM_DAILY_CALL_LIMIT calls were made today (readiness report M7: nothing capped what the
     model calls could cost). Ollama is self-hosted and free, so not counted. Fails open: if Redis cannot be reached the call goes
     ahead (with Redis down the queue is down too, so little runs)."""
+    global _refused_on
     limit = settings.llm_daily_call_limit
     if limit <= 0 or provider == "ollama":
         return
+    today = f"{datetime.now(timezone.utc):%Y-%m-%d}"
+    if _refused_on == today:
+        raise LLMDailyLimitReached(f"LLM daily call limit reached ({limit} calls today, LLM_DAILY_CALL_LIMIT)")
     try:
         count = await _count_call()
     except Exception as exc:  # noqa: BLE001
@@ -135,6 +145,7 @@ async def _check_daily_limit(provider: str) -> None:
             await _record_limit_reached(limit)
         except Exception as exc:  # noqa: BLE001 — the refusal stands either way
             logger.warning("could not record the LLM daily limit: %s", exc)
+    _refused_on = today
     raise LLMDailyLimitReached(f"LLM daily call limit reached ({limit} calls today, LLM_DAILY_CALL_LIMIT)")
 
 
@@ -1200,6 +1211,8 @@ class _FallbackLLMClient(LLMClient):
         try:
             return await getattr(self._primary, method_name)(*args, **kwargs)
         except Exception as exc:  # noqa: BLE001 — any primary failure (network, rate limit, bad tool call) falls through
+            if isinstance(exc, LLMDailyLimitReached) and not isinstance(self._fallback, OllamaLLMClient):
+                raise  # a hosted backup shares the same daily budget: it would only be refused too
             logger.warning("%s failed on %s (%s), answering from %s", method_name, type(self._primary).__name__, exc, type(self._fallback).__name__)
             return await getattr(self._fallback, method_name)(*args, **kwargs)
 

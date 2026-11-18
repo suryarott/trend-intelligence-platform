@@ -20,6 +20,7 @@ def day(monkeypatch):
         state["recorded"].append(limit)
 
     monkeypatch.setattr(settings, "llm_daily_call_limit", 3)
+    monkeypatch.setattr(llm, "_refused_on", None)
     monkeypatch.setattr(llm, "_count_call", count)
     monkeypatch.setattr(llm, "_record_limit_reached", record)
     return state
@@ -76,6 +77,61 @@ async def test_a_redis_outage_lets_the_call_through(day, monkeypatch):
 
     monkeypatch.setattr(llm, "_count_call", down)
     assert await _client("gemini", day)._tool_call("t", "", {}, "p", 10) == {"title": "ok"}
+
+
+async def test_after_the_first_refusal_the_counter_is_left_alone_and_a_hosted_backup_is_not_asked(day):
+    """India 2026-11-17: a job looping over thousands of signals took the counter to 52,482 against 2,000, because every refused
+    call (and its refused OpenRouter backup) still added one."""
+    day["count"] = 3
+    for _ in range(100):
+        with pytest.raises(llm.LLMDailyLimitReached):
+            await _client("gemini", day)._tool_call("t", "", {}, "p", 10)
+    assert day["count"] == 4  # one over the limit, then no more counting today
+
+    class Refused:
+        async def classify(self, *args, **kwargs):
+            raise llm.LLMDailyLimitReached("used up")
+
+    class Backup:
+        async def classify(self, *args, **kwargs):
+            pytest.fail("a hosted backup shares the budget and must not be asked")
+
+    with pytest.raises(llm.LLMDailyLimitReached):
+        await llm._FallbackLLMClient(Refused(), Backup()).classify("text", ["a"])
+
+
+async def test_the_brand_launch_check_is_capped_per_run_and_stops_at_the_limit(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.tasks import opportunity
+
+    signals = [SimpleNamespace(mentions_brand_launch=None, ingested_at=None, raw_text=str(i)) for i in range(500)]
+    asked = []
+
+    class Client:
+        async def classify(self, text, *args, **kwargs):
+            asked.append(text)
+            if len(asked) > 5:
+                raise llm.LLMDailyLimitReached("used up")
+            return llm.ClassificationResult(labels=["brand_launch"], confidence=1.0)
+
+    class Db:
+        async def execute(self, _query):
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: signals))
+
+    monkeypatch.setattr(opportunity, "get_llm_client", Client)
+    assert await opportunity._saturation_penalty_input(Db(), SimpleNamespace(id=1)) == 1.0  # the 5 answered, all launches
+    assert len(asked) == 6  # 5 answers, then the refusal ends the loop instead of 494 more refusals
+
+    asked.clear()
+    monkeypatch.setattr(opportunity, "get_llm_client", lambda: SimpleNamespace(classify=lambda *a, **k: _ok(asked, a[0])))
+    await opportunity._saturation_penalty_input(Db(), SimpleNamespace(id=1))
+    assert len(asked) == opportunity.INTENT_CLASSIFICATIONS_PER_TREND
+
+
+async def _ok(asked, text):
+    asked.append(text)
+    return llm.ClassificationResult(labels=[], confidence=1.0)
 
 
 def test_the_alert_wording_is_read_as_a_skipped_paid_call():

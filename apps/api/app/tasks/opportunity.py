@@ -37,7 +37,7 @@ from sqlalchemy import func, select
 from app.config import settings
 from app.db import fresh_worker_session, set_tenant
 from app.jobs import track_job
-from app.llm import BRAND_LAUNCH_TAXONOMY, ExplanationText, get_llm_client
+from app.llm import BRAND_LAUNCH_TAXONOMY, ExplanationText, LLMDailyLimitReached, get_llm_client
 from app.market_trend import opportunity_factor, readings_for, search_keyword
 from app.opportunity_cleanup import expire_orphaned_opportunities
 from app.org_status import active_organization_ids
@@ -55,6 +55,7 @@ from app.models import (
     TrendRelevanceScore,
 )
 from app.scoring_calibration import calibration_value
+from app.tasks.relevance import INTENT_CLASSIFICATIONS_PER_TREND
 from app.worker import celery_app
 
 
@@ -322,15 +323,20 @@ async def _saturation_penalty_input(db, trend: Trend) -> float:
     signals = (await db.execute(select(RawSignal).where(RawSignal.trend_id == trend.id))).scalars().all()
     if not signals:
         return 0.0
-    for signal in signals:
-        if signal.mentions_brand_launch is None:
-            try:
-                result = await get_llm_client().classify(
-                    signal.raw_text, BRAND_LAUNCH_TAXONOMY, multi_label=False, max_labels=1
-                )
-                signal.mentions_brand_launch = "brand_launch" in result.labels
-            except Exception:  # noqa: BLE001 — leave unknown, excluded from the ratio below
-                pass
+    # At most INTENT_CLASSIFICATIONS_PER_TREND a run, newest first, like the purchase-intent check: uncapped, one India trend's
+    # backlog of thousands of scraped signals spent the whole day's model budget here (2026-11-17).
+    unknown = [s for s in signals if s.mentions_brand_launch is None]
+    unknown.sort(key=lambda s: s.ingested_at.timestamp() if s.ingested_at else 0.0, reverse=True)
+    for signal in unknown[:INTENT_CLASSIFICATIONS_PER_TREND]:
+        try:
+            result = await get_llm_client().classify(
+                signal.raw_text, BRAND_LAUNCH_TAXONOMY, multi_label=False, max_labels=1
+            )
+            signal.mentions_brand_launch = "brand_launch" in result.labels
+        except LLMDailyLimitReached:
+            break  # nothing more will be answered today
+        except Exception:  # noqa: BLE001 — leave unknown, excluded from the ratio below
+            pass
     known = [s.mentions_brand_launch for s in signals if s.mentions_brand_launch is not None]
     return (sum(known) / len(known)) if known else 0.0
 
