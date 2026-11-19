@@ -37,6 +37,7 @@ from pydantic import BaseModel
 from sqlalchemy import or_, select
 
 from app.bestsellers import amazon_url, charts_for
+from app.config import settings
 from app.insights import social_readings
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
@@ -44,8 +45,13 @@ from app.models import AmazonListingSnapshot, MarketProductPhrase, Organization,
 
 REFERRAL_FEE = 0.15
 DEFAULT_COST_SHARE = 0.30
-FULFILMENT_BANDS = ((10.0, 3.50), (20.0, 4.50), (50.0, 5.50))  # (price below, estimated fee) for a standard-size item
-FULFILMENT_ABOVE = 7.50
+# (price below, estimated fee) for a standard-size item of about 500 g, in the market's currency: the prices are the server's market's
+# Amazon. Until 2026-11-19 India used the US dollar bands on rupee prices: a Rs 499 item paid a "7.50" fee, so margins were overstated.
+# [ASSUMPTION] India: Amazon.in FBA weight handling plus closing fee, rounded; the owner to check against the current fee card.
+FULFILMENT_BANDS = {
+    "US": ((10.0, 3.50), (20.0, 4.50), (50.0, 5.50), (float("inf"), 7.50)),
+    "IN": ((300.0, 60.0), (500.0, 70.0), (1000.0, 85.0), (float("inf"), 110.0)),
+}
 SNAPSHOT_DAYS = 21  # listings read back
 MIN_GAP_DAYS = 5  # the earlier snapshot must be this much older to measure a change
 LIST_SIZE = 30
@@ -64,8 +70,8 @@ PARTS = {  # part -> the measurements it averages (each a percentile among the c
 }
 
 
-def fulfilment_fee(price: float) -> float:
-    return next((fee for below, fee in FULFILMENT_BANDS if price < below), FULFILMENT_ABOVE)
+def fulfilment_fee(price: float, market: str | None = None) -> float:
+    return next(fee for below, fee in FULFILMENT_BANDS[market or settings.market] if price < below)
 
 
 def unit_margin(price: float, supplier_cost: float) -> float:

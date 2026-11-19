@@ -360,14 +360,12 @@ async def _category_coverage_input(db, trend: Trend, org_id: uuid.UUID, org_cate
 
 
 async def _geography_fit_input(db, trend: Trend, profile: BusinessProfile | None) -> float:
+    # Every trend on this server is built from its own market's data, and the taxonomy holds that one market: asking the model
+    # could only answer it or nothing (and an empty answer was asked again on every run). Set without a model call.
     if trend.geography is None:
-        try:
-            result = await get_llm_client().classify(trend.name, GEOGRAPHY_TAXONOMY, multi_label=True)
-            trend.geography = result.labels or None
-        except Exception:  # noqa: BLE001
-            pass
+        trend.geography = list(GEOGRAPHY_TAXONOMY)
 
-    trend_geo = set(trend.geography or [settings.market])  # §12: the server's market when unknown
+    trend_geo = set(trend.geography)
     client_geo = set((profile.geography if profile else None) or [settings.market])
     # Onboarding's "Global Multi-Region" market: a seller everywhere is in
     # every trend's market.

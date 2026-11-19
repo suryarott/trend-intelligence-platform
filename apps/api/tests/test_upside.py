@@ -17,7 +17,12 @@ from app.tasks.upside_picks import record_upside_picks
 
 @pytest.mark.parametrize("price, fee", [(9.99, 3.50), (10.0, 4.50), (19.99, 4.50), (20.0, 5.50), (49.99, 5.50), (50.0, 7.50), (400.0, 7.50)])
 def test_fulfilment_fee_by_price_band(price, fee):
-    assert upside.fulfilment_fee(price) == fee
+    assert upside.fulfilment_fee(price, "US") == fee
+
+
+def test_india_fees_are_in_rupees_not_the_us_dollar_bands():
+    """A Rs 499 item was charged a "7.50" fulfilment fee (the US band above $50), overstating every India margin."""
+    assert [upside.fulfilment_fee(p, "IN") for p in (199.0, 499.0, 999.0, 2499.0)] == [60.0, 70.0, 85.0, 110.0]
 
 
 def test_unit_margin_is_price_less_referral_fulfilment_and_supplier_cost():
