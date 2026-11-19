@@ -28,10 +28,10 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import numpy as np
-from sqlalchemy import select
+from sqlalchemy import exists, func, select
 
 from app.config import settings
 from app.db import fresh_worker_session, set_tenant
@@ -39,9 +39,11 @@ from app.jobs import track_job
 from app.llm import (
     GEOGRAPHY_TAXONOMY,
     PRICE_BAND_TAXONOMY,
+    INTENT_SAMPLE_SIZE,  # noqa: F401 — read by tests
     PURCHASE_INTENT_TAXONOMY,
     get_embedding_client,
     get_llm_client,
+    newest_sample,
 )
 from app.org_status import active_organization_ids
 from app.models import (
@@ -86,14 +88,16 @@ async def _score_all_orgs() -> dict:
     results, failed = {}, 0
     for org_id in org_ids:
         try:
-            results[org_id] = await _score_org(org_id, active_rule.version, active_rule.params_json)
+            results[org_id] = await _score_org(org_id, active_rule.version, active_rule.params_json, skip_unchanged=True)
         except Exception as exc:  # noqa: BLE001 — one org's failure isolated, per §12's job table
             results[org_id] = {"error": str(exc)}
             failed += 1
     return {"organizations": len(org_ids), "failed": failed, "results": results}
 
 
-async def _score_org(organization_id: str, rules_version: str, params: dict) -> dict:
+async def _score_org(organization_id: str, rules_version: str, params: dict, skip_unchanged: bool = False) -> dict:
+    """skip_unchanged (the scheduled run): trends already scored today that have not changed since are left as they are. The
+    analysis after an upload (app/pipeline.py) scores everything, since a changed profile is not seen here."""
     strength_weights = params["trend_strength"]
     relevance_weights = params["client_relevance"]
     calibration = params.get("calibration")
@@ -118,8 +122,12 @@ async def _score_org(organization_id: str, rules_version: str, params: dict) -> 
             .all()
         )
 
-        scored = 0
+        unchanged = await _unchanged_since_scored_today(db, org_uuid, rules_version) if skip_unchanged else set()
+        scored, skipped = 0, 0
         for trend_id in trend_ids_with_mappings:
+            if trend_id in unchanged:
+                skipped += 1
+                continue
             trend = await db.get(Trend, trend_id)
             if trend is None or trend.status == "merged":
                 continue
@@ -142,7 +150,26 @@ async def _score_org(organization_id: str, rules_version: str, params: dict) -> 
             scored += 1
 
         await db.commit()
-        return {"scored": scored, "scoring_rules_version": rules_version}
+        return {"scored": scored, "unchanged": skipped, "scoring_rules_version": rules_version}
+
+
+async def _unchanged_since_scored_today(db, org_uuid: uuid.UUID, rules_version: str) -> set:
+    """Trends scored for this organization today (UTC) with these rules, with no signal and no product match newer than that score.
+    They are scored again the next day (persistence and recency move by the day) or as soon as a signal or a match arrives."""
+    last = (
+        select(TrendRelevanceScore.trend_id, func.max(TrendRelevanceScore.computed_at).label("at"))
+        .where(TrendRelevanceScore.organization_id == org_uuid, TrendRelevanceScore.scoring_rules_version == rules_version)
+        .group_by(TrendRelevanceScore.trend_id)
+        .subquery()
+    )
+    newer_signal = exists().where(RawSignal.trend_id == last.c.trend_id, RawSignal.ingested_at > last.c.at)
+    newer_match = exists().where(
+        TrendProductMapping.trend_id == last.c.trend_id,
+        TrendProductMapping.organization_id == org_uuid,
+        TrendProductMapping.created_at > last.c.at,
+    )
+    today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    return set((await db.execute(select(last.c.trend_id).where(last.c.at >= today, ~newer_signal, ~newer_match))).scalars().all())
 
 
 # --- TrendStrength (§18) -----------------------------------------------------
@@ -186,11 +213,7 @@ def _persistence_input(trend: Trend, calibration: dict | None = None) -> float:
     return _clamp01(days / calibration_value(calibration, "persistence_days"))
 
 
-# One model call per signal, a few seconds each. A trend can gain hundreds of signals at once (a client's products pulled from Google
-# and social), and classifying them one by one held a client's first analysis for over 20 minutes (2026-10-07). So at most this many
-# unclassified signals are classified per trend per run, newest first, several at a time; the rest on later runs (each answer is kept
-# on its signal). The ratio below is read over every signal classified so far. [ASSUMPTION: 40 a run is plenty for a ratio.]
-INTENT_CLASSIFICATIONS_PER_TREND = 40
+# Several model calls at a time; which signals are asked about: app/llm.py::newest_sample.
 INTENT_CONCURRENCY = 6
 
 
@@ -198,8 +221,7 @@ async def _commercial_intent_input(db, trend: Trend) -> float:
     signals = (await db.execute(select(RawSignal).where(RawSignal.trend_id == trend.id))).scalars().all()
     if not signals:
         return 0.5  # unknown, not "no intent": neutral, like novelty/audience/price
-    unknown = [s for s in signals if s.has_purchase_intent is None]
-    unknown.sort(key=lambda s: s.ingested_at.timestamp() if s.ingested_at else 0.0, reverse=True)
+    sample = newest_sample(signals)
     gate = asyncio.Semaphore(INTENT_CONCURRENCY)
 
     async def classify(signal: RawSignal) -> None:
@@ -212,8 +234,8 @@ async def _commercial_intent_input(db, trend: Trend) -> float:
             except Exception:  # noqa: BLE001 — leave unknown, excluded from the ratio below
                 pass
 
-    await asyncio.gather(*(classify(s) for s in unknown[:INTENT_CLASSIFICATIONS_PER_TREND]))
-    known = [s.has_purchase_intent for s in signals if s.has_purchase_intent is not None]
+    await asyncio.gather(*(classify(s) for s in sample if s.has_purchase_intent is None))
+    known = [s.has_purchase_intent for s in sample if s.has_purchase_intent is not None]
     # Neutral 0.5 when the AI classification failed for every signal (was 0.0,
     # which silently scored an unknown as "no buying intent").
     return (sum(known) / len(known)) if known else 0.5
