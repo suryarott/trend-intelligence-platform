@@ -57,7 +57,8 @@ def test_a_file_proves_it_is_day_first_only_when_it_shows_it():
 def test_units_and_promo_cells():
     assert (parse_units("12"), parse_units("1,200"), parse_units("12.0"), parse_units("0")) == (12, 1200, 12, 0)
     assert parse_units("10,000,000") == 10_000_000
-    for bad in ("-3", "2.5", "abc", "", "10000001", "1e12"):  # past UNITS_MAX the Integer column failed the whole upload
+    assert (parse_units("1,00,000"), parse_units("12,34,567"), parse_units("1,200.0")) == (100_000, 1_234_567, 1200)  # Indian grouping
+    for bad in ("-3", "2.5", "abc", "", "10000001", "1e12", "1,2,3", "12,34,5", "1,2345", "1.2.3,0"):  # groups of three digits  # past UNITS_MAX the Integer column failed the whole upload
         with pytest.raises(ValueError):
             parse_units(bad)
     assert [parse_promo(x) for x in ("", "0", "No", "false", None, "Black Friday", "yes", "1", "TRUE")] == [
