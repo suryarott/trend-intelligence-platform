@@ -28,8 +28,12 @@ const CATEGORY_STYLE: Record<string, { icon: LucideIcon; label: string; tint: st
   outdoor: { icon: Mountain, label: "Outdoor", tint: "from-lime-500/25 to-emerald-500/10 text-lime-300" },
   tech_accessories: { icon: Headphones, label: "Tech Accessories", tint: "from-sky-500/25 to-blue-500/10 text-sky-300" },
   pet_supplies: { icon: PawPrint, label: "Pet Supplies", tint: "from-yellow-500/25 to-amber-500/10 text-yellow-300" },
+  other: { icon: Package, label: "Other", tint: "from-white/10 to-white/[0.02] text-white/50" },
 };
 const FALLBACK = { icon: Package, label: "Uncategorized", tint: "from-white/10 to-white/[0.02] text-white/50" };
+
+/** The categories a product can be given, in the API's order, with their labels. */
+export const CATEGORY_OPTIONS = Object.entries(CATEGORY_STYLE).map(([value, style]) => ({ value, label: style.label }));
 
 export function categoryLabel(category: string | null | undefined): string {
   return (category && CATEGORY_STYLE[category]?.label) || (category ?? FALLBACK.label);

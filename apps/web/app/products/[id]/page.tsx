@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { GlassCard } from "@/components/GlassCard";
 import { StatusBadge, StatusVariant } from "@/components/StatusBadge";
-import { ProductImage, categoryLabel } from "@/components/ProductImage";
+import { CATEGORY_OPTIONS, ProductImage, categoryLabel } from "@/components/ProductImage";
 import { ProductEnrichmentCard } from "@/components/ProductEnrichmentCard";
 import { MarketTrendCard } from "@/components/MarketTrendCard";
 import { PricePositionCard } from "@/components/PricePositionCard";
@@ -37,6 +37,7 @@ import {
   getProductInventory,
   getProductPurchaseRecommendations,
   getProductDemandSignal,
+  updateProduct,
   updateProductInventory,
 } from "@/lib/api";
 
@@ -215,9 +216,13 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                 />
                 <div className="space-y-2">
                   <div className="flex items-center gap-3">
-                    <span className="text-xs font-mono text-teal-400 uppercase tracking-wider">
-                      {categoryLabel(product.category)}
-                    </span>
+                    {session && ["client_admin", "client_manager"].includes(session.role) ? (
+                      <CategoryPicker token={session.accessToken} product={product} onSaved={setProduct} />
+                    ) : (
+                      <span className="text-xs font-mono text-teal-400 uppercase tracking-wider">
+                        {categoryLabel(product.category)}
+                      </span>
+                    )}
                     {product.sku && <span className="text-xs font-mono text-white/60">SKU {product.sku}</span>}
                     <StatusBadge label={product.status} variant={statusVariant(product.status)} />
                   </div>
@@ -556,6 +561,43 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
         )}
       </div>
     </AppShell>
+  );
+}
+
+/** The product's category, which trend matching compares; the seller's own label stays under "Your category". */
+function CategoryPicker({ token, product, onSaved }: { token: string; product: Product; onSaved: (p: Product) => void }) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = async (category: string) => {
+    setSaving(true);
+    setError(null);
+    try {
+      onSaved(await updateProduct(token, product.id, { category }));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not save the category.");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <span className="flex items-center gap-2">
+      <select
+        aria-label="Category"
+        value={product.category ?? ""}
+        disabled={saving}
+        onChange={(e) => save(e.target.value)}
+        className="text-xs font-mono text-teal-400 uppercase tracking-wider bg-white/[0.04] border border-white/[0.1] rounded px-1.5 py-0.5 disabled:opacity-50"
+      >
+        {!product.category && <option value="">Uncategorized</option>}
+        {CATEGORY_OPTIONS.map((c) => (
+          <option key={c.value} value={c.value} className="bg-slate-900 normal-case">
+            {c.label}
+          </option>
+        ))}
+      </select>
+      {saving && <Loader2 className="h-3.5 w-3.5 animate-spin text-white/50" />}
+      {error && <span role="alert" className="text-xs text-rose-300">{error}</span>}
+    </span>
   );
 }
 
