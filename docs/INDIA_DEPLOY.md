@@ -25,8 +25,8 @@ API domain**. Files: `infra/docker-compose.india.yml`, `infra/Caddyfile.with-ind
 
    Deploy it, and add the domain `in.trendintel.org`.
 3. **Sign-in.** The India API uses the same Clerk application as the US (same keys in `.env.in`), so the same sign-in works. The production Clerk
-   instance (`docs/PILOT_RELEASE_CHECKLIST.md` section 2) is still needed before paying clients in either market. Add `https://in.trendintel.org`
-   to the Clerk application's allowed origins.
+   instance (`docs/PILOT_RELEASE_CHECKLIST.md` section 2) is still needed before paying clients in either market. Nothing to add in Clerk for
+   `in.trendintel.org`: the API checks the token itself and the allowed web addresses are the server's CORS setting (`CORS_ALLOWED_ORIGINS_IN`, step 2.3).
 4. **Your admin account on India** (after the deploy). India has its own user list. Run once on the server, with your Clerk email:
    `docker-compose -f docker-compose.aws.yml -f docker-compose.india.yml exec api-in python -m scripts.create_platform_admin you@example.com`
 

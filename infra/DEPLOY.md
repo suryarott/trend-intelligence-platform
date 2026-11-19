@@ -1,7 +1,8 @@
 # Deploying to the app server
 
-One server (EC2) runs every container; the database is RDS. A deploy is: push to `main` (CI must be
-green), then run `infra/deploy.sh` on the server. The web app deploys itself on Vercel when `main` is pushed.
+One server (EC2) runs every container for both markets, the US and India (`docs/INDIA_DEPLOY.md`); the databases are on RDS.
+A deploy is: push to `main` (CI must be green), then run `infra/deploy.sh` on the server, which deploys both copies. The web
+apps deploy themselves on Vercel when `main` is pushed (project 5bvx for the US, mkbi for India).
 
 ## Run it from your own machine
 
@@ -11,17 +12,26 @@ detached and its log is read afterwards. Instance id and region come from `terra
 ```bash
 IID=<instance id>; R=us-east-2
 aws ssm send-command --region $R --instance-ids $IID --document-name AWS-RunShellScript \
-  --parameters 'commands=["systemd-run --unit=deploy-$(date +%s) -p StandardOutput=file:/tmp/deploy.log -p StandardError=file:/tmp/deploy.log bash /home/ec2-user/app/infra/deploy.sh"]'
-# then read the log (repeat until it ends with "== done" or "FAILED"):
+  --parameters 'commands=["systemd-run --unit=deploy-$(date +%s) bash -c \"bash /home/ec2-user/app/infra/deploy.sh > /tmp/deploy.log 2>&1\""]'
+# then read the log (repeat until it ends with "== done", "FAILED" or "CONTAINERS RESTARTING OR DOWN"):
 aws ssm send-command --region $R --instance-ids $IID --document-name AWS-RunShellScript \
   --parameters 'commands=["tail -25 /tmp/deploy.log"]'
 ```
+
+The shell redirect (`>`) starts `/tmp/deploy.log` empty on every run, so the log holds only this deploy. Do not use systemd's
+`-p StandardOutput=file:/tmp/deploy.log` instead: it writes from the start of the existing file without emptying it, so a
+shorter run leaves the end of the previous deploy's log below its own and `tail` shows stale lines.
 
 ## What the script checks
 
 - the compose file parses, then `up -d --build` (the `migrate` service runs migrations before the API starts);
 - migrations exited 0, otherwise it stops and prints the migration log and the previous commit;
-- the API container reports healthy (Docker health check on `/health`);
+- each API (US, and India when `apps/api/.env.in` exists) reports healthy (Docker health check on `/health`), within 3 minutes;
+- every container stays up for 60 seconds: it lists all the project's containers (except the one-off `migrate` ones) with their
+  state and restart count, waits 60 seconds and lists them again. A container that is not `running`, or whose restart count went up,
+  fails the deploy: the script prints `CONTAINERS RESTARTING OR DOWN`, the last 20 log lines of each, and the previous commit.
+  Workers have no health endpoint, so this is what catches a crash-looping worker (2026-11-05: a kombu release crashed every
+  Celery worker while the API stayed healthy);
 - old images are removed (`docker image prune`) and the build cache is capped at 3 GB (`docker buildx prune --keep-storage 3gb`); a full rebuild adds about 2.3 GB of cache, so an age-based rule filled the disk.
 
 It never rolls back by itself. To go back: `git checkout <previous commit>` on the server (the script
@@ -33,20 +43,14 @@ prints it) and run the script again. A migration that already ran is not undone 
 `docker restart` does not re-read `apps/*/.env`. After editing an env file run the script (or
 `docker-compose -f docker-compose.aws.yml --profile tls up -d --force-recreate <service>`).
 
-## Switching the market (US or IN)
+## Two markets on one server
 
-The server serves one market. To switch:
-
-1. Set `MARKET=IN` in `apps/api/.env`, `apps/ingestion-engine/.env` and `apps/forecasting-engine/.env`, and add `IN` to
-   `COMPETITOR_PRICING_MARKETS` in `apps/api/.env`. Run the script (a recreate is needed, see above).
-2. Retire the trends built from the old market's data, dry run first:
-   `docker exec -w /app trend-intelligence-platform-aws-worker-1 celery -A app.worker:celery_app call app.tasks.trend_cleanup.retire_previous_market_trends_task`,
-   read the result in Admin -> Monitoring, then the same with `--kwargs '{"apply": true}'`.
-3. Set `NEXT_PUBLIC_MARKET=IN` in the Vercel project and redeploy the web app.
-
-Clients signing up afterwards get the market's country and currency; existing clients keep theirs. Cached search figures for a
-phrase refresh within a week (the seasonal flag within 25 days). In India TikTok is not collected and the Amazon Best Sellers
-charts are skipped.
+The server runs the US and India side by side (since 2026-10-28). Each market has its own settings files (`apps/*/.env` for the
+US, `apps/*/.env.in` with `MARKET=IN` for India), its own database (`trend_intel`, `trend_intel_in`), its own Redis indexes (US 0-2,
+India 3-5) and its own containers (India's end in `-in`: `api-in`, `worker-in`, `beat-in`, ...). `deploy.sh` adds
+`docker-compose.india.yml` whenever `apps/api/.env.in` exists, so one run deploys, migrates and checks both. The daily budgets
+(the LLM call limit, Apify, DataForSEO) are counted per market. Setup and rollback of the India copy: `docs/INDIA_DEPLOY.md`.
+In India TikTok is not collected and the Amazon Best Sellers charts are skipped.
 
 ## Logs and disk
 
