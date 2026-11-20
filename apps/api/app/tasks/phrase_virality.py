@@ -1,5 +1,5 @@
 """Celery task: compute_phrase_virality — the virality formula (app/phrase_virality.py) for every client search phrase
-(collector_seed_keywords), daily. Buying-language labels are asked of the AI for at most INTENT_PER_PHRASE new signals a phrase a run
+(collector_seed_keywords), daily. Buying-language labels are asked of the AI for a phrase's newest 40 signals only
 (each answer is kept on the signal, as the trend score does), and novelty once every 30 days."""
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app import phrase_virality as pv
 from app.db import fresh_worker_session
 from app.jobs import track_job
-from app.llm import PURCHASE_INTENT_TAXONOMY, get_llm_client
+from app.llm import PURCHASE_INTENT_TAXONOMY, get_llm_client, newest_sample
 from app.insights import _counters_for, hashtag_candidates
 from app.models import CollectorSeedKeyword, KeywordMarketTrend, MarketProductPhrase, PhraseVirality, RawSignal, ScoringRule, SocialHashtagCounter
 from app.virality import growth_by_platform
@@ -22,7 +22,6 @@ from app.scoring_calibration import calibration_value
 from app.worker import celery_app
 
 logger = logging.getLogger(__name__)
-INTENT_PER_PHRASE = 40
 INTENT_CONCURRENCY = 6
 
 
@@ -32,8 +31,8 @@ def compute_phrase_virality_task() -> dict:
 
 
 async def _intent(signals: list[RawSignal]) -> float:
-    """Share of signals with buying language; unlabelled ones (newest first, up to INTENT_PER_PHRASE) are labelled now. 0.5 when none are."""
-    unknown = sorted((s for s in signals if s.has_purchase_intent is None), key=lambda s: s.ingested_at or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+    """Share of buying language in the newest signals (app/llm.py::newest_sample); unlabelled ones are labelled now. 0.5 when none are."""
+    sample = newest_sample(signals)
     gate = asyncio.Semaphore(INTENT_CONCURRENCY)
 
     async def label(signal: RawSignal) -> None:
@@ -44,8 +43,8 @@ async def _intent(signals: list[RawSignal]) -> float:
             except Exception:  # noqa: BLE001 — left unknown, out of the share
                 pass
 
-    await asyncio.gather(*(label(s) for s in unknown[:INTENT_PER_PHRASE]))
-    known = [s.has_purchase_intent for s in signals if s.has_purchase_intent is not None]
+    await asyncio.gather(*(label(s) for s in sample if s.has_purchase_intent is None))
+    known = [s.has_purchase_intent for s in sample if s.has_purchase_intent is not None]
     return sum(known) / len(known) if known else 0.5
 
 

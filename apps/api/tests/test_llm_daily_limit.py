@@ -10,17 +10,21 @@ from app.config import settings
 @pytest.fixture
 def day(monkeypatch):
     """A fake day's counter and a record of the 'limit reached' rows written; limit 3."""
-    state = {"count": 0, "recorded": [], "calls": 0}
+    state = {"count": 0, "recorded": [], "calls": 0, "jobs": {}, "background": 0}
 
-    async def count():
+    async def count(job):
         state["count"] += 1
-        return state["count"]
+        state["jobs"][job] = state["jobs"].get(job, 0) + 1
+        if job in llm.CLIENT_LLM_JOBS:
+            return state["count"], state["jobs"][job], None
+        state["background"] += 1
+        return state["count"], state["jobs"][job], state["background"]
 
     async def record(limit):
         state["recorded"].append(limit)
 
     monkeypatch.setattr(settings, "llm_daily_call_limit", 3)
-    monkeypatch.setattr(llm, "_refused_on", None)
+    monkeypatch.setattr(llm, "_refused_on", {})
     monkeypatch.setattr(llm, "_count_call", count)
     monkeypatch.setattr(llm, "_record_limit_reached", record)
     return state
@@ -126,7 +130,7 @@ async def test_the_brand_launch_check_is_capped_per_run_and_stops_at_the_limit(m
     asked.clear()
     monkeypatch.setattr(opportunity, "get_llm_client", lambda: SimpleNamespace(classify=lambda *a, **k: _ok(asked, a[0])))
     await opportunity._saturation_penalty_input(Db(), SimpleNamespace(id=1))
-    assert len(asked) == opportunity.INTENT_CLASSIFICATIONS_PER_TREND
+    assert len(asked) == 35  # the rest of the newest 40 (app/llm.py::INTENT_SAMPLE_SIZE), none beyond
 
 
 async def _ok(asked, text):

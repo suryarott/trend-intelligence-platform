@@ -49,6 +49,7 @@ from app.outcome_ledger import scored_rows
 from app.outcomes import SETTLE_DAYS, forecast_scorecard, needed_units, recommendation_scorecard
 from app.lookalikes import pick_lookalikes
 from app.market_trend import search_keyword
+from app.pricing_markets import HOME
 from app.product_forecasts import forecast_product, load_inputs, load_search_series, reconcile, sales_coverage, today_utc
 from app.purchase_orders import counted_on_order, open_orders_by_product
 from app.stock import STALE_AFTER_DAYS, stock_age_days
@@ -454,7 +455,7 @@ async def stock_worth(db: AsyncSession, today: date) -> dict:
 
 async def org_currency(db: AsyncSession, organization_id: uuid.UUID) -> str:
     org = await db.get(Organization, organization_id)
-    return org.currency if org is not None and org.currency else "USD"
+    return org.currency if org is not None and org.currency else HOME.currency
 
 
 async def buy_list_for_client(db: AsyncSession, include_all: bool) -> list[dict]:

@@ -66,6 +66,8 @@ from __future__ import annotations
 import re
 import abc
 import asyncio
+import contextlib
+import contextvars
 import functools
 import json
 import logging
@@ -87,17 +89,56 @@ class LLMDailyLimitReached(RuntimeError):
     the way it already does when the model is down."""
 
 
-async def _count_call() -> int:
-    """This call's number today (UTC). Counted in Redis so the API, the worker and beat share one count; the key expires after 2 days."""
+# The job a model call is made for: the Celery task's short name (set by app/worker.py before every task), "explanations" inside
+# score_opportunities (llm_job below), None in the API (a client's own request).
+_llm_job: contextvars.ContextVar[str | None] = contextvars.ContextVar("llm_job", default=None)
+
+
+@contextlib.contextmanager
+def llm_job(name: str | None):
+    token = _llm_job.set(name)
+    try:
+        yield
+    finally:
+        _llm_job.reset(token)
+
+
+# Each job's share of the day's LLM_DAILY_CALL_LIMIT. Before shares, one job could spend the whole day: on 2026-11-18/19 India's
+# relevance and brand-launch checks used all 2,000 calls by 00:35 UTC and US explanations used its 2,000 by noon, so a client's
+# catalogue upload, news tagging and listing copy were refused for the rest of the day.
+LLM_JOB_SHARES = {
+    "score_trend_relevance": 0.5,
+    "score_opportunities": 0.25,  # the brand-launch check; its explanations count as "explanations"
+    "explanations": 0.3,
+}
+LLM_OTHER_JOB_SHARE = 0.15  # each background job not listed above (news tagging, trend detection, virality, ...)
+# Work a client waits on: anything asked over the API (job None: listing copy, an edited product), a catalogue upload, the first
+# analysis after it, and the explanations shown with each opportunity. Only these may use the last LLM_CLIENT_RESERVE of the
+# budget: background jobs together stop before it.
+CLIENT_LLM_JOBS = {None, "parse_catalog_csv", "run_onboarding_pipeline", "explanations"}
+LLM_CLIENT_RESERVE = 0.2
+
+
+def llm_job_share(job: str | None) -> float:
+    return LLM_JOB_SHARES.get(job, 1.0 if job in CLIENT_LLM_JOBS else LLM_OTHER_JOB_SHARE)
+
+
+async def _count_call(job: str | None, delta: int = 1) -> tuple[int, int, int | None]:
+    """Counts this call today (UTC) and returns (all calls, this job's calls, background calls or None for client work). Counted in
+    Redis so the API, the workers and beat share one count: llm_calls:<date> (the total), llm_calls:<date>:<job> (job "api" for API
+    requests) and llm_calls:<date>:background. The keys expire after 2 days. delta -1 takes back a call refused by a share."""
     import redis.asyncio as aioredis
 
-    key = f"llm_calls:{datetime.now(timezone.utc):%Y-%m-%d}"
+    day = f"llm_calls:{datetime.now(timezone.utc):%Y-%m-%d}"
+    keys = [day, f"{day}:{job or 'api'}"] + ([] if job in CLIENT_LLM_JOBS else [f"{day}:background"])
     client = aioredis.from_url(settings.redis_url)
     try:
-        count = await client.incr(key)
-        if count == 1:
-            await client.expire(key, 2 * 86400)
-        return count
+        pipe = client.pipeline(transaction=False)
+        for key in keys:
+            pipe.incrby(key, delta)
+            pipe.expire(key, 2 * 86400)
+        counts = (await pipe.execute())[::2]
+        return counts[0], counts[1], counts[2] if len(counts) > 2 else None
     finally:
         await client.aclose()
 
@@ -116,37 +157,56 @@ async def _record_limit_reached(limit: int) -> None:
         await db.commit()
 
 
-# The UTC day this process was last refused. Once refused, every later call that day is refused here without touching Redis:
-# before this, each refused call still added one to the counter, so a job looping over thousands of signals (score_opportunities'
-# brand-launch check on India, 2026-11-17) took the count to 52,482 against a limit of 2,000, and every refusal cost a Redis round trip.
-_refused_on: str | None = None
+# What this process was refused today: "*" (the whole limit), "background", or a job name -> the UTC day. Once refused, every later
+# call of that kind that day is refused here without touching Redis: before this, each refused call still added one to the counter,
+# so a job looping over thousands of signals (score_opportunities' brand-launch check on India, 2026-11-17) took the count to 52,482
+# against a limit of 2,000, and every refusal cost a Redis round trip. A refused call still counts once per process and kind.
+_refused_on: dict[str, str] = {}
 
 
 async def _check_daily_limit(provider: str) -> None:
     """Refuses a hosted model call once LLM_DAILY_CALL_LIMIT calls were made today (readiness report M7: nothing capped what the
-    model calls could cost). Ollama is self-hosted and free, so not counted. Fails open: if Redis cannot be reached the call goes
+    model calls could cost), once the job making it used its share (LLM_JOB_SHARES), or, for background work, once only the
+    client reserve is left. Ollama is self-hosted and free, so not counted. Fails open: if Redis cannot be reached the call goes
     ahead (with Redis down the queue is down too, so little runs)."""
-    global _refused_on
     limit = settings.llm_daily_call_limit
     if limit <= 0 or provider == "ollama":
         return
+    job = _llm_job.get()
+    client = job in CLIENT_LLM_JOBS
+    kinds = {"*": "the daily limit", f"job:{job}": f"the share of {job or 'API requests'}"}
+    if not client:
+        kinds["background"] = "the background share"
     today = f"{datetime.now(timezone.utc):%Y-%m-%d}"
-    if _refused_on == today:
-        raise LLMDailyLimitReached(f"LLM daily call limit reached ({limit} calls today, LLM_DAILY_CALL_LIMIT)")
+    for kind, what in kinds.items():
+        if _refused_on.get(kind) == today:
+            raise LLMDailyLimitReached(f"LLM calls refused: {what} of LLM_DAILY_CALL_LIMIT ({limit}) is used up today")
     try:
-        count = await _count_call()
+        total, job_count, background = await _count_call(job)
     except Exception as exc:  # noqa: BLE001
         logger.warning("LLM daily call count unavailable (%s); the call goes ahead", exc)
         return
-    if count <= limit:
+    if total > limit:
+        refused = "*"
+        if total == limit + 1:  # the first refused call today: tell the admins once
+            try:
+                await _record_limit_reached(limit)
+            except Exception as exc:  # noqa: BLE001 — the refusal stands either way
+                logger.warning("could not record the LLM daily limit: %s", exc)
+    elif job_count > limit * llm_job_share(job):
+        refused = f"job:{job}"
+    elif background is not None and background > limit * (1 - LLM_CLIENT_RESERVE):
+        refused = "background"
+    else:
         return
-    if count == limit + 1:  # the first refused call today: tell the admins once
+    if refused != "*":  # not made, so not counted: the total stays what was really spent
+        logger.info("LLM calls for %s refused for the rest of %s: %s used up", job or "API requests", today, kinds[refused])
         try:
-            await _record_limit_reached(limit)
-        except Exception as exc:  # noqa: BLE001 — the refusal stands either way
-            logger.warning("could not record the LLM daily limit: %s", exc)
-    _refused_on = today
-    raise LLMDailyLimitReached(f"LLM daily call limit reached ({limit} calls today, LLM_DAILY_CALL_LIMIT)")
+            await _count_call(job, -1)
+        except Exception:  # noqa: BLE001 — one call over-counted at worst
+            pass
+    _refused_on[refused] = today
+    raise LLMDailyLimitReached(f"LLM calls refused: {kinds[refused]} of LLM_DAILY_CALL_LIMIT ({limit}) is used up today")
 
 
 def _archived(provider: str):
@@ -160,7 +220,9 @@ def _archived(provider: str):
         async def wrapper(self, name, description, parameters, prompt, max_tokens):
             await _check_daily_limit(provider)
             started = time.monotonic()
-            record = {"provider": provider, "model": self._model, "call": name, "prompt": prompt, "max_tokens": max_tokens}
+            # market and job: US and India share the archive prefixes, so these say whose call it was and what for.
+            record = {"provider": provider, "model": self._model, "call": name, "prompt": prompt, "max_tokens": max_tokens,
+                      "market": settings.market, "job": _llm_job.get()}
             try:
                 answer = await call(self, name, description, parameters, prompt, max_tokens)
             except Exception as exc:  # noqa: BLE001 — saved, then raised as before
@@ -272,6 +334,18 @@ GEOGRAPHY_TAXONOMY = [settings.market]  # the market this server collects for
 # §18's commercial_intent — classified per raw_signal, cached on the row
 # (see app/tasks/relevance.py) since it never changes for a given signal.
 PURCHASE_INTENT_TAXONOMY = ["purchase_intent", "informational"]
+
+# One model call per signal, a few seconds each. A share of buying (or brand-launch) language is read over a trend's newest
+# INTENT_SAMPLE_SIZE signals only, and only those are sent to the model, several at a time; each answer is kept on its signal.
+# Before 2026-11-19 every signal was eventually classified, 40 a trend a run: trends with thousands of scraped signals asked the
+# model 40 times every 2 hours, about 3,000 of the 4,000 calls both markets made on 2026-11-18. [ASSUMPTION: 40 is plenty for a ratio.]
+INTENT_SAMPLE_SIZE = 40
+
+
+def newest_sample(signals: list) -> list:
+    """The newest INTENT_SAMPLE_SIZE signals (undated ones last), which a share of buying or brand-launch language is read over."""
+    return sorted(signals, key=lambda s: s.ingested_at.timestamp() if s.ingested_at else 0.0, reverse=True)[:INTENT_SAMPLE_SIZE]
+
 
 # §20's saturation_penalty proxy — same per-signal cached pattern as
 # PURCHASE_INTENT_TAXONOMY above, classified by app/tasks/opportunity.py.

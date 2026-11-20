@@ -29,6 +29,8 @@ this file's own logic.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import uuid
 from datetime import datetime, timezone
 
@@ -37,7 +39,7 @@ from sqlalchemy import func, select
 from app.config import settings
 from app.db import fresh_worker_session, set_tenant
 from app.jobs import track_job
-from app.llm import BRAND_LAUNCH_TAXONOMY, ExplanationText, LLMDailyLimitReached, get_llm_client
+from app.llm import BRAND_LAUNCH_TAXONOMY, ExplanationText, LLMDailyLimitReached, get_llm_client, llm_job, newest_sample
 from app.market_trend import opportunity_factor, readings_for, search_keyword
 from app.opportunity_cleanup import expire_orphaned_opportunities
 from app.org_status import active_organization_ids
@@ -55,7 +57,6 @@ from app.models import (
     TrendRelevanceScore,
 )
 from app.scoring_calibration import calibration_value
-from app.tasks.relevance import INTENT_CLASSIFICATIONS_PER_TREND
 from app.worker import celery_app
 
 
@@ -323,11 +324,10 @@ async def _saturation_penalty_input(db, trend: Trend) -> float:
     signals = (await db.execute(select(RawSignal).where(RawSignal.trend_id == trend.id))).scalars().all()
     if not signals:
         return 0.0
-    # At most INTENT_CLASSIFICATIONS_PER_TREND a run, newest first, like the purchase-intent check: uncapped, one India trend's
-    # backlog of thousands of scraped signals spent the whole day's model budget here (2026-11-17).
-    unknown = [s for s in signals if s.mentions_brand_launch is None]
-    unknown.sort(key=lambda s: s.ingested_at.timestamp() if s.ingested_at else 0.0, reverse=True)
-    for signal in unknown[:INTENT_CLASSIFICATIONS_PER_TREND]:
+    # Read over the newest signals only, like the purchase-intent check: uncapped, one India trend's backlog of thousands of
+    # scraped signals spent the whole day's model budget here (2026-11-17).
+    sample = newest_sample(signals)
+    for signal in [s for s in sample if s.mentions_brand_launch is None]:
         try:
             result = await get_llm_client().classify(
                 signal.raw_text, BRAND_LAUNCH_TAXONOMY, multi_label=False, max_labels=1
@@ -337,7 +337,7 @@ async def _saturation_penalty_input(db, trend: Trend) -> float:
             break  # nothing more will be answered today
         except Exception:  # noqa: BLE001 — leave unknown, excluded from the ratio below
             pass
-    known = [s.mentions_brand_launch for s in signals if s.mentions_brand_launch is not None]
+    known = [s.mentions_brand_launch for s in sample if s.mentions_brand_launch is not None]
     return (sum(known) / len(known)) if known else 0.0
 
 
@@ -434,14 +434,27 @@ async def _write_recommendation(
         "sample_signals": [s.raw_text for s in sample_signals],
     }
 
+    # The same facts (sample signals aside) as the stored explanation: keep its text. Before 2026-11-19 every explanation was written
+    # again every 2 hours, unchanged: about 1,500 model calls a day for the US clients' 126 opportunities.
+    evidence_key = hashlib.sha256(
+        json.dumps({k: v for k, v in evidence.items() if k != "sample_signals"}, sort_keys=True, default=str).encode()
+    ).hexdigest()[:16]
+    existing = await db.scalar(select(Recommendation).where(Recommendation.opportunity_id == opportunity_row.id))
+    if existing is not None and (existing.explanation_json or {}).get("evidence_key") == evidence_key:
+        existing.explanation_json = {**existing.explanation_json, "affected_products": affected_products, "confidence": confidence}
+        return
+
+    written = True
     try:
-        explanation_text = await get_llm_client().generate_explanation(evidence)
+        with llm_job("explanations"):  # client-facing: its own share, and it may use the client reserve (app/llm.py)
+            explanation_text = await get_llm_client().generate_explanation(evidence)
     except Exception:  # noqa: BLE001 — a recommendation with a generic explanation beats no recommendation at all
         explanation_text = ExplanationText(
             why_matched=f"Matched via {trend.source_count} source(s) reporting this trend.",
             risks=["Explanation generation unavailable this cycle — review the evidence manually before acting."],
             suggested_next_step="Review the underlying signals before proceeding.",
         )
+        written = False  # no evidence_key: written again next run
 
     explanation_json = {
         "why_matched": explanation_text.why_matched,
@@ -452,8 +465,9 @@ async def _write_recommendation(
         "risks": explanation_text.risks,
         "suggested_next_step": explanation_text.suggested_next_step,
     }
+    if written:
+        explanation_json["evidence_key"] = evidence_key
 
-    existing = await db.scalar(select(Recommendation).where(Recommendation.opportunity_id == opportunity_row.id))
     if existing is not None:
         existing.explanation_json = explanation_json
         existing.evidence_refs = [s.id for s in sample_signals]

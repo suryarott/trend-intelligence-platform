@@ -6,7 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/alerts" }));
 vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
 vi.mock("@/components/AppShell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
-vi.mock("@/lib/session", () => ({ useRequireSession: () => ({ session: { accessToken: "tok", organizationId: "o", role: "client_admin" }, ready: true }) }));
+// One session object, as the real hook keeps it in state. A new object on every render re-ran the page's load effect (it depends
+// on the session) on every keystroke: 36 typed characters meant 36 refetches and re-renders, and under load the first test ran
+// past its 5-second limit.
+const auth = vi.hoisted(() => ({ session: { accessToken: "tok", organizationId: "o", role: "client_admin" }, ready: true }));
+vi.mock("@/lib/session", () => ({ useRequireSession: () => auth }));
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return { ...actual, listAlertRules: vi.fn(), listAlertHistory: vi.fn(), createAlertRule: vi.fn(), updateAlertRule: vi.fn(), deleteAlertRule: vi.fn() };
@@ -42,6 +46,7 @@ describe("creating an alert rule", () => {
     expect(body.rule_json).toEqual({ metric: "opportunity", operator: ">=", threshold: 70 });
     expect(body.rule_json).not.toHaveProperty("min_opportunity");
     expect(body.webhook_url).toBe("https://hooks.example.com/abc");
+    expect(listAlertRules).toHaveBeenCalledTimes(1); // typing does not reload the page
   });
 
   it("includes the category only when one is typed", async () => {

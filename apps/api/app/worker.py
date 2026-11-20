@@ -1,5 +1,6 @@
 from celery import Celery
 from celery.schedules import crontab
+from celery.signals import task_prerun
 
 from app.config import settings
 
@@ -17,6 +18,15 @@ celery_app.conf.update(
     enable_utc=True,
     broker_connection_retry_on_startup=True,
 )
+
+
+@task_prerun.connect
+def _name_the_llm_job(task=None, **_kwargs) -> None:
+    """Each model call counts against its task's share of the daily budget (app/llm.py::LLM_JOB_SHARES): "...relevance.
+    score_trend_relevance_task" -> "score_trend_relevance". Set in the task's thread, so the asyncio.run inside inherits it."""
+    from app.llm import _llm_job
+
+    _llm_job.set(task.name.rsplit(".", 1)[-1].removesuffix("_task") if task is not None else None)
 
 # --- periodic schedule (Celery Beat) --------------------------------------
 #

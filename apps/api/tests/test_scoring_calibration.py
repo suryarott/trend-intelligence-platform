@@ -72,9 +72,10 @@ async def test_commercial_intent_is_neutral_when_the_ai_fails(admin_conn, make_t
         assert await _commercial_intent_input(db, trend) == pytest.approx(2 / 3)
 
 
-async def test_a_trend_with_hundreds_of_unclassified_signals_is_classified_a_bounded_batch_at_a_time_newest_first(admin_conn, make_trend, monkeypatch):
+async def test_buying_intent_is_read_over_the_newest_signals_and_older_ones_are_never_asked_about(admin_conn, make_trend, monkeypatch):
     """One model call per signal, one after another, held a client's first analysis for 20+ minutes when a trend gained ~340 signals
-    at once. Now at most INTENT_CLASSIFICATIONS_PER_TREND per run, several at a time, newest first; the answers are kept for the next run."""
+    at once; later, classifying every old signal 40 a run spent most of the daily model budget (2026-11-18). Now only the newest
+    INTENT_SAMPLE_SIZE are asked about, several at a time, and each answer is kept."""
     import asyncio
 
     asked, in_flight, peak = [], [0], [0]
@@ -100,17 +101,21 @@ async def test_a_trend_with_hundreds_of_unclassified_signals_is_classified_a_bou
         trend = await db.get(Trend, trend_id)
         share = await _commercial_intent_input(db, trend)
         await db.commit()
-    limit = relevance.INTENT_CLASSIFICATIONS_PER_TREND
+    limit = relevance.INTENT_SAMPLE_SIZE
     assert len(asked) == limit == 40 and 1 < peak[0] <= relevance.INTENT_CONCURRENCY
     assert set(asked) == {f"signal-{i}" for i in range(60, 100)}  # the newest 40
-    assert share == pytest.approx(0.5)  # the ratio is read over what has been classified
-    # the next run continues with the next newest 40, and never asks again about one it has answered
+    assert share == pytest.approx(0.5)  # the ratio is read over the newest 40
+    # the next run asks nothing (the 60 older signals never), and a new signal is asked about alone
     asked.clear()
+    await admin_conn.execute(
+        "INSERT INTO raw_signals (source, external_id, raw_text, trend_id, ingested_at) VALUES ('test', $1, 'signal-100', $2, $3)",
+        f"test-{uuid.uuid4()}", trend_id, now,
+    )
     async with fresh_worker_session() as db:
         trend = await db.get(Trend, trend_id)
         await _commercial_intent_input(db, trend)
         await db.commit()
-    assert set(asked) == {f"signal-{i}" for i in range(20, 60)}
+    assert asked == ["signal-100"]
 
 
 async def test_v3_1_is_an_inactive_draft_that_only_adds_calibration_and_lead_time_awareness(admin_conn):

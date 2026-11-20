@@ -78,7 +78,8 @@ def usable_offers(offers: list[dict]) -> tuple[list[dict], list[dict], str | Non
     The market's currency is the most common one among the offers."""
     currencies = Counter(o["currency"] for o in offers if o.get("currency"))
     currency = currencies.most_common(1)[0][0] if currencies else None
-    same = [o for o in offers if o.get("currency") == currency and o.get("price")] if currency else []
+    # A price of zero or below is a parsing slip, not an offer: a band of only negative prices kept nothing and crashed summarize().
+    same = [o for o in offers if o.get("currency") == currency and (o.get("price") or 0) > 0] if currency else []
     if not same:
         return [], [], currency
     median_all = statistics.median(o["price"] for o in same)
@@ -92,7 +93,7 @@ def summarize(offers: list[dict], own_price: float | None = None, own_currency: 
     {...}, "own": {...} | None, "own_note": "no_price" | "currency_mismatch" | None}."""
     same, kept, currency = usable_offers(offers)
     base = {"offers_total": len(offers), "currency": currency}
-    if len(same) < MIN_OFFERS:
+    if len(same) < MIN_OFFERS or not kept:
         return {"state": "insufficient", **base}
 
     prices = sorted(o["price"] for o in kept)

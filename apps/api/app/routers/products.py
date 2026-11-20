@@ -21,7 +21,7 @@ from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.connectors.dataforseo_merchant import MerchantAPI, MerchantNotConfiguredError
 from app.db import get_db
-from app.llm import get_llm_client
+from app.llm import CATEGORY_TAXONOMY, get_llm_client
 from app.models import (
     CatalogUpload,
     KeywordMarketTrend,
@@ -122,6 +122,15 @@ class ProductUpdateRequest(BaseModel):
     @classmethod
     def _image_url(cls, v):
         return clean_image_url(v)
+
+    @field_validator("category")
+    @classmethod
+    def _category(cls, v):
+        """One of the fixed categories trend matching compares (was any string: a typo matched nothing). The seller's own label
+        is kept apart, in attributes.client_category."""
+        if v is not None and v not in CATEGORY_TAXONOMY:
+            raise ValueError(f"category must be one of: {', '.join(CATEGORY_TAXONOMY)}")
+        return v
 
 
 class CatalogUploadResponse(BaseModel):

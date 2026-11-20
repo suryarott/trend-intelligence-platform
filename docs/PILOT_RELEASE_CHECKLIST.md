@@ -43,6 +43,25 @@ box shows "Development mode"). Clerk caps a development instance at 100 users an
 6. Sign-in identities are per instance, so accounts made on the development instance do not carry over: those users sign
    up again on production. Today that is only the team's own test accounts.
 
+**Steps 4 and 5 as one script (prepared 2026-11-19, not run).** Once steps 1 to 3 are done, the owner hands over the
+`pk_live_…` key, the `sk_live_…` key, the issuer (the production Frontend API URL, e.g. `https://clerk.trendintel.org`) and a
+Vercel token, and Claude runs, from its own machine:
+
+```bash
+CLERK_PK=pk_live_... CLERK_SK=sk_live_... CLERK_ISSUER=https://clerk.trendintel.org VERCEL_TOKEN=... \
+  bash infra/clerk_production_switch.sh
+```
+
+It (1) checks the issuer publishes its signing keys; (2) on the server sets `CLERK_SECRET_KEY` and `CLERK_ISSUER` in
+`apps/api/.env` (US) and `apps/api/.env.in` (India), keeping each old file as `*.before-clerk-live`; (3) runs `infra/deploy.sh`
+and waits for `== done`; (4) sets `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` for Production in the Vercel projects
+`trend-intelligence-platform-5bvx` (US) and `-mkbi` (India) and redeploys each; (5) checks both APIs' `/health` and that both sign-in
+pages serve the live key. Add `VERCEL_TEAM_ID=…` when the projects belong to a team; override `VERCEL_PROJECTS` if the names differ.
+Then by hand, in a private window on app.trendintel.org and in.trendintel.org: no "Development mode" on the sign-in box, sign up,
+sign in by email and Google, the workspace loads; recreate the platform admin accounts (the script prints the two commands).
+The secret key passes through an SSM command, so it stays in that command's history in the AWS account for 30 days.
+Rollback: copy the `*.before-clerk-live` files back and deploy; put the development keys back in Vercel and redeploy.
+
 ## 3. Owner decisions that shape the first weeks
 
 - Pilot categories and brands: the collectors now follow the industries each client picks at onboarding, so this is

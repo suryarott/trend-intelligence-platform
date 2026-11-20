@@ -165,3 +165,11 @@ def test_median_change_needs_an_earlier_reading_inside_the_window():
     assert pp.median_change(history, 90)["since"] == (now - timedelta(days=80)).date().isoformat()
     assert pp.median_change(history[-1:], 30) is None
     assert pp.median_change([(now - timedelta(days=40), 100.0), (now, 90.0)], 30) is None
+
+
+def test_offers_priced_at_zero_or_below_are_not_part_of_the_band():
+    """All-negative prices (a parsing slip) kept no offer after the outlier rule and summarize() crashed on min() of nothing."""
+    offer = lambda price, seller: {"price": price, "currency": "USD", "seller": seller, "title": "bat"}  # noqa: E731
+    assert pp.summarize([offer(-10, "a"), offer(-12, "b"), offer(-15, "c")])["state"] == "insufficient"
+    mixed = pp.summarize([offer(-10, "a"), offer(0, "z"), offer(20, "b"), offer(22, "c"), offer(25, "d")], own_price=21)
+    assert mixed["state"] == "ready" and mixed["market"]["min"] == 20 and mixed["market"]["offers_used"] == 3

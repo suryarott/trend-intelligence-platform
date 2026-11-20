@@ -99,19 +99,26 @@ NUMBER_MAX = Decimal(99_999_999)
 LEAD_TIME_MAX_DAYS = 730
 
 
+# Thousands groups: 1,200,000, or the Indian lakh grouping 1,00,000 / 12,34,567. "1,2,3" is neither (it was read as 123).
+_COMMA_GROUPED = re.compile(r"-?(\d{1,3}(,\d{3})+|\d{1,2}(,\d{2})+,\d{3})")
+_DOT_GROUPED = re.compile(r"-?\d{1,3}(\.\d{3})+")
+
+
 def _plain_number(raw: str) -> str:
-    """"1,200" -> 1200, "89,50" -> 89.50, "1.200,50" -> 1200.50, "1,200,000" -> 1200000: a comma followed by
-    one or two digits at the end is a decimal mark; a comma before exactly three digits is a thousands separator.
+    """"1,200" -> 1200, "89,50" -> 89.50, "1.200,50" -> 1200.50, "1,200,000" -> 1200000, "1,00,000" -> 100000: a comma
+    followed by one or two digits at the end is a decimal mark; otherwise the separators must group the digits in threes (or
+    the Indian way), else the text comes back as it is, which no caller reads as a number ("1,2,3").
     Currency signs and codes go first: "$12", "\u20b91,299", "Rs. 1,299", "1299 INR"."""
     text = _CURRENCY_WORD.sub("", re.sub(r"[\s$\u20ac\u00a3\u20b9]", "", raw))
     if "," not in text:
         return text
     head, _, tail = text.rpartition(",")
     if "." in text and text.rfind(",") > text.rfind("."):  # 1.200,50: dots are thousands separators
-        return head.replace(".", "").replace(",", "") + "." + tail
+        return head.replace(".", "") + "." + tail if _DOT_GROUPED.fullmatch(head) else text
     if "." not in text and len(tail) in (1, 2) and "," not in head:  # 89,50 / 12,5: decimal comma
         return head + "." + tail
-    return text.replace(",", "")
+    integer, dot, fraction = text.partition(".")
+    return integer.replace(",", "") + dot + fraction if _COMMA_GROUPED.fullmatch(integer) else text
 
 
 def _number(value, label: str) -> Decimal | None:
