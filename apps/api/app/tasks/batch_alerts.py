@@ -18,7 +18,7 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -110,8 +110,17 @@ async def _check() -> dict:
                 select(JobRun.job_name, func.max(JobRun.started_at)).where(JobRun.started_at >= now - timedelta(days=30)).group_by(JobRun.job_name)
             )).all()
         }
+        # Every alert still open, however old, as well as the recent ones: an open alert first seen over HISTORY_DAYS ago was left
+        # out, so the job's next failure added a second open row for the same key and the unique index failed the whole check,
+        # every 10 minutes from 2026-11-16 (US) and 11-18 (India) until 11-20: no alert was sent or closed meanwhile.
         history = (await db.execute(
-            select(AdminAlert).where(AdminAlert.kind != "daily_summary", AdminAlert.first_seen_at >= now - timedelta(days=HISTORY_DAYS))
+            select(AdminAlert).where(
+                AdminAlert.kind != "daily_summary",
+                or_(
+                    AdminAlert.first_seen_at >= now - timedelta(days=HISTORY_DAYS),
+                    and_(AdminAlert.acknowledged_at.is_(None), AdminAlert.resolved_at.is_(None)),
+                ),
+            )
         )).scalars().all()
         handled_until: dict[str, datetime] = {}  # alert_key -> the newest run already reported under it
         for a in history:
