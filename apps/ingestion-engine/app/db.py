@@ -385,15 +385,17 @@ async def insert_raw_signals(rows: list[dict]) -> int:
 
 async def _insert_snapshot_rows(table: Table, rows: list[dict], conflict_columns: list[str]) -> int:
     """Idempotent bulk insert for the weekly snapshot tables: a second run on the same day (a retry)
-    adds nothing. Returns the number of rows actually inserted."""
+    adds nothing. Returns the number of rows actually inserted. A table keyed by its own columns (amazon_related_searches)
+    has no id: asking for one failed every Amazon snapshot run from 2026-11-09 to 11-20, after the listings were saved."""
     if not rows:
         return 0
+    has_id = "id" in table.c
     async with session() as db:
         stmt = (
             pg_insert(table)
-            .values([{**r, "id": uuid.uuid4()} for r in rows])
+            .values([{**r, "id": uuid.uuid4()} if has_id else r for r in rows])
             .on_conflict_do_nothing(index_elements=conflict_columns)
-            .returning(table.c.id)
+            .returning(table.c.id if has_id else table.c[conflict_columns[0]])
         )
         inserted = len((await db.execute(stmt)).all())
         await db.commit()
