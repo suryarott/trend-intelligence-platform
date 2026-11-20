@@ -158,6 +158,21 @@ async def test_a_failing_job_gets_one_open_alert_that_grows_and_one_email_and_cl
     assert alert["resolved_at"] is not None  # it closed itself
 
 
+async def test_an_alert_open_for_longer_than_the_history_window_still_grows_instead_of_crashing_the_check(admin_conn, job, sent):
+    """2026-11-16 to 11-20: an alert opened over HISTORY_DAYS ago was not loaded, so the next failure inserted a second open row for the
+    same key, the unique index refused it, and every check crashed (no alert sent or closed in either market)."""
+    await add_run(admin_conn, job, "failed", minutes_ago=30, error=TRACEBACK)
+    await tasks._check()
+    days = tasks.HISTORY_DAYS + 3
+    await admin_conn.execute(
+        "UPDATE admin_alerts SET first_seen_at = now() - make_interval(days => $2), last_seen_at = now() - make_interval(mins => 30) "
+        "WHERE job_name = $1", job, days)
+    await add_run(admin_conn, job, "failed", minutes_ago=5, error=TRACEBACK)
+    await tasks._check()
+    (alert,) = await alerts_for(admin_conn, job)
+    assert alert["count"] == 2 and alert["resolved_at"] is None
+
+
 async def test_an_acknowledged_alert_does_not_come_back_for_the_same_runs_but_a_new_failure_opens_a_new_one(admin_conn, job, sent):
     await add_run(admin_conn, job, "failed", minutes_ago=30, error=TRACEBACK)
     await tasks._check()
