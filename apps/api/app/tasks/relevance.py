@@ -10,11 +10,11 @@ scores (trend, org) pairs where the org has >=1 trend_product_mapping row
 for that trend — product_semantic_fit has nothing to read otherwise, and
 BR-006 gates the eventual Opportunity the same way.
 
-Every input that needs an LLM call (audience inference, geography/price
-classification, purchase-intent classification, novelty) is lazily
-computed once and cached on the row (Trend.audience_embedding/geography/
-price_band, RawSignal.has_purchase_intent) — never recomputed on a later
-run. This is what makes the exit criteria's "fixed inputs reproduce
+Every input that needs an LLM call (audience inference, price
+classification, novelty) is lazily computed once and cached on the row
+(Trend.audience_embedding/price_band/novelty_score) — never recomputed on a
+later run. Buying intent is read by rules (app/intent_rules.py), and a
+trend's geography is the server's market: no model call for either. This is what makes the exit criteria's "fixed inputs reproduce
 identical scores" hold: once every input is cached, re-running this job
 against unchanged data is pure deterministic arithmetic, no LLM calls at
 all on the second run.
@@ -35,12 +35,12 @@ from sqlalchemy import exists, func, select
 
 from app.config import settings
 from app.db import fresh_worker_session, set_tenant
+from app.intent_rules import purchase_intent
 from app.jobs import track_job
 from app.llm import (
     GEOGRAPHY_TAXONOMY,
     PRICE_BAND_TAXONOMY,
     INTENT_SAMPLE_SIZE,  # noqa: F401 — read by tests
-    PURCHASE_INTENT_TAXONOMY,
     get_embedding_client,
     get_llm_client,
     newest_sample,
@@ -213,32 +213,14 @@ def _persistence_input(trend: Trend, calibration: dict | None = None) -> float:
     return _clamp01(days / calibration_value(calibration, "persistence_days"))
 
 
-# Several model calls at a time; which signals are asked about: app/llm.py::newest_sample.
-INTENT_CONCURRENCY = 6
-
-
 async def _commercial_intent_input(db, trend: Trend) -> float:
     signals = (await db.execute(select(RawSignal).where(RawSignal.trend_id == trend.id))).scalars().all()
     if not signals:
         return 0.5  # unknown, not "no intent": neutral, like novelty/audience/price
     sample = newest_sample(signals)
-    gate = asyncio.Semaphore(INTENT_CONCURRENCY)
-
-    async def classify(signal: RawSignal) -> None:
-        async with gate:
-            try:
-                result = await get_llm_client().classify(
-                    signal.raw_text, PURCHASE_INTENT_TAXONOMY, multi_label=False, max_labels=1
-                )
-                signal.has_purchase_intent = "purchase_intent" in result.labels
-            except Exception:  # noqa: BLE001 — leave unknown, excluded from the ratio below
-                pass
-
-    await asyncio.gather(*(classify(s) for s in sample if s.has_purchase_intent is None))
-    known = [s.has_purchase_intent for s in sample if s.has_purchase_intent is not None]
-    # Neutral 0.5 when the AI classification failed for every signal (was 0.0,
-    # which silently scored an unknown as "no buying intent").
-    return (sum(known) / len(known)) if known else 0.5
+    for signal in sample:  # by rules, no model call (app/intent_rules.py); kept on the signal as before
+        signal.has_purchase_intent = purchase_intent(signal.source, signal.raw_text)
+    return sum(s.has_purchase_intent for s in sample) / len(sample)
 
 
 async def _novelty_input(trend: Trend) -> float:

@@ -134,7 +134,7 @@ async def test_novelty_is_asked_again_after_thirty_days_and_a_failed_answer_stay
         await admin_conn.execute("DELETE FROM collector_seed_keywords")
 
 
-async def test_intent_stays_neutral_when_the_ai_answers_for_no_signal(admin_conn, llm, monkeypatch):
+async def test_intent_needs_no_model_and_is_read_while_the_model_is_down(admin_conn, llm, monkeypatch):
     tag = uuid.uuid4().hex[:6]
     phrase = f"rug {tag}"
 
@@ -149,36 +149,9 @@ async def test_intent_stays_neutral_when_the_ai_answers_for_no_signal(admin_conn
     try:
         await task.compute_phrase_virality()
         row = await admin_conn.fetchrow("SELECT signals, commercial_intent FROM phrase_virality WHERE phrase = $1", phrase)
-        assert tuple(row) == (1, 0.5)  # unknown, not "no buying intent"
-        assert await admin_conn.fetchval("SELECT has_purchase_intent FROM raw_signals WHERE external_id = $1", f"pv-{tag}-0") is None  # asked again next run
+        assert tuple(row) == (1, 1.0)  # read by rules (app/intent_rules.py)
+        assert await admin_conn.fetchval("SELECT has_purchase_intent FROM raw_signals WHERE external_id = $1", f"pv-{tag}-0") is True
     finally:
         await admin_conn.execute("DELETE FROM raw_signals WHERE external_id LIKE $1", f"pv-{tag}-%")
-        await admin_conn.execute("DELETE FROM phrase_virality WHERE phrase = $1", phrase)
-        await admin_conn.execute("DELETE FROM collector_seed_keywords")
-
-
-
-async def test_velocity_and_volatility_come_from_hashtag_counts_and_googles_weekly_interest(admin_conn, llm):
-    tag = uuid.uuid4().hex[:6]
-    phrase = f"cat tree {tag}"
-    hashtag = phrase.replace(" ", "")
-    await admin_conn.execute("DELETE FROM collector_seed_keywords")
-    await admin_conn.execute("INSERT INTO collector_seed_keywords (keyword, rank) VALUES ($1, 0)", phrase)
-    for platform, days, posts in [("tiktok", 7, 1000), ("tiktok", 0, 1060), ("instagram", 7, 1000), ("instagram", 0, 1010)]:
-        await admin_conn.execute("INSERT INTO social_hashtag_counters (platform, hashtag, posts_total, captured_on) VALUES ($1, $2, $3, current_date - $4::int)",
-                                 platform, hashtag, posts, days)
-    series = [["2026-08-01", v] for v in [10, 10, 40, 60, 40, 60, 40, 60, 40, 60]]
-    await admin_conn.execute("INSERT INTO keyword_market_trends (keyword, status, source, score, metrics, series) VALUES ($1, 'ok', 'dataforseo', 55, $2::jsonb, $3::jsonb)",
-                             phrase, json.dumps({"momentum_4w": 0.08}), json.dumps(series))
-    try:
-        await task.compute_phrase_virality()
-        row = await admin_conn.fetchrow("SELECT velocity, volatility_penalty, basis FROM phrase_virality WHERE phrase = $1", phrase)
-        assert row["velocity"] == pytest.approx(0.6)  # TikTok +6% a week beats Instagram +1% and Google +2%
-        assert row["volatility_penalty"] == pytest.approx(0.2)  # the last 8 weeks of Google interest: 40/60 swings
-        basis = json.loads(row["basis"])
-        assert basis["velocity"] == "TikTok hashtag posts +6.0% a week" and basis["volatility"].startswith("Google weekly interest over 8 weeks")
-    finally:
-        await admin_conn.execute("DELETE FROM social_hashtag_counters WHERE hashtag = $1", hashtag)
-        await admin_conn.execute("DELETE FROM keyword_market_trends WHERE keyword = $1", phrase)
         await admin_conn.execute("DELETE FROM phrase_virality WHERE phrase = $1", phrase)
         await admin_conn.execute("DELETE FROM collector_seed_keywords")

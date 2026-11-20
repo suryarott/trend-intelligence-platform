@@ -317,16 +317,15 @@ class RawSignal(Base):
     # ("sums engagement metrics, not averages, to avoid diluting true
     # velocity").
     engagement: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # §18's commercial_intent input — classified once per signal (LLMClient.
-    # classify() against PURCHASE_INTENT_TAXONOMY, app/llm.py) and cached
-    # here, since a signal's own text never changes; app/tasks/relevance.py
-    # computes commercial_intent as the share of a trend's signals where
-    # this is true. Null until first scored, not the same as False.
+    # §18's commercial_intent input — read by rules (app/intent_rules.py,
+    # a model call until 2026-11-20) and kept here; app/tasks/relevance.py
+    # computes commercial_intent as the share of a trend's newest signals
+    # where this is true. Null until first scored, not the same as False.
     has_purchase_intent: Mapped[bool | None] = mapped_column(nullable=True)
     # §20's saturation_penalty input — "[ASSUMPTION] proxy: source density
     # of 'brand launch' language in signals". Same lazy/cached/per-signal
-    # pattern as has_purchase_intent above, classified against
-    # BRAND_LAUNCH_TAXONOMY (app/llm.py) by app/tasks/opportunity.py.
+    # pattern as has_purchase_intent above, read by rules (app/intent_rules.py)
+    # in app/tasks/opportunity.py.
     mentions_brand_launch: Mapped[bool | None] = mapped_column(nullable=True)
     trend_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("trends.id"), nullable=True
