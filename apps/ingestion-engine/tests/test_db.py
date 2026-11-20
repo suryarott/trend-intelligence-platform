@@ -128,6 +128,20 @@ def test_amazon_snapshots_are_stored_once_per_day_phrase_and_asin_and_the_newest
         _admin("DELETE FROM amazon_listing_snapshots WHERE phrase = $1", phrase)
 
 
+def test_amazons_related_searches_are_stored_once_per_day_phrase_and_search():
+    """amazon_related_searches has no id column: the insert asked for one and failed every Amazon snapshot run (2026-11-09 to 11-20)."""
+    from datetime import date
+
+    phrase = f"band ring {uuid.uuid4().hex[:6]}"
+    rows = [{"captured_on": date.today(), "phrase": phrase, "related": r, "position": i} for i, r in enumerate(("band ring for women", "silver band ring"))]
+    try:
+        assert asyncio.run(db.insert_amazon_related(rows)) == 2
+        assert asyncio.run(db.insert_amazon_related(rows)) == 0  # a retry adds nothing
+        assert _admin_val("SELECT count(*) FROM amazon_related_searches WHERE phrase = $1", phrase) == 2
+    finally:
+        _admin("DELETE FROM amazon_related_searches WHERE phrase = $1", phrase)
+
+
 def test_approved_stores_are_found_by_domain_and_only_the_engines_columns_can_be_written():
     from datetime import datetime, timezone
 
