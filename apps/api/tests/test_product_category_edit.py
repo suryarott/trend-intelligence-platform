@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from app.auth.session import issue_app_token
 from app.llm import CATEGORY_TAXONOMY
+from app.routers import products as products_router
 from app.routers.products import ProductUpdateRequest
 
 
@@ -21,7 +22,8 @@ def test_only_a_taxonomy_category_or_none_is_accepted():
             ProductUpdateRequest(category=bad)
 
 
-async def test_patching_the_category_keeps_the_sellers_own_label(admin_conn, make_org, asgi_app):
+async def test_patching_the_category_keeps_the_sellers_own_label(admin_conn, make_org, asgi_app, monkeypatch):
+    monkeypatch.setattr(products_router, "_trigger_client_graph_rebuild", lambda org: None)  # queues a task: no Redis in CI
     org = await make_org()
     user = await admin_conn.fetchval(
         "INSERT INTO users (organization_id, role_id, email) VALUES ($1, (SELECT id FROM roles WHERE name = 'client_manager'), 'cat@example.com') RETURNING id",
