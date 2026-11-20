@@ -331,14 +331,9 @@ PRICE_BAND_TAXONOMY = ["budget", "mid", "premium", "luxury"]
 # market (settings.market: US or IN).
 GEOGRAPHY_TAXONOMY = [settings.market]  # the market this server collects for
 
-# §18's commercial_intent — classified per raw_signal, cached on the row
-# (see app/tasks/relevance.py) since it never changes for a given signal.
-PURCHASE_INTENT_TAXONOMY = ["purchase_intent", "informational"]
-
-# One model call per signal, a few seconds each. A share of buying (or brand-launch) language is read over a trend's newest
-# INTENT_SAMPLE_SIZE signals only, and only those are sent to the model, several at a time; each answer is kept on its signal.
-# Before 2026-11-19 every signal was eventually classified, 40 a trend a run: trends with thousands of scraped signals asked the
-# model 40 times every 2 hours, about 3,000 of the 4,000 calls both markets made on 2026-11-18. [ASSUMPTION: 40 is plenty for a ratio.]
+# A share of buying (or brand-launch) language is read over a trend's newest INTENT_SAMPLE_SIZE signals (app/intent_rules.py, no
+# model since 2026-11-20). Before 2026-11-19 every signal was eventually sent to the model, 40 a trend a run: about 3,000 of the 4,000
+# calls both markets made on 2026-11-18. [ASSUMPTION: 40 is plenty for a ratio.]
 INTENT_SAMPLE_SIZE = 40
 
 
@@ -346,10 +341,6 @@ def newest_sample(signals: list) -> list:
     """The newest INTENT_SAMPLE_SIZE signals (undated ones last), which a share of buying or brand-launch language is read over."""
     return sorted(signals, key=lambda s: s.ingested_at.timestamp() if s.ingested_at else 0.0, reverse=True)[:INTENT_SAMPLE_SIZE]
 
-
-# §20's saturation_penalty proxy — same per-signal cached pattern as
-# PURCHASE_INTENT_TAXONOMY above, classified by app/tasks/opportunity.py.
-BRAND_LAUNCH_TAXONOMY = ["brand_launch", "not_brand_launch"]
 
 
 class ExplanationText(NamedTuple):

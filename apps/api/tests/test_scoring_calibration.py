@@ -48,74 +48,30 @@ async def test_recency_window_14_vs_21_days(admin_conn, make_trend):
         assert await _signal_recency_input(db, trend, {"signal_recency_days": 21}) == pytest.approx(1 - 6 / 21)
 
 
-async def test_commercial_intent_is_neutral_when_the_ai_fails(admin_conn, make_trend, monkeypatch):
-    def broken_llm():
-        raise RuntimeError("no model available")
+async def test_buying_intent_is_read_by_rules_over_the_newest_signals_without_the_model(admin_conn, make_trend, monkeypatch):
+    """Asked of the model until 2026-11-20 (most of the daily budget, and it called 88% of India's best-seller listings
+    "informational"). Now rules (app/intent_rules.py) over the newest INTENT_SAMPLE_SIZE signals; the answer is kept on each."""
+    def no_model():
+        raise AssertionError("buying intent must not ask the model")
 
-    monkeypatch.setattr(relevance, "get_llm_client", broken_llm)
-    trend_id = await make_trend()
-    for _ in range(3):
-        await admin_conn.execute(
-            "INSERT INTO raw_signals (source, external_id, raw_text, trend_id) VALUES ('test', $1, 'x', $2)",
-            f"test-{uuid.uuid4()}", trend_id,
-        )
-    async with fresh_worker_session() as db:
-        trend = await db.get(Trend, trend_id)
-        assert await _commercial_intent_input(db, trend) == 0.5  # unknown, not "no buying intent"
-    # Known classifications still give the real share.
-    await admin_conn.execute("UPDATE raw_signals SET has_purchase_intent = (random() < 2) WHERE trend_id = $1", trend_id)
-    await admin_conn.execute(
-        "UPDATE raw_signals SET has_purchase_intent = false WHERE id = (SELECT id FROM raw_signals WHERE trend_id = $1 LIMIT 1)", trend_id
-    )
-    async with fresh_worker_session() as db:
-        trend = await db.get(Trend, trend_id)
-        assert await _commercial_intent_input(db, trend) == pytest.approx(2 / 3)
-
-
-async def test_buying_intent_is_read_over_the_newest_signals_and_older_ones_are_never_asked_about(admin_conn, make_trend, monkeypatch):
-    """One model call per signal, one after another, held a client's first analysis for 20+ minutes when a trend gained ~340 signals
-    at once; later, classifying every old signal 40 a run spent most of the daily model budget (2026-11-18). Now only the newest
-    INTENT_SAMPLE_SIZE are asked about, several at a time, and each answer is kept."""
-    import asyncio
-
-    asked, in_flight, peak = [], [0], [0]
-
-    class FakeLLM:
-        async def classify(self, text, taxonomy, multi_label=False, max_labels=1):
-            asked.append(text)
-            in_flight[0] += 1
-            peak[0] = max(peak[0], in_flight[0])
-            await asyncio.sleep(0.01)
-            in_flight[0] -= 1
-            return type("R", (), {"labels": ["purchase_intent"] if int(text.split("-")[1]) % 2 == 0 else ["other"]})()
-
-    monkeypatch.setattr(relevance, "get_llm_client", lambda: FakeLLM())
+    monkeypatch.setattr(relevance, "get_llm_client", no_model)
     trend_id = await make_trend()
     now = datetime.now(timezone.utc)
-    for i in range(100):  # signal-0 is the oldest, signal-99 the newest
+    rows = [("scrape_search", "old listing", 100)] * 10  # older than the newest 40: not read
+    rows += [("scrape_amazon_charts", "Yoga Mat 6mm: 3.1 new reviews a day", 5)] * 10  # a product for sale
+    rows += [("google_trends", '"best yoga mat for beginners" is a rising search query related to "yoga mat" (Google Trends, US)', 4)] * 10
+    rows += [("apify_tiktok", "TikTok: morning flow on my favourite mat", 3)] * 20  # no buying words
+    for i, (source, text, minutes) in enumerate(rows):
         await admin_conn.execute(
-            "INSERT INTO raw_signals (source, external_id, raw_text, trend_id, ingested_at) VALUES ('test', $1, $2, $3, $4)",
-            f"test-{uuid.uuid4()}", f"signal-{i}", trend_id, now - timedelta(minutes=100 - i),
+            "INSERT INTO raw_signals (source, external_id, raw_text, trend_id, ingested_at) VALUES ($1, $2, $3, $4, $5)",
+            source, f"test-{uuid.uuid4()}", text, trend_id, now - timedelta(minutes=minutes + i / 100),
         )
     async with fresh_worker_session() as db:
         trend = await db.get(Trend, trend_id)
-        share = await _commercial_intent_input(db, trend)
+        assert await _commercial_intent_input(db, trend) == pytest.approx(20 / 40)
         await db.commit()
-    limit = relevance.INTENT_SAMPLE_SIZE
-    assert len(asked) == limit == 40 and 1 < peak[0] <= relevance.INTENT_CONCURRENCY
-    assert set(asked) == {f"signal-{i}" for i in range(60, 100)}  # the newest 40
-    assert share == pytest.approx(0.5)  # the ratio is read over the newest 40
-    # the next run asks nothing (the 60 older signals never), and a new signal is asked about alone
-    asked.clear()
-    await admin_conn.execute(
-        "INSERT INTO raw_signals (source, external_id, raw_text, trend_id, ingested_at) VALUES ('test', $1, 'signal-100', $2, $3)",
-        f"test-{uuid.uuid4()}", trend_id, now,
-    )
-    async with fresh_worker_session() as db:
-        trend = await db.get(Trend, trend_id)
-        await _commercial_intent_input(db, trend)
-        await db.commit()
-    assert asked == ["signal-100"]
+    labelled = await admin_conn.fetchval("SELECT count(*) FROM raw_signals WHERE trend_id = $1 AND has_purchase_intent IS NOT NULL", trend_id)
+    assert relevance.INTENT_SAMPLE_SIZE == 40 and labelled == 40  # the 10 oldest are left alone
 
 
 async def test_v3_1_is_an_inactive_draft_that_only_adds_calibration_and_lead_time_awareness(admin_conn):

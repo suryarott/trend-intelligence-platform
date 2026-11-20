@@ -10,15 +10,16 @@ Every hosted model call counts against `LLM_DAILY_CALL_LIMIT` (2,000 a day per m
 | Explanations (score_opportunities) | ~810 | 91 distinct trends; each rewritten every 2 hours unchanged (fixed 2026-11-19: written again only when its facts change) |
 | Everything else (category, trend type, names, attributes, novelty, price band, geography, rising-query check) | ~120 | |
 
-Done in this branch: per-job shares and a client reserve, the newest-40 sample, the unchanged-trend skip, explanation reuse,
+**Done 2026-11-20:** items 1 and 2 below (brand launch and buying intent by rules, `app/intent_rules.py`; no model call).
+Done 2026-11-19: per-job shares and a client reserve, the newest-40 sample, the unchanged-trend skip, explanation reuse,
 and geography set from the server's market (the taxonomy had one label, so the model could only say it or nothing).
 
 ## Replace with rules (in order of calls saved)
 
-1. **Brand launch: a word list, no model.** `launch|launches|introducing|unveil|debut|now available|new collection|pre-order|coming soon|drops`
+1. **(Done 2026-11-20) Brand launch: a word list, no model.** `launch|launches|introducing|unveil|debut|now available|new collection|pre-order|coming soon|drops`
    (and the competitor-store "New at <store>:" signals, which are launches by construction). Saves ~1,900 calls a day; the input
    moves from "always 0" to something it can actually detect. Effort: 1 hour plus a test.
-2. **Purchase intent: by source first, words second.** Product listings (`scrape_search`, `scrape_amazon_charts`, `scrape_generic_product`,
+2. **(Done 2026-11-20) Purchase intent: by source first, words second.** Product listings (`scrape_search`, `scrape_amazon_charts`, `scrape_generic_product`,
    Amazon/Flipkart/store feeds) are buying intent. For search phrases and posts, the standard commercial modifiers: `buy|price|cost|deal|
    discount|coupon|offer|sale|cheap|best|review|vs|under \d|near me|online|shop|order`, plus India's `price in india|kharid|sasta|wala`.
    Ask the model only for social text that matches neither list, if at all. Saves ~1,100 calls a day and makes the ratio consistent.

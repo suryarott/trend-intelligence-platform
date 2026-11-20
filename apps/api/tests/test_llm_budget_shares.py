@@ -145,10 +145,10 @@ async def test_the_scheduled_relevance_run_skips_a_trend_already_scored_today_un
     full = await relevance._score_org(w.org, w.version, w.params)  # the analysis after an upload scores everything
     assert full["scored"] == 1
 
-    await _signal(admin_conn, w.trend)  # a new signal: scored again, and only it is asked about
+    await _signal(admin_conn, w.trend)  # a new signal: scored again (its buying intent is read by rules, no model call)
     w.llm.asked.clear()
     changed = await relevance._score_org(w.org, w.version, w.params, skip_unchanged=True)
-    assert changed["scored"] == 1 and w.llm.asked == [("classify", "purchase_intent")]
+    assert changed["scored"] == 1 and w.llm.asked == []
 
 
 async def test_an_explanation_is_written_again_only_when_its_facts_change(scored_world, admin_conn):

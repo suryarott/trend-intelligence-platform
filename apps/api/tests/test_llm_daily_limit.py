@@ -104,38 +104,28 @@ async def test_after_the_first_refusal_the_counter_is_left_alone_and_a_hosted_ba
         await llm._FallbackLLMClient(Refused(), Backup()).classify("text", ["a"])
 
 
-async def test_the_brand_launch_check_is_capped_per_run_and_stops_at_the_limit(monkeypatch):
+async def test_the_brand_launch_check_needs_no_model_and_reads_only_the_newest_40(monkeypatch):
+    """India 2026-11-17: the per-signal model check spent the whole day's budget; on 2026-11-18 it was ~1,900 calls for 5 "yes" in two
+    weeks. Now rules (app/intent_rules.py) over the newest 40 signals."""
+    from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
 
     from app.tasks import opportunity
 
-    signals = [SimpleNamespace(mentions_brand_launch=None, ingested_at=None, raw_text=str(i)) for i in range(500)]
-    asked = []
-
-    class Client:
-        async def classify(self, text, *args, **kwargs):
-            asked.append(text)
-            if len(asked) > 5:
-                raise llm.LLMDailyLimitReached("used up")
-            return llm.ClassificationResult(labels=["brand_launch"], confidence=1.0)
+    now = datetime.now(timezone.utc)
+    signals = [SimpleNamespace(mentions_brand_launch=None, ingested_at=now - timedelta(minutes=i),
+                               raw_text="Nike launches a new running shoe" if i < 10 else "my morning run") for i in range(500)]
 
     class Db:
         async def execute(self, _query):
             return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: signals))
 
-    monkeypatch.setattr(opportunity, "get_llm_client", Client)
-    assert await opportunity._saturation_penalty_input(Db(), SimpleNamespace(id=1)) == 1.0  # the 5 answered, all launches
-    assert len(asked) == 6  # 5 answers, then the refusal ends the loop instead of 494 more refusals
+    def no_model():
+        raise AssertionError("the brand-launch check must not ask the model")
 
-    asked.clear()
-    monkeypatch.setattr(opportunity, "get_llm_client", lambda: SimpleNamespace(classify=lambda *a, **k: _ok(asked, a[0])))
-    await opportunity._saturation_penalty_input(Db(), SimpleNamespace(id=1))
-    assert len(asked) == 35  # the rest of the newest 40 (app/llm.py::INTENT_SAMPLE_SIZE), none beyond
-
-
-async def _ok(asked, text):
-    asked.append(text)
-    return llm.ClassificationResult(labels=[], confidence=1.0)
+    monkeypatch.setattr(opportunity, "get_llm_client", no_model)
+    assert await opportunity._saturation_penalty_input(Db(), SimpleNamespace(id=1)) == 10 / 40
+    assert sum(s.mentions_brand_launch is not None for s in signals) == 40
 
 
 def test_the_alert_wording_is_read_as_a_skipped_paid_call():
