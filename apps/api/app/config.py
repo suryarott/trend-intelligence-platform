@@ -155,6 +155,16 @@ class Settings(BaseSettings):
     resend_api_key: str = ""
     email_from_address: str = ""
 
+    # WhatsApp Cloud API (app/whatsapp.py) — the weekly brief on WhatsApp, sent as an approved template (docs/WHATSAPP_TEMPLATE.md).
+    # From Meta's WhatsApp Manager: a permanent System User access token and the sending number's Phone Number ID. Empty: WhatsApp
+    # delivery is recorded as failed ("not configured"), never faked.
+    whatsapp_access_token: str = ""
+    whatsapp_phone_number_id: str = ""
+    whatsapp_template_name: str = "weekly_buy_brief"
+    whatsapp_template_language: str = "en"
+    # Pinned so a new Graph API release cannot change behaviour silently; Meta supports each version for about two years.
+    whatsapp_graph_api_version: str = "v23.0"
+
     # Shopify connector (§9) — feature-flagged off pending a Shopify Partner
     # account + API access/licensing check (not yet obtained as of Sprint 1-2).
     # See app/connectors/shopify.py module docstring. Flip this on only once
@@ -230,8 +240,15 @@ class Settings(BaseSettings):
     # The one market this server collects for, US or IN (app/pricing_markets.py HOME): new clients' country and currency,
     # the Amazon site, the Google Shopping product match and the default research location. The engines have the same setting.
     market: str = "US"
-    # 60 tracked products at the weekly refresh = at most ~$0.12 a week for one org.
-    price_tracked_products_per_org: int = 60
+    # Billing (app/billing.py): the provider follows MARKET, Stripe for US and Razorpay for IN. BILLING_PLAN_PRICES maps each plan a
+    # client can buy to the provider's id for it: Stripe price ids (price_...) or Razorpay plan ids (plan_...), e.g.
+    # "starter=price_1,growth=price_2,scale=price_3". Empty: the Billing page shows the plans but cannot take a payment.
+    billing_plan_prices: str = ""
+    stripe_secret_key: str = ""
+    stripe_webhook_secret: str = ""  # whsec_..., of the endpoint pointed at /billing/webhooks/stripe
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+    razorpay_webhook_secret: str = ""  # the secret set on the webhook pointed at /billing/webhooks/razorpay
     # Hard stop on paid searches per day across all clients (200 = $0.40/day at most).
     price_checks_per_day: int = 200
     # Competitor stock (app/tasks/stock_checks.py): the 3 cheapest competitor listings of each followed product, looked up about weekly

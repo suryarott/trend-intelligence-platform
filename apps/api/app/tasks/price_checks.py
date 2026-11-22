@@ -15,7 +15,7 @@ in the US reads the same row and only one paid call is made. What each client tr
 
 Spend is bounded three ways: the kill switch (competitor_pricing_enabled), a hard daily cap on
 searches across all clients (price_checks_per_day) and a cap on tracked products per client
-(price_tracked_products_per_org, enforced when tracking starts).
+(the plan's price_tracked limit, app/plans.py, enforced when tracking starts).
 """
 
 from __future__ import annotations

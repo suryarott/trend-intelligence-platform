@@ -12,6 +12,7 @@ vi.mock("@/components/AppShell", () => ({ AppShell: ({ children }: { children: R
 vi.mock("@/lib/session", () => ({ useRequireSession: () => auth }));
 // The cards below the header load their own data; not what these tests are about.
 vi.mock("@/components/MarketTrendCard", () => ({ MarketTrendCard: () => null }));
+vi.mock("@/components/MarketplaceMomentumCard", () => ({ MarketplaceMomentumCard: () => null }));
 vi.mock("@/components/PricePositionCard", () => ({ PricePositionCard: () => null }));
 vi.mock("@/components/CompetitorStores", () => ({ StoreMatchesCard: () => null }));
 vi.mock("@/components/ForecastCard", () => ({ ForecastCard: () => null }));

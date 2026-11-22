@@ -37,7 +37,8 @@ from app.catalog_fields import (
 )
 from app.db import fresh_worker_session, set_tenant
 from app.llm import get_llm_client
-from app.models import CatalogUpload, Product, ProductInventory
+from app.models import CatalogUpload, Organization, Product, ProductInventory
+from app.plan_limits import product_limit_message, product_room
 from app.stock import record_stock
 from app.worker import celery_app
 
@@ -214,6 +215,10 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
     updated = 0  # rows that matched an existing product by SKU
     seen_skus: set[str] = set()
     pending: list[tuple] = []  # valid rows waiting for their attribute extraction
+    # New products the plan still has room for (app/plan_limits.py); rows that update a product by SKU never count.
+    org = await db.get(Organization, uuid.UUID(organization_id))
+    started = datetime.now(timezone.utc)
+    room = await product_room(db, org, started)
 
     for line_number, row in enumerate(reader, start=2):  # row 1 is the header
         total_rows += 1
@@ -264,7 +269,13 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
             if price is not None:
                 product.price = price
             updated += 1
+        elif room <= 0:
+            row_errors += 1
+            entries.append({"row": line_number, "severity": "error",
+                            "message": f"Row {line_number}: not added. {product_limit_message(org, started)}"})
+            continue
         else:
+            room -= 1
             product = Product(
                 organization_id=uuid.UUID(organization_id),
                 name=name,

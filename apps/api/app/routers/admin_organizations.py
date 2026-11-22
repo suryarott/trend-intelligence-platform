@@ -9,16 +9,16 @@ uses get_admin_db() (app_admin, BYPASSRLS, SELECT-only — migration 0013);
 every other admin router reads platform-wide tables that were never
 RLS'd in the first place. See app/models.py's module docstring.
 
-"Plan" isn't shown — there's no subscription/billing concept anywhere in
-this codebase's schema yet (§27.16 Settings' "[Billing]" tab is likewise
-unbuilt), and fabricating a plan name would violate the "no fake data"
-pattern every other stub in this codebase follows. "Health" IS shown, as
+"Plan" is the organisation's billing plan (migration 0101, app/plans.py), with its
+billing status and a pilot's end date; PUT /{id}/plan lets an admin grant a plan
+(a pilot, or an enterprise deal invoiced by hand) or move a pilot's end. "Health" IS shown, as
 a documented heuristic (status + has-a-product), not a spec'd formula —
 the source document names this column in its wireframe but never defines
 how to compute it.
 """
 
 import uuid
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
@@ -29,6 +29,7 @@ from app.audit import write_audit_log
 from app.auth.dependencies import CurrentUser, require_role
 from app.db import get_admin_db, get_db
 from app.models import BusinessProfile, Organization, Product
+from app.plans import PLANS
 
 router = APIRouter(prefix="/admin/organizations", tags=["admin"])
 _ADMIN_ROLES = ("super_admin", "platform_admin")
@@ -46,6 +47,9 @@ class AdminOrganizationResponse(BaseModel):
     # 'green' | 'yellow' | 'red' — see module docstring.
     health: str
     created_at: str
+    plan: str
+    billing_status: str
+    trial_ends_at: datetime | None
 
 
 @router.get("", response_model=list[AdminOrganizationResponse])
@@ -102,6 +106,9 @@ async def list_organizations(
                 onboarded=org.id in onboarded_ids,
                 health=health,
                 created_at=org.created_at.isoformat(),
+                plan=org.plan,
+                billing_status=org.billing_status,
+                trial_ends_at=org.trial_ends_at,
             )
         )
     return results
@@ -136,13 +143,16 @@ async def update_organization_status(
         entity_id=org.id, organization_id=org.id, details={"previous_status": previous_status},
     )
     await db.commit()
+    return await _one_organization(db, org)
 
+
+async def _one_organization(db: AsyncSession, org: Organization) -> AdminOrganizationResponse:
     product_count = await db.scalar(
         select(func.count()).select_from(Product).where(
-            Product.organization_id == organization_id, Product.status != "watchlist"
+            Product.organization_id == org.id, Product.status != "watchlist"
         )
     )
-    profile = await db.get(BusinessProfile, organization_id)
+    profile = await db.get(BusinessProfile, org.id)
     health = "red" if org.status == "suspended" else ("green" if product_count else "yellow")
     return AdminOrganizationResponse(
         id=org.id,
@@ -152,4 +162,44 @@ async def update_organization_status(
         onboarded=bool(profile and profile.audience_description),
         health=health,
         created_at=org.created_at.isoformat(),
+        plan=org.plan,
+        billing_status=org.billing_status,
+        trial_ends_at=org.trial_ends_at,
     )
+
+
+class OrganizationPlanUpdate(BaseModel):
+    plan: str
+    trial_ends_at: datetime | None = None  # a pilot's end; None = no end. Ignored for other plans.
+
+
+@router.put("/{organization_id}/plan", response_model=AdminOrganizationResponse)
+async def update_organization_plan(
+    organization_id: uuid.UUID,
+    payload: OrganizationPlanUpdate,
+    current_user: CurrentUser = Depends(require_role(*_ADMIN_ROLES)),
+    db: AsyncSession = Depends(get_db),
+) -> AdminOrganizationResponse:
+    """Grant a plan without a payment (a pilot, or an enterprise deal invoiced by hand) or move a pilot's end. A paid
+    subscription's plan is set by the payment provider's events (app/billing.py), so it is refused here."""
+    if payload.plan not in PLANS:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"plan must be one of {', '.join(PLANS)}")
+    if payload.trial_ends_at is not None and payload.trial_ends_at.tzinfo is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="trial_ends_at needs a time zone")
+    org = await db.get(Organization, organization_id)
+    if org is None or org.status == "platform":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
+    if org.billing_status in ("active", "past_due"):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="This organization pays by subscription: its plan changes in the payment provider.")
+    previous = {"plan": org.plan, "trial_ends_at": org.trial_ends_at.isoformat() if org.trial_ends_at else None}
+    org.plan = payload.plan
+    org.trial_ends_at = payload.trial_ends_at if payload.plan == "pilot" else None
+    org.billing_status = "none"  # a granted plan replaces an ended subscription, so the organisation is no longer lapsed
+    await write_audit_log(
+        db, current_user.user_id, action="organization.plan", entity_type="organization", entity_id=org.id,
+        organization_id=org.id, details={"previous": previous, "plan": org.plan,
+                                         "trial_ends_at": org.trial_ends_at.isoformat() if org.trial_ends_at else None},
+    )
+    await db.commit()
+    return await _one_organization(db, org)
