@@ -56,7 +56,7 @@ Everything marked *estimate* is a guess to be replaced by a measurement. Decisio
 | Indian brand stores (D2C) | Firecrawl's competitor-store collector reads them; many run on Shopify (cheapest path). Not probed for India yet |
 | Competitor prices | Google Shopping India through DataForSEO passed the 2026-10-08 check; it shows Flipkart, Myntra and brand-store offers for a phrase |
 | News | Indian trade feeds configured; checked from a local machine only, not from AWS |
-| Seller data | Shopify connection (works for Indian Shopify stores) and CSV upload; no Flipkart or Amazon.in report templates yet |
+| Seller data | Shopify connection (works for Indian Shopify stores) and CSV upload; Amazon.in All Orders and Flipkart Sales Report files import as downloaded (2026-11-22, `app/marketplace_reports.py`) |
 | Prices | INR supported; price bands (budget to luxury) have no INR ranges; a Shopify store price without a currency shows as `$` |
 | Billing | **None in any market** |
 | Sign-in | Production still uses a Clerk **development** instance: a blocker for every market |

@@ -107,7 +107,8 @@ export default function SalesDataPage() {
             </div>
             <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight text-white">Sales Data</h1>
             <p className="text-xs text-white/50">
-              Daily units sold per SKU. Forecasts start after 8 weeks of sales.
+              Daily units sold per SKU. Forecasts start after 8 weeks of sales. Amazon.in All Orders reports and
+              Flipkart Sales Reports (saved as CSV) upload as they are.
             </p>
           </div>
           <div className="flex gap-2">
@@ -129,7 +130,7 @@ export default function SalesDataPage() {
             <input
               ref={fileRef}
               type="file"
-              accept=".csv,text/csv"
+              accept=".csv,.txt,.tsv,text/csv,text/plain,text/tab-separated-values"
               className="hidden"
               onChange={(e) => e.target.files?.[0] && handleFile(e.target.files[0])}
             />

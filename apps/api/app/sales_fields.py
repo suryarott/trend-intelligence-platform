@@ -43,8 +43,13 @@ HEADER_ALIASES = {
 _NO = {"", "0", "no", "n", "false", "none", "null", "-", "na", "n/a", "nil"}
 
 
+def header_key(header: str) -> str:
+    """"Order Item ID" / "amazon-order-id" -> "order_item_id" / "amazon_order_id": case and punctuation dropped."""
+    return re.sub(r"[^a-z0-9]+", "_", (header or "").strip().lower()).strip("_")
+
+
 def canonical_header(header: str) -> str:
-    key = re.sub(r"[^a-z0-9]+", "_", (header or "").strip().lower()).strip("_")
+    key = header_key(header)
     return HEADER_ALIASES.get(key, key)
 
 
