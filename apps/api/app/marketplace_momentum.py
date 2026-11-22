@@ -29,7 +29,7 @@ WINDOW_DAYS = 14  # two weekly chart readings; the scraper's search "new" is two
 CLIMB_SCALE = 10  # places counted as a full move: the scraper's MIN_CLIMB for search
 RANK_METRICS = ("rank_climb", "new_on_chart")
 METRICS = (*RANK_METRICS, "review_velocity")
-# Both written literally, never with bind parameters, so Postgres can use the partial index ix_raw_signals_signal_entity (migration 0101).
+# Both written literally, never with bind parameters, so Postgres can use the partial index ix_raw_signals_signal_entity (migration 0103).
 SIGNAL_ROWS = text("raw_signals.external_id LIKE 'signal:%'")
 ENTITY_ID = literal_column("raw_signals.metrics->>'entity_id'")
 AMAZON_SITE = HOME.amazon_domain.removeprefix("www.")

@@ -1,7 +1,7 @@
 """An index for reading the product scraper's signals by the listing they are about (app/marketplace_momentum.py).
 
-Revision ID: 0101_signal_entity_index
-Revises: 0100_scrape_search_source
+Revision ID: 0103_signal_entity_index
+Revises: 0102_digest_destinations
 Create Date: 2026-11-22
 
 The scraper's daily signals (rank climbs, new chart entries, review velocity, ...) reach raw_signals with external_id
@@ -15,16 +15,19 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0101_signal_entity_index"
-down_revision: Union[str, None] = "0100_scrape_search_source"
+revision: str = "0103_signal_entity_index"
+down_revision: Union[str, None] = "0102_digest_destinations"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.create_index("ix_raw_signals_signal_entity", "raw_signals", [sa.text("(metrics->>'entity_id')")],
-                    postgresql_where=sa.text("external_id LIKE 'signal:%'"))
+    # CONCURRENTLY: raw_signals takes writes from ingestion all day; a plain CREATE INDEX would block them while it builds.
+    with op.get_context().autocommit_block():
+        op.create_index("ix_raw_signals_signal_entity", "raw_signals", [sa.text("(metrics->>'entity_id')")],
+                        postgresql_where=sa.text("external_id LIKE 'signal:%'"), postgresql_concurrently=True)
 
 
 def downgrade() -> None:
-    op.drop_index("ix_raw_signals_signal_entity", table_name="raw_signals")
+    with op.get_context().autocommit_block():
+        op.drop_index("ix_raw_signals_signal_entity", table_name="raw_signals", postgresql_concurrently=True)
