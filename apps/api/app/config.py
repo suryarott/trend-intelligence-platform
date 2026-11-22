@@ -155,6 +155,16 @@ class Settings(BaseSettings):
     resend_api_key: str = ""
     email_from_address: str = ""
 
+    # WhatsApp Cloud API (app/whatsapp.py) — the weekly brief on WhatsApp, sent as an approved template (docs/WHATSAPP_TEMPLATE.md).
+    # From Meta's WhatsApp Manager: a permanent System User access token and the sending number's Phone Number ID. Empty: WhatsApp
+    # delivery is recorded as failed ("not configured"), never faked.
+    whatsapp_access_token: str = ""
+    whatsapp_phone_number_id: str = ""
+    whatsapp_template_name: str = "weekly_buy_brief"
+    whatsapp_template_language: str = "en"
+    # Pinned so a new Graph API release cannot change behaviour silently; Meta supports each version for about two years.
+    whatsapp_graph_api_version: str = "v23.0"
+
     # Shopify connector (§9) — feature-flagged off pending a Shopify Partner
     # account + API access/licensing check (not yet obtained as of Sprint 1-2).
     # See app/connectors/shopify.py module docstring. Flip this on only once
