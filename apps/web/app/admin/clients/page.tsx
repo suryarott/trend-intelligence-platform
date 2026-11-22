@@ -7,7 +7,7 @@ import { StatusBadge, StatusVariant } from "@/components/StatusBadge";
 import { GlassCard } from "@/components/GlassCard";
 import { Building2 } from "lucide-react";
 import { useRequireSession } from "@/lib/session";
-import { ApiError, AdminOrganization, listAdminOrganizations, updateAdminOrganization } from "@/lib/api";
+import { ApiError, AdminOrganization, listAdminOrganizations, updateAdminOrganization, updateAdminOrganizationPlan } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/utils";
 
 function statusVariant(status: string): StatusVariant {
@@ -24,6 +24,10 @@ function healthVariant(health: string): StatusVariant {
   if (h === "unhealthy" || h === "critical" || h === "bad") return "rose";
   return "neutral";
 }
+
+// Plans an admin can grant (apps/api app/plans.py). Paid subscriptions change plan in Stripe or Razorpay, not here.
+const PLAN_LABEL: Record<string, string> = { pilot: "Pilot", starter: "Starter", growth: "Growth", scale: "Scale", enterprise: "Enterprise" };
+const PAYING = new Set(["active", "past_due"]);
 
 export default function AdminOrganizationsPage() {
   const { session, ready } = useRequireSession({ adminOnly: true });
@@ -78,6 +82,20 @@ export default function AdminOrganizationsPage() {
     }
   };
 
+  const handlePlan = async (org: AdminOrganization, plan: string, trialEndsAt: string | null) => {
+    if (!session) return;
+    setPending(org.id, true);
+    setError(null);
+    try {
+      const updated = await updateAdminOrganizationPlan(session.accessToken, org.id, plan, plan === "pilot" ? trialEndsAt : null);
+      setOrgs((prev) => prev.map((o) => (o.id === org.id ? updated : o)));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to update the plan.");
+    } finally {
+      setPending(org.id, false);
+    }
+  };
+
   const columns: Column<AdminOrganization>[] = [
     {
       key: "name",
@@ -100,6 +118,35 @@ export default function AdminOrganizationsPage() {
       header: "Status",
       sortable: true,
       render: (o) => <StatusBadge label={o.status} variant={statusVariant(o.status)} />,
+    },
+    {
+      key: "plan",
+      header: "Plan",
+      sortable: true,
+      render: (o) => {
+        const paying = PAYING.has(o.billing_status);
+        return (
+          <div className="flex flex-col gap-1" onClick={(e) => e.stopPropagation()}>
+            <select aria-label={`Plan of ${o.name}`} value={o.plan} disabled={paying || pendingIds.has(o.id)}
+              title={paying ? "Pays by subscription: change the plan in the payment provider" : undefined}
+              onChange={(e) => handlePlan(o, e.target.value, o.trial_ends_at)}
+              className="rounded-lg border border-white/[0.1] bg-white/[0.04] px-2 py-1 text-xs text-white disabled:opacity-60">
+              {Object.entries(PLAN_LABEL).map(([value, label]) => <option key={value} value={value} className="bg-slate-900">{label}</option>)}
+            </select>
+            {paying && <span className="text-[11px] text-white/45">{o.billing_status === "past_due" ? "Payment retrying" : "Subscribed"}</span>}
+            {o.billing_status === "canceled" && <span className="text-[11px] text-rose-300">Subscription ended</span>}
+            {o.plan === "pilot" && !paying && (
+              <label className="text-[11px] text-white/45">
+                Pilot ends{" "}
+                <input type="date" aria-label={`Pilot end of ${o.name}`} value={o.trial_ends_at?.slice(0, 10) ?? ""} disabled={pendingIds.has(o.id)}
+                  onChange={(e) => handlePlan(o, "pilot", e.target.value ? `${e.target.value}T23:59:59Z` : null)}
+                  className="rounded border border-white/[0.1] bg-white/[0.04] px-1 text-[11px] text-white" />
+                {!o.trial_ends_at && " (no end)"}
+              </label>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: "product_count",

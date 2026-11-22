@@ -25,12 +25,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.competitor_stores import approved_stores, store_matches, store_week
-from app.config import settings
 from app.csv_safe import cell
 from app.db import get_db
 from app.market_watchlist import WATCH_STATUS
 from app.models import BusinessProfile, MerchantSearchPrice, Organization, PriceEvent, Product, ProductPriceTracking
 from app.routers.admin_stores import store_domain
+from app.plans import get_plan
 from app.price_position import MIN_OFFERS, median_change, summarize, usable_offers
 from app.pricing_markets import market_for
 
@@ -155,7 +155,7 @@ async def _unfinished(db: AsyncSession, keys: list[tuple]) -> dict[tuple, Mercha
 
 async def build_overview(db: AsyncSession, org: Organization) -> Overview:
     market = market_for(org.country)
-    base = dict(country=org.country, currency=org.currency, tracked_limit=settings.price_tracked_products_per_org)
+    base = dict(country=org.country, currency=org.currency, tracked_limit=get_plan(org.plan).price_tracked)
     products = (await db.execute(select(Product).where(Product.status != WATCH_STATUS))).scalars().all()
     if market is None:
         return Overview(

@@ -40,6 +40,7 @@ from app.db import fresh_worker_session, set_tenant
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.models import ForecastRule, Opportunity, OnboardingRun, Organization, Product, ProductPriceTracking, ScoringRule, TrendProductMapping
+from app.plans import get_plan
 from app.product_forecasts import forecast_product, load_inputs, save_weekly_forecast, today_utc
 from app.switches import ANALYSIS, is_on
 
@@ -338,7 +339,7 @@ async def step_prices(ctx: Context) -> StepResult:
         if market is None:
             return StepResult("skipped", f"Price comparison is not available for {org.country} yet.")
         tracked = {t.product_id for t in (await db.execute(select(ProductPriceTracking).where(ProductPriceTracking.status == "active"))).scalars().all()}
-        room = max(0, settings.price_tracked_products_per_org - len(tracked))
+        room = max(0, get_plan(org.plan).price_tracked - len(tracked))
         products = (await db.execute(select(Product).where(Product.id.in_(ctx.product_ids)).order_by(Product.created_at))).scalars().all()
         for product in products:
             keyword = search_keyword(product)
