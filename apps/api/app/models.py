@@ -129,6 +129,15 @@ class Organization(Base):
     # The market competitor prices are read in (migration 0052); prices are never converted between currencies.
     country: Mapped[str] = mapped_column(String, nullable=False, server_default="US")
     currency: Mapped[str] = mapped_column(String, nullable=False, server_default="USD")
+    # Billing (migration 0101): the plan's limits are in app/plans.py, the state machine in app/billing.py.
+    plan: Mapped[str] = mapped_column(String, nullable=False, server_default="pilot")
+    billing_status: Mapped[str] = mapped_column(String, nullable=False, server_default="none")  # none | active | past_due | canceled
+    billing_provider: Mapped[str | None] = mapped_column(String, nullable=True)  # stripe | razorpay
+    billing_customer_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    billing_subscription_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    trial_ends_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)  # a pilot's end; None = no end
+    current_period_end: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    billing_event_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)  # newest provider event applied
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
     users: Mapped[list["User"]] = relationship(back_populates="organization")
@@ -899,6 +908,17 @@ class AlertHistory(Base):
     dispatched_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
+class BillingEvent(Base):
+    """Migration 0101 — a payment-provider event already applied (app/billing.py), so a redelivery is ignored. Platform-wide."""
+
+    __tablename__ = "billing_events"
+
+    provider: Mapped[str] = mapped_column(String, primary_key=True)
+    event_id: Mapped[str] = mapped_column(String, primary_key=True)
+    event_type: Mapped[str] = mapped_column(String, nullable=False)
+    received_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+
+
 class TrendSource(Base):
     """§30.2's `trend_sources` table + §32's `source_health_check` job
     target (every 10 min: ping, update status/error_rate, auto-disable
@@ -1018,7 +1038,25 @@ class GeneratedReport(Base):
     # 'sent' | 'failed' — email delivery, same honest-stub pattern as
     # app/tasks/alerts.py's email channel (no SMTP integration wired yet).
     email_status: Mapped[str] = mapped_column(String, nullable=False)
+    # Migration 0102 — per destination: [{"kind", "hint", "status": "sent" | "failed", "error"}]; NULL when there was none.
+    channel_status: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
     generated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class DigestDestination(Base):
+    """Migration 0102 — a Slack incoming webhook or a WhatsApp number the weekly brief also goes to (app/tasks/reports.py).
+    The target is encrypted (app/crypto.py); `target_hint` is its masked form for the Reports page. Tenant-scoped (RLS)."""
+
+    __tablename__ = "digest_destinations"
+    __table_args__ = (UniqueConstraint("organization_id", "kind", "target_fingerprint", name="uq_digest_destinations_target"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)  # 'slack' | 'whatsapp'
+    target_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    target_hint: Mapped[str] = mapped_column(String(80), nullable=False)
+    target_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
 class ProductInventory(Base):

@@ -19,6 +19,8 @@ pgvector==0.3.4
 sentence-transformers==3.1.1
 python-dotenv==1.2.4
 httpx==0.27.2
+# Stripe Billing for the US market (app/billing_stripe.py): Checkout, Customer Portal, webhook signatures.
+stripe==17.1.0
 PyJWT[crypto]==2.15.1
 email-validator==2.2.0
 python-multipart==0.0.32
@@ -36,5 +38,8 @@ setuptools>=83.0.0
 # Not imported directly: torch, transformers and huggingface_hub need it. 3.32.3 has three known advisories (2026-10-24);
 # 4.2.1 checked with a real embedding call.
 filelock==4.2.1
+# Purchase order PDFs (app/purchase_order_export.py): pure Python, no system libraries. Text is drawn in DejaVu Sans from the
+# fonts-dejavu-core apt package (Dockerfile, CI), since the built-in PDF fonts have no ₹.
+fpdf2==2.9.0  # 2.8.7 has CVE-2026-114609 and CVE-2026-114610 (fixed in 2.8.8)
 # S3 raw data archive (app/raw_archive.py). botocore accepts the urllib3<2 cap above.
 boto3==1.43.104

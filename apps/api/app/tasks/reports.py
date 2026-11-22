@@ -24,6 +24,8 @@ from urllib.parse import urlencode, urlsplit
 from sqlalchemy import select
 
 from app.db import fresh_worker_session, set_tenant
+from app.digest_delivery import deliver_all
+from app.digest_text import Brief, build_brief
 from app.email import EmailDeliveryError, EmailNotConfiguredError, app_url, org_notification_recipients, send_email
 from app.jobs import track_job
 from app.market_trend import search_keyword
@@ -101,16 +103,7 @@ async def _generate_and_record(organization_id: uuid.UUID | str, scheduled_repor
 
     async with fresh_worker_session() as db:
         await set_tenant(db, str(org_uuid))
-        rows = (
-            await db.execute(
-                select(Opportunity, Trend.name, TrendRelevanceScore.opportunity, TrendRelevanceScore.confidence)
-                .join(Trend, Trend.id == Opportunity.trend_id)
-                .join(TrendRelevanceScore, TrendRelevanceScore.id == Opportunity.trend_relevance_score_id)
-                .where(Opportunity.created_at >= period_start, Opportunity.status.not_in(("dismissed", "expired")))
-                .order_by(TrendRelevanceScore.opportunity.desc())
-            )
-        ).all()
-
+        rows = await _opportunity_rows(db, period_start)
         news = await _news_section(db, period_start)
         rising = await _rising_section(db)
         orders = await _orders_section(db)
@@ -119,6 +112,10 @@ async def _generate_and_record(organization_id: uuid.UUID | str, scheduled_repor
         worth = await _worth_section(db, org_uuid)
         content = _render_html(period_start, period_end, rows, news, rising, orders, moves, record, worth)
         email_status = await _send_report_email(db, org_uuid, content)
+        brief = _brief(period_start, period_end, orders, worth, len(rows), len(moves))
+        # Chat goes out on the schedule only: "Make one now" must not post to a team channel or pay for a WhatsApp message on every
+        # click (the Reports page has "Send test" for that).
+        channel_status = await deliver_all(db, brief) if scheduled_report_id is not None else None
         report = GeneratedReport(
             organization_id=org_uuid,
             scheduled_report_id=scheduled_report_id,
@@ -127,10 +124,43 @@ async def _generate_and_record(organization_id: uuid.UUID | str, scheduled_repor
             format="html",
             content=content,
             email_status=email_status,
+            channel_status=channel_status,
         )
         db.add(report)
         await db.commit()
         return report
+
+
+async def current_brief(organization_id: uuid.UUID) -> Brief:
+    """The brief as it would go out now, for the Reports page's "Send test": the same sections the weekly job reads."""
+    period_end = datetime.now(timezone.utc)
+    period_start = period_end - timedelta(days=_PERIOD_DAYS)
+    async with fresh_worker_session() as db:
+        await set_tenant(db, str(organization_id))
+        rows = await _opportunity_rows(db, period_start)
+        orders = await _orders_section(db)
+        moves = await _ranks_section(db)
+        worth = await _worth_section(db, organization_id)
+    return _brief(period_start, period_end, orders, worth, len(rows), len(moves))
+
+
+def _brief(period_start: datetime, period_end: datetime, orders: list[dict], worth: dict | None, opportunity_count: int,
+           rank_move_count: int) -> Brief:
+    return build_brief(period_start.date(), period_end.date(), orders, worth["currency"] if worth else None, opportunity_count,
+                       rank_move_count, app_url("/buy-list"))
+
+
+async def _opportunity_rows(db, period_start: datetime) -> list:
+    """(opportunity, trend name, opportunity score, confidence) created since period_start and still open, best first."""
+    return (
+        await db.execute(
+            select(Opportunity, Trend.name, TrendRelevanceScore.opportunity, TrendRelevanceScore.confidence)
+            .join(Trend, Trend.id == Opportunity.trend_id)
+            .join(TrendRelevanceScore, TrendRelevanceScore.id == Opportunity.trend_relevance_score_id)
+            .where(Opportunity.created_at >= period_start, Opportunity.status.not_in(("dismissed", "expired")))
+            .order_by(TrendRelevanceScore.opportunity.desc())
+        )
+    ).all()
 
 
 async def _send_report_email(db, organization_id: uuid.UUID, content: str) -> str:
