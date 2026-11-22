@@ -1467,6 +1467,29 @@ export function getProductMarketTrend(token: string, productId: string) {
   return request<MarketTrend | null>(`/products/${productId}/market-trend`, { token });
 }
 
+// --- marketplace momentum (the scraper's Amazon chart and search signals per product; apps/api/app/marketplace_momentum.py) ---
+
+export interface MarketplaceMovement {
+  metric: "rank_climb" | "new_on_chart" | "review_velocity";
+  value: number; // places gained (negative = fell) | rank now | new reviews a day
+  rank: number | null; // the listing's rank at the newest reading
+  day: string; // ISO date of the newest reading
+  source: "scrape_amazon_charts" | "scrape_search";
+  listing: string; // the chart ("bestsellers/kitchen") or the search phrase
+  url: string | null;
+}
+
+export interface MarketplaceMomentum {
+  asin: string | null; // null: the product has no ASIN, so nothing can be matched
+  window_days: number;
+  movements: MarketplaceMovement[]; // newest per listing and metric, newest first
+  factor: number; // -1..+1, used by opportunity scoring only under a rule version that sets its weight
+}
+
+export function getMarketplaceMomentum(token: string, productId: string) {
+  return request<MarketplaceMomentum>(`/products/${productId}/marketplace-momentum`, { token });
+}
+
 // --- competitor pricing (similar offers on Google Shopping; apps/api/app/routers/pricing.py) ---
 
 export interface PriceBand {

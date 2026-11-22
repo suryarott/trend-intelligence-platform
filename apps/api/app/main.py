@@ -40,6 +40,7 @@ from app.routers import (
     pipeline,
     pricing,
     pricing_overview,
+    product_momentum,
     products,
     rank_tracker,
     team,
@@ -71,6 +72,7 @@ app.include_router(auth.router)
 app.include_router(organizations.router)
 app.include_router(business_profiles.router)
 app.include_router(products.router)
+app.include_router(product_momentum.router)
 app.include_router(pricing.router)
 app.include_router(pricing_overview.router)
 app.include_router(forecasting.router)
