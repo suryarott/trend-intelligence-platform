@@ -28,6 +28,8 @@ from app.db import get_db
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.models import MerchantSearchPrice, Organization, Product, ProductPriceTracking
+from app.plan_limits import require_price_tracking_room
+from app.plans import get_plan
 from app.price_position import MIN_OFFERS, closest_matches, median_change, summarize, usable_offers
 from app.pricing_markets import market_for
 from app.tasks.price_checks import PriceCheckLimitError, ensure_reading
@@ -98,7 +100,7 @@ async def _tracked_count(db: AsyncSession) -> int:
 async def _build(db: AsyncSession, product: Product, org: Organization, tracked_count: int | None = None) -> PricePositionResponse:
     """`tracked_count`: the caller already has it (the product insights build this for every product: one count, not one per product)."""
     market = market_for(org.country)
-    base = dict(country=org.country, currency=org.currency, tracked_limit=settings.price_tracked_products_per_org,
+    base = dict(country=org.country, currency=org.currency, tracked_limit=get_plan(org.plan).price_tracked,
                 tracked_count=await _tracked_count(db) if tracked_count is None else tracked_count)
     if market is None:
         return PricePositionResponse(
@@ -203,11 +205,8 @@ async def start_price_tracking(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This product has no name to search for.")
 
     tracking = await db.get(ProductPriceTracking, product_id)
-    if (tracking is None or tracking.status != "active") and await _tracked_count(db) >= settings.price_tracked_products_per_org:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            f"You can follow prices for up to {settings.price_tracked_products_per_org} products. Stop following one first.",
-        )
+    if tracking is None or tracking.status != "active":
+        await require_price_tracking_room(db, org)
     try:
         await ensure_reading(db, keyword, market.location_code, market.language_code, 7)
     except MerchantNotConfiguredError as exc:
