@@ -1884,6 +1884,34 @@ export function getScorecard(token: string) {
   return request<Scorecard>("/outcomes/scorecard", { token });
 }
 
+// --- the client's results, month by month (apps/api/app/results.py) ---
+
+/** One month the warnings were raised in. A warning counts only once its verdict is known (`*_judged`). */
+export interface MonthlyResult {
+  month: string; // YYYY-MM
+  stockout_warnings: number;
+  stockout_warnings_judged: number;
+  /** Warned it would run out, an order was placed within the lead time, and it did not run out. */
+  stockouts_avoided: number;
+  ran_out: number;
+  overstock_warnings: number;
+  overstock_warnings_judged: number;
+  /** Warned of too much stock, no new order in the weeks named, and at least half the extra sold. */
+  dead_stock_reduced: number;
+  /** At cost, in the response's currency; null while none of them had a unit cost. */
+  dead_stock_value: number | null;
+  dead_stock_unvalued: number;
+}
+
+export interface MonthlyResults {
+  currency: string;
+  months: MonthlyResult[];
+}
+
+export function getMonthlyResults(token: string) {
+  return request<MonthlyResults>("/results/monthly", { token });
+}
+
 // --- demand-sensing events on the client's own products ---
 
 export type DemandEventKind = "sales_surge" | "search_surge" | "trend_surge" | "stockout_risk" | "overstock_risk";
