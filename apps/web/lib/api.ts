@@ -1662,6 +1662,14 @@ export function cancelPurchaseOrder(token: string, id: string) {
   return request<PurchaseOrder>(`/purchase-orders/${id}/cancel`, { method: "POST", token });
 }
 
+/** The open orders to send suppliers, as a spreadsheet or a PDF with one purchase order per supplier; `supplier` narrows it to
+ *  one ("" = the orders with no supplier set). Fetched and saved from the page, since a plain link cannot send the token. */
+export async function downloadPurchaseOrders(token: string, format: "csv" | "pdf", supplier?: string): Promise<void> {
+  const res = await fetch(`${API_URL}/purchase-orders/export.${format}${supplier === undefined ? "" : `?${new URLSearchParams({ supplier })}`}`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new ApiError(res.status, res.statusText);
+  saveBlob(await res.blob(), `purchase-orders-${fileNamePart(supplier)}${new Date().toISOString().slice(0, 10)}.${format}`);
+}
+
 export interface OverrideEntry {
   id: string;
   product_id: string;
@@ -1685,11 +1693,19 @@ export function getOverrides(token: string) {
 export async function downloadBuyListCsv(token: string, supplier?: string): Promise<void> {
   const res = await fetch(`${API_URL}/buy-list/export.csv${supplier === undefined ? "" : `?${new URLSearchParams({ supplier })}`}`, { headers: { Authorization: `Bearer ${token}` } });
   if (!res.ok) throw new ApiError(res.status, res.statusText);
-  const url = URL.createObjectURL(await res.blob());
+  saveBlob(await res.blob(), `buy-list-${fileNamePart(supplier)}${new Date().toISOString().slice(0, 10)}.csv`);
+}
+
+/** The supplier in a download's file name, letters and digits only; "" for every supplier. */
+function fileNamePart(supplier: string | undefined): string {
+  return supplier === undefined ? "" : `${supplier.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "no-supplier"}-`;
+}
+
+function saveBlob(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  const part = supplier === undefined ? "" : `${supplier.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "no-supplier"}-`;
-  a.download = `buy-list-${part}${new Date().toISOString().slice(0, 10)}.csv`;
+  a.download = fileName;
   a.click();
   URL.revokeObjectURL(url);
 }
