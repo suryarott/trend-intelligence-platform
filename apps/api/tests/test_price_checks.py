@@ -3,6 +3,7 @@ search serves every client tracking the same phrase), per-client tracking and po
 refresh timing, spend caps and the kill switch. The DataForSEO API is faked, answering with a
 real response captured in the phase 0 data check (tests/fixtures/competitor_pricing/)."""
 
+import dataclasses
 import itertools
 import json
 import uuid
@@ -15,6 +16,7 @@ from fastapi import HTTPException
 
 from app.auth.dependencies import CurrentUser
 from app.config import settings
+from app import plans
 from app.connectors import dataforseo_merchant as merchant
 from app.db import fresh_worker_session, set_tenant
 from app.routers import pricing
@@ -336,12 +338,12 @@ async def test_the_tracked_products_cap_per_client(world, dfs, admin_conn, monke
     org = await world.org()
     first, _ = await world.product(org)
     second, _ = await world.product(org)
-    monkeypatch.setattr(settings, "price_tracked_products_per_org", 1)
+    monkeypatch.setitem(plans.PLANS, "pilot", dataclasses.replace(plans.PLANS["pilot"], price_tracked=1))  # the plan's cap
     try:
         await track(world, org, first)
         with pytest.raises(HTTPException) as err:
             await track(world, org, second)
-        assert err.value.status_code == 409 and "up to 1 products" in err.value.detail
+        assert err.value.status_code == 402 and "up to 1 products" in err.value.detail
         await track(world, org, first)  # re-following one already followed is not a new slot
         await call(org, lambda p, u, db: pricing.stop_price_tracking(p, u, db), first, world.user(org))
         await track(world, org, second)  # the slot is free again
