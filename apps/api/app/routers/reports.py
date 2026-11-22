@@ -4,17 +4,25 @@ docstring), so every query here is implicitly narrowed to the caller's
 own org, same as products.py/opportunities.py.
 """
 
+import hashlib
 import uuid
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
+from app.crypto import EncryptionNotConfiguredError, encrypt
 from app.db import get_db
-from app.models import GeneratedReport, ScheduledReport
-from app.tasks.reports import generate_report_now
+from app.rate_limit import limiter
+from app.digest_delivery import deliver_one
+from app.models import DigestDestination, GeneratedReport, ScheduledReport
+from app.slack import slack_hint, slack_url_problem
+from app.tasks.reports import current_brief, generate_report_now
+from app.webhook_safety import webhook_url_problem
+from app.whatsapp import normalize_phone, phone_hint
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -42,6 +50,7 @@ class GeneratedReportSummary(BaseModel):
     period_end: str
     format: str
     email_status: str
+    channel_status: list[dict] | None = None
     generated_at: str
 
 
@@ -56,6 +65,7 @@ def _summary(r: GeneratedReport) -> GeneratedReportSummary:
         period_end=r.period_end.isoformat(),
         format=r.format,
         email_status=r.email_status,
+        channel_status=r.channel_status,
         generated_at=r.generated_at.isoformat(),
     )
 
@@ -158,6 +168,139 @@ async def generate_now(
     the frontend shows while this call is in flight."""
     report = await generate_report_now(current_user.organization_id)
     return _detail(report)
+
+
+# --- chat destinations for the weekly brief (migration 0102) -------------------------------------------------------------
+
+# Each "Send test" posts to a team channel or pays for a WhatsApp message, so it is limited per caller.
+TEST_SEND_LIMIT = "5/hour"
+MAX_DESTINATIONS_PER_KIND = 5  # [ASSUMPTION] a few team channels or buyers' phones; each WhatsApp message is paid
+
+
+class DestinationRequest(BaseModel):
+    kind: Literal["slack", "whatsapp"]
+    target: str = Field(min_length=1, max_length=500)  # a Slack webhook URL or a phone number
+
+
+class DestinationResponse(BaseModel):
+    id: uuid.UUID
+    kind: str
+    hint: str
+    created_at: str
+
+
+class DeliveryOutcome(BaseModel):
+    kind: str
+    hint: str
+    status: str
+    error: str | None
+
+
+def _destination_response(d: DigestDestination) -> DestinationResponse:
+    return DestinationResponse(id=d.id, kind=d.kind, hint=d.target_hint, created_at=d.created_at.isoformat())
+
+
+async def _normalized_target(kind: str, raw: str) -> str:
+    """The target as it will be stored and sent to, or 422 with the reason the client can act on."""
+    if kind == "whatsapp":
+        try:
+            return normalize_phone(raw)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    url = raw.strip()
+    problem = slack_url_problem(url) or await webhook_url_problem(url)
+    if problem:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=problem)
+    return url
+
+
+def _fingerprint(kind: str, target: str) -> str:
+    return hashlib.sha256(f"{kind}:{target}".encode()).hexdigest()
+
+
+def _hint(kind: str, target: str) -> str:
+    return phone_hint(target) if kind == "whatsapp" else slack_hint(target)
+
+
+async def _refuse_duplicate_or_too_many(db: AsyncSession, kind: str, fingerprint: str) -> None:
+    same = await db.scalar(select(DigestDestination.id).where(DigestDestination.kind == kind, DigestDestination.target_fingerprint == fingerprint))
+    if same is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="That destination is already added.")
+    count = await db.scalar(select(func.count()).select_from(DigestDestination).where(DigestDestination.kind == kind))
+    if count >= MAX_DESTINATIONS_PER_KIND:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"You can add up to {MAX_DESTINATIONS_PER_KIND} of these.")
+
+
+def _encrypted(target: str) -> str:
+    try:
+        return encrypt(target)
+    except EncryptionNotConfiguredError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Saving destinations is not set up on this server yet.") from exc
+
+
+async def _destination_or_404(db: AsyncSession, destination_id: uuid.UUID) -> DigestDestination:
+    destination = await db.get(DigestDestination, destination_id)
+    if destination is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Destination not found")
+    return destination
+
+
+@router.get("/destinations", response_model=list[DestinationResponse])
+async def list_destinations(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[DestinationResponse]:
+    rows = (await db.execute(select(DigestDestination).order_by(DigestDestination.created_at))).scalars().all()
+    return [_destination_response(d) for d in rows]
+
+
+@router.post("/destinations", response_model=DestinationResponse, status_code=status.HTTP_201_CREATED)
+async def add_destination(
+    payload: DestinationRequest,
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
+    db: AsyncSession = Depends(get_db),
+) -> DestinationResponse:
+    """A Slack webhook or WhatsApp number the weekly brief also goes to. Stored encrypted; only the masked hint is ever returned."""
+    target = await _normalized_target(payload.kind, payload.target)
+    fingerprint = _fingerprint(payload.kind, target)
+    await _refuse_duplicate_or_too_many(db, payload.kind, fingerprint)
+    destination = DigestDestination(
+        organization_id=current_user.organization_id,
+        kind=payload.kind,
+        target_encrypted=_encrypted(target),
+        target_hint=_hint(payload.kind, target),
+        target_fingerprint=fingerprint,
+    )
+    db.add(destination)
+    await db.flush()
+    await db.refresh(destination)  # created_at, before commit: RLS + SET LOCAL end with the transaction (app/db.py)
+    response = _destination_response(destination)
+    await db.commit()
+    return response
+
+
+@router.delete("/destinations/{destination_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_destination(
+    destination_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    await db.delete(await _destination_or_404(db, destination_id))
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/destinations/{destination_id}/test", response_model=DeliveryOutcome)
+@limiter.limit(TEST_SEND_LIMIT)
+async def test_destination(
+    request: Request,
+    destination_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
+    db: AsyncSession = Depends(get_db),
+) -> DeliveryOutcome:
+    """Sends this week's brief, as it stands now, to one destination; the outcome (with the channel's reason) is the answer."""
+    destination = await _destination_or_404(db, destination_id)
+    return DeliveryOutcome(**await deliver_one(destination, await current_brief(current_user.organization_id)))
 
 
 @router.get("/{report_id}", response_model=GeneratedReportDetail)

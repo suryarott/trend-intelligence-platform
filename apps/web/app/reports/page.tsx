@@ -1,6 +1,7 @@
 "use client";
 
 import { ReportView } from "@/components/ReportView";
+import { DigestDestinations, KIND_LABEL } from "@/components/DigestDestinations";
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
@@ -19,6 +20,7 @@ import {
 } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
 import { formatRelativeTime } from "@/lib/utils";
+import { MARKET } from "@/lib/market";
 
 const DAY_LABELS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -275,6 +277,8 @@ export default function ReportsPage() {
               </form>
             </GlassCard>
 
+            {session && <DigestDestinations token={session.accessToken} role={session.role} showWhatsApp={MARKET.code === "IN"} />}
+
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {/* Reports List */}
               <div className="space-y-3">
@@ -302,6 +306,11 @@ export default function ReportsPage() {
                       </div>
                       <h4 className="font-semibold text-sm text-white">{formatDateRange(rep.period_start, rep.period_end)}</h4>
                       <p className="text-xs text-white/60">Email status: {rep.email_status}</p>
+                      {rep.channel_status?.map((c, i) => (
+                        <p key={i} className="text-xs text-white/60" title={c.error ?? undefined}>
+                          {KIND_LABEL[c.kind]} {c.hint}: {c.status}
+                        </p>
+                      ))}
                     </GlassCard>
                   ))
                 )}

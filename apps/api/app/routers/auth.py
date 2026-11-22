@@ -8,7 +8,7 @@ endpoint (see app/auth/dependencies.py) expects as the bearer token.
 """
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -24,6 +24,7 @@ from app.config import settings
 from app.db import get_db, set_current_identity, set_tenant
 from app.models import BusinessProfile, Organization, OrganizationInvite, Role, User
 from app.org_status import ACTIVE_USER, REMOVED_DETAIL, SUSPENDED, SUSPENDED_DETAIL
+from app.plans import PILOT_DAYS
 from app.pricing_markets import HOME
 from app.rate_limit import limiter
 from app.routers.team import open_invite
@@ -118,7 +119,8 @@ async def signup(
         role = await db.scalar(select(Role).where(Role.name == "client_admin"))
         if role is None:
             raise HTTPException(status_code=500, detail="client_admin role not seeded — check migrations")
-        org = Organization(name=payload.organization_name.strip(), status="active", country=HOME.country, currency=HOME.currency)
+        org = Organization(name=payload.organization_name.strip(), status="active", country=HOME.country, currency=HOME.currency,
+                           trial_ends_at=datetime.now(timezone.utc) + timedelta(days=PILOT_DAYS))  # a new client starts on a pilot
         db.add(org)
         await db.flush()  # assigns org.id, visible to the rest of this transaction
         org_id, invite = org.id, None
