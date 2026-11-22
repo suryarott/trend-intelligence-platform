@@ -171,7 +171,7 @@ async def test_the_billing_page_shows_the_plan_and_what_is_used(make_org, admin_
     async with _client(asgi_app) as c:
         page = (await c.get("/billing", headers=headers)).json()
     assert (page["plan"], page["access"], page["provider"], page["can_manage"]) == ("pilot", "active", "stripe", False)
-    assert page["products"] == {"used": 2, "limit": 150} and page["users"] == {"used": 1, "limit": 5}
+    assert page["products"] == {"used": 2, "limit": 15} and page["users"] == {"used": 1, "limit": 5}
     assert [p["key"] for p in page["plans"]] == ["starter", "growth", "scale"] and all(p["purchasable"] for p in page["plans"])
 
 

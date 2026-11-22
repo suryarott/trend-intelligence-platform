@@ -19,14 +19,14 @@ afterEach(() => {
 });
 
 const plans = [
-  { key: "starter", name: "Starter", products: 25, price_tracked: 10, users: 1, purchasable: true },
-  { key: "growth", name: "Growth", products: 150, price_tracked: 60, users: 5, purchasable: true },
-  { key: "scale", name: "Scale", products: 500, price_tracked: 150, users: 15, purchasable: false },
+  { key: "starter", name: "Starter", products: 10, price_tracked: 10, users: 1, purchasable: true },
+  { key: "growth", name: "Growth", products: 15, price_tracked: 15, users: 5, purchasable: true },
+  { key: "scale", name: "Scale", products: 20, price_tracked: 20, users: 15, purchasable: false },
 ];
 const billing = (over: Partial<Billing> = {}): Billing => ({
   plan: "pilot", plan_name: "Pilot", billing_status: "none", access: "active", provider: "stripe",
   trial_ends_at: "2026-12-22T00:00:00Z", current_period_end: null, can_manage: false,
-  products: { used: 140, limit: 150 }, price_tracked: { used: 3, limit: 60 }, users: { used: 2, limit: 5 }, plans, ...over,
+  products: { used: 14, limit: 15 }, price_tracked: { used: 3, limit: 15 }, users: { used: 2, limit: 5 }, plans, ...over,
 });
 
 describe("the billing page", () => {
@@ -34,8 +34,8 @@ describe("the billing page", () => {
     vi.mocked(getBilling).mockResolvedValue(billing());
     render(<BillingPage />);
     expect(await screen.findByText("Pilot")).toBeTruthy();
-    expect(screen.getByText("140 of 150")).toBeTruthy();
-    expect(screen.getByRole("meter", { name: "Products tracked" }).getAttribute("aria-valuenow")).toBe("140");
+    expect(screen.getByText("14 of 15")).toBeTruthy();
+    expect(screen.getByRole("meter", { name: "Products tracked" }).getAttribute("aria-valuenow")).toBe("14");
     expect(screen.getByText(/Your pilot runs until/)).toBeTruthy();
     expect(screen.getByText("Contact us to subscribe")).toBeTruthy(); // Scale has no price on this server
   });

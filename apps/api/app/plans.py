@@ -33,10 +33,11 @@ class Plan:
 
 
 PLANS: dict[str, Plan] = {
-    "pilot": Plan("pilot", "Pilot", products=150, price_tracked=60, users=5, self_serve=False),
-    "starter": Plan("starter", "Starter", products=25, price_tracked=10, users=1, self_serve=True),
-    "growth": Plan("growth", "Growth", products=150, price_tracked=60, users=5, self_serve=True),
-    "scale": Plan("scale", "Scale", products=500, price_tracked=150, users=15, self_serve=True),
+    # Product caps 10 / 15 / 20 per client (owner, 2026-11-22). Followed prices never exceed the product cap.
+    "pilot": Plan("pilot", "Pilot", products=15, price_tracked=15, users=5, self_serve=False),
+    "starter": Plan("starter", "Starter", products=10, price_tracked=10, users=1, self_serve=True),
+    "growth": Plan("growth", "Growth", products=15, price_tracked=15, users=5, self_serve=True),
+    "scale": Plan("scale", "Scale", products=20, price_tracked=20, users=15, self_serve=True),
     # [ASSUMPTION] "Custom" in the plan document; these ceilings stop a runaway import, an admin raises them in code when a deal needs it.
     "enterprise": Plan("enterprise", "Agency / enterprise", products=2000, price_tracked=500, users=100, self_serve=False),
 }
