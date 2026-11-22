@@ -657,7 +657,26 @@ export interface GeneratedReportSummary {
   period_end: string;
   format: string;
   email_status: string;
+  /** Per Slack/WhatsApp destination, whether the brief went out; null when there was none (or the report was made on demand). */
+  channel_status?: DeliveryOutcome[] | null;
   generated_at: string;
+}
+
+export type DigestDestinationKind = "slack" | "whatsapp";
+
+/** A Slack webhook or WhatsApp number the weekly brief also goes to; only its masked hint ever leaves the server. */
+export interface DigestDestination {
+  id: string;
+  kind: DigestDestinationKind;
+  hint: string;
+  created_at: string;
+}
+
+export interface DeliveryOutcome {
+  kind: DigestDestinationKind;
+  hint: string;
+  status: "sent" | "failed";
+  error: string | null;
 }
 
 export interface GeneratedReportDetail extends GeneratedReportSummary {
@@ -687,6 +706,22 @@ export function generateReportNow(token: string) {
 
 export function getReport(token: string, reportId: string) {
   return request<GeneratedReportDetail>(`/reports/${reportId}`, { token });
+}
+
+export function listDigestDestinations(token: string) {
+  return request<DigestDestination[]>("/reports/destinations", { token });
+}
+
+export function addDigestDestination(token: string, payload: { kind: DigestDestinationKind; target: string }) {
+  return request<DigestDestination>("/reports/destinations", { method: "POST", token, json: payload });
+}
+
+export function removeDigestDestination(token: string, destinationId: string) {
+  return request<void>(`/reports/destinations/${destinationId}`, { method: "DELETE", token });
+}
+
+export function testDigestDestination(token: string, destinationId: string) {
+  return request<DeliveryOutcome>(`/reports/destinations/${destinationId}/test`, { method: "POST", token });
 }
 
 // --- admin (§26/§27.18-27.23) --------------------------------------------------
