@@ -20,6 +20,9 @@ them again (each key gets a stable external_id and is upserted) — before
 2026-09-27 a re-upload silently double-counted every overlapping day,
 which would have inflated every forecast. Several rows for the same key
 within one file (e.g. one row per order) are summed first.
+
+An Amazon.in All Orders or Flipkart Sales Report file is recognised from its header row and kept per order line
+instead (app/marketplace_reports.py explains why, and which columns it reads).
 """
 
 from __future__ import annotations
@@ -35,6 +38,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.catalog_fields import sniff_delimiter
 from app.db import fresh_worker_session, set_tenant
+from app.marketplace_reports import SALE, LineEvent, MarketplaceReport, detect_marketplace_report, sign_free
 from app.models import Product, SalesHistory, SalesUpload
 from app.sales_fields import canonical_header, detect_day_first, parse_promo, parse_sale_date, parse_units
 from app.worker import celery_app
@@ -95,7 +99,8 @@ def _row_warning(line_number: int, message: str) -> dict:
 async def _process_rows(db, upload: SalesUpload, organization_id: str, csv_content: str) -> dict:
     reader = csv.DictReader(io.StringIO(csv_content), delimiter=sniff_delimiter(csv_content))
     fieldnames = reader.fieldnames or []
-    colmap = {h: canonical_header(h) for h in fieldnames if h}
+    report = detect_marketplace_report(fieldnames)
+    colmap = {h: report.field_for(h) if report else canonical_header(h) for h in fieldnames if h}
     present = set(colmap.values())
     missing_columns = [c for c in REQUIRED_COLUMNS if c not in present]
     if missing_columns:
@@ -148,6 +153,8 @@ async def _process_rows(db, upload: SalesUpload, organization_id: str, csv_conte
         sku = (row.get("sku") or "").strip()
         raw_date = (row.get("date") or "").strip()
         raw_units = (row.get("units_sold") or "").strip()
+        if report:
+            raw_units = sign_free(raw_units)
 
         missing = [c for c, v in (("sku", sku), ("date", raw_date), ("units sold", raw_units)) if not v]
         if missing:
@@ -179,7 +186,7 @@ async def _process_rows(db, upload: SalesUpload, organization_id: str, csv_conte
                 numeric_optional[col] = None
                 continue
             try:
-                numeric_optional[col] = float(_clean_money(raw_val))
+                numeric_optional[col] = float(_clean_money(sign_free(raw_val) if report else raw_val))
             except ValueError:
                 entries.append(_row_warning(line_number, f"'{col}' value '{raw_val}' is not numeric — stored as null"))
                 numeric_optional[col] = None
@@ -193,6 +200,19 @@ async def _process_rows(db, upload: SalesUpload, organization_id: str, csv_conte
                 entries.append(_row_warning(line_number, f"returns '{raw_returned}' is not a number of units — ignored"))
 
         channel = (row.get("sales_channel") or "").strip() or None
+        if report:
+            try:
+                event = report.classify(row)
+            except ValueError as exc:
+                row_errors += 1
+                entries.append(_row_error(line_number, str(exc)))
+                continue
+            line = daily.setdefault(
+                (sku, sale_date, channel or report.default_channel, event.line_id),
+                {"units_sold": 0, "revenue": None, "discount": None, "returned_units": None, "promo": None},
+            )
+            _add_marketplace_event(line, event, units_sold, numeric_optional, parse_promo(row.get("promo")))
+            continue
         key = (sku, sale_date, channel)
         agg = daily.setdefault(key, {"units_sold": 0, "revenue": None, "discount": None, "returned_units": None, "promo": None})
         agg["units_sold"] += units_sold
@@ -205,8 +225,10 @@ async def _process_rows(db, upload: SalesUpload, organization_id: str, csv_conte
         if promo and not agg["promo"]:
             agg["promo"] = promo
 
+    if report:
+        _floor_lines(daily)
     unmatched: set[str] = set()
-    for (sku, sale_date, channel), agg in daily.items():
+    for (sku, sale_date, channel, *line), agg in daily.items():
         product_id = sku_to_product_id.get(sku)
         if product_id is None:
             unmatched.add(sku)
@@ -223,7 +245,7 @@ async def _process_rows(db, upload: SalesUpload, organization_id: str, csv_conte
             sales_channel=channel,
             source="csv_upload",
             upload_id=upload.id,
-            external_id=f"{organization_id}:{sku}:{sale_date.isoformat()}:{channel or ''}",
+            external_id=_external_id(organization_id, report, sku, sale_date, channel, line),
         )
         await db.execute(
             pg_insert(SalesHistory)
@@ -254,6 +276,37 @@ async def _process_rows(db, upload: SalesUpload, organization_id: str, csv_conte
     await db.commit()
 
     return {"success_count": upload.success_count, "error_count": row_errors}
+
+
+def _add_marketplace_event(
+    line: dict, event: LineEvent, units: int, money: dict[str, float | None], promo: str | None
+) -> None:
+    """Fold one marketplace report row into its order line's running totals (netted; _floor_lines clamps them)."""
+    if event.family == SALE:
+        line["units_sold"] += event.sign * units
+        if event.sign > 0:
+            for col, value in money.items():
+                if value is not None:
+                    line[col] = (line[col] or 0.0) + value
+            line["promo"] = line["promo"] or promo
+        return
+    line["returned_units"] = (line["returned_units"] or 0) + event.sign * units
+
+
+def _floor_lines(daily: dict[tuple, dict]) -> None:
+    """No order line below 0 units: a cancellation or return cancellation whose first event was in an earlier
+    report leaves that line at 0, which also replaces the earlier report's count of it."""
+    for line in daily.values():
+        line["units_sold"] = max(0, line["units_sold"])
+        if line["returned_units"] is not None:
+            line["returned_units"] = max(0, line["returned_units"])
+
+
+def _external_id(organization_id: str, report: MarketplaceReport | None, sku: str, sale_date, channel, line: list) -> str:
+    """The upsert key: a day's total for a plain sales file, one order line for a marketplace report."""
+    if report:
+        return f"{organization_id}:{report.name}:{line[0]}"
+    return f"{organization_id}:{sku}:{sale_date.isoformat()}:{channel or ''}"
 
 
 def _clean_money(raw: str) -> str:

@@ -25,6 +25,9 @@ from app.tasks.sales import parse_sales_csv
 
 router = APIRouter(prefix="/sales", tags=["sales"])
 
+# .txt / .tsv: Amazon's All Orders report downloads as tab-separated text (app/marketplace_reports.py).
+SALES_FILE_EXTENSIONS = (".csv", ".txt", ".tsv")
+
 
 class SalesUploadResponse(BaseModel):
     id: uuid.UUID
@@ -59,8 +62,10 @@ async def upload_sales_history(
     db: AsyncSession = Depends(get_db),
 ) -> SalesUploadResponse:
     filename = file.filename or ""
-    if not filename.lower().endswith(".csv"):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only .csv files are accepted")
+    if not filename.lower().endswith(SALES_FILE_EXTENSIONS):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Only .csv, .txt or .tsv files are accepted"
+        )
 
     csv_text = decode_csv_bytes(await file.read())  # UTF-8 (BOM or not) or Windows-1252, as Excel saves it
 
