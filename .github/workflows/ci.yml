@@ -69,6 +69,8 @@ jobs:
       # CPU-only torch first — PyPI's default torch is the ~2GB CUDA build
       # (see apps/api/Dockerfile for the full story).
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      # The purchase order PDFs are drawn in DejaVu Sans (app/purchase_order_export.py), as in the Dockerfile.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-dejavu-core
       - run: pip install -r requirements-dev.txt
       - run: python -c "import app.main, app.worker"
       # Fails on any known vulnerability in what is installed, except the ones accepted here (2026-10-05):

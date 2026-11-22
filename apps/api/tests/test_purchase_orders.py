@@ -266,3 +266,36 @@ async def test_recomputing_one_product_leaves_the_others_alone(world, admin_conn
     await admin_conn.execute("UPDATE product_inventory SET current_stock = 0 WHERE product_id = $1", other)  # changed, not yet recomputed
     await world.call(org, po_api.create_order, po_api.PurchaseOrderIn(product_id=ordered, qty=300), current_user=me)
     assert tuple(await world.rec(other))[:2] == (460, 0)  # still there, still the 2-hourly run's number
+
+
+async def test_a_suppliers_open_orders_export_as_a_spreadsheet_and_a_pdf(world, admin_conn, asgi_app):
+    org = await world.org()
+    acme, bata, called_off = await world.product(org), await world.product(org, supplier="Bata"), await world.product(org)
+    await admin_conn.execute("UPDATE product_inventory SET unit_cost = 2.50 WHERE product_id = $1", acme)
+    me = await world.user(org)
+    for pid in (acme, bata, called_off):
+        await world.call(org, po_api.create_order, po_api.PurchaseOrderIn(product_id=pid, qty=100), current_user=me)
+    cancelled = (await world.call(org, po_api.list_orders, include_closed=False, current_user=me))[-1]
+    await world.call(org, po_api.cancel_order, cancelled.id, current_user=me)  # closed orders are never exported
+    viewer = issue_app_token((await world.user(org, "viewer")).user_id, org, "viewer")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        h = {"Authorization": f"Bearer {viewer}"}  # anyone who can see the orders can send them
+        sheet = await client.get("/purchase-orders/export.csv", params={"supplier": "acme"}, headers=h)
+        assert sheet.status_code == 200 and sheet.headers["content-type"].startswith("text/csv")
+        assert f'filename="purchase-orders-acme-{TODAY.isoformat()}.csv"' in sheet.headers["content-disposition"]
+        rows = sheet.text.lstrip("﻿").splitlines()
+        expected_by = (TODAY + timedelta(days=28)).isoformat()
+        assert len(rows) == 2 and rows[1].startswith("Acme,") and rows[1].endswith(f",100,{TODAY.isoformat()},{expected_by},2.50,250.00")
+        pdf = await client.get("/purchase-orders/export.pdf", headers=h)
+        assert pdf.status_code == 200 and pdf.headers["content-type"] == "application/pdf"
+        assert pdf.content.startswith(b"%PDF-") and pdf.content.count(b"/Type /Page\n") == 2  # Acme and Bata
+        assert (await client.get("/purchase-orders/export.csv", params={"supplier": "Nobody"}, headers=h)).status_code == 404
+
+
+async def test_one_client_never_exports_anothers_orders(world):
+    mine, theirs = await world.org(), await world.org()
+    me, them = await world.user(mine), await world.user(theirs)
+    await world.call(theirs, po_api.create_order, po_api.PurchaseOrderIn(product_id=await world.product(theirs), qty=50), current_user=them)
+    with pytest.raises(HTTPException) as err:
+        await world.call(mine, po_api.export_orders_csv, supplier=None, current_user=me)
+    assert err.value.status_code == 404

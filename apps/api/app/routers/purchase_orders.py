@@ -1,6 +1,8 @@
 """Orders on the way: the client marks an order placed from the Buy List, and later received or cancelled (migration 0086).
 
   GET  /purchase-orders                    open orders (with closed ones too on request), each with whether it still counts
+  GET  /purchase-orders/export.csv         the open orders as a spreadsheet, optionally one supplier's (app/purchase_order_export.py)
+  GET  /purchase-orders/export.pdf         the same as a printable purchase order, one per supplier
   POST /purchase-orders                    "Mark as ordered" (editors)
   POST /purchase-orders/{id}/receive       it arrived; by default its units are added to the stock figure unless Shopify
                                            keeps the stock or a newer stock count already includes it (editors)
@@ -16,7 +18,8 @@ import logging
 import uuid
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,10 +28,12 @@ from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_
 from app.catalog_fields import SUPPLIER_MAX, clean_supplier
 from app.db import get_db
 from app.market_watchlist import WATCH_STATUS
-from app.models import Product, ProductInventory, PurchaseOrder, PurchaseRecommendation
+from app.models import Organization, Product, ProductInventory, PurchaseOrder, PurchaseRecommendation
 from app.outcome_ledger import best_recommendation
 from app.product_forecasts import today_utc
+from app.purchase_order_export import OrderLine, render_csv, render_pdf, supplier_matches
 from app.purchase_orders import OPEN, order_state
+from app.routers.forecasting import _file_part, org_currency
 from app.stock import record_stock
 from app.tasks.purchase_recommendation import recompute_products
 
@@ -103,6 +108,58 @@ async def list_orders(
     inventories = {i.product_id: i for i in (await db.execute(select(ProductInventory).where(ProductInventory.product_id.in_(ids)))).scalars().all()} if ids else {}
     today = today_utc()
     return [_out(o, products.get(o.product_id), inventories.get(o.product_id), today) for o in orders]
+
+
+def _order_line(order: PurchaseOrder, product: Product | None, inv: ProductInventory | None) -> OrderLine:
+    return OrderLine(
+        supplier=order.supplier, sku=product.sku if product else None, product_name=product.name if product else "(removed)",
+        qty=order.qty, placed_on=order.placed_on, expected_on=order.expected_on,
+        unit_cost=float(inv.unit_cost) if inv is not None and inv.unit_cost is not None else None,
+    )
+
+
+async def _export_lines(db: AsyncSession, supplier: str | None) -> list[OrderLine]:
+    """The open orders to export (only `supplier`'s when given), soonest expected first; 404 when there are none."""
+    query = select(PurchaseOrder).where(PurchaseOrder.status == OPEN).order_by(PurchaseOrder.expected_on, PurchaseOrder.created_at)
+    orders = [o for o in (await db.execute(query)).scalars().all() if supplier is None or supplier_matches(o.supplier, supplier)]
+    if not orders:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "There are no open orders to export.")
+    ids = list({o.product_id for o in orders})
+    products = {p.id: p for p in (await db.execute(select(Product).where(Product.id.in_(ids)))).scalars().all()}
+    inventories = {i.product_id: i for i in (await db.execute(select(ProductInventory).where(ProductInventory.product_id.in_(ids)))).scalars().all()}
+    return [_order_line(o, products.get(o.product_id), inventories.get(o.product_id)) for o in orders]
+
+
+def _attachment(supplier: str | None, extension: str) -> dict[str, str]:
+    return {"Content-Disposition": f'attachment; filename="purchase-orders-{_file_part(supplier)}{today_utc().isoformat()}.{extension}"'}
+
+
+SUPPLIER_QUERY = Query(None, description="Only this supplier's orders; empty = the orders with no supplier set")
+
+
+@router.get("/export.csv")
+async def export_orders_csv(
+    supplier: str | None = SUPPLIER_QUERY,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    lines = await _export_lines(db, supplier)
+    return Response(content=render_csv(lines), media_type="text/csv; charset=utf-8", headers=_attachment(supplier, "csv"))
+
+
+@router.get("/export.pdf")
+async def export_orders_pdf(
+    supplier: str | None = SUPPLIER_QUERY,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    lines = await _export_lines(db, supplier)
+    org = await db.get(Organization, current_user.organization_id)
+    if org is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
+    currency = await org_currency(db, current_user.organization_id)
+    content = await run_in_threadpool(render_pdf, lines, org.name, currency, today_utc())  # CPU-bound: keep the event loop free
+    return Response(content=content, media_type="application/pdf", headers=_attachment(supplier, "pdf"))
 
 
 @router.post("", response_model=PurchaseOrderOut, status_code=status.HTTP_201_CREATED)
