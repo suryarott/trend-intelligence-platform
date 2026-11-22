@@ -749,6 +749,9 @@ async def update_product(
     if product is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
     changes = payload.model_dump(exclude_unset=True)
+    if product.status == WATCH_STATUS and changes.get("status") not in (None, WATCH_STATUS):
+        # A market idea becoming a catalogue product counts toward the plan's product limit, like adding one.
+        await require_product_room(db, await db.get(Organization, current_user.organization_id))
     for field, value in changes.items():
         setattr(product, field, value)
     if changes.get("sku"):

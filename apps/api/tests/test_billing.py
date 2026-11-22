@@ -48,11 +48,12 @@ async def _member(admin_conn, org_id, role="client_admin"):
     return {"Authorization": f"Bearer {issue_app_token(uid, org_id, role)}"}
 
 
-def _stripe_subscription_event(events, org_id, event_type="customer.subscription.updated", status="active", price="price_g"):
+def _stripe_subscription_event(events, org_id, event_type="customer.subscription.updated", status="active", price="price_g",
+                               created=None):
     event_id = f"evt_{uuid.uuid4().hex[:12]}"
     events.append(event_id)
     period_end = int(time.time()) + 30 * 86400
-    return {"id": event_id, "type": event_type, "data": {"object": {
+    return {"id": event_id, "type": event_type, "created": created or int(time.time()), "data": {"object": {
         "id": "sub_123", "customer": "cus_123", "status": status, "metadata": {"organization_id": str(org_id)},
         "items": {"data": [{"price": {"id": price}, "current_period_end": period_end}]},
     }}}
@@ -68,7 +69,7 @@ def _stripe_signed(event, secret=STRIPE_SECRET):
 def _razorpay_signed(events, org_id, event_name, notes=None, plan_id="plan_g"):
     event_id = f"evt_{uuid.uuid4().hex[:12]}"
     events.append(event_id)
-    body = json.dumps({"entity": "event", "event": event_name, "payload": {"subscription": {"entity": {
+    body = json.dumps({"entity": "event", "event": event_name, "created_at": int(time.time()), "payload": {"subscription": {"entity": {
         "id": "sub_rzp", "plan_id": plan_id, "customer_id": "cust_rzp", "current_end": int(time.time()) + 86400,
         "notes": {"organization_id": str(org_id)} if notes is None else notes,
     }}}}).encode()
@@ -138,12 +139,36 @@ async def test_a_stripe_event_for_an_unknown_price_fails_loudly_so_stripe_retrie
 async def test_checkout_completed_names_the_customer_and_subscription(make_org, admin_conn, asgi_app, events):
     org = await make_org()
     events.append("evt_checkout_" + uuid.uuid4().hex[:8])
-    body, headers = _stripe_signed({"id": events[-1], "type": "checkout.session.completed", "data": {"object": {
-        "client_reference_id": str(org), "customer": "cus_9", "subscription": "sub_9"}}})
+    body, headers = _stripe_signed({"id": events[-1], "type": "checkout.session.completed", "created": int(time.time()), "data": {"object": {
+        "client_reference_id": str(org), "customer": "cus_9", "subscription": "sub_9", "payment_status": "paid"}}})
     async with _client(asgi_app) as c:
         assert (await c.post("/billing/webhooks/stripe", content=body, headers=headers)).status_code == 200
     row = await _org_billing(admin_conn, org)
     assert (row["billing_status"], row["billing_customer_id"], row["plan"]) == ("active", "cus_9", "pilot")
+
+
+async def test_a_checkout_whose_payment_has_not_cleared_changes_nothing(make_org, admin_conn, asgi_app, events):
+    org = await make_org()
+    events.append("evt_checkout_" + uuid.uuid4().hex[:8])
+    body, headers = _stripe_signed({"id": events[-1], "type": "checkout.session.completed", "created": int(time.time()), "data": {"object": {
+        "client_reference_id": str(org), "customer": "cus_9", "subscription": "sub_9", "payment_status": "unpaid"}}})
+    async with _client(asgi_app) as c:
+        assert (await c.post("/billing/webhooks/stripe", content=body, headers=headers)).json() == {"applied": False}
+    assert (await _org_billing(admin_conn, org))["billing_status"] == "none"
+
+
+async def test_an_older_event_delivered_late_never_undoes_a_newer_one(make_org, admin_conn, asgi_app, events):
+    org = await make_org()
+    now = int(time.time())
+    deleted = _stripe_subscription_event(events, org, "customer.subscription.deleted", "canceled", created=now)
+    late = _stripe_subscription_event(events, org, "customer.subscription.updated", "past_due", created=now - 60)
+    async with _client(asgi_app) as c:
+        for event, applied in ((deleted, True), (late, False)):
+            body, headers = _stripe_signed(event)
+            assert (await c.post("/billing/webhooks/stripe", content=body, headers=headers)).json() == {"applied": applied}
+        body, headers = _stripe_signed(late)  # its redelivery is recognised as already seen
+        assert (await c.post("/billing/webhooks/stripe", content=body, headers=headers)).json() == {"applied": False}
+    assert (await _org_billing(admin_conn, org))["billing_status"] == "canceled"
 
 
 async def test_razorpay_events_on_an_india_server(make_org, admin_conn, asgi_app, events, monkeypatch):

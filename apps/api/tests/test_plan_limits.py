@@ -101,6 +101,32 @@ async def test_a_lapsed_organisation_can_sign_in_but_not_add_products(make_org, 
     assert refused.status_code == 402 and "subscription has ended" in refused.json()["detail"]
 
 
+async def test_a_market_idea_made_a_catalogue_product_counts_toward_the_limit(make_org, admin_conn, asgi_app, monkeypatch):
+    _tiny_pilot(monkeypatch, products=1)
+    org = await make_org()
+    _, headers = await _admin(admin_conn, org)
+    await admin_conn.execute("INSERT INTO products (organization_id, name) VALUES ($1, 'Mug')", org)
+    idea = await admin_conn.fetchval("INSERT INTO products (organization_id, name, status) VALUES ($1, 'idea', 'watchlist') RETURNING id", org)
+    async with _client(asgi_app) as c:
+        assert (await c.patch(f"/products/{idea}", headers=headers, json={"name": "Idea, renamed"})).status_code == 200
+        refused = await c.patch(f"/products/{idea}", headers=headers, json={"status": "active"})
+    assert refused.status_code == 402 and "up to 1 products" in refused.json()["detail"]
+    assert await admin_conn.fetchval("SELECT status FROM products WHERE id = $1", idea) == "watchlist"
+
+
+async def test_a_lapsed_organisation_cannot_start_following_a_price(make_org, admin_conn, asgi_app, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "competitor_pricing_enabled", True)
+    org = await make_org()
+    _, headers = await _admin(admin_conn, org)
+    pid = await admin_conn.fetchval("INSERT INTO products (organization_id, name) VALUES ($1, 'Mug') RETURNING id", org)
+    await _lapse(admin_conn, org)
+    async with _client(asgi_app) as c:
+        refused = await c.post(f"/products/{pid}/price-tracking", headers=headers)
+    assert refused.status_code == 402 and "subscription has ended" in refused.json()["detail"]
+
+
 async def test_a_catalogue_upload_adds_up_to_the_limit_and_names_each_row_left_out(make_org, admin_conn, monkeypatch):
     _tiny_pilot(monkeypatch, products=2)
     org = await make_org()

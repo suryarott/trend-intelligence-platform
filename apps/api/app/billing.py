@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,6 +49,7 @@ class SubscriptionUpdate:
     customer_id: str | None
     subscription_id: str | None
     current_period_end: datetime | None
+    occurred_at: datetime  # when the provider created the event: an older one than the last applied is stale
 
 
 def active_provider() -> str:
@@ -86,6 +87,13 @@ def plan_for_price(price_id: str) -> str:
     raise BillingEventError(f"Price {price_id!r} is not one of this server's plans (BILLING_PLAN_PRICES)")
 
 
+def event_time(value: int | None) -> datetime:
+    """The provider's event creation time (Unix seconds); an event without one cannot be ordered, so it is refused."""
+    if not value:
+        raise BillingEventError("The event has no creation time")
+    return datetime.fromtimestamp(int(value), tz=timezone.utc)
+
+
 def parse_organization_id(value: str | None) -> uuid.UUID:
     try:
         return uuid.UUID(str(value))
@@ -114,6 +122,11 @@ async def apply_update(db: AsyncSession, update: SubscriptionUpdate) -> bool:
     org = await db.get(Organization, update.organization_id)
     if org is None or org.status == "platform":
         raise BillingEventError(f"Organisation {update.organization_id} does not exist")
+    if org.billing_event_at is not None and update.occurred_at < org.billing_event_at:
+        # Providers do not deliver in order: a late, older event (a retried past_due after the cancellation) must not undo a newer one.
+        await db.commit()  # keeps the event id, so its redeliveries are skipped too
+        return False
+    org.billing_event_at = update.occurred_at
     org.billing_status = update.status
     org.billing_provider = update.provider
     if update.plan is not None:

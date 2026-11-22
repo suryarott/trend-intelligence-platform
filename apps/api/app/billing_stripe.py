@@ -18,6 +18,7 @@ from app.billing import (
     BillingNotConfiguredError,
     BillingSignatureError,
     SubscriptionUpdate,
+    event_time,
     parse_organization_id,
     plan_for_price,
     price_for_plan,
@@ -83,13 +84,20 @@ def _timestamp(value: int | None) -> datetime | None:
     return datetime.fromtimestamp(value, tz=timezone.utc) if value else None
 
 
-def _from_checkout(event: dict) -> SubscriptionUpdate:
+PAID_CHECKOUT = ("paid", "no_payment_required")
+
+
+def _from_checkout(event: dict) -> SubscriptionUpdate | None:
+    """None while the first payment has not cleared (a bank debit, say): the subscription events report it when it does."""
     session = event["data"]["object"]
+    if session.get("payment_status") not in PAID_CHECKOUT:
+        return None
     return SubscriptionUpdate(
         provider=PROVIDER, event_id=event["id"], event_type=event["type"],
         organization_id=parse_organization_id(session.get("client_reference_id")),
         status="active", plan=None,  # the subscription events carry the price, so the plan is read there
         customer_id=session.get("customer"), subscription_id=session.get("subscription"), current_period_end=None,
+        occurred_at=event_time(event.get("created")),
     )
 
 
@@ -107,6 +115,7 @@ def _from_subscription(event: dict) -> SubscriptionUpdate | None:
         customer_id=subscription.get("customer"), subscription_id=subscription["id"],
         # Newer API versions keep the period on the item, older ones on the subscription.
         current_period_end=_timestamp(item.get("current_period_end") or subscription.get("current_period_end")),
+        occurred_at=event_time(event.get("created")),
     )
 
 

@@ -82,6 +82,8 @@ async def require_product_room(db: AsyncSession, org: Organization) -> None:
 
 
 async def require_price_tracking_room(db: AsyncSession, org: Organization) -> None:
+    if is_lapsed(org, datetime.now(timezone.utc)):
+        raise plan_limit_error(LAPSED_DETAIL)  # following a price starts a paid search at once
     plan = get_plan(org.plan)
     if await price_tracked_count(db, org) >= plan.price_tracked:
         raise plan_limit_error(

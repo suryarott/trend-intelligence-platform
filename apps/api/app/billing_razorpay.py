@@ -20,6 +20,7 @@ from app.billing import (
     BillingNotConfiguredError,
     BillingSignatureError,
     SubscriptionUpdate,
+    event_time,
     parse_organization_id,
     plan_for_price,
     price_for_plan,
@@ -87,4 +88,5 @@ def subscription_update(event: dict, event_id: str | None) -> SubscriptionUpdate
         status=status, plan=plan_for_price(subscription["plan_id"]),
         customer_id=subscription.get("customer_id"), subscription_id=subscription["id"],
         current_period_end=datetime.fromtimestamp(current_end, tz=timezone.utc) if current_end else None,
+        occurred_at=event_time(event.get("created_at")),
     )

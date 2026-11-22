@@ -33,7 +33,8 @@ def upgrade() -> None:
             ADD COLUMN billing_customer_id text,
             ADD COLUMN billing_subscription_id text,
             ADD COLUMN trial_ends_at timestamptz,
-            ADD COLUMN current_period_end timestamptz
+            ADD COLUMN current_period_end timestamptz,
+            ADD COLUMN billing_event_at timestamptz
         """
     )
     op.execute(
@@ -57,6 +58,6 @@ def downgrade() -> None:
         """
         ALTER TABLE organizations
             DROP COLUMN plan, DROP COLUMN billing_status, DROP COLUMN billing_provider, DROP COLUMN billing_customer_id,
-            DROP COLUMN billing_subscription_id, DROP COLUMN trial_ends_at, DROP COLUMN current_period_end
+            DROP COLUMN billing_subscription_id, DROP COLUMN trial_ends_at, DROP COLUMN current_period_end, DROP COLUMN billing_event_at
         """
     )

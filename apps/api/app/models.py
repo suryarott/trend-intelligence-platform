@@ -137,6 +137,7 @@ class Organization(Base):
     billing_subscription_id: Mapped[str | None] = mapped_column(String, nullable=True)
     trial_ends_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)  # a pilot's end; None = no end
     current_period_end: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    billing_event_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)  # newest provider event applied
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
     users: Mapped[list["User"]] = relationship(back_populates="organization")
