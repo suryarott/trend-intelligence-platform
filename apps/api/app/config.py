@@ -230,8 +230,6 @@ class Settings(BaseSettings):
     # The one market this server collects for, US or IN (app/pricing_markets.py HOME): new clients' country and currency,
     # the Amazon site, the Google Shopping product match and the default research location. The engines have the same setting.
     market: str = "US"
-    # 60 tracked products at the weekly refresh = at most ~$0.12 a week for one org.
-    price_tracked_products_per_org: int = 60
     # Hard stop on paid searches per day across all clients (200 = $0.40/day at most).
     price_checks_per_day: int = 200
     # Competitor stock (app/tasks/stock_checks.py): the 3 cheapest competitor listings of each followed product, looked up about weekly

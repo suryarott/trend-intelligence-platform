@@ -12,13 +12,17 @@ switches the organisation off:
 
 Reactivating sets the status back and everything resumes at the next run; nothing
 is deleted while an organisation is suspended.
+
+An organisation whose billing lapsed (app/plans.py) is left out of the job loops the
+same way, but can still sign in, so it can pay.
 """
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import not_, select
 
 from app.models import Organization
+from app.plans import lapsed_clause
 
 SUSPENDED = "suspended"
 SUSPENDED_DETAIL = "This organization is suspended. Please contact support."
@@ -31,5 +35,6 @@ REMOVED_DETAIL = "This account was removed from its organization. Ask your organ
 
 
 def active_organization_ids():
-    """select() of every organisation id that is not suspended, for per-organisation job loops."""
-    return select(Organization.id).where(Organization.status != SUSPENDED)
+    """select() of every organisation id that is neither suspended nor lapsed on billing (app/plans.py), for per-organisation job
+    loops."""
+    return select(Organization.id).where(Organization.status != SUSPENDED, not_(lapsed_clause()))
