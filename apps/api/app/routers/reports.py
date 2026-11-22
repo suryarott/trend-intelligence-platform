@@ -8,7 +8,7 @@ import hashlib
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.crypto import EncryptionNotConfiguredError, encrypt
 from app.db import get_db
+from app.rate_limit import limiter
 from app.digest_delivery import deliver_one
 from app.models import DigestDestination, GeneratedReport, ScheduledReport
 from app.slack import slack_hint, slack_url_problem
@@ -169,8 +170,10 @@ async def generate_now(
     return _detail(report)
 
 
-# --- chat destinations for the weekly brief (migration 0101) -------------------------------------------------------------
+# --- chat destinations for the weekly brief (migration 0102) -------------------------------------------------------------
 
+# Each "Send test" posts to a team channel or pays for a WhatsApp message, so it is limited per caller.
+TEST_SEND_LIMIT = "5/hour"
 MAX_DESTINATIONS_PER_KIND = 5  # [ASSUMPTION] a few team channels or buyers' phones; each WhatsApp message is paid
 
 
@@ -288,7 +291,9 @@ async def remove_destination(
 
 
 @router.post("/destinations/{destination_id}/test", response_model=DeliveryOutcome)
+@limiter.limit(TEST_SEND_LIMIT)
 async def test_destination(
+    request: Request,
     destination_id: uuid.UUID,
     current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
     db: AsyncSession = Depends(get_db),

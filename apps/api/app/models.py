@@ -1018,13 +1018,13 @@ class GeneratedReport(Base):
     # 'sent' | 'failed' — email delivery, same honest-stub pattern as
     # app/tasks/alerts.py's email channel (no SMTP integration wired yet).
     email_status: Mapped[str] = mapped_column(String, nullable=False)
-    # Migration 0101 — per destination: [{"kind", "hint", "status": "sent" | "failed", "error"}]; NULL when there was none.
+    # Migration 0102 — per destination: [{"kind", "hint", "status": "sent" | "failed", "error"}]; NULL when there was none.
     channel_status: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
     generated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
 class DigestDestination(Base):
-    """Migration 0101 — a Slack incoming webhook or a WhatsApp number the weekly brief also goes to (app/tasks/reports.py).
+    """Migration 0102 — a Slack incoming webhook or a WhatsApp number the weekly brief also goes to (app/tasks/reports.py).
     The target is encrypted (app/crypto.py); `target_hint` is its masked form for the Reports page. Tenant-scoped (RLS)."""
 
     __tablename__ = "digest_destinations"

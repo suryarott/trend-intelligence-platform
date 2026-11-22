@@ -172,3 +172,21 @@ async def test_a_destination_saved_under_another_key_fails_alone(admin_conn, mak
     schedule = await admin_conn.fetchval("INSERT INTO scheduled_reports (organization_id) VALUES ($1) RETURNING id", org)
     report = await reports._generate_and_record(org, schedule)
     assert report.channel_status[0]["status"] == "failed" and "decrypted" in report.channel_status[0]["error"]
+
+
+async def test_send_test_is_limited_because_each_send_posts_or_is_paid(admin_conn, make_org, asgi_app, monkeypatch):
+    from app.rate_limit import limiter
+
+    async def fake_slack(url, text):
+        return None
+
+    monkeypatch.setattr(digest_delivery, "send_slack", fake_slack)
+    headers = await headers_for(admin_conn, await make_org())
+    limiter.reset()
+    try:
+        async with client(asgi_app) as c:
+            dest = (await c.post("/reports/destinations", json={"kind": "slack", "target": HOOK}, headers=headers)).json()["id"]
+            codes = [(await c.post(f"/reports/destinations/{dest}/test", headers=headers)).status_code for _ in range(6)]
+        assert codes == [200] * 5 + [429]
+    finally:
+        limiter.reset()

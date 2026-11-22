@@ -1,4 +1,4 @@
-"""Sends the weekly brief (app/digest_text.py) to each of a client's chat destinations (migration 0101): Slack and WhatsApp.
+"""Sends the weekly brief (app/digest_text.py) to each of a client's chat destinations (migration 0102): Slack and WhatsApp.
 
 Used by the weekly report job (app/tasks/reports.py) and by the Reports page's "Send test" (app/routers/reports.py). One destination
 failing never stops the others or the email: each outcome is returned as a row for generated_reports.channel_status, with the reason.

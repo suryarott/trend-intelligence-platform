@@ -1,7 +1,7 @@
 """The weekly brief on Slack and WhatsApp: where each client wants it sent, and what happened on each channel.
 
-Revision ID: 0101_digest_destinations
-Revises: 0100_scrape_search_source
+Revision ID: 0102_digest_destinations
+Revises: 0101_billing_plans
 Create Date: 2026-11-22
 
   digest_destinations             a Slack incoming webhook or a WhatsApp number a client's weekly brief also goes to. `target_encrypted`
@@ -19,8 +19,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0101_digest_destinations"
-down_revision: Union[str, None] = "0100_scrape_search_source"
+revision: str = "0102_digest_destinations"
+down_revision: Union[str, None] = "0101_billing_plans"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

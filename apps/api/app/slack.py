@@ -2,7 +2,7 @@
 
 The client creates the webhook in their own workspace and pastes its URL on the Reports page; we only ever POST to it. No Slack app,
 no OAuth and no reading of their workspace, so none of Slack's terms on storing workspace data apply. The URL is a credential (anyone
-holding it can post to that channel), so it is stored encrypted (app/crypto.py, migration 0101).
+holding it can post to that channel), so it is stored encrypted (app/crypto.py, migration 0102).
 
 Same "fail loudly" convention as app/email.py: every failure raises SlackDeliveryError with a reason the client can act on.
 """
