@@ -99,7 +99,10 @@ export const CLIENT_NAVIGATION: NavGroup[] = [
         { name: "Your results", href: "/results" },
       ] },
       { name: "Alerts", href: "/alerts", icon: Bell },
-      { name: "Team", href: "/team", icon: Users },
+      { name: "Team", href: "/team", icon: Users, tabs: [
+        { name: "Members", href: "/team" },
+        { name: "Billing", href: "/billing" },
+      ] },
     ],
   },
 ];

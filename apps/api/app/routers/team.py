@@ -37,6 +37,7 @@ from app.db import get_db
 from app.email import EmailDeliveryError, EmailNotConfiguredError, app_url, send_email
 from app.models import Organization, OrganizationInvite, Role, User
 from app.org_status import ACTIVE_USER, REMOVED_USER
+from app.plan_limits import require_seat
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/team", tags=["team"])
@@ -120,6 +121,8 @@ async def create_invite(
     for old in (await db.execute(select(OrganizationInvite).where(OrganizationInvite.email == email))).scalars().all():
         if open_invite(old, now):
             old.revoked_at = now  # a new invite replaces the open one, so only the newest link works
+    await db.flush()  # the replaced invite gives its seat back before the plan's user limit is checked
+    await require_seat(db, await db.get(Organization, current_user.organization_id))
     token = secrets.token_urlsafe(32)
     invite = OrganizationInvite(organization_id=current_user.organization_id, email=email, role=payload.role, token_hash=token_hash(token),
                                 invited_by=current_user.user_id, created_at=now, expires_at=now + timedelta(days=INVITE_DAYS))
@@ -208,6 +211,8 @@ async def _set_status(db: AsyncSession, member_id: uuid.UUID, current_user: Curr
     user, role = await _member(db, member_id, current_user)
     if new == REMOVED_USER and user.status == ACTIVE_USER and role == "client_admin" and not await _keeps_an_admin(db, user.id):
         raise HTTPException(status.HTTP_409_CONFLICT, LAST_ADMIN)
+    if new == ACTIVE_USER and user.status != ACTIVE_USER:
+        await require_seat(db, await db.get(Organization, current_user.organization_id))
     if user.status != new:
         user.status = new
         await write_audit_log(db, current_user.user_id, "team.member.remove" if new == REMOVED_USER else "team.member.restore", "user", user.id,

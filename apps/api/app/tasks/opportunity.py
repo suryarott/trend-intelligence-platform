@@ -42,6 +42,7 @@ from app.jobs import track_job
 from app.intent_rules import brand_launch
 from app.llm import ExplanationText, get_llm_client, llm_job, newest_sample
 from app.market_trend import opportunity_factor, readings_for, search_keyword
+from app.marketplace_momentum import RANK_METRICS, product_momentum
 from app.opportunity_cleanup import expire_orphaned_opportunities
 from app.org_status import active_organization_ids
 from app.models import (
@@ -285,34 +286,57 @@ async def _compute_opportunity(db, trend: Trend, score_row: TrendRelevanceScore,
     market_trend = (
         await _market_trend_input(db, trend.id, score_row.organization_id) if market_trend_weight else 0.0
     )
+    # Rule versions without marketplace_momentum_weight leave this at 0: unchanged scoring.
+    momentum_weight = params.get("marketplace_momentum_weight", 0.0)
+    momentum = (
+        await _marketplace_momentum_input(db, trend.id, score_row.organization_id) if momentum_weight else 0.0
+    )
 
     raw = (
         base
         * timing_multiplier
         * (1 + params["commercial_potential_weight"] * commercial_potential)
         * (1 + market_trend_weight * market_trend)
+        * (1 + momentum_weight * momentum)
         * (1 - params["saturation_penalty_weight"] * saturation_penalty)
     )
     return max(0.0, min(100.0, raw))
+
+
+async def _mapped_products(db, trend_id: uuid.UUID, org_id: uuid.UUID) -> list[Product]:
+    """The client's products mapped to this trend, best match first, their own products before market ideas."""
+    return list(
+        (
+            await db.execute(
+                select(Product)
+                .join(TrendProductMapping, TrendProductMapping.product_id == Product.id)
+                .where(TrendProductMapping.trend_id == trend_id, TrendProductMapping.organization_id == org_id)
+                .order_by((Product.status != "active"), TrendProductMapping.match_score.desc())
+            )
+        ).scalars().all()
+    )
 
 
 async def _market_trend_input(db, trend_id: uuid.UUID, org_id: uuid.UUID) -> float:
     """-1..+1 from the Google Trends reading of the client's best-matching
     product for this trend (their own products before market ideas). 0 when no
     mapped product has a fresh reading: no data is not a falling market."""
-    mapped = (
-        await db.execute(
-            select(Product)
-            .join(TrendProductMapping, TrendProductMapping.product_id == Product.id)
-            .where(TrendProductMapping.trend_id == trend_id, TrendProductMapping.organization_id == org_id)
-            .order_by((Product.status != "active"), TrendProductMapping.match_score.desc())
-        )
-    ).scalars().all()
+    mapped = await _mapped_products(db, trend_id, org_id)
     keywords = [k for k in (search_keyword(p) for p in mapped) if k]
     readings = await readings_for(db, keywords)
     for keyword in keywords:
         if keyword in readings:
             return opportunity_factor(readings[keyword].score)
+    return 0.0
+
+
+async def _marketplace_momentum_input(db, trend_id: uuid.UUID, org_id: uuid.UUID) -> float:
+    """-1..+1 from the marketplace momentum (app/marketplace_momentum.py) of the client's best-matching product for this
+    trend that has Amazon rank movements. 0 when none has: no data is not a falling product."""
+    for product in await _mapped_products(db, trend_id, org_id):
+        momentum = await product_momentum(db, product)
+        if any(mv.metric in RANK_METRICS for mv in momentum.movements):
+            return momentum.factor
     return 0.0
 
 

@@ -9,6 +9,7 @@ import { StatusBadge, StatusVariant } from "@/components/StatusBadge";
 import { CATEGORY_OPTIONS, ProductImage, categoryLabel } from "@/components/ProductImage";
 import { ProductEnrichmentCard } from "@/components/ProductEnrichmentCard";
 import { MarketTrendCard } from "@/components/MarketTrendCard";
+import { MarketplaceMomentumCard } from "@/components/MarketplaceMomentumCard";
 import { PricePositionCard } from "@/components/PricePositionCard";
 import { StoreMatchesCard } from "@/components/CompetitorStores";
 import { ForecastCard } from "@/components/ForecastCard";
@@ -257,6 +258,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
             </GlassCard>
 
             {session && <MarketTrendCard token={session.accessToken} productId={product.id} />}
+            {session && <MarketplaceMomentumCard token={session.accessToken} productId={product.id} />}
 
             {session && <DemandEvents token={session.accessToken} role={session.role} productId={product.id} />}
 

@@ -127,6 +127,39 @@ export function restoreMember(token: string, id: string) {
   return request<TeamMember>(`/team/members/${id}/restore`, { method: "POST", token });
 }
 
+// --- billing (apps/api app/routers/billing.py; plans and limits in app/plans.py) ---
+
+export interface BillingUsage { used: number; limit: number }
+export interface BillingPlan { key: string; name: string; products: number; price_tracked: number; users: number; purchasable: boolean }
+export interface Billing {
+  plan: string;
+  plan_name: string;
+  billing_status: "none" | "active" | "past_due" | "canceled";
+  access: "active" | "grace" | "lapsed";
+  provider: "stripe" | "razorpay";
+  trial_ends_at: string | null;
+  current_period_end: string | null;
+  can_manage: boolean;
+  products: BillingUsage;
+  price_tracked: BillingUsage;
+  users: BillingUsage;
+  plans: BillingPlan[];
+}
+
+export function getBilling(token: string) {
+  return request<Billing>("/billing", { token });
+}
+
+/** The provider's payment page (Stripe Checkout or Razorpay) to send the browser to. */
+export function startCheckout(token: string, plan: string) {
+  return request<{ url: string }>("/billing/checkout", { method: "POST", token, json: { plan } });
+}
+
+/** Stripe's Customer Portal: change card or plan, cancel, invoices. */
+export function openBillingPortal(token: string) {
+  return request<{ url: string }>("/billing/portal", { method: "POST", token });
+}
+
 export function login(identityToken: string) {
   return request<AuthSession>("/auth/login", { method: "POST", token: identityToken });
 }
@@ -624,7 +657,26 @@ export interface GeneratedReportSummary {
   period_end: string;
   format: string;
   email_status: string;
+  /** Per Slack/WhatsApp destination, whether the brief went out; null when there was none (or the report was made on demand). */
+  channel_status?: DeliveryOutcome[] | null;
   generated_at: string;
+}
+
+export type DigestDestinationKind = "slack" | "whatsapp";
+
+/** A Slack webhook or WhatsApp number the weekly brief also goes to; only its masked hint ever leaves the server. */
+export interface DigestDestination {
+  id: string;
+  kind: DigestDestinationKind;
+  hint: string;
+  created_at: string;
+}
+
+export interface DeliveryOutcome {
+  kind: DigestDestinationKind;
+  hint: string;
+  status: "sent" | "failed";
+  error: string | null;
 }
 
 export interface GeneratedReportDetail extends GeneratedReportSummary {
@@ -656,6 +708,22 @@ export function getReport(token: string, reportId: string) {
   return request<GeneratedReportDetail>(`/reports/${reportId}`, { token });
 }
 
+export function listDigestDestinations(token: string) {
+  return request<DigestDestination[]>("/reports/destinations", { token });
+}
+
+export function addDigestDestination(token: string, payload: { kind: DigestDestinationKind; target: string }) {
+  return request<DigestDestination>("/reports/destinations", { method: "POST", token, json: payload });
+}
+
+export function removeDigestDestination(token: string, destinationId: string) {
+  return request<void>(`/reports/destinations/${destinationId}`, { method: "DELETE", token });
+}
+
+export function testDigestDestination(token: string, destinationId: string) {
+  return request<DeliveryOutcome>(`/reports/destinations/${destinationId}/test`, { method: "POST", token });
+}
+
 // --- admin (§26/§27.18-27.23) --------------------------------------------------
 
 export interface AdminOverview {
@@ -679,6 +747,9 @@ export interface AdminOrganization {
   onboarded: boolean;
   health: string;
   created_at: string;
+  plan: string; // pilot | starter | growth | scale | enterprise
+  billing_status: string; // none | active | past_due | canceled
+  trial_ends_at: string | null; // a pilot's end; null = no end
 }
 
 export function listAdminOrganizations(token: string) {
@@ -687,6 +758,11 @@ export function listAdminOrganizations(token: string) {
 
 export function updateAdminOrganization(token: string, orgId: string, orgStatus: string) {
   return request<AdminOrganization>(`/admin/organizations/${orgId}`, { method: "PUT", token, json: { status: orgStatus } });
+}
+
+/** Grant a plan without a payment (a pilot, or an enterprise deal invoiced by hand); trialEndsAt only applies to a pilot. */
+export function updateAdminOrganizationPlan(token: string, orgId: string, plan: string, trialEndsAt: string | null) {
+  return request<AdminOrganization>(`/admin/organizations/${orgId}/plan`, { method: "PUT", token, json: { plan, trial_ends_at: trialEndsAt } });
 }
 
 export interface ReviewQueueItem {
@@ -1391,6 +1467,29 @@ export function getProductMarketTrend(token: string, productId: string) {
   return request<MarketTrend | null>(`/products/${productId}/market-trend`, { token });
 }
 
+// --- marketplace momentum (the scraper's Amazon chart and search signals per product; apps/api/app/marketplace_momentum.py) ---
+
+export interface MarketplaceMovement {
+  metric: "rank_climb" | "new_on_chart" | "review_velocity";
+  value: number; // places gained (negative = fell) | rank now | new reviews a day
+  rank: number | null; // the listing's rank at the newest reading
+  day: string; // ISO date of the newest reading
+  source: "scrape_amazon_charts" | "scrape_search";
+  listing: string; // the chart ("bestsellers/kitchen") or the search phrase
+  url: string | null;
+}
+
+export interface MarketplaceMomentum {
+  asin: string | null; // null: the product has no ASIN, so nothing can be matched
+  window_days: number;
+  movements: MarketplaceMovement[]; // newest per listing and metric, newest first
+  factor: number; // -1..+1, used by opportunity scoring only under a rule version that sets its weight
+}
+
+export function getMarketplaceMomentum(token: string, productId: string) {
+  return request<MarketplaceMomentum>(`/products/${productId}/marketplace-momentum`, { token });
+}
+
 // --- competitor pricing (similar offers on Google Shopping; apps/api/app/routers/pricing.py) ---
 
 export interface PriceBand {
@@ -1596,6 +1695,8 @@ export interface BuyListItem {
   risk_level: "CRITICAL" | "WARNING" | "OK";
   lead_time_days: number | null;
   supplier: string | null;
+  /** The supplier's minimum order quantity: the quantity comes in multiples of it. */
+  moq: number;
   recommended_qty: number;
   order_qty: number;
   order_by: string | null;
@@ -1622,6 +1723,21 @@ export interface BuyList {
 
 export function getBuyList(token: string, includeAll = false) {
   return request<BuyList>(`/buy-list${query({ include_all: includeAll || undefined })}`, { token });
+}
+
+/** The Buy List cut down to a budget (apps/api/app/budget_plan.py): most urgent first, a line that does not fit whole is cut
+ *  to a multiple of its MOQ, and lines with no unit cost are listed apart (never counted as free). */
+export interface BudgetPlan {
+  generated_on: string;
+  currency: string;
+  bought: (BuyListItem & { budget_qty: number; budget_value: number; cut: boolean })[];
+  deferred: BuyListItem[];
+  unpriced: BuyListItem[];
+  totals: { budget: number; spent: number; left: number; deferred_value: number };
+}
+
+export function getBudgetPlan(token: string, amount: number) {
+  return request<BudgetPlan>(`/buy-list/budget${query({ amount })}`, { token });
 }
 
 export function setOverride(token: string, productId: string, body: { qty: number; reason: string }) {
@@ -1662,6 +1778,14 @@ export function cancelPurchaseOrder(token: string, id: string) {
   return request<PurchaseOrder>(`/purchase-orders/${id}/cancel`, { method: "POST", token });
 }
 
+/** The open orders to send suppliers, as a spreadsheet or a PDF with one purchase order per supplier; `supplier` narrows it to
+ *  one ("" = the orders with no supplier set). Fetched and saved from the page, since a plain link cannot send the token. */
+export async function downloadPurchaseOrders(token: string, format: "csv" | "pdf", supplier?: string): Promise<void> {
+  const res = await fetch(`${API_URL}/purchase-orders/export.${format}${supplier === undefined ? "" : `?${new URLSearchParams({ supplier })}`}`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new ApiError(res.status, res.statusText);
+  saveBlob(await res.blob(), `purchase-orders-${fileNamePart(supplier)}${new Date().toISOString().slice(0, 10)}.${format}`);
+}
+
 export interface OverrideEntry {
   id: string;
   product_id: string;
@@ -1685,11 +1809,19 @@ export function getOverrides(token: string) {
 export async function downloadBuyListCsv(token: string, supplier?: string): Promise<void> {
   const res = await fetch(`${API_URL}/buy-list/export.csv${supplier === undefined ? "" : `?${new URLSearchParams({ supplier })}`}`, { headers: { Authorization: `Bearer ${token}` } });
   if (!res.ok) throw new ApiError(res.status, res.statusText);
-  const url = URL.createObjectURL(await res.blob());
+  saveBlob(await res.blob(), `buy-list-${fileNamePart(supplier)}${new Date().toISOString().slice(0, 10)}.csv`);
+}
+
+/** The supplier in a download's file name, letters and digits only; "" for every supplier. */
+function fileNamePart(supplier: string | undefined): string {
+  return supplier === undefined ? "" : `${supplier.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "no-supplier"}-`;
+}
+
+function saveBlob(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  const part = supplier === undefined ? "" : `${supplier.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "no-supplier"}-`;
-  a.download = `buy-list-${part}${new Date().toISOString().slice(0, 10)}.csv`;
+  a.download = fileName;
   a.click();
   URL.revokeObjectURL(url);
 }

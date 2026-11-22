@@ -2,6 +2,8 @@ FROM python:3.12-slim
 WORKDIR /app
 # pip itself is a known-vulnerable version in the base image; upgrade it before installing anything.
 RUN pip install --upgrade pip
+# DejaVu Sans for the purchase order PDFs (app/purchase_order_export.py): the built-in PDF fonts have no ₹.
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 # torch installed separately, first, from PyTorch's own CPU-only wheel
 # index — not left to PyPI's normal resolver. sentence-transformers just

@@ -26,6 +26,7 @@ from app.models import (
     CatalogUpload,
     KeywordMarketTrend,
     Opportunity,
+    Organization,
     Product,
     ProductDemandSignal,
     ProductEnrichment,
@@ -35,6 +36,7 @@ from app.models import (
     TrendProductMapping,
     TrendRelevanceScore,
 )
+from app.plan_limits import require_product_room
 from app.stock import clear_stock, record_stock
 from app.tasks.catalog import INVENTORY_FIELDS, parse_catalog_csv, save_inventory
 from app.tasks.sales import link_unmatched_sales
@@ -197,6 +199,7 @@ async def create_product(
     current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
     db: AsyncSession = Depends(get_db),
 ) -> ProductResponse:
+    await require_product_room(db, await db.get(Organization, current_user.organization_id))
     product = Product(
         organization_id=current_user.organization_id,
         name=payload.name,
@@ -746,6 +749,9 @@ async def update_product(
     if product is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
     changes = payload.model_dump(exclude_unset=True)
+    if product.status == WATCH_STATUS and changes.get("status") not in (None, WATCH_STATUS):
+        # A market idea becoming a catalogue product counts toward the plan's product limit, like adding one.
+        await require_product_room(db, await db.get(Organization, current_user.organization_id))
     for field, value in changes.items():
         setattr(product, field, value)
     if changes.get("sku"):

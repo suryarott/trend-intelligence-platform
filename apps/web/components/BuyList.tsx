@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AlertCircle, Loader2 } from "lucide-react";
 import { GlassCard } from "./GlassCard";
 import { StatusBadge, StatusVariant } from "./StatusBadge";
+import { BudgetPlanner } from "./BudgetPlanner";
 import {
   ApiError,
   BuyList as BuyListData,
@@ -24,6 +25,7 @@ import {
   setOverride,
   cancelPurchaseOrder,
   createPurchaseOrder,
+  downloadPurchaseOrders,
   getPurchaseOrders,
   receivePurchaseOrder,
 } from "@/lib/api";
@@ -219,6 +221,18 @@ export function OnOrderPanel({ token, orders, canEdit, onChanged }: { token: str
   const [error, setError] = useState<string | null>(null);
   if (orders.length === 0) return null;
 
+  async function download(format: "csv" | "pdf") {
+    setBusy(format);
+    setError(null);
+    try {
+      await downloadPurchaseOrders(token, format);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not download the purchase orders.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function act(order: PurchaseOrder, action: "receive" | "cancel") {
     setBusy(order.id);
     setError(null);
@@ -235,7 +249,18 @@ export function OnOrderPanel({ token, orders, canEdit, onChanged }: { token: str
   return (
     <GlassCard className="p-4 space-y-3">
       <div>
-        <h3 className="text-sm font-semibold text-white">On order ({orders.length})</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-white">On order ({orders.length})</h3>
+          <div className="flex gap-2">
+            {(["csv", "pdf"] as const).map((format) => (
+              <button key={format} type="button" disabled={busy === format} onClick={() => download(format)} aria-label={`Download purchase orders as ${format.toUpperCase()}`}
+                className="flex items-center gap-1.5 rounded-lg border border-teal-400/30 px-3 py-1.5 text-[11px] text-teal-200 hover:text-white disabled:opacity-50">
+                {busy === format && <Loader2 className="h-3 w-3 animate-spin" />}
+                Download {format.toUpperCase()}
+              </button>
+            ))}
+          </div>
+        </div>
         <p className="text-[11px] text-white/40">
           Orders you marked as placed. Their units count toward your stock until they arrive. Marking one received adds its units to your stock figure,
           unless Shopify keeps your stock.
@@ -330,6 +355,7 @@ export function BuyListPanel({ token, role }: { token: string; role: string }) {
       </div>
 
       <ValuesSummary data={data} />
+      {data.values.orders > 0 && <BudgetPlanner token={token} />}
 
       {groups.some((g) => g.name) && (
         <div className="flex flex-wrap items-center gap-2 text-xs">

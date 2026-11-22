@@ -6,12 +6,12 @@ vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return {
     ...actual, getBuyList: vi.fn(), getForecastAccuracy: vi.fn(), getOverrides: vi.fn(), setOverride: vi.fn(), downloadBuyListCsv: vi.fn(),
-    getPurchaseOrders: vi.fn(), createPurchaseOrder: vi.fn(), receivePurchaseOrder: vi.fn(), cancelPurchaseOrder: vi.fn(),
+    getPurchaseOrders: vi.fn(), createPurchaseOrder: vi.fn(), receivePurchaseOrder: vi.fn(), cancelPurchaseOrder: vi.fn(), downloadPurchaseOrders: vi.fn(),
   };
 });
 
 import {
-  ApiError, cancelPurchaseOrder, createPurchaseOrder, downloadBuyListCsv, getBuyList, getForecastAccuracy, getOverrides, getPurchaseOrders,
+  ApiError, cancelPurchaseOrder, createPurchaseOrder, downloadBuyListCsv, downloadPurchaseOrders, getBuyList, getForecastAccuracy, getOverrides, getPurchaseOrders,
   receivePurchaseOrder, setOverride,
 } from "@/lib/api";
 import { AccuracyPanel, BuyListPanel, ChangesPanel, OverrideDialog, orderByText, orderStateText, stockAgeText, supplierGroups } from "@/components/BuyList";
@@ -26,7 +26,7 @@ const item = (over: Partial<BuyListItem> = {}): BuyListItem => ({
   stock_as_of: "2026-10-05T00:15:00+00:00", stock_source: "shopify", stock_age_days: 0, stock_stale: false, on_order: 0,
   unit_cost: null, order_value: null, stock_value: null, on_order_value: null, weekly_rate: 80, rate_source: "sales", trend_multiplier: 1.2,
   adjusted_weekly: 96, weeks_of_cover: 0.4, risk_level: "CRITICAL", lead_time_days: 28, recommended_qty: 500, order_qty: 500, order_by: "2026-10-05",
-  days_until_order: 0, urgency: "now", why: "Stock covers 0.4 weeks; supplier lead time is 4 weeks.", trend_name: "Cricket bats", trend_driven: true, override: null, supplier: null, ...over,
+  days_until_order: 0, urgency: "now", why: "Stock covers 0.4 weeks; supplier lead time is 4 weeks.", trend_name: "Cricket bats", trend_driven: true, override: null, supplier: null, moq: 1, ...over,
 });
 
 const NO_VALUES = { orders: 0, order_value: 0, orders_without_cost: 0, stock_value: 0, on_order_value: 0, stock_without_cost: 0 };
@@ -135,6 +135,18 @@ describe("orders on the way", () => {
     await waitFor(() => expect(receivePurchaseOrder).toHaveBeenCalledWith("t", "o1"));
     fireEvent.click(screen.getByRole("button", { name: "Cancel order for Ball" }));
     await waitFor(() => expect(cancelPurchaseOrder).toHaveBeenCalledWith("t", "o2"));
+  });
+
+  it("downloads the open orders for suppliers as a spreadsheet or a PDF, a viewer too", async () => {
+    buy.mockResolvedValue(list([]));
+    vi.mocked(getPurchaseOrders).mockResolvedValue([order()]);
+    vi.mocked(downloadPurchaseOrders).mockResolvedValueOnce().mockRejectedValueOnce(new ApiError(404, "There are no open orders to export."));
+    render(<BuyListPanel token="t" role="viewer" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Download purchase orders as CSV" }));
+    await waitFor(() => expect(downloadPurchaseOrders).toHaveBeenCalledWith("t", "csv"));
+    fireEvent.click(screen.getByRole("button", { name: "Download purchase orders as PDF" }));
+    await waitFor(() => expect(downloadPurchaseOrders).toHaveBeenCalledWith("t", "pdf"));
+    expect(await screen.findByText("There are no open orders to export.")).toBeTruthy();
   });
 
   it("shows a viewer the open orders without the buttons, and nothing when none are open", async () => {
