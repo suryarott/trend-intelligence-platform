@@ -1695,6 +1695,8 @@ export interface BuyListItem {
   risk_level: "CRITICAL" | "WARNING" | "OK";
   lead_time_days: number | null;
   supplier: string | null;
+  /** The supplier's minimum order quantity: the quantity comes in multiples of it. */
+  moq: number;
   recommended_qty: number;
   order_qty: number;
   order_by: string | null;
@@ -1721,6 +1723,21 @@ export interface BuyList {
 
 export function getBuyList(token: string, includeAll = false) {
   return request<BuyList>(`/buy-list${query({ include_all: includeAll || undefined })}`, { token });
+}
+
+/** The Buy List cut down to a budget (apps/api/app/budget_plan.py): most urgent first, a line that does not fit whole is cut
+ *  to a multiple of its MOQ, and lines with no unit cost are listed apart (never counted as free). */
+export interface BudgetPlan {
+  generated_on: string;
+  currency: string;
+  bought: (BuyListItem & { budget_qty: number; budget_value: number; cut: boolean })[];
+  deferred: BuyListItem[];
+  unpriced: BuyListItem[];
+  totals: { budget: number; spent: number; left: number; deferred_value: number };
+}
+
+export function getBudgetPlan(token: string, amount: number) {
+  return request<BudgetPlan>(`/buy-list/budget${query({ amount })}`, { token });
 }
 
 export function setOverride(token: string, productId: string, body: { qty: number; reason: string }) {
