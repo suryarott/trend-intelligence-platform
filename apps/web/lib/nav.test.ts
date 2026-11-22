@@ -14,6 +14,7 @@ describe("the highlighted menu item", () => {
   it("is the section a tab belongs to", () => {
     expect(activeHref("/trends/relevant", CLIENT_NAVIGATION)).toBe("/opportunities"); // matched trends are a tab of Opportunities
     expect(activeHref("/research", CLIENT_NAVIGATION)).toBe("/reports");
+    expect(activeHref("/results", CLIENT_NAVIGATION)).toBe("/reports");
     expect(activeHref("/rank-tracker", CLIENT_NAVIGATION)).toBe("/trends"); // Search
     expect(activeHref("/sales", CLIENT_NAVIGATION)).toBe("/catalog");
     expect(activeHref("/news", CLIENT_NAVIGATION)).toBe("/discover");
@@ -35,7 +36,7 @@ describe("the menu", () => {
     expect(new Set(hrefs).size).toBe(hrefs.length);
     const reachable = new Set(entries.flatMap((i) => [i.href, ...(i.tabs ?? []).map((t) => t.href)]));
     for (const href of ["/", "/trends", "/trends/relevant", "/research", "/discover", "/news", "/catalog", "/sales", "/pricing", "/deals",
-      "/opportunities", "/buy-list", "/alerts", "/reports", "/team", "/rank-tracker"]) {
+      "/opportunities", "/buy-list", "/alerts", "/reports", "/team", "/rank-tracker", "/results"]) {
       expect(reachable.has(href)).toBe(true);
     }
   });
@@ -43,7 +44,7 @@ describe("the menu", () => {
 
 describe("section tabs", () => {
   it("show the section's pages with the current one active", () => {
-    expect(sectionTabs("/reports", CLIENT_NAVIGATION)?.tabs.map((t) => t.name)).toEqual(["Weekly report", "Research"]);
+    expect(sectionTabs("/reports", CLIENT_NAVIGATION)?.tabs.map((t) => t.name)).toEqual(["Weekly report", "Research", "Your results"]);
     expect(sectionTabs("/research", CLIENT_NAVIGATION)).toEqual({ tabs: expect.any(Array), active: "/research" });
     expect(sectionTabs("/trends/relevant", CLIENT_NAVIGATION)?.active).toBe("/trends/relevant");
     expect(sectionTabs("/trends/abc-123", CLIENT_NAVIGATION)?.active).toBe("/trends"); // a trend's page sits under the explorer
