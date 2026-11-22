@@ -48,12 +48,13 @@ describe("section tabs", () => {
     expect(sectionTabs("/trends/relevant", CLIENT_NAVIGATION)?.active).toBe("/trends/relevant");
     expect(sectionTabs("/trends/abc-123", CLIENT_NAVIGATION)?.active).toBe("/trends"); // a trend's page sits under the explorer
     expect(sectionTabs("/deals", CLIENT_NAVIGATION)?.tabs.map((t) => t.name)).toEqual(["Pricing", "Deals"]);
+    expect(sectionTabs("/billing", CLIENT_NAVIGATION)?.tabs.map((t) => t.name)).toEqual(["Members", "Billing"]);
     expect(sectionTabs("/rank-tracker", CLIENT_NAVIGATION)?.tabs.map((t) => t.name)).toEqual(["Trends & keywords", "Rank Tracker"]);
     expect(sectionTabs("/trends/relevant", CLIENT_NAVIGATION)?.tabs.map((t) => t.name)).toEqual(["Board", "New product ideas"]);
   });
 
   it("are absent on a page without siblings", () => {
-    expect(sectionTabs("/team", CLIENT_NAVIGATION)).toBeNull();
+    expect(sectionTabs("/alerts", CLIENT_NAVIGATION)).toBeNull();
     expect(sectionTabs("/buy-list", CLIENT_NAVIGATION)).toBeNull();
   });
 });

@@ -127,6 +127,39 @@ export function restoreMember(token: string, id: string) {
   return request<TeamMember>(`/team/members/${id}/restore`, { method: "POST", token });
 }
 
+// --- billing (apps/api app/routers/billing.py; plans and limits in app/plans.py) ---
+
+export interface BillingUsage { used: number; limit: number }
+export interface BillingPlan { key: string; name: string; products: number; price_tracked: number; users: number; purchasable: boolean }
+export interface Billing {
+  plan: string;
+  plan_name: string;
+  billing_status: "none" | "active" | "past_due" | "canceled";
+  access: "active" | "grace" | "lapsed";
+  provider: "stripe" | "razorpay";
+  trial_ends_at: string | null;
+  current_period_end: string | null;
+  can_manage: boolean;
+  products: BillingUsage;
+  price_tracked: BillingUsage;
+  users: BillingUsage;
+  plans: BillingPlan[];
+}
+
+export function getBilling(token: string) {
+  return request<Billing>("/billing", { token });
+}
+
+/** The provider's payment page (Stripe Checkout or Razorpay) to send the browser to. */
+export function startCheckout(token: string, plan: string) {
+  return request<{ url: string }>("/billing/checkout", { method: "POST", token, json: { plan } });
+}
+
+/** Stripe's Customer Portal: change card or plan, cancel, invoices. */
+export function openBillingPortal(token: string) {
+  return request<{ url: string }>("/billing/portal", { method: "POST", token });
+}
+
 export function login(identityToken: string) {
   return request<AuthSession>("/auth/login", { method: "POST", token: identityToken });
 }
@@ -679,6 +712,9 @@ export interface AdminOrganization {
   onboarded: boolean;
   health: string;
   created_at: string;
+  plan: string; // pilot | starter | growth | scale | enterprise
+  billing_status: string; // none | active | past_due | canceled
+  trial_ends_at: string | null; // a pilot's end; null = no end
 }
 
 export function listAdminOrganizations(token: string) {
@@ -687,6 +723,11 @@ export function listAdminOrganizations(token: string) {
 
 export function updateAdminOrganization(token: string, orgId: string, orgStatus: string) {
   return request<AdminOrganization>(`/admin/organizations/${orgId}`, { method: "PUT", token, json: { status: orgStatus } });
+}
+
+/** Grant a plan without a payment (a pilot, or an enterprise deal invoiced by hand); trialEndsAt only applies to a pilot. */
+export function updateAdminOrganizationPlan(token: string, orgId: string, plan: string, trialEndsAt: string | null) {
+  return request<AdminOrganization>(`/admin/organizations/${orgId}/plan`, { method: "PUT", token, json: { plan, trial_ends_at: trialEndsAt } });
 }
 
 export interface ReviewQueueItem {
