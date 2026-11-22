@@ -230,6 +230,15 @@ class Settings(BaseSettings):
     # The one market this server collects for, US or IN (app/pricing_markets.py HOME): new clients' country and currency,
     # the Amazon site, the Google Shopping product match and the default research location. The engines have the same setting.
     market: str = "US"
+    # Billing (app/billing.py): the provider follows MARKET, Stripe for US and Razorpay for IN. BILLING_PLAN_PRICES maps each plan a
+    # client can buy to the provider's id for it: Stripe price ids (price_...) or Razorpay plan ids (plan_...), e.g.
+    # "starter=price_1,growth=price_2,scale=price_3". Empty: the Billing page shows the plans but cannot take a payment.
+    billing_plan_prices: str = ""
+    stripe_secret_key: str = ""
+    stripe_webhook_secret: str = ""  # whsec_..., of the endpoint pointed at /billing/webhooks/stripe
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+    razorpay_webhook_secret: str = ""  # the secret set on the webhook pointed at /billing/webhooks/razorpay
     # Hard stop on paid searches per day across all clients (200 = $0.40/day at most).
     price_checks_per_day: int = 200
     # Competitor stock (app/tasks/stock_checks.py): the 3 cheapest competitor listings of each followed product, looked up about weekly
