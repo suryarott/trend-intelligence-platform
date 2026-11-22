@@ -26,7 +26,7 @@ const item = (over: Partial<BuyListItem> = {}): BuyListItem => ({
   stock_as_of: "2026-10-05T00:15:00+00:00", stock_source: "shopify", stock_age_days: 0, stock_stale: false, on_order: 0,
   unit_cost: null, order_value: null, stock_value: null, on_order_value: null, weekly_rate: 80, rate_source: "sales", trend_multiplier: 1.2,
   adjusted_weekly: 96, weeks_of_cover: 0.4, risk_level: "CRITICAL", lead_time_days: 28, recommended_qty: 500, order_qty: 500, order_by: "2026-10-05",
-  days_until_order: 0, urgency: "now", why: "Stock covers 0.4 weeks; supplier lead time is 4 weeks.", trend_name: "Cricket bats", trend_driven: true, override: null, supplier: null, ...over,
+  days_until_order: 0, urgency: "now", why: "Stock covers 0.4 weeks; supplier lead time is 4 weeks.", trend_name: "Cricket bats", trend_driven: true, override: null, supplier: null, moq: 1, ...over,
 });
 
 const NO_VALUES = { orders: 0, order_value: 0, orders_without_cost: 0, stock_value: 0, on_order_value: 0, stock_without_cost: 0 };

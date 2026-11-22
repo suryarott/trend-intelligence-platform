@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AlertCircle, Loader2 } from "lucide-react";
 import { GlassCard } from "./GlassCard";
 import { StatusBadge, StatusVariant } from "./StatusBadge";
+import { BudgetPlanner } from "./BudgetPlanner";
 import {
   ApiError,
   BuyList as BuyListData,
@@ -330,6 +331,7 @@ export function BuyListPanel({ token, role }: { token: string; role: string }) {
       </div>
 
       <ValuesSummary data={data} />
+      {data.values.orders > 0 && <BudgetPlanner token={token} />}
 
       {groups.some((g) => g.name) && (
         <div className="flex flex-wrap items-center gap-2 text-xs">

@@ -6,6 +6,7 @@
   GET    /forecast/accuracy                 how the forecasts are doing across the catalogue, and forecast vs actual
   GET    /buy-list                          what to order, how many, and by when
   GET    /buy-list/export.csv               the same as a spreadsheet for the weekly purchase order
+  GET    /buy-list/budget?amount=           what to order with a set amount, most urgent first (app/budget_plan.py)
   POST   /buy-list/{product_id}/override    change a quantity, with the reason (editors); kept for later review
   GET    /buy-list/overrides                past changes and whether they beat the recommendation
 
@@ -47,6 +48,7 @@ from app.models import (
 from app.outcome_ledger import best_recommendation as _best_recommendation
 from app.outcome_ledger import scored_rows
 from app.outcomes import SETTLE_DAYS, forecast_scorecard, needed_units, recommendation_scorecard
+from app.budget_plan import fit_to_budget
 from app.lookalikes import pick_lookalikes
 from app.market_trend import search_keyword
 from app.pricing_markets import HOME
@@ -509,7 +511,7 @@ async def buy_list_for_client(db: AsyncSession, include_all: bool) -> list[dict]
             "trend_multiplier": round(multiplier, 2), "adjusted_weekly": round(adjusted, 1), "weeks_of_cover": weeks_of_cover,
             "unit_cost": cost, "order_value": _value(order_qty, cost), "stock_value": _value(inv.current_stock, cost),
             "on_order_value": _value(best.on_order, cost),
-            "risk_level": best.risk_level, "lead_time_days": inv.lead_time_days, "supplier": inv.supplier, "recommended_qty": best.recommended_qty,
+            "risk_level": best.risk_level, "lead_time_days": inv.lead_time_days, "supplier": inv.supplier, "moq": inv.moq, "recommended_qty": best.recommended_qty,
             "order_qty": order_qty, "order_by": order_by.isoformat() if order_by else None, "days_until_order": days_until,
             "urgency": _urgency(days_until) if order_qty > 0 else "none", "why": why, "trend_name": trend_name, "trend_driven": best.trend_driven,
             "override": None if override is None else {
@@ -543,6 +545,25 @@ async def get_buy_list(
         generated_on=today, items=items, counts={**counts, "total": len(items)},
         currency=await org_currency(db, current_user.organization_id), values={**order_totals(items), **await stock_worth(db, today)},
     )
+
+
+class BudgetPlanResponse(BaseModel):
+    generated_on: date
+    currency: str  # the organization's: the amount and every value here are in it
+    bought: list[dict]  # Buy List lines with budget_qty, budget_value, cut
+    deferred: list[dict]  # did not fit
+    unpriced: list[dict]  # no unit cost: cannot be planned
+    totals: dict  # budget, spent, left, deferred_value
+
+
+@router.get("/buy-list/budget", response_model=BudgetPlanResponse)
+async def get_budget_plan(
+    amount: float = Query(gt=0, le=1_000_000_000_000, description="What there is to spend, in the organization's currency"),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> BudgetPlanResponse:
+    plan = fit_to_budget(await buy_list_for_client(db, False), amount)
+    return BudgetPlanResponse(generated_on=today_utc(), currency=await org_currency(db, current_user.organization_id), **plan)
 
 
 _cell = cell  # app/csv_safe.py: the same protection for every export
