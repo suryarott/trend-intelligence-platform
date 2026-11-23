@@ -7,7 +7,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 import { downloadUpsideCsv, getUpside, type UpsideChecks, type UpsideItem } from "@/lib/api";
-import { Breakdown, checksLine, returnsLine, returnsValue, salesLine, UpsideList, viralityLine } from "@/components/UpsideList";
+import { MARKET } from "@/lib/market";
+import { adLine, Breakdown, checksLine, returnsLine, returnsValue, salesLine, UpsideList, viralityLine } from "@/components/UpsideList";
 
 const item = (over: Partial<UpsideItem> = {}): UpsideItem => ({
   asin: "B000000001", title: "Slow Feeder Dog Bowl", url: "https://www.amazon.com/dp/B000000001", price: 20, chart: "Dog supplies", chart_rank: 5,
@@ -46,6 +47,15 @@ describe("the evidence lines", () => {
     expect(returnsValue(item({ monthly_upside: null }))).toBe("$5.50 a unit");
     expect(returnsValue(item({ monthly_upside: null, unit_margin: null }))).toBe("no price yet");
     expect(returnsLine(item({ price: null, unit_margin: null }))).toBe("No price yet");
+  });
+});
+
+describe("ad pressure", () => {
+  it("says how much of the phrase's newest search was sponsored, and nothing when there is no reading", () => {
+    const ads = { phrase: "slow feeder bowl", captured_on: "2026-11-22", sponsored: 3, results: 12, share: 0.25 };
+    expect(adLine(item({ ad_pressure: ads }))).toBe(`Ads: 25% of 12 results sponsored in the ${MARKET.amazon} search for “slow feeder bowl” (not in the score)`);
+    expect(adLine(item())).toBeNull();
+    expect(adLine(item({ ad_pressure: null }))).toBeNull();
   });
 });
 

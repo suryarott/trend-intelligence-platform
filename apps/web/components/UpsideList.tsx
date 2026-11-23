@@ -33,6 +33,13 @@ export function viralityLine(item: UpsideItem): string {
   return bits.join(" · ") || `Virality is the trend-strength formula for “${item.social_phrase}”: see how the score is worked out.`;
 }
 
+/** Ad pressure in words: how much of the newest search for its phrase was sponsored. Shown, not scored. */
+export function adLine(item: UpsideItem): string | null {
+  const ads = item.ad_pressure;
+  if (!ads) return null;
+  return `Ads: ${Math.round(ads.share * 100)}% of ${ads.results} results sponsored in the ${MARKET.amazon} search for “${ads.phrase}” (not in the score)`;
+}
+
 export function returnsLine(item: UpsideItem): string {
   if (item.price == null || item.unit_margin == null) return "No price yet";
   const unit = `${formatCurrency(item.price)} − ${formatCurrency(item.referral_fee ?? 0)} referral − ${formatCurrency(item.fulfilment_fee ?? 0)} fulfilment − ${formatCurrency(item.supplier_cost ?? 0)} supplier = ${formatCurrency(item.unit_margin)} a unit`;
@@ -180,6 +187,7 @@ export function UpsideList({ token }: { token: string }) {
                         <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-mono font-medium ${STAGE_STYLE[item.stage]}`}>{item.stage}</span>
                         <span className="text-white/45 text-[11px]">{item.stage_reason}</span>
                       </div>
+                      {adLine(item) && <p className="text-[11px] text-white/45" title="A crowded ad auction makes a product costlier to launch. Competitors' real ad spend is not public.">{adLine(item)}</p>}
                     </div>
                   </div>
                   <div className="shrink-0 text-center rounded-2xl bg-teal-500/10 border border-teal-500/20 px-3.5 py-2.5 min-w-[96px]">

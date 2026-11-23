@@ -35,10 +35,10 @@ async def upside(current_user: CurrentUser = Depends(get_current_user), db: Asyn
 async def upside_csv(current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> Response:
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow((*CSV_COLUMNS, "social_growth_pct"))
+    writer.writerow((*CSV_COLUMNS, "social_growth_pct", "ad_share"))
     for item in (await _list(current_user, db)).items:
         row = item.model_dump()
         growth = "; ".join(f"{k} {v:+.1f}%/week" for k, v in item.social_growth_pct.items())
         # A title starting with = + - @ would run as a formula in a spreadsheet: quote it as text.
-        writer.writerow([("'" + str(row[c])) if c == "title" and str(row[c])[:1] in "=+-@" else row[c] for c in CSV_COLUMNS] + [growth])
+        writer.writerow([("'" + str(row[c])) if c == "title" and str(row[c])[:1] in "=+-@" else row[c] for c in CSV_COLUMNS] + [growth, item.ad_pressure.share if item.ad_pressure else ""])
     return Response(out.getvalue(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="products-with-upside.csv"'})
