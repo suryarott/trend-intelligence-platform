@@ -2272,11 +2272,12 @@ export function updateCompetitorStore(token: string, id: string, body: StoreUpda
 
 export interface UpsideItem {
   image_url?: string | null; // the product's image on the seller's own server; ProductImage falls back to a placeholder
-  asin: string;
+  asin: string; // the listing's id: an ASIN on Amazon, "<marketplace>:<product id>" elsewhere
+  marketplace?: string; // "amazon", "walmart", "flipkart", ... (apps/api/app/marketplace_candidates.py)
   title: string;
   url: string;
   price: number | null;
-  chart: string | null; // the Best Sellers chart it is on (its best place)
+  chart: string | null; // the Best Sellers chart or marketplace list page it is on (its best place)
   chart_rank: number | null;
   chart_change: number | null; // places climbed since the chart's previous snapshot
   new_on_chart: boolean;
@@ -2308,7 +2309,8 @@ export interface UpsideItem {
 
 /** How much of a search is bought with ads (apps/api/app/ad_pressure.py): sponsored listings over all listings on the newest search. */
 export interface AdPressure {
-  phrase: string;
+  phrase: string; // the search phrase, or the list page's name
+  marketplace?: string; // "amazon" when absent
   captured_on: string;
   sponsored: number;
   results: number; // sponsored + organic

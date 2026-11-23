@@ -9,6 +9,10 @@ amazon.in on an India server; apps/ingestion-engine app/connectors/amazon_produc
 amazon_listing_snapshots and the sponsored rows in amazon_sponsored_snapshots (migration 0098). Days before sponsored rows were first
 collected are never read: they would show 0% for a search that had ads.
 
+Marketplace list pages (marketplace_listing_snapshots) count only where the collector keeps the ad label: Flipkart category pages read
+by our own collector (apps/ingestion-engine app/connectors/flipkart.py badges "Sponsored"). The product scraper drops the label from its
+search results, so those rows would read as 0% ads and are never used (LABELLED_SOURCES).
+
 Shown beside the upside score, never part of it: whether a crowded ad auction predicts anything is not measured (the same rule as
 marketplace momentum, app/marketplace_momentum.py).
 """
@@ -21,11 +25,14 @@ from pydantic import BaseModel
 from sqlalchemy import String, bindparam, text
 from sqlalchemy.dialects.postgresql import ARRAY
 
+LABELLED_SOURCES = {("flipkart", "collector")}  # (marketplace, source) whose rows carry a "Sponsored" badge on every ad
+SPONSORED_BADGE = "Sponsored"
 MIN_RESULTS = 10  # fewer listings than this on a search: one ad more or less swings the share too far to mean anything
 
 
 class AdPressure(BaseModel):
-    phrase: str
+    phrase: str  # the search phrase, or the list page's name ("Women's sarees")
+    marketplace: str = "amazon"
     captured_on: date
     sponsored: int
     results: int  # sponsored + organic
@@ -66,4 +73,37 @@ async def amazon_ad_pressure(db, phrases: set[str], since: date) -> dict[str, Ad
         share = sponsored_share(organic, sponsored)
         if share is not None:
             out[phrase] = AdPressure(phrase=phrase, captured_on=day, sponsored=sponsored, results=organic + sponsored, share=share)
+    return out
+
+
+# Per labelled list: its newest page day since `since`, with the listings and the sponsored ones on it.
+_LIST_COUNTS = text(
+    """
+    WITH newest AS (
+        SELECT marketplace, query, max(captured_on) AS day FROM marketplace_listing_snapshots
+        WHERE country = :country AND source = :source AND marketplace = :marketplace AND query = ANY(:queries) AND captured_on >= :since
+        GROUP BY marketplace, query
+    )
+    SELECT n.query, n.day, count(DISTINCT m.product_id) FILTER (WHERE NOT (:badge = ANY(m.badges))) AS organic,
+           count(DISTINCT m.product_id) FILTER (WHERE :badge = ANY(m.badges)) AS sponsored
+    FROM newest n JOIN marketplace_listing_snapshots m
+      ON m.marketplace = n.marketplace AND m.query = n.query AND m.captured_on = n.day AND m.country = :country AND m.source = :source
+    GROUP BY n.query, n.day
+    """
+).bindparams(bindparam("queries", type_=ARRAY(String)))
+
+
+async def listing_ad_pressure(db, lists: set[tuple[str, str]], country: str, since: date) -> dict[tuple[str, str], AdPressure]:
+    """Ad pressure for each (marketplace, list page) of `country` read since `since`, only for marketplaces whose rows carry the ad label."""
+    out: dict[tuple[str, str], AdPressure] = {}
+    for marketplace, source in sorted(LABELLED_SOURCES):
+        queries = sorted(q for m, q in lists if m == marketplace)
+        if not queries:
+            continue
+        params = {"country": country, "source": source, "marketplace": marketplace, "queries": queries, "since": since, "badge": SPONSORED_BADGE}
+        for query, day, organic, sponsored in (await db.execute(_LIST_COUNTS, params)).all():
+            share = sponsored_share(organic, sponsored)
+            if share is not None:
+                out[(marketplace, query)] = AdPressure(phrase=query, marketplace=marketplace, captured_on=day, sponsored=sponsored,
+                                                       results=organic + sponsored, share=share)
     return out

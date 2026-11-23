@@ -8,7 +8,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 
 import { downloadUpsideCsv, getUpside, type UpsideChecks, type UpsideItem } from "@/lib/api";
 import { MARKET } from "@/lib/market";
-import { adLine, Breakdown, checksLine, returnsLine, returnsValue, salesLine, UpsideList, viralityLine } from "@/components/UpsideList";
+import { adLine, marketplaceName, Breakdown, checksLine, returnsLine, returnsValue, salesLine, UpsideList, viralityLine } from "@/components/UpsideList";
 
 const item = (over: Partial<UpsideItem> = {}): UpsideItem => ({
   asin: "B000000001", title: "Slow Feeder Dog Bowl", url: "https://www.amazon.com/dp/B000000001", price: 20, chart: "Dog supplies", chart_rank: 5,
@@ -54,8 +54,26 @@ describe("ad pressure", () => {
   it("says how much of the phrase's newest search was sponsored, and nothing when there is no reading", () => {
     const ads = { phrase: "slow feeder bowl", captured_on: "2026-11-22", sponsored: 3, results: 12, share: 0.25 };
     expect(adLine(item({ ad_pressure: ads }))).toBe(`Ads: 25% of 12 results sponsored in the ${MARKET.amazon} search for “slow feeder bowl” (not in the score)`);
+    expect(adLine(item({ marketplace: "flipkart", ad_pressure: { ...ads, phrase: "Women's sarees", marketplace: "flipkart", share: 0.3, results: 10 } }))).toBe(
+      "Ads: 30% of 10 results sponsored in the Flipkart page “Women's sarees” (not in the score)");
     expect(adLine(item())).toBeNull();
     expect(adLine(item({ ad_pressure: null }))).toBeNull();
+  });
+});
+
+describe("other marketplaces", () => {
+  it("name the marketplace and say it is that marketplace that shows no monthly sales", () => {
+    expect(marketplaceName("walmart")).toBe("Walmart");
+    expect(marketplaceName("amazon")).toBe(MARKET.amazon);
+    expect(marketplaceName(undefined)).toBe(MARKET.amazon);
+    expect(returnsLine(item({ marketplace: "walmart", monthly_upside: null, bought_past_month: null }))).toMatch(/Walmart shows no monthly sales for this listing/);
+  });
+
+  it("show a marketplace chip on a card that is not from Amazon", async () => {
+    vi.mocked(getUpside).mockResolvedValue({ industries: ["Pet Supplies"], candidates: 1, checks: NONE,
+      items: [item({ asin: "walmart:123", marketplace: "walmart", url: "https://www.walmart.com/ip/123" })] });
+    render(<UpsideList token="t" />);
+    expect(await screen.findByText("Walmart")).toBeTruthy();
   });
 });
 

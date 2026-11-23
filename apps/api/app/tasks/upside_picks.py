@@ -2,7 +2,9 @@
 
 record_upside_picks  keep what each client's list showed this week (one row per product per week; re-running the same week adds nothing)
 check_upside_picks   28+ days later, compare each pick with Amazon then: its monthly sales and best chart place from the newest snapshots of
-                     the last 7 days, and an outcome (upside.outcome). Picks are checked once; with no fresh snapshot the outcome is no_data."""
+                     the last 7 days, and an outcome (upside.outcome). Picks are checked once; with no fresh snapshot the outcome is no_data.
+                     A pick from another marketplace ("<marketplace>:<id>", app/marketplace_candidates.py) is checked against its best place
+                     on that marketplace's newest list pages; with no fresh read of them its outcome is no_data."""
 
 from __future__ import annotations
 
@@ -13,6 +15,8 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from app import marketplace_candidates
+from app.config import settings
 from app.db import fresh_worker_session, set_tenant
 from app.jobs import track_job
 from app.models import AmazonBestsellerSnapshot, AmazonListingSnapshot, Organization, UpsidePick
@@ -67,8 +71,10 @@ FRESH_DAYS = 7  # a snapshot older than this does not say what happens now
 @track_job("check_upside_picks")
 async def check_upside_picks() -> dict:
     today = datetime.now(timezone.utc).date()
+    since = today - timedelta(days=FRESH_DAYS)
     async with fresh_worker_session() as db:
         org_ids = list((await db.execute(active_organization_ids())).scalars().all())
+        places, fresh_marketplaces = await marketplace_candidates.fresh_list_places(db, settings.market, since)
     results: dict[str, int] = {}
     for org_id in org_ids:
         async with fresh_worker_session() as db:
@@ -76,8 +82,7 @@ async def check_upside_picks() -> dict:
             due = (await db.execute(select(UpsidePick).where(UpsidePick.checked_on.is_(None), UpsidePick.week <= today - timedelta(days=CHECK_DAYS)))).scalars().all()
             if not due:
                 continue
-            asins = sorted({p.asin for p in due})
-            since = today - timedelta(days=FRESH_DAYS)
+            asins = sorted({p.asin for p in due if ":" not in p.asin})  # Amazon picks; the others are read from `places`
             bought: dict[str, int | None] = {}
             for asin, captured_on, value in (await db.execute(
                 select(AmazonListingSnapshot.asin, AmazonListingSnapshot.captured_on, AmazonListingSnapshot.bought_past_month)
@@ -97,9 +102,14 @@ async def check_upside_picks() -> dict:
                 if newest_chart.get(list_key) == captured_on:
                     ranks[asin] = min(ranks.get(asin, rank), rank)
             for pick in due:
-                pick.bought_after, pick.chart_rank_after = bought.get(pick.asin), ranks.get(pick.asin)
-                # without any fresh chart snapshot "not on the chart" cannot be told apart from "not read": no_data, not gone
-                rank_before = pick.chart_rank if newest_chart else None
+                marketplace = pick.asin.split(":", 1)[0] if ":" in pick.asin else None
+                if marketplace:
+                    pick.bought_after, pick.chart_rank_after = None, places.get(pick.asin)
+                    rank_before = pick.chart_rank if marketplace in fresh_marketplaces else None
+                else:
+                    pick.bought_after, pick.chart_rank_after = bought.get(pick.asin), ranks.get(pick.asin)
+                    # without any fresh chart snapshot "not on the chart" cannot be told apart from "not read": no_data, not gone
+                    rank_before = pick.chart_rank if newest_chart else None
                 pick.outcome = outcome(pick.bought_past_month, pick.bought_after, rank_before, pick.chart_rank_after)
                 pick.checked_on = today
                 results[pick.outcome] = results.get(pick.outcome, 0) + 1

@@ -33,17 +33,24 @@ export function viralityLine(item: UpsideItem): string {
   return bits.join(" · ") || `Virality is the trend-strength formula for “${item.social_phrase}”: see how the score is worked out.`;
 }
 
-/** Ad pressure in words: how much of the newest search for its phrase was sponsored. Shown, not scored. */
+/** A marketplace's name for people: "flipkart" -> "Flipkart"; Amazon is the market's own ("Amazon India"). */
+export function marketplaceName(marketplace: string | undefined): string {
+  if (!marketplace || marketplace === "amazon") return MARKET.amazon;
+  return marketplace.charAt(0).toUpperCase() + marketplace.slice(1);
+}
+
+/** Ad pressure in words: how much of the newest search for its phrase (or of its list page) was sponsored. Shown, not scored. */
 export function adLine(item: UpsideItem): string | null {
   const ads = item.ad_pressure;
   if (!ads) return null;
-  return `Ads: ${Math.round(ads.share * 100)}% of ${ads.results} results sponsored in the ${MARKET.amazon} search for “${ads.phrase}” (not in the score)`;
+  const where = !ads.marketplace || ads.marketplace === "amazon" ? `the ${MARKET.amazon} search for “${ads.phrase}”` : `the ${marketplaceName(ads.marketplace)} page “${ads.phrase}”`;
+  return `Ads: ${Math.round(ads.share * 100)}% of ${ads.results} results sponsored in ${where} (not in the score)`;
 }
 
 export function returnsLine(item: UpsideItem): string {
   if (item.price == null || item.unit_margin == null) return "No price yet";
   const unit = `${formatCurrency(item.price)} − ${formatCurrency(item.referral_fee ?? 0)} referral − ${formatCurrency(item.fulfilment_fee ?? 0)} fulfilment − ${formatCurrency(item.supplier_cost ?? 0)} supplier = ${formatCurrency(item.unit_margin)} a unit`;
-  return item.monthly_upside != null ? `${unit} × ${count(item.bought_past_month ?? 0)} = about ${formatCurrency(item.monthly_upside)} a month` : `${unit}. Amazon shows no monthly sales for this listing, so there is no monthly figure.`;
+  return item.monthly_upside != null ? `${unit} × ${count(item.bought_past_month ?? 0)} = about ${formatCurrency(item.monthly_upside)} a month` : `${unit}. ${item.marketplace && item.marketplace !== "amazon" ? marketplaceName(item.marketplace) : "Amazon"} shows no monthly sales for this listing, so there is no monthly figure.`;
 }
 
 /** The returns figure itself (not a rank: returns are not in the score): a month when Amazon shows monthly sales, else a unit. */
@@ -177,6 +184,7 @@ export function UpsideList({ token }: { token: string }) {
                       </a>
                       <div className="flex flex-wrap items-center gap-2 text-[11px]">
                         <span className="text-white/50 font-medium">{item.phrase ? `Found under “${item.phrase}”` : item.chart ? `On the ${item.chart} Best Sellers chart` : MARKET.amazon}</span>
+                        {item.marketplace && item.marketplace !== "amazon" && <span className="rounded-md border border-indigo-400/30 bg-indigo-400/10 px-2 py-0.5 text-indigo-200">{marketplaceName(item.marketplace)}</span>}
                         {item.price != null && (
                           <span className="px-2 py-0.5 rounded-md bg-white/[0.06] text-white/90 font-mono font-medium">
                             {formatCurrency(item.price)}

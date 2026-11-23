@@ -11,7 +11,11 @@ shown beside the score but are not part of it (owner, 2026-10-14).
                title ("... Clumping Clay Cat Litter" -> "cat litter"), shown as `social_phrase`
   returns      estimated monthly upside: (price - Amazon referral fee - fulfilment fee - supplier cost) x bought in the past month
 
-Candidates: the Best Sellers charts of the industries the client chose, and the Amazon listings found for their industries' market ideas.
+Candidates: the Best Sellers charts of the industries the client chose, the Amazon listings found for their industries' market ideas, and
+the other marketplaces of the server's market whose search or list pages carry those ideas (app/marketplace_candidates.py: Walmart, eBay,
+Etsy, Wayfair in the US; Flipkart, Ajio, Nykaa, Croma and the Amazon.in charts in India). Only Amazon shows monthly sales, so the others
+rest on list place, places climbed and ratings gained a day. [ASSUMPTION] their est. returns use the same Amazon fee estimate: each
+marketplace's own commission is not modelled yet.
 A part with no data counts as average (50, MISSING_PART) and the item says how many parts rest on data: left out of the mean, a chart #1
 with no sales or social numbers scored 97 on its rank alone and topped products with all three parts; counted as zero it would sink
 for lack of data we did not collect.
@@ -38,7 +42,8 @@ from datetime import date, datetime, timedelta, timezone
 from pydantic import BaseModel
 from sqlalchemy import or_, select
 
-from app.ad_pressure import AdPressure, amazon_ad_pressure
+from app import marketplace_candidates
+from app.ad_pressure import AdPressure, amazon_ad_pressure, listing_ad_pressure
 from app.bestsellers import amazon_url, charts_for
 from app.config import settings
 from app.insights import social_readings
@@ -156,7 +161,8 @@ class Measurement(BaseModel):
 
 
 class UpsideItem(BaseModel):
-    asin: str
+    asin: str  # the listing's id: an ASIN on Amazon, "<marketplace>:<product id>" elsewhere (marketplace_candidates.key)
+    marketplace: str = "amazon"
     title: str
     url: str
     image_url: str | None  # Amazon's image of the listing, when collected
@@ -214,7 +220,16 @@ class UpsideOut(BaseModel):
 def _base(asin: str, title: str | None, price, image_url: str | None = None) -> dict:
     return {"asin": asin, "title": title or "Untitled Amazon listing", "price": None if price is None else float(price), "image_url": image_url, "chart": None,
             "chart_rank": None, "chart_change": None, "new_on_chart": False, "new_in_search": False, "phrase": None, "social_phrase": None, "bought_past_month": None, "bought_before": None,
-            "reviews": None, "reviews_per_day": None}
+            "reviews": None, "reviews_per_day": None, "marketplace": "amazon", "url": None, "list": None}
+
+
+def fill_from_marketplace(c: dict, m: dict) -> None:
+    """Add to an Amazon candidate what the scraper's read of the same ASIN has and it lacks (a chart place; Amazon.in's charts in India)."""
+    if c["chart_rank"] is None and m["chart_rank"] is not None:
+        c.update({f: m[f] for f in ("chart", "chart_rank", "chart_change", "new_on_chart", "list")})
+    for f in ("phrase", "image_url", "price", "reviews", "reviews_per_day"):
+        if c[f] is None:
+            c[f] = m[f]
 
 
 async def build_upside(db, org: Organization, today: date | None = None) -> UpsideOut:
@@ -266,11 +281,20 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
             if newest.reviews is not None and before.reviews is not None:
                 c["reviews_per_day"] = round((newest.reviews - before.reviews) / (newest_day - before.captured_on).days, 1)
 
+    market_rows = await marketplace_candidates.load_rows(db, settings.market, ideas, today - timedelta(days=SNAPSHOT_DAYS))
+    for key, m in marketplace_candidates.candidates(market_rows, ideas, MIN_GAP_DAYS, phrase_in_title).items():
+        if key in cands:
+            fill_from_marketplace(cands[key], m)
+        else:
+            cands[key] = {**_base(key, m["title"], m["price"], m["image_url"]), **m}
+
     all_phrases = own | ideas
     named = dict((await db.execute(select(MarketProductPhrase.asin, MarketProductPhrase.phrase).where(MarketProductPhrase.asin.in_(list(cands)))) ).all()) if cands else {}
     for asin, c in cands.items():  # its search phrase, else a client phrase its title names, else the phrase the AI gave the chart product
         c["social_phrase"] = c["phrase"] or phrase_in_title(c["title"], all_phrases) or named.get(asin)
-    ads = await amazon_ad_pressure(db, {p for c in cands.values() if (p := c["phrase"] or c["social_phrase"])}, today - timedelta(days=SNAPSHOT_DAYS))
+    since = today - timedelta(days=SNAPSHOT_DAYS)
+    ads = await amazon_ad_pressure(db, {p for c in cands.values() if c["marketplace"] == "amazon" and (p := c["phrase"] or c["social_phrase"])}, since)
+    list_ads = await listing_ad_pressure(db, {c["list"] for c in cands.values() if c["marketplace"] != "amazon" and c["list"]}, settings.market, since)
     socials = await social_readings(db, sorted({c["social_phrase"] for c in cands.values() if c["social_phrase"]}), datetime.now(timezone.utc))
     formula = {r.phrase: r for r in (await db.execute(
         select(PhraseVirality).where(PhraseVirality.phrase.in_({c["social_phrase"] for c in cands.values() if c["social_phrase"]}))
@@ -334,9 +358,11 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
         stage, stage_reason = lifecycle(sales_growth=signals[asin]["sales_growth"], chart_change=c["chart_change"], new_on_chart=c["new_on_chart"],
                                         new_in_search=c.pop("new_in_search"), hashtag_growth=signals[asin]["hashtag_growth"],
                                         previous_stage=previous_stage.get(asin))
-        items.append(UpsideItem(**c, url=amazon_url(asin), sales_speed=sales, virality=virality, returns=returns,
+        url, page = c.pop("url") or amazon_url(asin), c.pop("list")
+        ad = ads.get(c["phrase"] or c["social_phrase"]) if c["marketplace"] == "amazon" else list_ads.get(page)  # each item's own marketplace
+        items.append(UpsideItem(**c, url=url, sales_speed=sales, virality=virality, returns=returns,
                                 score=score, parts_used=len(parts), breakdown=breakdown, stage=stage, stage_reason=stage_reason,
-                                ad_pressure=ads.get(c["phrase"] or c["social_phrase"])))
+                                ad_pressure=ad))
     items.sort(key=lambda i: (-i.score, -i.parts_used, -(i.sales_speed or 0), i.asin))
     # Colour and size variants of one product are separate listings that share the parent's reviews: keep the best-scoring one.
     # ponytail: same review count + same first four title words; a real parent-ASIN lookup if variants still slip through.
