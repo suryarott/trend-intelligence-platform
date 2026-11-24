@@ -4,6 +4,7 @@ clients sell.
 The collectors (apps/ingestion-engine) search fixed query sets and are not
 allowed to read client data. This task reads every client's products (their own
 active ones first, then their industry's market ideas, app/market_watchlist.py),
+the categories they chose to explore before their industry ideas (app/market_discovery.py),
 takes each one's generic search phrase (app/market_trend.py::search_keyword: the
 AI-extracted phrase, else the product's name) and writes the de-duplicated list,
 own products first, into collector_seed_keywords (migration 0051). Only the
@@ -22,6 +23,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app.config import settings
 from app.db import fresh_worker_session, set_tenant
 from app.jobs import track_job
+from app.market_discovery import DISCOVERY_SOURCE
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.org_status import active_organization_ids
@@ -53,7 +55,7 @@ async def publish_client_seed_keywords() -> dict:
                 await db.execute(
                     select(Product)
                     .where(Product.status.in_(("active", WATCH_STATUS)))
-                    .order_by(Product.status != "active", Product.created_at)
+                    .order_by(Product.status != "active", Product.source != DISCOVERY_SOURCE, Product.created_at)  # own, chosen, industry
                     .limit(settings.client_seed_keywords_per_org)
                 )
             ).scalars().all()
