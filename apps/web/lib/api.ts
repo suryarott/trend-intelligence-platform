@@ -2303,6 +2303,16 @@ export interface UpsideItem {
   breakdown: UpsideMeasurement[]; // every measurement behind the three parts
   stage: "New" | "Rising" | "Peaking" | "Steady" | "Fading" | "Not enough data";
   stage_reason: string;
+  ad_pressure?: AdPressure | null; // sponsored share of its phrase's newest Amazon search: shown, not scored
+}
+
+/** How much of a search is bought with ads (apps/api/app/ad_pressure.py): sponsored listings over all listings on the newest search. */
+export interface AdPressure {
+  phrase: string;
+  captured_on: string;
+  sponsored: number;
+  results: number; // sponsored + organic
+  share: number; // 0-1
 }
 
 export interface UpsideChecks {

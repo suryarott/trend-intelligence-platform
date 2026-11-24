@@ -24,6 +24,8 @@ is labelled "not yet checked" until 30+ weekly picks (upside_picks) have been co
 Lifecycle stage (lifecycle()): New (newly in the search results or on the chart), Rising, Peaking (rising last week, flat now), Fading,
 Steady, or "Not enough data" - from the same measurements, thresholds in RISING/FADING. The 28-day check (outcome(), app/tasks/upside_picks.py
 check_upside_picks) compares each week's picks with Amazon 28+ days later: rose, held, fell, gone (off the chart), or no_data.
+
+Ad pressure (app/ad_pressure.py): the sponsored share of the newest Amazon search for the item's phrase, shown on the card, not scored.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ from datetime import date, datetime, timedelta, timezone
 from pydantic import BaseModel
 from sqlalchemy import or_, select
 
+from app.ad_pressure import AdPressure, amazon_ad_pressure
 from app.bestsellers import amazon_url, charts_for
 from app.config import settings
 from app.insights import social_readings
@@ -185,6 +188,7 @@ class UpsideItem(BaseModel):
     breakdown: list[Measurement]  # every measurement behind the three parts, so the score can be checked
     stage: str  # New | Rising | Peaking | Steady | Fading | Not enough data (lifecycle())
     stage_reason: str
+    ad_pressure: AdPressure | None = None  # sponsored share of its phrase's newest Amazon search: shown, not scored (app/ad_pressure.py)
 
 
 class Checks(BaseModel):
@@ -266,6 +270,7 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
     named = dict((await db.execute(select(MarketProductPhrase.asin, MarketProductPhrase.phrase).where(MarketProductPhrase.asin.in_(list(cands)))) ).all()) if cands else {}
     for asin, c in cands.items():  # its search phrase, else a client phrase its title names, else the phrase the AI gave the chart product
         c["social_phrase"] = c["phrase"] or phrase_in_title(c["title"], all_phrases) or named.get(asin)
+    ads = await amazon_ad_pressure(db, {p for c in cands.values() if (p := c["phrase"] or c["social_phrase"])}, today - timedelta(days=SNAPSHOT_DAYS))
     socials = await social_readings(db, sorted({c["social_phrase"] for c in cands.values() if c["social_phrase"]}), datetime.now(timezone.utc))
     formula = {r.phrase: r for r in (await db.execute(
         select(PhraseVirality).where(PhraseVirality.phrase.in_({c["social_phrase"] for c in cands.values() if c["social_phrase"]}))
@@ -330,7 +335,8 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
                                         new_in_search=c.pop("new_in_search"), hashtag_growth=signals[asin]["hashtag_growth"],
                                         previous_stage=previous_stage.get(asin))
         items.append(UpsideItem(**c, url=amazon_url(asin), sales_speed=sales, virality=virality, returns=returns,
-                                score=score, parts_used=len(parts), breakdown=breakdown, stage=stage, stage_reason=stage_reason))
+                                score=score, parts_used=len(parts), breakdown=breakdown, stage=stage, stage_reason=stage_reason,
+                                ad_pressure=ads.get(c["phrase"] or c["social_phrase"])))
     items.sort(key=lambda i: (-i.score, -i.parts_used, -(i.sales_speed or 0), i.asin))
     # Colour and size variants of one product are separate listings that share the parent's reviews: keep the best-scoring one.
     # ponytail: same review count + same first four title words; a real parent-ASIN lookup if variants still slip through.
