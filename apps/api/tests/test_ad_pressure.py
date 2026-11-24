@@ -88,3 +88,22 @@ async def test_upside_cards_show_the_ad_pressure_of_their_phrase_in_both_markets
     finally:
         await admin_conn.execute("DELETE FROM amazon_listing_snapshots WHERE phrase = $1 AND asin LIKE 'O%'", idea)
         await admin_conn.execute("DELETE FROM amazon_sponsored_snapshots WHERE phrase = $1", idea)
+
+
+async def test_list_pages_count_only_where_the_collector_keeps_the_ad_label(admin_conn):
+    """Flipkart pages our collector reads mark every ad "Sponsored"; the scraper's rows drop the label, so they would read as 0% ads."""
+    query = f"zzads list {uuid.uuid4().hex[:6]}"
+    for source in ("collector", "scraper"):
+        for i in range(12):
+            await admin_conn.execute(
+                "INSERT INTO marketplace_listing_snapshots (marketplace, country, captured_on, page_type, query, rank, product_id, title, price, "
+                "currency, badges, url, source) VALUES ('flipkart', 'IN', current_date, 'category', $1, $2, $3, 't', 1, 'INR', $4, 'u', $5)",
+                query, i + 1, f"{source}{i}", ["Sponsored"] if source == "collector" and i < 4 else [], source)
+    try:
+        today = await admin_conn.fetchval("SELECT current_date")
+        async with fresh_worker_session() as db:
+            got = await ad_pressure.listing_ad_pressure(db, {("flipkart", query)}, "IN", today - timedelta(days=21))
+            assert await ad_pressure.listing_ad_pressure(db, {("flipkart", query)}, "US", today - timedelta(days=21)) == {}
+        assert (got[("flipkart", query)].sponsored, got[("flipkart", query)].results, got[("flipkart", query)].share) == (4, 12, 0.333)
+    finally:
+        await admin_conn.execute("DELETE FROM marketplace_listing_snapshots WHERE query = $1", query)
