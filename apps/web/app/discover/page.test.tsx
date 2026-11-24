@@ -8,7 +8,8 @@ const sessionMock = vi.hoisted(() => ({ session: { accessToken: "tok", organizat
 vi.mock("@/lib/session", () => ({ useRequireSession: () => sessionMock }));
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, getDiscovery: vi.fn(), getCreatorDiscovery: vi.fn(), getViralProducts: vi.fn(), followCreator: vi.fn(), unfollowCreator: vi.fn() };
+  return { ...actual, getDiscovery: vi.fn(), getCreatorDiscovery: vi.fn(), getViralProducts: vi.fn(), followCreator: vi.fn(), unfollowCreator: vi.fn(),
+    getDiscoveryCategories: vi.fn().mockResolvedValue({ limit: 10, categories: [] }) };
 });
 
 import { ApiError, followCreator, getCreatorDiscovery, getDiscovery, getViralProducts, unfollowCreator, type CreatorPost, type Discovery, type ViralProduct } from "@/lib/api";
@@ -99,5 +100,16 @@ describe("the Discover page", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Following" }));
     await waitFor(() => expect(unfollowCreator).toHaveBeenCalledWith("tok", expect.objectContaining({ creator_key: "yogi" })));
+  });
+});
+
+describe("Market discovery tab", () => {
+  it("opens the category explorer", async () => {
+    vi.mocked(getDiscovery).mockResolvedValue(discovery);
+    vi.mocked(getCreatorDiscovery).mockResolvedValue({ creators: [], product_leads: [] } as never);
+    vi.mocked(getViralProducts).mockResolvedValue({ products: [], tracked: 0 } as never);
+    render(<DiscoverPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Market discovery/ }));
+    expect(await screen.findByText("Explore a category you don’t sell yet")).toBeTruthy();
   });
 });

@@ -137,23 +137,35 @@ function Part({ label, value, line }: { label: string; value: number | null; lin
   );
 }
 
-export function UpsideList({ token }: { token: string }) {
+/** The marketplaces present in a list, Amazon first, for the filter chips. */
+export function marketplacesOf(items: UpsideItem[]): string[] {
+  const found = [...new Set(items.map((i) => i.marketplace ?? "amazon"))];
+  return found.sort((a, b) => Number(b === "amazon") - Number(a === "amazon") || a.localeCompare(b));
+}
+
+/** The upside list. `phrases` limits it to products found under those phrases (Market discovery's chosen categories); `title` and
+ * `emptyText` replace the industry wording for that use. With products from more than one marketplace, chips filter by marketplace. */
+export function UpsideList({ token, phrases, title, emptyText }: { token: string; phrases?: string[]; title?: string; emptyText?: string }) {
   const [data, setData] = useState<Upside | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [all, setAll] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [marketplace, setMarketplace] = useState<string | null>(null);
 
   const load = useCallback(() => {
     getUpside(token).then((value) => { setData(value); setError(null); }).catch((err) => setError(err instanceof ApiError ? err.message : "Could not load the products with upside."));
   }, [token]);
   useEffect(() => { load(); }, [load]);
 
-  const items = data ? (all ? data.items : data.items.slice(0, SHOWN)) : [];
+  const scoped = data ? data.items.filter((i) => !phrases || (i.phrase != null && phrases.includes(i.phrase))) : [];
+  const marketplaces = marketplacesOf(scoped);
+  const shown = scoped.filter((i) => !marketplace || (i.marketplace ?? "amazon") === marketplace);
+  const items = all ? shown : shown.slice(0, SHOWN);
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="max-w-3xl">
-          <h2 className="flex items-center gap-2 text-base font-semibold text-white"><TrendingUp className="h-4 w-4 text-teal-300" />Products with upside in your industries</h2>
+          <h2 className="flex items-center gap-2 text-base font-semibold text-white"><TrendingUp className="h-4 w-4 text-teal-300" />{title ?? "Products with upside in your industries"}</h2>
           {data && <p className="mt-1 text-xs leading-5 text-white/60">{checksLine(data.checks)}</p>}
         </div>
         {data && data.items.length > 0 && (
@@ -164,9 +176,18 @@ export function UpsideList({ token }: { token: string }) {
       </div>
       {error && <GlassCard className="p-4 text-sm text-rose-300">{error}</GlassCard>}
       {!data && !error && <div className="grid gap-4 md:grid-cols-2">{[0, 1].map((i) => <GlassCard key={i} className="h-56 animate-pulse p-6"><span /></GlassCard>)}</div>}
-      {data && data.items.length === 0 && (
+      {marketplaces.length > 1 && (
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter by marketplace">
+          {[null, ...marketplaces].map((m) => (
+            <button key={m ?? "all"} type="button" aria-pressed={marketplace === m} onClick={() => setMarketplace(m)} className={`rounded-full border px-3 py-1 text-[11px] ${marketplace === m ? "border-teal-300/40 bg-teal-400/15 text-teal-100" : "border-white/[0.08] text-white/55 hover:text-white"}`}>
+              {m == null ? "All marketplaces" : marketplaceName(m)}
+            </button>
+          ))}
+        </div>
+      )}
+      {data && scoped.length === 0 && (
         <GlassCard className="p-6 text-sm text-white/55">
-          {data.industries.length ? "No market products collected for your industries yet. They appear once the weekly Amazon Best Sellers and market-idea searches have run." : "Choose your industries in your organization settings to see the products selling in them."}
+          {emptyText ?? (data.industries.length ? "No market products collected for your industries yet. They appear once the weekly Amazon Best Sellers and market-idea searches have run." : "Choose your industries in your organization settings to see the products selling in them.")}
         </GlassCard>
       )}
       {items.length > 0 && (
@@ -234,8 +255,8 @@ export function UpsideList({ token }: { token: string }) {
           ))}
         </div>
       )}
-      {data && data.items.length > SHOWN && (
-        <button type="button" onClick={() => setAll(!all)} className="text-xs text-teal-300 hover:text-teal-200">{all ? "Show fewer" : `Show all ${data.items.length}`}</button>
+      {shown.length > SHOWN && (
+        <button type="button" onClick={() => setAll(!all)} className="text-xs text-teal-300 hover:text-teal-200">{all ? "Show fewer" : `Show all ${shown.length}`}</button>
       )}
     </section>
   );

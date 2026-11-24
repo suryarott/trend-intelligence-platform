@@ -2348,6 +2348,30 @@ export function getUpside(token: string) {
   return request<Upside>("/upside", { token });
 }
 
+/** A product category the client chose to explore (apps/api/app/market_discovery.py). */
+export interface DiscoveryCategory {
+  id: string;
+  phrase: string;
+  first_searched_on: string | null; // null = waiting for the next collector run
+}
+
+export interface DiscoveryCategories {
+  categories: DiscoveryCategory[];
+  limit: number;
+}
+
+export function getDiscoveryCategories(token: string) {
+  return request<DiscoveryCategories>("/market-discovery/categories", { token });
+}
+
+export function addDiscoveryCategory(token: string, phrase: string) {
+  return request<DiscoveryCategory>("/market-discovery/categories", { token, json: { phrase } });
+}
+
+export function removeDiscoveryCategory(token: string, id: string) {
+  return request<void>(`/market-discovery/categories/${id}`, { token, method: "DELETE" });
+}
+
 /** A secondary keyword around a client phrase (apps/api/app/routers/keywords.py), on Google or Amazon. */
 export interface KeywordRow {
   keyword: string;
