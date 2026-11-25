@@ -43,6 +43,7 @@ from app.routers import (
     pricing_overview,
     product_momentum,
     products,
+    market_discovery,
     rank_tracker,
     team,
     billing,
@@ -90,6 +91,7 @@ app.include_router(news.router)
 app.include_router(bestsellers.router)
 app.include_router(discovery.router)
 app.include_router(upside.router)
+app.include_router(market_discovery.router)
 app.include_router(deals.router)
 app.include_router(keywords.router)
 app.include_router(rank_tracker.router)

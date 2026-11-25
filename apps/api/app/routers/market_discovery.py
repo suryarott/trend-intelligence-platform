@@ -1,0 +1,64 @@
+"""Market discovery: the product categories a client chooses to explore (app/market_discovery.py). List, add and remove; the products
+found for them show in the upside list (GET /upside), the same as industry ideas."""
+
+import uuid
+from datetime import date
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
+from app.db import get_db
+from app.market_discovery import MAX_CATEGORIES, CategoryError, CategoryLimit, DuplicateCategory, add_category, list_categories, remove_category
+from app.market_trend import search_keyword
+
+router = APIRouter(prefix="/market-discovery", tags=["market-discovery"])
+
+
+class CategoryIn(BaseModel):
+    phrase: str
+
+
+class CategoryOut(BaseModel):
+    id: str
+    phrase: str
+    first_searched_on: date | None  # the first day its Amazon search was read; None = waiting for the next collector run
+
+
+class CategoriesOut(BaseModel):
+    categories: list[CategoryOut]
+    limit: int
+
+
+@router.get("/categories", response_model=CategoriesOut)
+async def categories(current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> CategoriesOut:
+    rows = await list_categories(db)
+    return CategoriesOut(categories=[CategoryOut(id=str(p.id), phrase=search_keyword(p) or p.name, first_searched_on=day) for p, day in rows],
+                         limit=MAX_CATEGORIES)
+
+
+@router.post("/categories", response_model=CategoryOut, status_code=201)
+async def add(
+    payload: CategoryIn, current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)), db: AsyncSession = Depends(get_db),
+) -> CategoryOut:
+    try:
+        product = await add_category(db, current_user.organization_id, payload.phrase)
+    except DuplicateCategory as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except CategoryLimit as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except CategoryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await db.commit()
+    return CategoryOut(id=str(product.id), phrase=product.name, first_searched_on=None)
+
+
+@router.delete("/categories/{category_id}", status_code=204, response_class=Response)
+async def remove(
+    category_id: uuid.UUID, current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)), db: AsyncSession = Depends(get_db),
+) -> Response:
+    if not await remove_category(db, current_user.organization_id, category_id):
+        raise HTTPException(status_code=404, detail="Not one of your categories")
+    await db.commit()
+    return Response(status_code=204)
