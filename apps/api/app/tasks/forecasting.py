@@ -22,7 +22,7 @@ from app.market_watchlist import WATCH_STATUS
 from app.models import Product
 from app.org_status import active_organization_ids
 from app.outcome_ledger import save_recommendation_snapshots
-from app.product_forecasts import forecast_product, load_inputs, load_search_series, save_weekly_forecast, today_utc
+from app.product_forecasts import forecast_product, launch_forecast, load_inputs, load_search_series, save_weekly_forecast, today_utc
 from app.worker import celery_app
 
 logger = logging.getLogger(__name__)
@@ -39,13 +39,14 @@ async def snapshot_forecasts() -> dict:
     made_on = today - timedelta(days=today.weekday())  # this Monday
     async with fresh_worker_session() as db:
         org_ids = (await db.execute(active_organization_ids())).scalars().all()
-    saved_products = skipped = failed = snapshots = early_saved = 0
+    saved_products = skipped = failed = snapshots = early_saved = launch_saved = 0
     for org_id in org_ids:
         try:
             async with fresh_worker_session() as db:
                 await set_tenant(db, org_id)
                 products = (await db.execute(select(Product).where(Product.status != WATCH_STATUS))).scalars().all()
                 ids = [p.id for p in products]
+                by_id = {p.id: p for p in products}
                 rows, stockouts = await load_inputs(db, ids)
                 search = await load_search_series(db, products)  # for the search-seasons method (df-2)
                 forecasts = {}
@@ -60,6 +61,11 @@ async def snapshot_forecasts() -> dict:
                         # accuracy is measured as the weeks pass.
                         await save_weekly_forecast(db, uuid.UUID(str(org_id)), product_id, {**result["early"], "state": "ready"}, made_on)
                         early_saved += 1
+                    elif result["state"] == "insufficient" and (launch := await launch_forecast(db, by_id[product_id], today)):
+                        # A new product with a launch date: its look-alike launch forecast (basis 'launch'), saved every
+                        # Monday from before the launch, so how far ahead it can be trusted is measured.
+                        await save_weekly_forecast(db, uuid.UUID(str(org_id)), product_id, {**launch, "state": "ready"}, made_on)
+                        launch_saved += 1
                     else:
                         skipped += 1
                 snapshots += await save_recommendation_snapshots(db, uuid.UUID(str(org_id)), made_on, forecasts)
@@ -68,6 +74,6 @@ async def snapshot_forecasts() -> dict:
             logger.exception("forecast snapshot failed for organization %s", org_id)
             failed += 1
     return {
-        "products_saved": saved_products, "early_reads_saved": early_saved, "products_skipped": skipped, "recommendations_saved": snapshots,
+        "products_saved": saved_products, "early_reads_saved": early_saved, "launch_forecasts_saved": launch_saved, "products_skipped": skipped, "recommendations_saved": snapshots,
         "organizations_failed": failed, "made_on": made_on.isoformat(),
     }

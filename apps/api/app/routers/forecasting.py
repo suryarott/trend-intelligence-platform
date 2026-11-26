@@ -52,7 +52,16 @@ from app.budget_plan import fit_to_budget
 from app.lookalikes import pick_lookalikes
 from app.market_trend import search_keyword
 from app.pricing_markets import HOME
-from app.product_forecasts import forecast_product, load_inputs, load_search_series, reconcile, sales_coverage, today_utc
+from app.product_forecasts import (
+    forecast_product,
+    launch_forecast,
+    load_inputs,
+    load_search_series,
+    lookalike_meta,
+    reconcile,
+    sales_coverage,
+    today_utc,
+)
 from app.purchase_orders import counted_on_order, open_orders_by_product
 from app.stock import STALE_AFTER_DAYS, stock_age_days
 from app.stockout_detect import suggest_stockouts
@@ -97,6 +106,9 @@ class ProductForecastResponse(BaseModel):
     # and a sense check from the client's similar products.
     early: dict | None = None
     lookalikes: list[dict] = []
+    # A product with a launch date and too few weeks of its own: the weeks ahead from how its look-alikes sold after their
+    # own launch (app/launch_forecast.py). Rough, never used for a restock quantity.
+    launch: dict | None = None
     # Stretches with no sales that look like out-of-stock periods, for the client to confirm or dismiss.
     stockout_suggestions: list[dict] = []
 
@@ -139,12 +151,13 @@ async def get_product_forecast(
     ]
     suggestions = suggest_stockouts(rows.get(product_id, []), stockout_map.get(product_id, []), dismissed, today)
     lookalikes = await _lookalikes(db, product, today) if result.get("early") else []
+    launch = await launch_forecast(db, product, today) if result["state"] == "insufficient" else None
     return ProductForecastResponse(
         product_id=product_id, **{k: v for k, v in result.items() if k in ProductForecastResponse.model_fields},
         trend_adjustment=trend_adjustment, restock=restock,
         typed_weekly_rate=float(inventory.avg_weekly_sell_through) if inventory and inventory.avg_weekly_sell_through is not None else None,
         stockouts=[StockoutOut(id=s.id, start_date=s.start_date, end_date=s.end_date, note=s.note) for s in stockouts],
-        lookalikes=lookalikes, stockout_suggestions=suggestions,
+        lookalikes=lookalikes, stockout_suggestions=suggestions, launch=launch,
     )
 
 
@@ -152,12 +165,7 @@ async def _lookalikes(db: AsyncSession, product: Product, today: date) -> list[d
     """The client's other products most like this one, with what each sells a week now: a sense check for a product that
     is too new to forecast, never a forecast (see app/lookalikes.py)."""
     others = [p for p in (await db.execute(select(Product).where(Product.status != WATCH_STATUS, Product.id != product.id))).scalars().all()]
-
-    def meta(p: Product) -> dict:
-        return {"category": p.category, "embedding": None if p.description_embedding is None else list(p.description_embedding),
-                "price": None if p.price is None else float(p.price)}
-
-    picked = pick_lookalikes(meta(product), {p.id: meta(p) for p in others}, limit=6)
+    picked = pick_lookalikes(lookalike_meta(product), {p.id: lookalike_meta(p) for p in others}, limit=6)
     if not picked:
         return []
     rows, stockouts = await load_inputs(db, [pid for pid, _ in picked])
