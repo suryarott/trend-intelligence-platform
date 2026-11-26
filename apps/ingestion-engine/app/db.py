@@ -213,6 +213,33 @@ amazon_sponsored_snapshots = Table(
     Column("page_rank", Integer, nullable=False),
     Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
 )
+# SELECT, INSERT (migration 0104) — one row per Meta Ad Library search (connectors/meta_ad_library.py), so a search that found no ads reads as
+# "no brands advertising", not as "never searched".
+meta_ad_searches = Table(
+    "meta_ad_searches",
+    metadata,
+    Column("captured_on", Date, primary_key=True),
+    Column("country", String(2), primary_key=True),
+    Column("phrase", String, primary_key=True),
+    Column("ads_returned", Integer, nullable=False),
+    Column("reported_total", Integer, nullable=True),
+    Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
+)
+# INSERT-only (migration 0104) — the active ads of each Meta Ad Library search: advertiser and start day, never the ad's text or media.
+meta_ad_snapshots = Table(
+    "meta_ad_snapshots",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()),
+    Column("captured_on", Date, nullable=False),
+    Column("country", String(2), nullable=False),
+    Column("phrase", String, nullable=False),
+    Column("ad_id", String(64), nullable=False),
+    Column("page_id", String(64), nullable=True),
+    Column("page_name", String(200), nullable=False),
+    Column("started_on", Date, nullable=True),
+    Column("platforms", ARRAY(String), nullable=False, server_default="{}"),
+    Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
+)
 # INSERT-only (migration 0068) — Amazon US Best Sellers charts, one row per product per chart per collection, from app/connectors/amazon_bestsellers.py.
 amazon_bestseller_snapshots = Table(
     "amazon_bestseller_snapshots",
@@ -493,6 +520,27 @@ async def insert_amazon_related(rows: list[dict]) -> int:
 async def insert_amazon_sponsored(rows: list[dict]) -> int:
     """rows from connectors/amazon_products.parse_sponsored. Idempotent per (day, phrase, ASIN)."""
     return await _insert_snapshot_rows(amazon_sponsored_snapshots, rows, ["captured_on", "phrase", "asin"])
+
+
+async def insert_meta_ad_searches(rows: list[dict]) -> int:
+    return await _insert_snapshot_rows(meta_ad_searches, rows, ["captured_on", "country", "phrase"])
+
+
+async def insert_meta_ads(rows: list[dict]) -> int:
+    return await _insert_snapshot_rows(meta_ad_snapshots, rows, ["captured_on", "country", "phrase", "ad_id"])
+
+
+async def meta_ad_search_dates(phrases: list[str], country: str) -> dict[str, date]:
+    """{phrase: date of its newest Meta Ad Library search in `country`} for the phrases searched there."""
+    if not phrases:
+        return {}
+    async with session() as db:
+        rows = await db.execute(
+            select(meta_ad_searches.c.phrase, func.max(meta_ad_searches.c.captured_on))
+            .where(meta_ad_searches.c.phrase.in_(phrases), meta_ad_searches.c.country == country)
+            .group_by(meta_ad_searches.c.phrase)
+        )
+        return {phrase: day for phrase, day in rows}
 
 
 async def insert_marketplace_listings(rows: list[dict]) -> int:

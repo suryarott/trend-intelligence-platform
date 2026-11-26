@@ -18,6 +18,7 @@ FIRECRAWL = "firecrawl"
 FLIPKART = "flipkart"
 SCRAPE_FEED = "scrape_feed"
 RANK_NEW_PHRASES = "rank_tracker_new_phrases"
+META_ADS = "meta_ads"
 LABELS = {
     ANALYSIS: "Upload analysis: the paid market data collected when a client uploads products",
     AMAZON: "Amazon snapshots: the weekly paid read of Amazon's results for each client phrase (about $0.003 a phrase)",
@@ -26,6 +27,7 @@ LABELS = {
     FIRECRAWL: "Competitor stores: loading the product scraper's weekly reads of the approved store domains (its own fetch is free; Firecrawl credits only for a blocked page or AI extraction)",
     FLIPKART: "Flipkart listings: the weekly read of Flipkart category pages for the India market (our own fetch, free)",
     RANK_NEW_PHRASES: "Rank tracker, new phrases: read the phrases clients track beyond their own products on Amazon (about $0.003 a phrase a read, weekly unless set daily)",
+    META_ADS: "Meta ads: the weekly paid search of the Meta Ad Library for the brands advertising each client phrase, through treg (about $0.002 a phrase)",
     SCRAPE_FEED: "Product scraper feed: the daily read of our own scraper's files in S3 (Amazon charts, YouTube, Pinterest, signals; free)",
 }
 

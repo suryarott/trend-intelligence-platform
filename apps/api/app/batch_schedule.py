@@ -74,6 +74,7 @@ SCHEDULE: dict[str, Cadence] = {
     "collect_amazon_reviews": Cadence("daily", 36, silent_when_off=True),
     "collect_amazon_bestsellers": Cadence("daily", 36, silent_when_off=True),
     "collect_flipkart_listings": Cadence("daily", 36, silent_when_off=True),
+    "collect_meta_ads": Cadence("daily", 36, silent_when_off=True),
     "collect_scrape_feed": Cadence("daily", 36, silent_when_off=True),  # the product scraper's feed, off until switched on
 }
 
