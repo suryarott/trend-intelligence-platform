@@ -253,6 +253,9 @@ class Product(Base):
     # only, validated in app/routers/products.py).
     image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     price: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)  # migration 0046, USD
+    # Migration 0105: when the product went (or goes) on sale, given by the client; the launch forecast lines similar
+    # products up by weeks since this date. A sales file cannot say it (app/lookalikes.py).
+    launch_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

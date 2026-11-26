@@ -61,9 +61,8 @@ def _date_part(raw: str) -> str:
     return re.split(r"[T\s](?=\d{1,2}:\d{2})", raw.strip(), maxsplit=1)[0].strip()
 
 
-def detect_day_first(raw_dates: list[str]) -> bool:
-    """For slash dates: True when the file proves it is day-first (some first number is above 12), False otherwise
-    (US month-first, the default market). A file that cannot show it is read as month-first."""
+def _slash_date_evidence(raw_dates: list[str]) -> tuple[bool, bool]:
+    """(some first number is above 12, some second number is above 12) across the slash dates of a file."""
     first_gt_12 = second_gt_12 = False
     for raw in raw_dates:
         m = re.match(r"^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2,4})$", _date_part(raw))
@@ -71,7 +70,23 @@ def detect_day_first(raw_dates: list[str]) -> bool:
             continue
         first_gt_12 |= int(m.group(1)) > 12
         second_gt_12 |= int(m.group(2)) > 12
+    return first_gt_12, second_gt_12
+
+
+def detect_day_first(raw_dates: list[str]) -> bool:
+    """For slash dates: True when the file proves it is day-first (some first number is above 12), False otherwise
+    (US month-first, the default market). A file that cannot show it is read as month-first."""
+    first_gt_12, second_gt_12 = _slash_date_evidence(raw_dates)
     return first_gt_12 and not second_gt_12
+
+
+def resolve_day_first(raw_dates: list[str], market: str) -> bool:
+    """Like detect_day_first, but a file that cannot show its order is read the way the market writes dates: day-first
+    in India (05/10/2026 is 5 October), month-first in the US."""
+    first_gt_12, second_gt_12 = _slash_date_evidence(raw_dates)
+    if first_gt_12 != second_gt_12:
+        return first_gt_12
+    return market.upper() == "IN"
 
 
 def parse_sale_date(raw: str, day_first: bool = False) -> date | None:

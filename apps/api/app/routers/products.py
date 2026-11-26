@@ -8,7 +8,7 @@ empty (see each try/except below and the worker task's docstring).
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field, field_validator
@@ -16,7 +16,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
-from app.catalog_fields import SUPPLIER_MAX, clean_image_url, clean_sku, clean_supplier, decode_csv_bytes
+from app.catalog_fields import SUPPLIER_MAX, check_launch_date, clean_image_url, clean_sku, clean_supplier, decode_csv_bytes
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.connectors.dataforseo_merchant import MerchantAPI, MerchantNotConfiguredError
@@ -68,6 +68,7 @@ class ProductResponse(BaseModel):
     sku: str | None
     image_url: str | None = None  # migration 0039
     price: float | None = None  # migration 0046, USD
+    launch_date: date | None = None  # migration 0105
 
     class Config:
         from_attributes = True
@@ -79,6 +80,7 @@ class ProductCreateRequest(BaseModel):
     sku: str | None = None
     image_url: str | None = None
     price: float | None = Field(default=None, ge=0)
+    launch_date: date | None = None
     # The restock inputs, same limits as PATCH /products/{id}/inventory
     # (moq at least 1: it is the divisor of the order-quantity rounding).
     current_stock: int | None = Field(default=None, ge=0)
@@ -104,6 +106,11 @@ class ProductCreateRequest(BaseModel):
     def _image_url(cls, v):
         return clean_image_url(v)
 
+    @field_validator("launch_date")
+    @classmethod
+    def _launch_date(cls, v):
+        return check_launch_date(v, datetime.now(timezone.utc).date())
+
 
 class ProductUpdateRequest(BaseModel):
     name: str | None = None
@@ -114,6 +121,7 @@ class ProductUpdateRequest(BaseModel):
     sku: str | None = None
     image_url: str | None = None
     price: float | None = Field(default=None, ge=0)
+    launch_date: date | None = None
 
     @field_validator("sku")
     @classmethod
@@ -124,6 +132,11 @@ class ProductUpdateRequest(BaseModel):
     @classmethod
     def _image_url(cls, v):
         return clean_image_url(v)
+
+    @field_validator("launch_date")
+    @classmethod
+    def _launch_date(cls, v):
+        return check_launch_date(v, datetime.now(timezone.utc).date())
 
     @field_validator("category")
     @classmethod
@@ -207,6 +220,7 @@ async def create_product(
         sku=payload.sku,
         image_url=payload.image_url,
         price=payload.price,
+        launch_date=payload.launch_date,
         source="manual",
     )
     if payload.description:
