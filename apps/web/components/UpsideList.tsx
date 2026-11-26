@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Download, ExternalLink, Loader2, TrendingUp } from "lucide-react";
 import { GlassCard } from "@/components/GlassCard";
 import { ProductImage } from "@/components/ProductImage";
-import { ApiError, downloadUpsideCsv, getUpside, Upside, UpsideChecks, UpsideItem, UpsideMeasurement } from "@/lib/api";
+import { ApiError, downloadUpsideCsv, getUpside, MetaAds, Upside, UpsideChecks, UpsideItem, UpsideMeasurement } from "@/lib/api";
 import { count, formatCurrency } from "@/lib/utils";
 import { MARKET } from "@/lib/market";
 
@@ -45,6 +45,32 @@ export function adLine(item: UpsideItem): string | null {
   if (!ads) return null;
   const where = !ads.marketplace || ads.marketplace === "amazon" ? `the ${MARKET.amazon} search for “${ads.phrase}”` : `the ${marketplaceName(ads.marketplace)} page “${ads.phrase}”`;
   return `Ads: ${Math.round(ads.share * 100)}% of ${ads.results} results sponsored in ${where} (not in the score)`;
+}
+
+/** Meta ads in words: the brands running Facebook and Instagram ads for the phrase now. Shown, not scored. */
+export function metaAdsLine(ads: MetaAds | null | undefined): string | null {
+  if (!ads) return null;
+  if (ads.advertisers === 0) return `Meta ads: no brands advertising “${ads.phrase}” on Facebook or Instagram (searched ${ads.captured_on})`;
+  const brands = `${ads.advertisers} brand${ads.advertisers === 1 ? "" : "s"}`;
+  const fresh = ads.new_advertisers ? `, ${ads.new_advertisers} new this week` : "";
+  return `Meta ads: ${brands} advertising “${ads.phrase}” on Facebook and Instagram${fresh} (searched ${ads.captured_on}, not in the score)`;
+}
+
+/** The Meta ads line and its top brands, each linked to its ads in Meta's Ad Library. */
+export function MetaAdsNote({ ads }: { ads: MetaAds | null | undefined }) {
+  const line = metaAdsLine(ads);
+  if (!ads || !line) return null;
+  return (
+    <p className="text-[11px] text-white/45" title="Brands among the active ads Meta shows first for this phrase, by reach: the biggest advertisers, not every one.">
+      {line}
+      {ads.top.length > 0 && <>. Top: {ads.top.map((b, i) => (
+        <React.Fragment key={`${b.name}-${i}`}>
+          {i > 0 && ", "}
+          {b.url ? <a href={b.url} target="_blank" rel="noopener noreferrer" className="underline decoration-white/20 hover:text-white/70">{b.name}</a> : b.name} ({b.ads})
+        </React.Fragment>
+      ))}</>}
+    </p>
+  );
 }
 
 export function returnsLine(item: UpsideItem): string {
@@ -217,6 +243,7 @@ export function UpsideList({ token, phrases, title, emptyText }: { token: string
                         <span className="text-white/45 text-[11px]">{item.stage_reason}</span>
                       </div>
                       {adLine(item) && <p className="text-[11px] text-white/45" title="A crowded ad auction makes a product costlier to launch. Competitors' real ad spend is not public.">{adLine(item)}</p>}
+                      <MetaAdsNote ads={item.meta_ads} />
                     </div>
                   </div>
                   <div className="shrink-0 text-center rounded-2xl bg-teal-500/10 border border-teal-500/20 px-3.5 py-2.5 min-w-[96px]">

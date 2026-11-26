@@ -2305,6 +2305,26 @@ export interface UpsideItem {
   stage: "New" | "Rising" | "Peaking" | "Steady" | "Fading" | "Not enough data";
   stage_reason: string;
   ad_pressure?: AdPressure | null; // sponsored share of its phrase's newest Amazon search: shown, not scored
+  meta_ads?: MetaAds | null; // brands running Meta ads for its phrase now: shown, not scored
+}
+
+/** A brand running Meta ads for a phrase, linked to its ads in Meta's Ad Library (apps/api/app/meta_ads.py). */
+export interface MetaBrand {
+  name: string;
+  ads: number;
+  url: string | null;
+}
+
+/** The brands running Facebook and Instagram ads for a phrase in the market, from its newest Ad Library search (apps/api/app/meta_ads.py). */
+export interface MetaAds {
+  phrase: string;
+  country: string;
+  captured_on: string;
+  ads: number; // active ads read: one page, ordered by reach
+  reported_total: number | null;
+  advertisers: number;
+  new_advertisers: number; // brands whose first ad in the search started in the 7 days before it
+  top: MetaBrand[];
 }
 
 /** How much of a search is bought with ads (apps/api/app/ad_pressure.py): sponsored listings over all listings on the newest search. */
@@ -2353,6 +2373,7 @@ export interface DiscoveryCategory {
   id: string;
   phrase: string;
   first_searched_on: string | null; // null = waiting for the next collector run
+  meta_ads?: MetaAds | null; // null = not searched in the Meta Ad Library yet
 }
 
 export interface DiscoveryCategories {

@@ -8,7 +8,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 
 import { downloadUpsideCsv, getUpside, type UpsideChecks, type UpsideItem } from "@/lib/api";
 import { MARKET } from "@/lib/market";
-import { adLine, marketplaceName, Breakdown, checksLine, returnsLine, returnsValue, salesLine, UpsideList, viralityLine } from "@/components/UpsideList";
+import { adLine, marketplaceName, Breakdown, checksLine, metaAdsLine, MetaAdsNote, returnsLine, returnsValue, salesLine, UpsideList, viralityLine } from "@/components/UpsideList";
 
 const item = (over: Partial<UpsideItem> = {}): UpsideItem => ({
   asin: "B000000001", title: "Slow Feeder Dog Bowl", url: "https://www.amazon.com/dp/B000000001", price: 20, chart: "Dog supplies", chart_rank: 5,
@@ -58,6 +58,29 @@ describe("ad pressure", () => {
       "Ads: 30% of 10 results sponsored in the Flipkart page “Women's sarees” (not in the score)");
     expect(adLine(item())).toBeNull();
     expect(adLine(item({ ad_pressure: null }))).toBeNull();
+  });
+});
+
+describe("meta ads", () => {
+  const meta = { phrase: "slow feeder bowl", country: "US", captured_on: "2026-11-24", ads: 30, reported_total: 4100, advertisers: 12, new_advertisers: 3,
+    top: [{ name: "Brand A", ads: 6, url: "https://www.facebook.com/ads/library/?view_all_page_id=1" }, { name: "Brand B", ads: 2, url: null }] };
+
+  it("says how many brands advertise the phrase on Meta and how many are new, and nothing when it was never searched", () => {
+    expect(metaAdsLine(meta)).toBe("Meta ads: 12 brands advertising “slow feeder bowl” on Facebook and Instagram, 3 new this week (searched 2026-11-24, not in the score)");
+    expect(metaAdsLine({ ...meta, advertisers: 1, new_advertisers: 0 })).toBe("Meta ads: 1 brand advertising “slow feeder bowl” on Facebook and Instagram (searched 2026-11-24, not in the score)");
+    expect(metaAdsLine({ ...meta, advertisers: 0, new_advertisers: 0, top: [] })).toBe("Meta ads: no brands advertising “slow feeder bowl” on Facebook or Instagram (searched 2026-11-24)");
+    expect(metaAdsLine(null)).toBeNull();
+    expect(metaAdsLine(undefined)).toBeNull();
+  });
+
+  it("links the top brands to Meta's Ad Library", () => {
+    const { container } = render(<MetaAdsNote ads={meta} />);
+    const link = container.querySelector("a");
+    expect(link?.textContent).toBe("Brand A");
+    expect(link?.getAttribute("href")).toBe(meta.top[0].url);
+    expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(container.textContent).toMatch(/Top: Brand A \(6\), Brand B \(2\)$/);
+    expect(render(<MetaAdsNote ads={null} />).container.textContent).toBe("");
   });
 });
 
