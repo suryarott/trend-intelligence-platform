@@ -224,6 +224,7 @@ export interface Product {
   sku: string | null;
   image_url: string | null;
   price: number | null;
+  launch_date: string | null; // YYYY-MM-DD: when it went (or goes) on sale; lines similar products up for a launch forecast
 }
 
 export function listProducts(token: string) {
@@ -238,6 +239,7 @@ export function createProduct(
     sku?: string;
     image_url?: string;
     price?: number;
+    launch_date?: string;
     current_stock?: number;
     avg_weekly_sell_through?: number;
     lead_time_days?: number;

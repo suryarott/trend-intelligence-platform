@@ -225,6 +225,11 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                       </span>
                     )}
                     {product.sku && <span className="text-xs font-mono text-white/60">SKU {product.sku}</span>}
+                    <LaunchDateField
+                      token={session && ["client_admin", "client_manager"].includes(session.role) ? session.accessToken : null}
+                      product={product}
+                      onSaved={setProduct}
+                    />
                     <StatusBadge label={product.status} variant={statusVariant(product.status)} />
                   </div>
                   <h1 className="text-2xl lg:text-3xl font-extrabold text-white">{product.name}</h1>
@@ -599,6 +604,42 @@ function CategoryPicker({ token, product, onSaved }: { token: string; product: P
       </select>
       {saving && <Loader2 className="h-3.5 w-3.5 animate-spin text-white/50" />}
       {error && <span role="alert" className="text-xs text-rose-300">{error}</span>}
+    </span>
+  );
+}
+
+/** When the product went (or goes) on sale: a new product is forecast from how similar products sold after their own launch.
+ * Editors change it in place (an empty value clears it); viewers only see it. */
+function LaunchDateField({ token, product, onSaved }: { token: string | null; product: Product; onSaved: (p: Product) => void }) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!token) {
+    return product.launch_date ? <span className="text-xs font-mono text-white/60">Launch {product.launch_date}</span> : null;
+  }
+  const save = async (value: string) => {
+    setSaving(true);
+    setError(null);
+    try {
+      onSaved(await updateProduct(token, product.id, { launch_date: value || null }));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not save the launch date.");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <span className="flex items-center gap-1.5 text-xs font-mono text-white/60">
+      <span>Launch</span>
+      <input
+        type="date"
+        aria-label="Launch date"
+        defaultValue={product.launch_date ?? ""}
+        disabled={saving}
+        onBlur={(e) => e.target.value !== (product.launch_date ?? "") && save(e.target.value)}
+        className="bg-white/[0.04] border border-white/[0.1] rounded px-1.5 py-0.5 text-white/70 disabled:opacity-50"
+      />
+      {saving && <Loader2 className="h-3.5 w-3.5 animate-spin text-white/50" />}
+      {error && <span role="alert" className="text-rose-300">{error}</span>}
     </span>
   );
 }
