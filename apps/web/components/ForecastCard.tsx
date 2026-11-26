@@ -13,6 +13,7 @@ import {
   dismissStockoutSuggestion,
   EarlyRead,
   getProductForecast,
+  LaunchForecast,
   Lookalike,
   ProductForecast,
   StockoutSuggestion,
@@ -110,6 +111,45 @@ function EarlyReadPanel({ early, lookalikes }: { early: EarlyRead; lookalikes: L
           <p className="text-[11px] text-white/30">A sense check only: they are older products, so they may sell differently from a new one.</p>
         </div>
       )}
+    </div>
+  );
+}
+
+/** For a product with a launch date and too few weeks of its own: how the client's similar products sold in the same weeks
+ *  after their own launch. Labelled rough; it never feeds a restock quantity. */
+function LaunchPanel({ launch }: { launch: LaunchForecast }) {
+  const first = launch.forecast[0];
+  const last = launch.forecast[launch.forecast.length - 1];
+  const launched = new Date(`${launch.launch_date}T00:00:00`) <= new Date();
+  return (
+    <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-4 space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-white">Launch forecast</span>
+        <StatusBadge label="Rough: from similar launches" variant="amber" />
+      </div>
+      <p className="text-sm text-white/80">
+        {launched ? "Launched" : "Launches"} {shortDate(launch.launch_date)}. In weeks {first.week_of_launch} to {last.week_of_launch} after their own launch, products
+        like it sold about <span className="font-semibold text-white">{units(launch.total.units)}</span> in all, between {units(launch.total.low)} and{" "}
+        {units(launch.total.high)}.
+      </p>
+      <ForecastChart history={[]} forecast={launch.forecast} />
+      <div className="space-y-1 border-t border-white/[0.06] pt-3">
+        <p className="text-xs font-semibold text-white/70">Based on these launches in your catalog</p>
+        <ul className="space-y-0.5 text-xs text-white/60">
+          {launch.analogs.map((a) => (
+            <li key={a.product_id}>
+              <Link href={`/products/${a.product_id}`} className="text-teal-300 hover:text-teal-200">
+                {a.name}
+              </Link>{" "}
+              {a.launch_source === "given" ? "launched" : "first sold"} {shortDate(a.launch_date)}
+            </li>
+          ))}
+        </ul>
+      </div>
+      <p className="text-[11px] text-white/40">
+        New products often sell very differently from their look-alikes, so treat this as a rough guide. It does not change your restock quantity. We keep it
+        and score it as the weeks pass.
+      </p>
     </div>
   );
 }
@@ -290,6 +330,12 @@ export function ForecastCard({ token, productId, role }: { token: string; produc
             Upload your sales history
           </Link>
           {data.early && <EarlyReadPanel early={data.early} lookalikes={data.lookalikes ?? []} />}
+          {data.launch && <LaunchPanel launch={data.launch} />}
+          {!data.early && !data.launch && (
+            <p className="text-[11px] text-white/40">
+              A new product? Give it a launch date, and your past products theirs, and we forecast it from how similar products sold after their launch.
+            </p>
+          )}
         </div>
       )}
 
