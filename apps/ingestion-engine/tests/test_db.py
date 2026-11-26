@@ -128,6 +128,25 @@ def test_amazon_snapshots_are_stored_once_per_day_phrase_and_asin_and_the_newest
         _admin("DELETE FROM amazon_listing_snapshots WHERE phrase = $1", phrase)
 
 
+def test_meta_ad_searches_and_ads_are_stored_once_per_capture_and_the_newest_search_is_found_per_country():
+    from datetime import date, timedelta
+
+    phrase = f"cat litter {uuid.uuid4().hex[:6]}"
+    today = date.today()
+    search = lambda day, country: {"captured_on": day, "country": country, "phrase": phrase, "ads_returned": 1, "reported_total": None}  # noqa: E731
+    ad = {"captured_on": today, "country": "US", "phrase": phrase, "ad_id": "1", "page_id": "p1", "page_name": "Brand A", "started_on": today,
+          "platforms": ["FACEBOOK"]}
+    try:
+        assert asyncio.run(db.insert_meta_ad_searches([search(today - timedelta(days=7), "US"), search(today, "US"), search(today - timedelta(days=1), "IN")])) == 3
+        assert asyncio.run(db.insert_meta_ad_searches([search(today, "US")])) == 0  # a retry adds nothing
+        assert asyncio.run(db.insert_meta_ads([ad, ad])) == 1
+        assert asyncio.run(db.meta_ad_search_dates([phrase, "never searched"], "US")) == {phrase: today}
+        assert asyncio.run(db.meta_ad_search_dates([phrase], "IN")) == {phrase: today - timedelta(days=1)}
+    finally:
+        _admin("DELETE FROM meta_ad_snapshots WHERE phrase = $1", phrase)
+        _admin("DELETE FROM meta_ad_searches WHERE phrase = $1", phrase)
+
+
 def test_amazons_related_searches_are_stored_once_per_day_phrase_and_search():
     """amazon_related_searches has no id column: the insert asked for one and failed every Amazon snapshot run (2026-11-09 to 11-20)."""
     from datetime import date
