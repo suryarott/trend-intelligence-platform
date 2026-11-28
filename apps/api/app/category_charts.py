@@ -55,7 +55,7 @@ LABELS: dict[str, dict[str, str]] = {
         "fashion/1040660": "Women's clothing",
         "fashion/679255011": "Men's shoes",
         "fashion/679337011": "Women's shoes",
-        "fashion/7192394011": "Jewelry",
+        "fashion/7192394011": "Women's jewelry",
         "fashion/9479199011": "Luggage & travel gear",
         "grocery": "Grocery & Gourmet Food",
         "hi": "Tools & Home Improvement",
@@ -74,7 +74,6 @@ LABELS: dict[str, dict[str, str]] = {
         "beauty": "Beauty",
         "computers": "Computers & Accessories",
         "electronics": "Electronics",
-        "furniture": "Furniture",
         "garden": "Garden & Outdoors",
         "grocery": "Grocery & Gourmet Foods",
         "home-improvement": "Home Improvement",
@@ -162,6 +161,7 @@ class CategoryTrending(BaseModel):
     best_sellers: list[TrendingItem]
     new_releases: list[TrendingItem]
     new_releases_on: date | None
+    new_releases_previous_on: date | None = None  # New Releases movement is measured the same way, against its own older reading
 
 
 def chart_path(query: str) -> tuple[str, str] | None:
@@ -231,16 +231,23 @@ def with_velocity(item: TrendingItem, before: Mapping[str, Any] | None, span_day
                                    "places_per_week": round(change * 7 / span_days, 1), "reviews_per_day": reviews_per_day})
 
 
-def build_trending(path: str, label: str, best_rows: list[Mapping[str, Any]], latest: date | None, previous: date | None,
-                   new_rows: list[Mapping[str, Any]], new_on: date | None, bought: Mapping[str, int]) -> CategoryTrending:
-    """The Best Sellers reading of `latest` with its movement since `previous` (None = nothing to compare yet), and New Releases."""
-    before = {r["product_id"]: r for r in best_rows if r["captured_on"] == previous} if previous else {}
-    best = []
-    for row in (r for r in best_rows if r["captured_on"] == latest):
+def chart_items(rows: list[Mapping[str, Any]], latest: date | None, previous: date | None, bought: Mapping[str, int]) -> list[TrendingItem]:
+    """One chart's reading of `latest`, each product with its movement since `previous` (None = nothing to compare yet)."""
+    before = {r["product_id"]: r for r in rows if r["captured_on"] == previous} if previous else {}
+    items = []
+    for row in (r for r in rows if r["captured_on"] == latest):
         item = _item(row, bought)
-        best.append(with_velocity(item, before.get(row["product_id"]), (latest - previous).days) if previous else item)
-    return CategoryTrending(path=path, label=label, captured_on=latest, previous_on=previous, best_sellers=best,
-                            new_releases=[_item(r, bought) for r in new_rows], new_releases_on=new_on)
+        items.append(with_velocity(item, before.get(row["product_id"]), (latest - previous).days) if previous else item)
+    return items
+
+
+def build_trending(path: str, label: str, best: tuple[list[Mapping[str, Any]], date | None, date | None],
+                   new: tuple[list[Mapping[str, Any]], date | None, date | None], bought: Mapping[str, int]) -> CategoryTrending:
+    """Both lists of a department, each as (rows, newest reading, compared reading)."""
+    (best_rows, latest, previous), (new_rows, new_on, new_previous) = best, new
+    return CategoryTrending(path=path, label=label, captured_on=latest, previous_on=previous, best_sellers=chart_items(best_rows, latest, previous, bought),
+                            new_releases=chart_items(new_rows, new_on, new_previous, bought), new_releases_on=new_on,
+                            new_releases_previous_on=new_previous)
 
 
 async def chart_categories(db) -> list[ChartCategory]:
@@ -276,8 +283,8 @@ async def category_trending(db, path: str, today: date) -> CategoryTrending | No
     if not best_days and not new_days:
         return None
     latest, previous = (best_days[0] if best_days else None), compared_day(best_days)
+    new_on, new_previous = (new_days[0] if new_days else None), compared_day(new_days)
     best_rows = await _rows(db, "bestseller", best_query, [d for d in (latest, previous) if d])
-    new_rows = await _rows(db, "new_arrivals", new_query, new_days[:1])
+    new_rows = await _rows(db, "new_arrivals", new_query, [d for d in (new_on, new_previous) if d])
     bought = await _bought(db, sorted({r["product_id"] for r in best_rows + new_rows}), today)
-    return build_trending(path, label_for(HOME.country, path), best_rows, latest, previous, new_rows,
-                          new_days[0] if new_days else None, bought)
+    return build_trending(path, label_for(HOME.country, path), (best_rows, latest, previous), (new_rows, new_on, new_previous), bought)

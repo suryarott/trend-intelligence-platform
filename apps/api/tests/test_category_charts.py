@@ -27,10 +27,10 @@ def chart_row(asin, rank, day, reviews=100, price="19.99"):
 
 
 def test_movement_and_velocity_are_measured_against_the_reading_a_week_older():
-    result = build_trending("kitchen", "Kitchen & Dining", [
+    result = build_trending("kitchen", "Kitchen & Dining", ([
         chart_row("B000000001", 1, NEW, reviews=870), chart_row("B000000002", 2, NEW, reviews=50), chart_row("B000000003", 3, NEW, reviews=400),
         chart_row("B000000001", 15, WEEK_AGO, reviews=800), chart_row("B000000003", 1, WEEK_AGO, reviews=420), chart_row("B000000009", 2, WEEK_AGO),
-    ], NEW, WEEK_AGO, [], None, {"B000000001": 2000})
+    ], NEW, WEEK_AGO), ([], None, None), {"B000000001": 2000})
     one, two, three = result.best_sellers
     assert (one.previous_rank, one.rank_change, one.places_per_week, one.reviews_per_day, one.new_on_chart) == (15, 14, 14.0, 10.0, False)
     assert (two.rank_change, two.reviews_per_day, two.new_on_chart) == (None, None, True)  # not on the chart a week ago
@@ -42,13 +42,20 @@ def test_movement_and_velocity_are_measured_against_the_reading_a_week_older():
 
 
 def test_without_an_older_reading_nothing_is_compared_or_called_new():
-    result = build_trending("kitchen", "Kitchen", [chart_row("B000000001", 1, NEW)], NEW, None, [], None, {})
+    result = build_trending("kitchen", "Kitchen", ([chart_row("B000000001", 1, NEW)], NEW, None), ([], None, None), {})
     (item,) = result.best_sellers
     assert (item.rank_change, item.places_per_week, item.reviews_per_day, item.new_on_chart) == (None, None, None, False)
 
 
+def test_new_releases_move_against_their_own_older_reading():
+    result = build_trending("kitchen", "Kitchen", ([], None, None),
+                            ([chart_row("B00000000N", 2, NEW, reviews=40), chart_row("B00000000N", 30, WEEK_AGO, reviews=5)], NEW, WEEK_AGO), {})
+    (item,) = result.new_releases
+    assert (item.rank_change, item.reviews_per_day, result.new_releases_previous_on, result.best_sellers) == (28, 5.0, WEEK_AGO, [])
+
+
 def test_velocity_scales_to_a_week_over_a_longer_span():
-    item = build_trending("x", "X", [chart_row("B000000001", 5, NEW)], NEW, None, [], None, {}).best_sellers[0]
+    item = build_trending("x", "X", ([chart_row("B000000001", 5, NEW)], NEW, None), ([], None, None), {}).best_sellers[0]
     moved = with_velocity(item, {"rank": 33, "rating_count": 72}, 14)
     assert (moved.rank_change, moved.places_per_week, moved.reviews_per_day) == (28, 14.0, 2.0)
 
@@ -113,6 +120,7 @@ async def test_a_client_sees_its_markets_departments_and_one_departments_trendin
     await add_chart(admin_conn, country, "bestsellers", chart_path, "B0000000BB", 2, 0, 40)
     await add_chart(admin_conn, country, "bestsellers", chart_path, "B0000000AA", 4, 2, 290)  # too recent to compare against
     await add_chart(admin_conn, country, "new-releases", chart_path, "B0000000NN", 1, 0, 3)
+    await add_chart(admin_conn, country, "new-releases", chart_path, "B0000000NN", 5, 8, 0)
     await add_chart(admin_conn, other, "bestsellers", chart_path, "B0000000ZZ", 1, 0, 5)  # the other market's chart
     await admin_conn.execute("INSERT INTO amazon_listing_snapshots (captured_on, phrase, asin, rank, bought_past_month) "
                              "VALUES (current_date - 3, $1, 'B0000000AA', 1, 1000), (current_date - 60, $1, 'B0000000BB', 1, 50)", chart_path)
@@ -130,7 +138,7 @@ async def test_a_client_sees_its_markets_departments_and_one_departments_trendin
         assert (aa["asin"], aa["rank_change"], aa["places_per_week"], aa["reviews_per_day"], aa["bought_past_month"]) == ("B0000000AA", 8, 8.0, 10.0, 1000)
         assert aa["currency"] == {"US": "USD", "IN": "INR"}[country]
         assert (bb["new_on_chart"], bb["bought_past_month"]) == (True, None)  # its only "bought" figure is two months old
-        assert [i["asin"] for i in body["new_releases"]] == ["B0000000NN"]
+        assert [(i["asin"], i["rank_change"]) for i in body["new_releases"]] == [("B0000000NN", 4)]
 
         assert (await client.get("/market-discovery/charts/trending", params={"category": "kitchen/1"}, headers=headers(token))).status_code == 404
         assert (await client.get("/market-discovery/charts/trending", params={"category": "../x"}, headers=headers(token))).status_code == 422

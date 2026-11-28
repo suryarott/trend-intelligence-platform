@@ -50,7 +50,7 @@ describe("CategoryTrending", () => {
   it("searches the departments, shows one department's chart with velocity, and offers it for exploring", async () => {
     vi.mocked(getChartCategories).mockResolvedValue(categories);
     vi.mocked(getCategoryTrending).mockResolvedValue({ path: "kitchen", label: "Kitchen & Dining", captured_on: "2026-11-28", previous_on: "2026-11-21",
-      best_sellers: items, new_releases: [item({ asin: "B00000000N", title: "Smart Mug" })], new_releases_on: "2026-11-28" });
+      best_sellers: items, new_releases: [item({ asin: "B00000000N", title: "Smart Mug" })], new_releases_on: "2026-11-28", new_releases_previous_on: "2026-11-20" });
     const onExplore = vi.fn().mockResolvedValue(undefined);
     render(<CategoryTrending token="t" onExplore={onExplore} />);
     await screen.findByRole("button", { name: "Pet Supplies" });
@@ -63,6 +63,7 @@ describe("CategoryTrending", () => {
     expect(within(chart).getByText("+18 places a week · +12 reviews a day · 2,000+ bought last month")).toBeTruthy();
     expect(screen.getByText(/compared with 2026-11-21/)).toBeTruthy();
     expect(within(screen.getByRole("list", { name: "New Releases" })).getByText("Smart Mug")).toBeTruthy();
+    expect(screen.getByText("New Releases of 2026-11-28, compared with 2026-11-20")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Fastest climbing" }));
     expect(within(chart).getAllByRole("link").map((a) => a.textContent)).toEqual(["Rice Cooker", "Knife Set", "Air Fryer", "Kettle"]);
@@ -74,7 +75,7 @@ describe("CategoryTrending", () => {
   it("says when nothing can be compared yet and hides exploring from viewers", async () => {
     vi.mocked(getChartCategories).mockResolvedValue(categories);
     vi.mocked(getCategoryTrending).mockResolvedValue({ path: "kitchen", label: "Kitchen & Dining", captured_on: "2026-11-28", previous_on: null,
-      best_sellers: [item({ previous_rank: null, rank_change: null, places_per_week: null })], new_releases: [], new_releases_on: null });
+      best_sellers: [item({ previous_rank: null, rank_change: null, places_per_week: null })], new_releases: [], new_releases_on: null, new_releases_previous_on: null });
     render(<CategoryTrending token="t" />);
     fireEvent.click(await screen.findByRole("button", { name: "Kitchen & Dining" }));
     expect(await screen.findByText(/Movement shows once there is a reading a week older/)).toBeTruthy();

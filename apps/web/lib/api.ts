@@ -2409,6 +2409,7 @@ export interface CategoryTrending {
   best_sellers: TrendingItem[];
   new_releases: TrendingItem[];
   new_releases_on: string | null;
+  new_releases_previous_on: string | null;
 }
 
 export function getChartCategories(token: string) {

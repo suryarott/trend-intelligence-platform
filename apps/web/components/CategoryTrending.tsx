@@ -142,7 +142,7 @@ export function CategoryTrending({ token, onExplore }: { token: string; onExplor
           </div>
           {trending.new_releases.length > 0 && (
             <div>
-              <p className="text-xs text-white/45">New Releases of {trending.new_releases_on}</p>
+              <p className="text-xs text-white/45">New Releases of {trending.new_releases_on}{trending.new_releases_previous_on ? `, compared with ${trending.new_releases_previous_on}` : ""}</p>
               <ul className="divide-y divide-white/[0.06]" aria-label="New Releases">{trending.new_releases.map((i) => <ItemRow key={i.asin} item={i} />)}</ul>
             </div>
           )}
