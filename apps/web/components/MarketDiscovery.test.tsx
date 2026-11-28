@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, getUpside: vi.fn(), getDiscoveryCategories: vi.fn(), addDiscoveryCategory: vi.fn(), removeDiscoveryCategory: vi.fn() };
+  return { ...actual, getUpside: vi.fn(), getDiscoveryCategories: vi.fn(), addDiscoveryCategory: vi.fn(), removeDiscoveryCategory: vi.fn(),
+    getChartCategories: vi.fn().mockResolvedValue([]), getCategoryTrending: vi.fn() };
 });
 
 import { addDiscoveryCategory, ApiError, getDiscoveryCategories, getUpside, removeDiscoveryCategory, type Upside, type UpsideItem } from "@/lib/api";

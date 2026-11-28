@@ -1,14 +1,16 @@
 """Market discovery: the product categories a client chooses to explore (app/market_discovery.py). List, add and remove; the products
-found for them show in the upside list (GET /upside), the same as industry ideas."""
+found for them show in the upside list (GET /upside), the same as industry ideas. Also trending by category (app/category_charts.py): the
+Amazon departments with chart readings in this market, and one department's climbers, their velocity and its New Releases."""
 
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
+from app.category_charts import CategoryTrending, ChartCategory, category_trending, chart_categories, valid_path
 from app.config import settings
 from app.db import get_db
 from app.market_discovery import MAX_CATEGORIES, CategoryError, CategoryLimit, DuplicateCategory, add_category, list_categories, remove_category
@@ -68,3 +70,20 @@ async def remove(
         raise HTTPException(status_code=404, detail="Not one of your categories")
     await db.commit()
     return Response(status_code=204)
+
+
+@router.get("/charts", response_model=list[ChartCategory])
+async def charts(current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> list[ChartCategory]:
+    return await chart_categories(db)
+
+
+@router.get("/charts/trending", response_model=CategoryTrending)
+async def trending(
+    category: str = Query(..., max_length=60), current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+) -> CategoryTrending:
+    if not valid_path(category):
+        raise HTTPException(status_code=422, detail="Not a chart category")
+    result = await category_trending(db, category, date.today())
+    if result is None:
+        raise HTTPException(status_code=404, detail="No chart readings for this category yet")
+    return result
