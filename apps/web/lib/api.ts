@@ -2372,6 +2372,54 @@ export function removeDiscoveryCategory(token: string, id: string) {
   return request<void>(`/market-discovery/categories/${id}`, { token, method: "DELETE" });
 }
 
+/** An Amazon department with chart readings in this market (apps/api/app/category_charts.py). */
+export interface ChartCategory {
+  path: string; // the chart code without its list: "kitchen", "fashion/1040658"
+  label: string;
+  latest_on: string;
+  readings: number; // Best Sellers readings so far; movement needs two a week apart
+  has_best_sellers: boolean;
+  has_new_releases: boolean;
+}
+
+/** One product on a department's chart, with its movement and velocity against the reading a week or more older. */
+export interface TrendingItem {
+  rank: number;
+  asin: string;
+  title: string;
+  price: number | null;
+  currency: string;
+  rating: number | null;
+  reviews: number | null;
+  url: string;
+  image_url: string | null;
+  previous_rank: number | null;
+  rank_change: number | null; // places climbed (negative = fell); null when not on the chart then
+  places_per_week: number | null;
+  reviews_per_day: number | null;
+  new_on_chart: boolean;
+  bought_past_month: number | null; // Amazon's rounded figure, only where a search snapshot showed the product
+}
+
+export interface CategoryTrending {
+  path: string;
+  label: string;
+  captured_on: string | null;
+  previous_on: string | null; // null until a reading a week older exists
+  best_sellers: TrendingItem[];
+  new_releases: TrendingItem[];
+  new_releases_on: string | null;
+  new_releases_previous_on: string | null;
+}
+
+export function getChartCategories(token: string) {
+  return request<ChartCategory[]>("/market-discovery/charts", { token });
+}
+
+export function getCategoryTrending(token: string, path: string) {
+  return request<CategoryTrending>(`/market-discovery/charts/trending?category=${encodeURIComponent(path)}`, { token });
+}
+
 /** A secondary keyword around a client phrase (apps/api/app/routers/keywords.py), on Google or Amazon. */
 export interface KeywordRow {
   keyword: string;
