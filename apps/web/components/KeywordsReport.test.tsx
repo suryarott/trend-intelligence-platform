@@ -3,11 +3,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, getKeywords: vi.fn(), writeListingCopy: vi.fn() };
+  return { ...actual, getKeywords: vi.fn(), getListingGaps: vi.fn(), writeListingCopy: vi.fn() };
 });
 
-import { ApiError, getKeywords, writeListingCopy, type KeywordRow, type Keywords, type ListingCopy, type ListingRank } from "@/lib/api";
+import { ApiError, getKeywords, getListingGaps, writeListingCopy, type KeywordGap, type KeywordRow, type Keywords, type ListingCopy, type ListingGaps, type ListingRank } from "@/lib/api";
 import { change, clicksLine, copyText, KeywordsReport, rankLine } from "@/components/KeywordsReport";
+import { evidenceLine } from "@/components/ListingGaps";
 
 const row = (over: Partial<KeywordRow> = {}): KeywordRow => ({
   keyword: "orthopedic dog bed", marketplace: "google", search_volume: 40500, monthly: [30000, 40500], change_pct: 50, change_basis: "3 months",
@@ -91,7 +92,7 @@ describe("KeywordsReport", () => {
     expect(await screen.findByText("Orthopedic Dog Bed with Washable Cover")).toBeTruthy();
     expect(screen.getByText("Is it washable?")).toBeTruthy();
     expect(screen.getByText(/Check every claim before you publish it/)).toBeTruthy();
-    expect(writeListingCopy).toHaveBeenCalledWith("t", "p1");
+    expect(writeListingCopy).toHaveBeenCalledWith("t", "p1", []);
     fireEvent.click(screen.getByText("Write listing copy"));
     expect(screen.getByText("Writing… this can take up to a minute.")).toBeTruthy();
     await waitFor(() => expect(screen.getByText("The listing writer is busy or unavailable right now; try again in a minute.")).toBeTruthy()); // a server error, in plain words
@@ -107,5 +108,52 @@ describe("KeywordsReport", () => {
     vi.mocked(getKeywords).mockResolvedValue(keywords({ surging: [] }));
     render(<KeywordsReport token="t" />);
     expect(await screen.findByText("No keyword is surging right now.")).toBeTruthy();
+  });
+});
+
+const gap = (over: Partial<KeywordGap> = {}): KeywordGap => ({
+  term: "orthopedic dog bed", missing: ["orthopedic"], sources: ["top_listings", "google", "related"], in_top_listings: 7, search_volume: 12400, change_pct: 35,
+  in_description: false, ...over,
+});
+
+const gaps: ListingGaps = {
+  product: "Orthopedic Dog Bed", asin: "B0DOGBED01", title: "Dog Bed Large", title_source: "amazon",
+  phrases: [
+    { phrase: "dog bed", tracked: false, captured_on: "2026-11-24", top_listings: 10, covered: ["dog bed"],
+      gaps: [gap(), gap({ term: "memory foam", missing: ["memory", "foam"], sources: ["top_listings"], search_volume: null, change_pct: null, in_top_listings: 5, in_description: true })] },
+    { phrase: "cork mat", tracked: true, captured_on: null, top_listings: 0, covered: [], gaps: [] },
+  ],
+};
+
+describe("missing keywords", () => {
+  it("say the evidence for a term in one line", () => {
+    expect(evidenceLine(gap(), 10)).toBe("in 7 of the top 10 listings · 12,400 searches a month · +35% · Amazon suggests it");
+    expect(evidenceLine(gap({ in_top_listings: null, sources: ["amazon"], change_pct: -12, in_description: true }), 10)).toBe("12,400 searches a month · -12% · already in your description");
+  });
+
+  it("finds the missing keywords and drafts a title with the picked ones", async () => {
+    vi.mocked(getKeywords).mockResolvedValue(keywords());
+    vi.mocked(getListingGaps).mockResolvedValue(gaps);
+    vi.mocked(writeListingCopy).mockResolvedValue(copy);
+    render(<KeywordsReport token="t" />);
+    fireEvent.click(await screen.findByText("Find missing keywords"));
+    expect(await screen.findByText("Missing keywords")).toBeTruthy();
+    expect(getListingGaps).toHaveBeenCalledWith("t", "p1");
+    expect(screen.getByText(/your live Amazon title/)).toBeTruthy();
+    expect(screen.getByText(/No Amazon read for this phrase yet/)).toBeTruthy();
+    const draft = screen.getByText(/Draft title with selected/).closest("button") as HTMLButtonElement;
+    expect(draft.disabled).toBe(true); // nothing picked yet
+    fireEvent.click(screen.getByLabelText(/memory foam/));
+    fireEvent.click(draft);
+    expect(await screen.findByText("Orthopedic Dog Bed with Washable Cover")).toBeTruthy();
+    expect(writeListingCopy).toHaveBeenCalledWith("t", "p1", ["memory foam"]);
+  });
+
+  it("says why the check could not run", async () => {
+    vi.mocked(getKeywords).mockResolvedValue(keywords());
+    vi.mocked(getListingGaps).mockRejectedValue(new ApiError(409, "This product has no search phrase yet."));
+    render(<KeywordsReport token="t" />);
+    fireEvent.click(await screen.findByText("Find missing keywords"));
+    expect(await screen.findByText("This product has no search phrase yet.")).toBeTruthy();
   });
 });

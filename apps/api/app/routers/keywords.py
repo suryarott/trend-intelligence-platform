@@ -7,19 +7,21 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from datetime import date, timedelta
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CurrentUser, get_current_user
 from app.db import get_db
+from app.listing_keywords import KeywordGap, keyword_gaps, live_title, related_searches, searched_keywords, top_titles
 from app.llm import get_llm_client
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
-from app.models import KeywordDynamic, Product
-from app.rank_tracking import ListingRank, listing_ranks
+from app.models import KeywordDynamic, Product, TrackedKeyword
+from app.rank_tracking import ListingRank, asin_of, listing_ranks, readable_phrases, tracked_since
 
 router = APIRouter(prefix="/keywords", tags=["keywords"])
 WINDOW_DAYS = 60  # captures older than this are not shown
@@ -130,8 +132,55 @@ async def keywords(current_user: CurrentUser = Depends(get_current_user), db: As
     return KeywordsOut(tracked=len(phrases), checked=sum(1 for p in out if p.captured_on), surging=surging[:SURGING_SHOWN], phrases=out)
 
 
+class PhraseGaps(BaseModel):
+    phrase: str
+    tracked: bool  # a phrase the client tracks for this product, not the product's own
+    captured_on: date | None  # the Amazon read the top listings come from
+    top_listings: int  # how many top listings' titles were compared
+    covered: list[str]  # the top listings' common terms the title already has
+    gaps: list[KeywordGap]
+
+
+class ListingGapsOut(BaseModel):
+    product: str
+    asin: str | None
+    title: str  # what was compared
+    title_source: str  # amazon (the live listing as last read) | catalogue (the product's name here: its listing was not in the results read)
+    phrases: list[PhraseGaps]
+
+
+async def _phrase_gaps(db: AsyncSession, phrase: str, tracked: bool, after: date | None, title: str, description: str) -> PhraseGaps:
+    """The missing keywords for one phrase, from its newest Amazon read, keyword read and related searches."""
+    captured_on, titles = await top_titles(db, phrase, after)
+    keywords = await searched_keywords(db, phrase, after)
+    related = await related_searches(db, phrase, after)
+    gaps, covered = keyword_gaps(title, description, titles, keywords, related)
+    return PhraseGaps(phrase=phrase, tracked=tracked, captured_on=captured_on, top_listings=len(titles), covered=covered, gaps=gaps)
+
+
+@router.get("/gaps", response_model=ListingGapsOut)
+async def listing_gaps(product_id: uuid.UUID, current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> ListingGapsOut:
+    """The keywords missing from a product's listing title, per phrase: its own phrase, then the phrases it tracks."""
+    product = await db.get(Product, product_id)  # RLS: another client's product is simply not found
+    if product is None:
+        raise HTTPException(status_code=404, detail="Product not found")
+    own = search_keyword(product)
+    tracked = (await db.execute(select(TrackedKeyword.phrase).where(TrackedKeyword.product_id == product.id).order_by(TrackedKeyword.created_at))).scalars().all()
+    since = await tracked_since(db, await readable_phrases(db))
+    phrases = list(dict.fromkeys([p for p in [own, *tracked] if p]))
+    if not phrases:
+        raise HTTPException(status_code=409, detail="This product has no search phrase yet.")
+    asin = asin_of(product)
+    live = await live_title(db, asin)
+    title = live or product.name
+    out = [await _phrase_gaps(db, ph, ph != own, since.get(ph), title, product.description or "") for ph in phrases]
+    return ListingGapsOut(product=product.name, asin=asin, title=title, title_source="amazon" if live else "catalogue", phrases=out)
+
+
 class CopyIn(BaseModel):
     product_id: uuid.UUID
+    keywords: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]] = Field(default=[], max_length=COPY_KEYWORDS)
+    # the client's picks (from the missing keywords): written in first, then the most searched
 
 
 class Faq(BaseModel):
@@ -156,11 +205,11 @@ async def listing_copy(payload: CopyIn, current_user: CurrentUser = Depends(get_
     phrase = search_keyword(product)
     k = KeywordDynamic
     newest = await db.scalar(select(k.captured_on).where(k.phrase == phrase).order_by(k.captured_on.desc()).limit(1)) if phrase else None
-    if newest is None:
+    if newest is None and not payload.keywords:
         raise HTTPException(status_code=409, detail="No keyword data for this product yet: it arrives with the weekly keyword refresh.")
-    rows = (await db.execute(select(k).where(k.phrase == phrase, k.captured_on == newest))).scalars().all()
+    rows = (await db.execute(select(k).where(k.phrase == phrase, k.captured_on == newest))).scalars().all() if newest else []
     ranked = sorted(rows, key=lambda r: -(r.search_volume or 0))
-    words = list(dict.fromkeys(r.keyword for r in ranked))[:COPY_KEYWORDS]
+    words = list(dict.fromkeys([w.lower() for w in payload.keywords] + [r.keyword for r in ranked]))[:COPY_KEYWORDS]
     try:
         copy = await get_llm_client().write_listing_copy(product.name, product.description or "", words)
     except Exception as exc:  # noqa: BLE001 — the writer is an outside service: say so plainly

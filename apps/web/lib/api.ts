@@ -2600,8 +2600,41 @@ export async function downloadRankCsv(token: string): Promise<void> {
   URL.revokeObjectURL(url);
 }
 
-export function writeListingCopy(token: string, productId: string) {
-  return request<ListingCopy>("/keywords/listing-copy", { method: "POST", token, json: { product_id: productId } });
+/** `keywords`: the client's picks (from the missing keywords), written in first; the rest are the most searched. */
+export function writeListingCopy(token: string, productId: string, keywords: string[] = []) {
+  return request<ListingCopy>("/keywords/listing-copy", { method: "POST", token, json: { product_id: productId, keywords } });
+}
+
+/** Missing keywords (apps/api app/listing_keywords.py): one term the listing title lacks, and the evidence for it. */
+export interface KeywordGap {
+  term: string;
+  missing: string[]; // the words of the term the title does not have
+  sources: ("top_listings" | "google" | "amazon" | "related")[];
+  in_top_listings: number | null;
+  search_volume: number | null;
+  change_pct: number | null;
+  in_description: boolean;
+}
+
+export interface PhraseGaps {
+  phrase: string;
+  tracked: boolean;
+  captured_on: string | null;
+  top_listings: number;
+  covered: string[];
+  gaps: KeywordGap[];
+}
+
+export interface ListingGaps {
+  product: string;
+  asin: string | null;
+  title: string;
+  title_source: "amazon" | "catalogue";
+  phrases: PhraseGaps[];
+}
+
+export function getListingGaps(token: string, productId: string) {
+  return request<ListingGaps>(`/keywords/gaps?product_id=${encodeURIComponent(productId)}`, { token });
 }
 
 /** A competitor offer on a deal (apps/api/app/deals.py): a Google Shopping markdown or cut, or an Amazon coupon, saving, Prime price or cut. */
