@@ -13,8 +13,11 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.demand_forecast import HORIZON, MIN_WEEKS, build_forecast, build_weeks
+from app.launch_forecast import MAX_ANALOGS, build_launch_forecast, known_launch, launch_curve
+from app.lookalikes import pick_lookalikes
 from app.market_trend import search_keyword
-from app.models import KeywordMarketTrend, ProductForecast, ProductStockout, SalesHistory
+from app.market_watchlist import WATCH_STATUS
+from app.models import KeywordMarketTrend, Product, ProductForecast, ProductStockout, SalesHistory
 
 
 def today_utc() -> date:
@@ -93,7 +96,10 @@ async def save_weekly_forecast(db, organization_id: uuid.UUID, product_id: uuid.
             organization_id=organization_id, product_id=product_id, made_on=made_on,
             week_start=date.fromisoformat(point["week_start"]), units=point["units"], low=point["low"], high=point["high"],
             method=result["method"], naive_units=result.get("naive_weekly"), engine_version=result.get("engine_version"),
-            basis=result.get("basis", "own"), step=step,
+            basis=result.get("basis", "own"),
+            # A launch forecast's weeks start at the launch, not after the last week of data: its distance ahead is left to
+            # the dates (app/outcome_ledger.py reads a missing step as weeks from made_on).
+            step=None if result.get("basis") == "launch" else step,
         )
         await db.execute(
             pg_insert(ProductForecast).values(**values).on_conflict_do_update(
@@ -141,6 +147,45 @@ async def reconcile(db, product_ids: list[uuid.UUID] | None = None, today: date 
     return out
 
 
+def lookalike_meta(product: Product) -> dict:
+    """What app/lookalikes.py compares a product on."""
+    return {"category": product.category, "embedding": None if product.description_embedding is None else list(product.description_embedding),
+            "price": None if product.price is None else float(product.price)}
+
+
+async def sales_data_begins(db) -> date | None:
+    """The first day of this organization's sales data: a product first selling well after it launched within the data."""
+    return await db.scalar(select(func.min(SalesHistory.sale_date)))
+
+
+async def launch_lookalikes(db, product: Product, today: date) -> list[dict]:
+    """The client's products most like this one whose launch is known and that have sold for MIN_CURVE_WEEKS since, best
+    first, each with its weekly sales since launch (`curve`): the inputs of app/launch_forecast.py."""
+    others = (await db.execute(select(Product).where(Product.status != WATCH_STATUS, Product.id != product.id))).scalars().all()
+    picked = pick_lookalikes(lookalike_meta(product), {p.id: lookalike_meta(p) for p in others}, limit=MAX_ANALOGS * 2)
+    if not picked:
+        return []
+    by_id = {p.id: p for p in others}
+    rows, stockouts = await load_inputs(db, [pid for pid, _ in picked])
+    begins = await sales_data_begins(db)
+    out = []
+    for pid, similarity in picked:
+        first_sale = min((r["sale_date"] for r in rows.get(pid, []) if r["units_sold"] > 0), default=None)
+        launch, source = known_launch(by_id[pid].launch_date, first_sale, begins)
+        curve = launch_curve(rows.get(pid, []), stockouts.get(pid, []), launch, today) if launch else None
+        if curve:
+            out.append({"product_id": str(pid), "name": by_id[pid].name, "similarity": similarity, "launch_date": launch.isoformat(),
+                        "launch_source": source, "curve": curve})
+    return out[:MAX_ANALOGS]
+
+
+async def launch_forecast(db, product: Product, today: date) -> dict | None:
+    """The look-alike launch forecast for a product with a launch date, or None (no date, or too few look-alikes)."""
+    if product.launch_date is None:
+        return None
+    return build_launch_forecast(product.launch_date, await launch_lookalikes(db, product, today), today)
+
+
 def _monday(day: date) -> date:
     return day - timedelta(days=day.weekday())
 
@@ -155,4 +200,4 @@ def _net_units(rows: list[dict], week_start: date) -> int:
     return max(0, units - returned)
 
 
-__all__ = ["MIN_WEEKS", "build_weeks", "forecast_product", "load_inputs", "reconcile", "sales_coverage", "save_weekly_forecast", "today_utc"]
+__all__ = ["MIN_WEEKS", "build_weeks", "forecast_product", "launch_forecast", "load_inputs", "reconcile", "sales_coverage", "save_weekly_forecast", "today_utc"]

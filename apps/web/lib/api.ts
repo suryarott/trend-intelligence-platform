@@ -1598,6 +1598,16 @@ export interface ProductForecast {
   early: EarlyRead | null; // 3-11 weeks of sales: a rough look ahead from the product's own recent weeks
   lookalikes: Lookalike[]; // the client's similar products, shown beside an early read
   stockout_suggestions: StockoutSuggestion[]; // stretches with no sales that look like out-of-stock periods
+  launch?: LaunchForecast | null; // a launch date and too few weeks of its own: forecast from similar products' launches
+}
+
+export interface LaunchForecast {
+  method: string;
+  basis: "launch";
+  launch_date: string;
+  forecast: (ForecastPoint & { week_of_launch: number })[];
+  total: { units: number; low: number; high: number; weeks: number };
+  analogs: { product_id: string; name: string; similarity: number; launch_date: string; launch_source: "given" | "first_sale" }[];
 }
 
 export interface EarlyRead {
