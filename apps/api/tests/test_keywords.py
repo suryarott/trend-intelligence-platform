@@ -131,6 +131,52 @@ async def test_listing_copy_refuses_another_clients_product_a_product_without_da
     assert e.value.status_code == 409
 
 
+async def test_listing_copy_writes_the_clients_picked_keywords_first(shop, monkeypatch):
+    writer = FakeWriter()
+    monkeypatch.setattr(kw, "get_llm_client", lambda: writer)
+    out = await call(shop.org, kw.listing_copy, kw.CopyIn(product_id=shop.pid, keywords=["  Memory Foam ", shop.phrase]))
+    assert writer.asked[2] == ["memory foam", shop.phrase, f"orthopedic {shop.phrase}", f"cheap {shop.phrase}"]  # picks first, no repeats
+    assert out.keywords[0] == "memory foam"
+
+
+# --- missing keywords in the listing title ---------------------------------------------------------------------------------------------
+
+
+async def test_gaps_compare_the_live_title_with_the_top_listings_searches_and_related_searches(shop, admin_conn):
+    mine, new = "B0MINE0001", f"cork mat thick {shop.tag}"
+    await admin_conn.execute("UPDATE products SET external_id = $1 WHERE id = $2", mine, shop.pid)
+    await admin_conn.execute("INSERT INTO tracked_keywords (organization_id, product_id, phrase, created_at) VALUES ($1, $2, $3, now() - interval '3 days')",
+                             shop.org, shop.pid, new)
+    for place, asin, title in ((1, "B0COMP0001", f"Memory Foam {shop.phrase}, Waterproof"), (2, "B0COMP0002", f"Orthopedic {shop.phrase} Memory Foam"),
+                               (3, "B0COMP0003", f"{shop.phrase} with Memory Foam Bolster"), (4, mine, f"Orthopedic {shop.phrase} Large")):
+        await admin_conn.execute("INSERT INTO amazon_listing_snapshots (captured_on, phrase, asin, rank, organic_rank, title) VALUES ($1, $2, $3, $4, $4, $5)",
+                                 TODAY, shop.phrase, asin, place, title)
+    for day, title in ((TODAY - timedelta(days=5), "Before tracking"), (TODAY - timedelta(days=1), "Thick Cork Mat")):
+        await admin_conn.execute("INSERT INTO amazon_listing_snapshots (captured_on, phrase, asin, rank, organic_rank, title) VALUES ($1, $2, 'B0COMP0009', 1, 1, $3)",
+                                 day, new, title)
+    await admin_conn.execute("INSERT INTO amazon_related_searches (captured_on, phrase, related, position) VALUES ($1, $2, $3, 0)",
+                             TODAY, shop.phrase, f"calming {shop.phrase}")
+    try:
+        out = await call(shop.org, kw.listing_gaps, shop.pid)
+        assert (out.title, out.title_source, out.asin) == (f"Orthopedic {shop.phrase} Large", "amazon", mine)
+        own, tracked = out.phrases
+        assert (own.phrase, own.tracked, own.captured_on, own.top_listings) == (shop.phrase, False, TODAY, 4)
+        by_term = {g.term: g for g in own.gaps}
+        assert (by_term["memory foam"].in_top_listings, by_term["memory foam"].in_description) == (3, True)
+        by_word = {tuple(g.missing): g for g in own.gaps}
+        assert by_word[("cheap",)].sources == ["google"] and by_word[("calming",)].sources == ["related"]
+        assert all("orthopedic" not in g.missing for g in own.gaps)  # already in the title
+        assert (tracked.phrase, tracked.tracked, tracked.captured_on, tracked.top_listings) == (new, True, TODAY - timedelta(days=1), 1)
+        with pytest.raises(HTTPException) as e:
+            await call(shop.org, kw.listing_gaps, shop.other_pid)
+        assert e.value.status_code == 404  # another client's product
+        await admin_conn.execute("DELETE FROM amazon_listing_snapshots WHERE asin = $1", mine)
+        assert (await call(shop.org, kw.listing_gaps, shop.pid)).title_source == "catalogue"  # not in the results read: its name here
+    finally:
+        await admin_conn.execute("DELETE FROM amazon_listing_snapshots WHERE phrase = ANY($1)", [shop.phrase, new])
+        await admin_conn.execute("DELETE FROM amazon_related_searches WHERE phrase = $1", shop.phrase)
+
+
 # --- the writer ------------------------------------------------------------------------------------------------------------------------
 
 

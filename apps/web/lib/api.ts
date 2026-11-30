@@ -2317,6 +2317,26 @@ export interface UpsideItem {
   stage: "New" | "Rising" | "Peaking" | "Steady" | "Fading" | "Not enough data";
   stage_reason: string;
   ad_pressure?: AdPressure | null; // sponsored share of its phrase's newest Amazon search: shown, not scored
+  meta_ads?: MetaAds | null; // brands running Meta ads for its phrase now: shown, not scored
+}
+
+/** A brand running Meta ads for a phrase, linked to its ads in Meta's Ad Library (apps/api/app/meta_ads.py). */
+export interface MetaBrand {
+  name: string;
+  ads: number;
+  url: string | null;
+}
+
+/** The brands running Facebook and Instagram ads for a phrase in the market, from its newest Ad Library search (apps/api/app/meta_ads.py). */
+export interface MetaAds {
+  phrase: string;
+  country: string;
+  captured_on: string;
+  ads: number; // active ads read: one page, ordered by reach
+  reported_total: number | null;
+  advertisers: number;
+  new_advertisers: number; // brands whose first ad in the search started in the 7 days before it
+  top: MetaBrand[];
 }
 
 /** How much of a search is bought with ads (apps/api/app/ad_pressure.py): sponsored listings over all listings on the newest search. */
@@ -2365,6 +2385,7 @@ export interface DiscoveryCategory {
   id: string;
   phrase: string;
   first_searched_on: string | null; // null = waiting for the next collector run
+  meta_ads?: MetaAds | null; // null = not searched in the Meta Ad Library yet
 }
 
 export interface DiscoveryCategories {
@@ -2382,6 +2403,54 @@ export function addDiscoveryCategory(token: string, phrase: string) {
 
 export function removeDiscoveryCategory(token: string, id: string) {
   return request<void>(`/market-discovery/categories/${id}`, { token, method: "DELETE" });
+}
+
+/** An Amazon department with chart readings in this market (apps/api/app/category_charts.py). */
+export interface ChartCategory {
+  path: string; // the chart code without its list: "kitchen", "fashion/1040658"
+  label: string;
+  latest_on: string;
+  readings: number; // Best Sellers readings so far; movement needs two a week apart
+  has_best_sellers: boolean;
+  has_new_releases: boolean;
+}
+
+/** One product on a department's chart, with its movement and velocity against the reading a week or more older. */
+export interface TrendingItem {
+  rank: number;
+  asin: string;
+  title: string;
+  price: number | null;
+  currency: string;
+  rating: number | null;
+  reviews: number | null;
+  url: string;
+  image_url: string | null;
+  previous_rank: number | null;
+  rank_change: number | null; // places climbed (negative = fell); null when not on the chart then
+  places_per_week: number | null;
+  reviews_per_day: number | null;
+  new_on_chart: boolean;
+  bought_past_month: number | null; // Amazon's rounded figure, only where a search snapshot showed the product
+}
+
+export interface CategoryTrending {
+  path: string;
+  label: string;
+  captured_on: string | null;
+  previous_on: string | null; // null until a reading a week older exists
+  best_sellers: TrendingItem[];
+  new_releases: TrendingItem[];
+  new_releases_on: string | null;
+  new_releases_previous_on: string | null;
+}
+
+export function getChartCategories(token: string) {
+  return request<ChartCategory[]>("/market-discovery/charts", { token });
+}
+
+export function getCategoryTrending(token: string, path: string) {
+  return request<CategoryTrending>(`/market-discovery/charts/trending?category=${encodeURIComponent(path)}`, { token });
 }
 
 /** A secondary keyword around a client phrase (apps/api/app/routers/keywords.py), on Google or Amazon. */
@@ -2564,8 +2633,41 @@ export async function downloadRankCsv(token: string): Promise<void> {
   URL.revokeObjectURL(url);
 }
 
-export function writeListingCopy(token: string, productId: string) {
-  return request<ListingCopy>("/keywords/listing-copy", { method: "POST", token, json: { product_id: productId } });
+/** `keywords`: the client's picks (from the missing keywords), written in first; the rest are the most searched. */
+export function writeListingCopy(token: string, productId: string, keywords: string[] = []) {
+  return request<ListingCopy>("/keywords/listing-copy", { method: "POST", token, json: { product_id: productId, keywords } });
+}
+
+/** Missing keywords (apps/api app/listing_keywords.py): one term the listing title lacks, and the evidence for it. */
+export interface KeywordGap {
+  term: string;
+  missing: string[]; // the words of the term the title does not have
+  sources: ("top_listings" | "google" | "amazon" | "related")[];
+  in_top_listings: number | null;
+  search_volume: number | null;
+  change_pct: number | null;
+  in_description: boolean;
+}
+
+export interface PhraseGaps {
+  phrase: string;
+  tracked: boolean;
+  captured_on: string | null;
+  top_listings: number;
+  covered: string[];
+  gaps: KeywordGap[];
+}
+
+export interface ListingGaps {
+  product: string;
+  asin: string | null;
+  title: string;
+  title_source: "amazon" | "catalogue";
+  phrases: PhraseGaps[];
+}
+
+export function getListingGaps(token: string, productId: string) {
+  return request<ListingGaps>(`/keywords/gaps?product_id=${encodeURIComponent(productId)}`, { token });
 }
 
 /** A competitor offer on a deal (apps/api/app/deals.py): a Google Shopping markdown or cut, or an Amazon coupon, saving, Prime price or cut. */

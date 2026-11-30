@@ -139,6 +139,16 @@ class Settings(BaseSettings):
 
     amazon_bestsellers_enabled: bool = False
 
+    # Meta Ad Library (app/connectors/meta_ad_library.py): the brands running Facebook and Instagram ads for each client phrase, in the
+    # server's country, through treg at about $0.002 a search. Daily, but only phrases whose last search is `meta_ads_refresh_days` old, so
+    # each is read about weekly. Off unless META_ADS_ENABLED and the Admin switch `meta_ads` (seeded OFF, migration 0104).
+    meta_ads_enabled: bool = False
+    treg_token: str = ""  # a treg team token (treg.to): the call is billed to its prepaid balance
+    meta_ads_refresh_days: int = 6
+    meta_ads_max_phrases_per_run: int = 50  # at most about $0.10 a run
+    meta_ads_daily_search_budget: int = 50  # searches a day across all runs (a second stop, in Redis)
+    meta_ads_timeout_seconds: float = 60.0
+
     # Firecrawl Cloud: only Flipkart's fallback for a refused page now (flipkart_firecrawl_fallback). The competitor store reads moved
     # to the product scraper on 2026-11-06 (its adapters/stores.py, with their credit budgets); this engine loads what it publishes.
     firecrawl_api_key: str = ""
