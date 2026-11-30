@@ -37,6 +37,7 @@ import ProductDetailPage from "@/app/products/[id]/page";
 const product: api.Product = {
   id: "p1", name: "Trail Vest", description: null, category: "outdoor", tags: null,
   attributes: { client_category: "Running Gear" }, source: "csv", status: "active", sku: null, image_url: null, price: null,
+  launch_date: null,
 };
 
 beforeEach(() => {
@@ -94,5 +95,35 @@ describe("the product's category", () => {
     await renderPage();
     expect(await screen.findByText("Outdoor")).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Category" })).toBeNull();
+  });
+});
+
+describe("the product's launch date", () => {
+  it("saves a date an editor picks and clears it when emptied", async () => {
+    await renderPage();
+    const field = (await screen.findByLabelText("Launch date")) as HTMLInputElement;
+    await userEvent.type(field, "2026-03-02");
+    await act(async () => field.blur());
+    await waitFor(() => expect(api.updateProduct).toHaveBeenCalledWith("tok", "p1", { launch_date: "2026-03-02" }));
+    await userEvent.clear(field);
+    await act(async () => field.blur());
+    await waitFor(() => expect(api.updateProduct).toHaveBeenLastCalledWith("tok", "p1", { launch_date: null }));
+  });
+
+  it("shows a refused save", async () => {
+    vi.mocked(api.updateProduct).mockRejectedValue(new api.ApiError(422, "launch date 1980-01-01 must be between 2000 and two years from today"));
+    await renderPage();
+    const field = (await screen.findByLabelText("Launch date")) as HTMLInputElement;
+    await userEvent.type(field, "1980-01-01");
+    await act(async () => field.blur());
+    expect((await screen.findByRole("alert")).textContent).toMatch(/must be between 2000/);
+  });
+
+  it("is read-only for a viewer", async () => {
+    auth.session.role = "client_viewer";
+    vi.mocked(api.getProduct).mockResolvedValue({ ...product, launch_date: "2026-03-02" });
+    await renderPage();
+    expect(await screen.findByText("Launch 2026-03-02")).toBeTruthy();
+    expect(screen.queryByLabelText("Launch date")).toBeNull();
   });
 });

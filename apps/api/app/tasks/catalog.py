@@ -19,11 +19,12 @@ import csv
 import io
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import select
 
 from app.catalog_fields import (
+    check_launch_date,
     clean_count,
     clean_image_url,
     clean_lead_time_days,
@@ -35,10 +36,12 @@ from app.catalog_fields import (
     sniff_delimiter,
     split_category,
 )
+from app.config import settings
 from app.db import fresh_worker_session, set_tenant
 from app.llm import get_llm_client
 from app.models import CatalogUpload, Organization, Product, ProductInventory
 from app.plan_limits import product_limit_message, product_room
+from app.sales_fields import parse_sale_date, resolve_day_first
 from app.stock import record_stock
 from app.worker import celery_app
 
@@ -48,10 +51,10 @@ REQUIRED_COLUMNS = ("name",)
 # Optional: sku (re-uploading a SKU updates that product instead of adding
 # a duplicate — and it's how sales rows are matched to products),
 # category (a CATEGORY_TAXONOMY key, or the client's own label), image_url,
-# price, and the five inventory fields (INVENTORY_FIELDS) that feed the
-# restock recommendation.
+# price, launch_date (migration 0105) and the inventory fields (INVENTORY_FIELDS)
+# that feed the restock recommendation.
 INVENTORY_FIELDS = ("current_stock", "avg_weekly_sell_through", "lead_time_days", "moq", "safety_stock_days", "supplier", "unit_cost")
-OPTIONAL_COLUMNS = ("sku", "category", "image_url", "price", *INVENTORY_FIELDS)
+OPTIONAL_COLUMNS = ("sku", "category", "image_url", "price", "launch_date", *INVENTORY_FIELDS)
 
 # Headers are matched ignoring case, spacing and punctuation, so the
 # onboarding sheet's own wording works as-is: "SKU", "Product Name",
@@ -70,6 +73,10 @@ _HEADER_ALIASES = {
     "item_code": "sku", "product_code": "sku", "sku_code": "sku", "article_number": "sku", "item_number": "sku",
     # price
     "unit_price": "price", "selling_price": "price", "retail_price": "price", "sale_price": "price", "mrp": "price",
+    # launch date
+    "launch": "launch_date", "launched": "launch_date", "launched_on": "launch_date", "launch_day": "launch_date",
+    "listing_date": "launch_date", "listed_on": "launch_date", "go_live_date": "launch_date", "live_date": "launch_date",
+    "release_date": "launch_date", "date_added": "launch_date", "first_available_date": "launch_date",
     # stock
     "stock": "current_stock", "stock_on_hand": "current_stock", "qty_on_hand": "current_stock", "on_hand": "current_stock",
     "inventory": "current_stock", "quantity": "current_stock", "qty": "current_stock", "stock_qty": "current_stock",
@@ -101,6 +108,17 @@ def _canonical_row(row: dict, colmap: dict) -> dict:
         if name and name not in out:  # first column wins if two headers mean the same thing
             out[name] = value
     return out
+
+
+def clean_launch_date(value, day_first: bool, today: date) -> date | None:
+    """A launch date cell ("2026-03-01", "01/03/2026", "1 Mar 2026"); blank = not given, unreadable = a row error."""
+    text = (value or "").strip()
+    if not text:
+        return None
+    parsed = parse_sale_date(text, day_first)
+    if parsed is None:
+        raise ValueError(f"launch date '{text}' is not a date we can read (use YYYY-MM-DD)")
+    return check_launch_date(parsed, today)
 
 
 def clean_inventory(row: dict) -> dict:
@@ -219,10 +237,12 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
     org = await db.get(Organization, uuid.UUID(organization_id))
     started = datetime.now(timezone.utc)
     room = await product_room(db, org, started)
+    rows = [_canonical_row(row, colmap) for row in reader]
+    # One date order for the whole file, as the sales import does; a file that cannot show it follows the market's own.
+    day_first = resolve_day_first([r.get("launch_date") or "" for r in rows], settings.market)
 
-    for line_number, row in enumerate(reader, start=2):  # row 1 is the header
+    for line_number, row in enumerate(rows, start=2):  # row 1 is the header
         total_rows += 1
-        row = _canonical_row(row, colmap)
         name = (row.get("name") or "").strip()
         description = (row.get("description") or "").strip() or name  # no description: the name stands in
 
@@ -242,6 +262,7 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
             sku = clean_sku(row.get("sku"))
             image_url = clean_image_url(row.get("image_url"))
             price = clean_price(row.get("price"))
+            launch_date = clean_launch_date(row.get("launch_date"), day_first, started.date())
             inventory = clean_inventory(row)
         except ValueError as exc:
             row_errors += 1
@@ -268,6 +289,8 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
             product.image_url = image_url or product.image_url
             if price is not None:
                 product.price = price
+            if launch_date is not None:
+                product.launch_date = launch_date
             updated += 1
         elif room <= 0:
             row_errors += 1
@@ -283,6 +306,7 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
                 sku=sku,
                 image_url=image_url,
                 price=price,
+                launch_date=launch_date,
                 source="csv_upload",
             )
 

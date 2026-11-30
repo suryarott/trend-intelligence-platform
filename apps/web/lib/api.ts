@@ -224,6 +224,7 @@ export interface Product {
   sku: string | null;
   image_url: string | null;
   price: number | null;
+  launch_date: string | null; // YYYY-MM-DD: when it went (or goes) on sale; lines similar products up for a launch forecast
 }
 
 export function listProducts(token: string) {
@@ -238,6 +239,7 @@ export function createProduct(
     sku?: string;
     image_url?: string;
     price?: number;
+    launch_date?: string;
     current_stock?: number;
     avg_weekly_sell_through?: number;
     lead_time_days?: number;
@@ -1598,6 +1600,16 @@ export interface ProductForecast {
   early: EarlyRead | null; // 3-11 weeks of sales: a rough look ahead from the product's own recent weeks
   lookalikes: Lookalike[]; // the client's similar products, shown beside an early read
   stockout_suggestions: StockoutSuggestion[]; // stretches with no sales that look like out-of-stock periods
+  launch?: LaunchForecast | null; // a launch date and too few weeks of its own: forecast from similar products' launches
+}
+
+export interface LaunchForecast {
+  method: string;
+  basis: "launch";
+  launch_date: string;
+  forecast: (ForecastPoint & { week_of_launch: number })[];
+  total: { units: number; low: number; high: number; weeks: number };
+  analogs: { product_id: string; name: string; similarity: number; launch_date: string; launch_source: "given" | "first_sale" }[];
 }
 
 export interface EarlyRead {

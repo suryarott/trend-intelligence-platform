@@ -4,6 +4,7 @@ import, so both paths accept exactly the same values."""
 from __future__ import annotations
 
 import re
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 
@@ -139,6 +140,20 @@ def _number(value, label: str) -> Decimal | None:
 def clean_price(value) -> Decimal | None:
     number = _number(value, "price")
     return None if number is None else number.quantize(Decimal("0.01"))
+
+
+# A launch date this far back is a typo, and one this far ahead is not a plan yet (the forecast looks 12 weeks ahead).
+LAUNCH_DATE_EARLIEST = date(2000, 1, 1)
+LAUNCH_DATE_MAX_AHEAD = timedelta(days=730)
+
+
+def check_launch_date(value: date | None, today: date) -> date | None:
+    """A product's launch date as given; past dates and dates up to two years ahead (announced, not yet on sale) are fine."""
+    if value is None:
+        return None
+    if value < LAUNCH_DATE_EARLIEST or value > today + LAUNCH_DATE_MAX_AHEAD:
+        raise ValueError(f"launch date {value.isoformat()} must be between {LAUNCH_DATE_EARLIEST.year} and two years from today")
+    return value
 
 
 def clean_money(value, label: str) -> Decimal | None:
