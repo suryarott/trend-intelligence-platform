@@ -93,6 +93,24 @@ async def test_a_day_first_semicolon_file_is_read_as_day_first(admin_conn, make_
         await admin_conn.execute("DELETE FROM sales_uploads WHERE organization_id = $1", org_id)
 
 
+@pytest.mark.parametrize("market, expected", [("IN", [date(2026, 10, 5), date(2026, 11, 5)]), ("US", [date(2026, 5, 10), date(2026, 5, 11)])])
+async def test_a_file_that_cannot_show_its_date_order_is_read_the_markets_way(admin_conn, make_org, monkeypatch, market, expected):
+    """05/10/2026 is 5 October to an Indian seller and May 10 to an American one. Every day in this file is 12 or under,
+    so only the market can say which; India used to get the US reading, with day and month swapped."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "market", market)
+    org_id = await make_org()
+    try:
+        result = await upload(admin_conn, org_id, "Date,SKU,Units\n05/10/2026,K-1,3\n05/11/2026,K-1,2\n")
+        assert result["status"] == "completed" and result["success_count"] == 2, result["errors"]
+        rows = await admin_conn.fetch("SELECT sale_date FROM sales_history WHERE organization_id = $1 ORDER BY sale_date", org_id)
+        assert [r["sale_date"] for r in rows] == expected
+    finally:
+        await admin_conn.execute("DELETE FROM sales_history WHERE organization_id = $1", org_id)
+        await admin_conn.execute("DELETE FROM sales_uploads WHERE organization_id = $1", org_id)
+
+
 async def test_returns_and_promotions_are_stored_and_summed_per_day(admin_conn, make_org):
     org_id = await make_org()
     try:

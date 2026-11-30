@@ -37,10 +37,11 @@ from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.catalog_fields import sniff_delimiter
+from app.config import settings
 from app.db import fresh_worker_session, set_tenant
 from app.marketplace_reports import SALE, LineEvent, MarketplaceReport, detect_marketplace_report, sign_free
 from app.models import Product, SalesHistory, SalesUpload
-from app.sales_fields import canonical_header, detect_day_first, parse_promo, parse_sale_date, parse_units
+from app.sales_fields import canonical_header, parse_promo, parse_sale_date, parse_units, resolve_day_first
 from app.worker import celery_app
 
 REQUIRED_COLUMNS = ("date", "sku", "units_sold")
@@ -131,7 +132,8 @@ async def _process_rows(db, upload: SalesUpload, organization_id: str, csv_conte
             if name and name not in row:  # first column wins if two headers mean the same thing
                 row[name] = value
         rows.append(row)
-    day_first = detect_day_first([(r.get("date") or "") for r in rows])
+    # A file that cannot show its date order is read the market's way: 05/10 is 5 October in India, May 10 in the US.
+    day_first = resolve_day_first([(r.get("date") or "") for r in rows], settings.market)
 
     # SKU -> product_id, looked up once for the whole file rather than
     # per-row — this org's catalog doesn't change mid-upload.
