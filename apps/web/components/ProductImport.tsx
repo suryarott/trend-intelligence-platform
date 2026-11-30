@@ -8,9 +8,9 @@ import { ApiError, CatalogUpload, createProduct, getCatalogUpload, Product, uplo
 // Only Product Name is required (a missing Description falls back to the name), the rest optional; headers are
 // matched ignoring case and spacing. Lead Time is in days ("21" or "3 weeks").
 const TEMPLATE_CSV =
-  "SKU,Product Name,Category,Description,Price,Current Stock,Avg Wkly Sell-Through,Lead Time,MOQ,Unit Cost\n" +
-  'TR2-BLK-10,"Trail Runner 2",footwear,"Lightweight trail running shoe with a grippy lug sole and breathable mesh upper",$89.00,240,35,30 days,100,$31.50\n' +
-  'RS-GRY-9,"Recovery Slide",footwear,"Cushioned orthotic-style slide for post-workout recovery",$45.00,500,60,21 days,200,$12.80\n';
+  "SKU,Product Name,Category,Description,Price,Launch Date,Current Stock,Avg Wkly Sell-Through,Lead Time,MOQ,Unit Cost\n" +
+  'TR2-BLK-10,"Trail Runner 2",footwear,"Lightweight trail running shoe with a grippy lug sole and breathable mesh upper",$89.00,2026-03-02,240,35,30 days,100,$31.50\n' +
+  'RS-GRY-9,"Recovery Slide",footwear,"Cushioned orthotic-style slide for post-workout recovery",$45.00,,500,60,21 days,200,$12.80\n';
 
 function downloadTemplate() {
   const url = URL.createObjectURL(new Blob([TEMPLATE_CSV], { type: "text/csv" }));
@@ -22,7 +22,7 @@ function downloadTemplate() {
 }
 
 const EMPTY_FORM = {
-  name: "", sku: "", description: "", image_url: "",
+  name: "", sku: "", description: "", image_url: "", launch_date: "",
   price: "", current_stock: "", avg_weekly_sell_through: "", lead_time_days: "", moq: "", unit_cost: "",
 };
 
@@ -86,6 +86,7 @@ export function ProductImport({ token, onChange }: { token: string; onChange?: (
         sku: form.sku.trim() || undefined,
         image_url: form.image_url.trim() || undefined,
         price: num(form.price),
+        launch_date: form.launch_date || undefined,
         current_stock: num(form.current_stock),
         avg_weekly_sell_through: num(form.avg_weekly_sell_through),
         lead_time_days: num(form.lead_time_days),
@@ -114,11 +115,12 @@ export function ProductImport({ token, onChange }: { token: string; onChange?: (
           <h4 className="text-sm font-semibold text-white">Import a CSV</h4>
           <p className="text-xs text-white/50">
             Columns: <code>SKU</code>, <code>Product Name</code>*, <code>Category</code>, <code>Description</code>,{" "}
-            <code>Price</code>, <code>Current Stock</code>, <code>Avg Wkly Sell-Through</code>, <code>Lead Time</code> (days) and{" "}
+            <code>Price</code>, <code>Launch Date</code>, <code>Current Stock</code>, <code>Avg Wkly Sell-Through</code>, <code>Lead Time</code> (days) and{" "}
             <code>MOQ</code>, <code>Unit Cost</code> (* required). Only the product name is required; a description helps us place the
             product. Comma or semicolon separated files both work. Stock, sales, lead time and MOQ drive the restock quantity; Unit
-            Cost (what you pay per unit, not your selling price) puts a value on each order and on your stock. Re-uploading a SKU
-            updates that product.
+            Cost (what you pay per unit, not your selling price) puts a value on each order and on your stock. Launch Date
+            (YYYY-MM-DD is safest) is when the product went or goes on sale: it lets us forecast a new product from how your
+            similar products sold after their own launch. Re-uploading a SKU updates that product.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -207,6 +209,16 @@ export function ProductImport({ token, onChange }: { token: string; onChange?: (
           value={form.image_url}
           onChange={(e) => setForm({ ...form, image_url: e.target.value })}
         />
+        <label className="flex items-center gap-2 text-xs text-white/50">
+          <span className="shrink-0">Launch date</span>
+          <input
+            type="date"
+            className={inputClass}
+            aria-label="Launch date"
+            value={form.launch_date}
+            onChange={(e) => setForm({ ...form, launch_date: e.target.value })}
+          />
+        </label>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {(
             [
