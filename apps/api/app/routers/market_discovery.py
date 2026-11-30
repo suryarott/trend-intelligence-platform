@@ -3,7 +3,7 @@ found for them show in the upside list (GET /upside), the same as industry ideas
 Amazon departments with chart readings in this market, and one department's climbers, their velocity and its New Releases."""
 
 import uuid
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
@@ -11,11 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.category_charts import CategoryTrending, ChartCategory, category_trending, chart_categories, valid_path
+from app.config import settings
 from app.db import get_db
 from app.market_discovery import MAX_CATEGORIES, CategoryError, CategoryLimit, DuplicateCategory, add_category, list_categories, remove_category
 from app.market_trend import search_keyword
+from app.meta_ads import MetaAds, meta_ads
 
 router = APIRouter(prefix="/market-discovery", tags=["market-discovery"])
+META_ADS_DAYS = 14  # a Meta ads search older than this is not shown: each phrase is searched about weekly
 
 
 class CategoryIn(BaseModel):
@@ -26,6 +29,7 @@ class CategoryOut(BaseModel):
     id: str
     phrase: str
     first_searched_on: date | None  # the first day its Amazon search was read; None = waiting for the next collector run
+    meta_ads: MetaAds | None = None  # brands running Meta ads for it now (app/meta_ads.py); None = not searched yet
 
 
 class CategoriesOut(BaseModel):
@@ -35,8 +39,10 @@ class CategoriesOut(BaseModel):
 
 @router.get("/categories", response_model=CategoriesOut)
 async def categories(current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> CategoriesOut:
-    rows = await list_categories(db)
-    return CategoriesOut(categories=[CategoryOut(id=str(p.id), phrase=search_keyword(p) or p.name, first_searched_on=day) for p, day in rows],
+    rows = [(p, search_keyword(p) or p.name, day) for p, day in await list_categories(db)]
+    since = datetime.now(timezone.utc).date() - timedelta(days=META_ADS_DAYS)
+    ads = await meta_ads(db, {phrase for _, phrase, _ in rows}, settings.market, since)
+    return CategoriesOut(categories=[CategoryOut(id=str(p.id), phrase=phrase, first_searched_on=day, meta_ads=ads.get(phrase)) for p, phrase, day in rows],
                          limit=MAX_CATEGORIES)
 
 

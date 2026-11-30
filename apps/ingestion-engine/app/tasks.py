@@ -38,6 +38,9 @@ from app.db import (
     keyword_volume_signals_known,
     keywords_sampled_recently,
     latest_counter_dates,
+    insert_meta_ad_searches,
+    insert_meta_ads,
+    meta_ad_search_dates,
     switch_is_on,
 )
 from app.quota import try_reserve
@@ -365,6 +368,42 @@ async def _run_amazon_snapshots() -> dict:
         "failed": result.failed[:10], "cost_usd": round(result.cost_usd, 4),
     }
     logger.info("amazon_snapshots: %s", summary)
+    return summary
+
+
+@celery_app.task(name="app.tasks.run_meta_ads")
+def run_meta_ads() -> dict:
+    return asyncio.run(track_run("collect_meta_ads", _run_meta_ads()))
+
+
+async def _run_meta_ads() -> dict:
+    """The brands running Meta ads for each client phrase (app/connectors/meta_ad_library.py), in the server's country, one search per
+    phrase about every `meta_ads_refresh_days` days. Not a trend source (nothing goes to raw_signals): the env flag, the Admin switch
+    `meta_ads` and the daily search budget are its stops."""
+    if not settings.meta_ads_enabled:
+        return {"skipped_disabled": True}
+    if not settings.treg_token:
+        return {"skipped_disabled": True, "reason": "meta_ads_enabled but TREG_TOKEN is not set"}
+    if not await switch_is_on("meta_ads"):
+        return {"skipped_disabled": True, "reason": "switched off in Admin"}
+    from app.connectors.meta_ad_library import MetaAdLibraryConnector
+
+    phrases = await client_seed_keywords()
+    if not phrases:
+        return {"phrases": 0}
+    today = datetime.now(timezone.utc).date()
+    last = await meta_ad_search_dates(phrases, settings.market)
+    due = [p for p in phrases if p not in last or (today - last[p]).days >= settings.meta_ads_refresh_days][: settings.meta_ads_max_phrases_per_run]
+    if not due:
+        return {"phrases": len(phrases), "due": 0}
+    if not await try_reserve("treg_meta_ads", settings.meta_ads_daily_search_budget, period="day", cost=len(due)):
+        return {"skipped_disabled": True, "reason": "the daily Meta ads search budget is used up"}
+    result = await MetaAdLibraryConnector().fetch_for(due, today)
+    summary = {
+        "phrases": len(phrases), "due": len(due), "searches": await insert_meta_ad_searches(result.searches),
+        "ads": await insert_meta_ads(result.ads), "failed": result.failed[:10], "cost_usd": round(result.cost_usd, 4),
+    }
+    logger.info("meta_ads: %s", summary)
     return summary
 
 

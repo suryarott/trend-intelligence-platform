@@ -58,6 +58,8 @@ celery_app.conf.beat_schedule = {
     # Creator tracking (app/connectors/creator_tracking.py): daily at 15:00 UTC, only the approved creators read 6+ days ago, so each about
     # weekly. Off unless CREATOR_TRACKING_ENABLED. Not 04:00: Instagram counts failed at that hour (see run-social-counters).
     "run-creator-tracking": {"task": "app.tasks.run_creator_tracking", "schedule": crontab(minute=0, hour=15)},
+    # Meta Ad Library (app/connectors/meta_ad_library.py): daily at 08:00 UTC, only phrases whose last search is 6 days old.
+    "run-meta-ads": {"task": "app.tasks.run_meta_ads", "schedule": crontab(minute=0, hour=8)},
     "run-amazon-bestsellers": {"task": "app.tasks.run_amazon_bestsellers", "schedule": crontab(minute=0, hour=6)},
     # Flipkart category listings (app/connectors/flipkart.py): daily at 04:15 UTC (09:45 IST), only categories read 6+ days ago, so each about
     # weekly. India only; off unless FLIPKART_COLLECTOR_ENABLED, and the Admin switch `flipkart` is seeded OFF (migration 0095).

@@ -30,6 +30,7 @@ Steady, or "Not enough data" - from the same measurements, thresholds in RISING/
 check_upside_picks) compares each week's picks with Amazon 28+ days later: rose, held, fell, gone (off the chart), or no_data.
 
 Ad pressure (app/ad_pressure.py): the sponsored share of the newest Amazon search for the item's phrase, shown on the card, not scored.
+Meta ads (app/meta_ads.py): the brands running Facebook and Instagram ads for the item's phrase in the market, shown, not scored.
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ from app.config import settings
 from app.insights import social_readings
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
+from app.meta_ads import MetaAds, meta_ads
 from app.models import AmazonListingSnapshot, MarketProductPhrase, Organization, PhraseVirality, Product, RawSignal, ScoringRule, UpsidePick
 
 REFERRAL_FEE = 0.15
@@ -195,6 +197,7 @@ class UpsideItem(BaseModel):
     stage: str  # New | Rising | Peaking | Steady | Fading | Not enough data (lifecycle())
     stage_reason: str
     ad_pressure: AdPressure | None = None  # sponsored share of its phrase's newest Amazon search: shown, not scored (app/ad_pressure.py)
+    meta_ads: MetaAds | None = None  # brands running Meta ads for its phrase now: shown, not scored (app/meta_ads.py)
 
 
 class Checks(BaseModel):
@@ -294,6 +297,7 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
         c["social_phrase"] = c["phrase"] or phrase_in_title(c["title"], all_phrases) or named.get(asin)
     since = today - timedelta(days=SNAPSHOT_DAYS)
     ads = await amazon_ad_pressure(db, {p for c in cands.values() if c["marketplace"] == "amazon" and (p := c["phrase"] or c["social_phrase"])}, since)
+    meta = await meta_ads(db, {p for c in cands.values() if (p := c["phrase"] or c["social_phrase"])}, settings.market, since)
     list_ads = await listing_ad_pressure(db, {c["list"] for c in cands.values() if c["marketplace"] != "amazon" and c["list"]}, settings.market, since)
     socials = await social_readings(db, sorted({c["social_phrase"] for c in cands.values() if c["social_phrase"]}), datetime.now(timezone.utc))
     formula = {r.phrase: r for r in (await db.execute(
@@ -362,7 +366,7 @@ async def build_upside(db, org: Organization, today: date | None = None) -> Upsi
         ad = ads.get(c["phrase"] or c["social_phrase"]) if c["marketplace"] == "amazon" else list_ads.get(page)  # each item's own marketplace
         items.append(UpsideItem(**c, url=url, sales_speed=sales, virality=virality, returns=returns,
                                 score=score, parts_used=len(parts), breakdown=breakdown, stage=stage, stage_reason=stage_reason,
-                                ad_pressure=ad))
+                                ad_pressure=ad, meta_ads=meta.get(c["phrase"] or c["social_phrase"])))
     items.sort(key=lambda i: (-i.score, -i.parts_used, -(i.sales_speed or 0), i.asin))
     # Colour and size variants of one product are separate listings that share the parent's reviews: keep the best-scoring one.
     # ponytail: same review count + same first four title words; a real parent-ASIN lookup if variants still slip through.
