@@ -233,6 +233,11 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                     <StatusBadge label={product.status} variant={statusVariant(product.status)} />
                   </div>
                   <h1 className="text-2xl lg:text-3xl font-extrabold text-white">{product.name}</h1>
+                  <SearchPhraseField
+                    token={session && ["client_admin", "client_manager"].includes(session.role) ? session.accessToken : null}
+                    product={product}
+                    onSaved={setProduct}
+                  />
                   {product.description && (
                     <p className="text-sm text-white/50 max-w-2xl">{product.description}</p>
                   )}
@@ -638,6 +643,45 @@ function LaunchDateField({ token, product, onSaved }: { token: string | null; pr
         onBlur={(e) => e.target.value !== (product.launch_date ?? "") && save(e.target.value)}
         className="bg-white/[0.04] border border-white/[0.1] rounded px-1.5 py-0.5 text-white/70 disabled:opacity-50"
       />
+      {saving && <Loader2 className="h-3.5 w-3.5 animate-spin text-white/50" />}
+      {error && <span role="alert" className="text-rose-300">{error}</span>}
+    </span>
+  );
+}
+
+/** The phrase every market reading searches for this product (Google search history, Amazon, Flipkart and the other sites).
+ * Editors correct it in place; viewers only see it. */
+function SearchPhraseField({ token, product, onSaved }: { token: string | null; product: Product; onSaved: (p: Product) => void }) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const current = product.search_phrase ?? "";
+  if (!token) {
+    return current ? <p className="text-xs font-mono text-white/60">Searched as &ldquo;{current}&rdquo;</p> : null;
+  }
+  const save = async (value: string) => {
+    setSaving(true);
+    setError(null);
+    try {
+      onSaved(await updateProduct(token, product.id, { search_phrase: value }));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not save the search phrase.");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <span className="flex flex-wrap items-center gap-1.5 text-xs font-mono text-white/60">
+      <label htmlFor="search-phrase">Searched as</label>
+      <input
+        id="search-phrase"
+        key={current}
+        defaultValue={current}
+        maxLength={80}
+        disabled={saving}
+        onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== current && save(e.target.value)}
+        className="w-56 bg-white/[0.04] border border-white/[0.1] rounded px-1.5 py-0.5 text-white/70 disabled:opacity-50"
+      />
+      <span className="text-white/40">how shoppers would search it, e.g. &ldquo;dog bowl&rdquo;</span>
       {saving && <Loader2 className="h-3.5 w-3.5 animate-spin text-white/50" />}
       {error && <span role="alert" className="text-rose-300">{error}</span>}
     </span>
