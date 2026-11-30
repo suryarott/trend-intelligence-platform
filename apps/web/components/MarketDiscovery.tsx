@@ -2,8 +2,9 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { Compass, Loader2, Plus, X } from "lucide-react";
+import { CategoryTrending } from "@/components/CategoryTrending";
 import { GlassCard } from "@/components/GlassCard";
-import { UpsideList } from "@/components/UpsideList";
+import { MetaAdsNote, UpsideList } from "@/components/UpsideList";
 import { addDiscoveryCategory, ApiError, DiscoveryCategories, DiscoveryCategory, getDiscoveryCategories, removeDiscoveryCategory } from "@/lib/api";
 import { MARKET } from "@/lib/market";
 
@@ -35,13 +36,11 @@ export function MarketDiscovery({ token, role }: { token: string; role: string }
   }, [token]);
   useEffect(() => { load(); }, [load]);
 
-  const add = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!phrase.trim()) return;
+  const addPhrase = async (value: string) => {
     setBusy(true);
     setError(null);
     try {
-      await addDiscoveryCategory(token, phrase);
+      await addDiscoveryCategory(token, value);
       setPhrase("");
       load();
     } catch (err) {
@@ -49,6 +48,11 @@ export function MarketDiscovery({ token, role }: { token: string; role: string }
     } finally {
       setBusy(false);
     }
+  };
+
+  const add = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (phrase.trim()) await addPhrase(phrase);
   };
 
   const remove = async (category: DiscoveryCategory) => {
@@ -97,11 +101,13 @@ export function MarketDiscovery({ token, role }: { token: string; role: string }
             ))}
           </ul>
         ) : data && <p className="text-xs text-white/40">{canEdit ? "No categories yet: add one above." : "No categories yet: an admin or manager on your team can add them."}</p>}
+        {selected && <MetaAdsNote ads={categories.find((c) => c.phrase === selected)?.meta_ads} />}
       </section>
       {categories.length > 0 && (
         <UpsideList key={phrases.join("|")} token={token} phrases={phrases} title={selected ? `What sells under “${selected}”` : "What sells in the categories you explore"}
           emptyText="Nothing found yet. Products appear here once the first searches of your categories have been collected, usually within a day." />
       )}
+      <CategoryTrending token={token} onExplore={canEdit ? addPhrase : undefined} />
     </div>
   );
 }

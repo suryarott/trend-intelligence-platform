@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, getUpside: vi.fn(), getDiscoveryCategories: vi.fn(), addDiscoveryCategory: vi.fn(), removeDiscoveryCategory: vi.fn() };
+  return { ...actual, getUpside: vi.fn(), getDiscoveryCategories: vi.fn(), addDiscoveryCategory: vi.fn(), removeDiscoveryCategory: vi.fn(),
+    getChartCategories: vi.fn().mockResolvedValue([]), getCategoryTrending: vi.fn() };
 });
 
 import { addDiscoveryCategory, ApiError, getDiscoveryCategories, getUpside, removeDiscoveryCategory, type Upside, type UpsideItem } from "@/lib/api";
@@ -39,6 +40,17 @@ describe("MarketDiscovery", () => {
     expect(screen.queryByText("Dog Bed")).toBeNull();
     expect(categoryStatus(categories.categories[1])).toMatch(/waiting for the next collection/);
     expect(categoryStatus(categories.categories[0])).toBe("searched since 2026-11-20");
+  });
+
+  it("shows the brands running Meta ads for a selected category", async () => {
+    const meta = { phrase: "air fryer", country: "US", captured_on: "2026-11-24", ads: 30, reported_total: null, advertisers: 9, new_advertisers: 2, top: [] };
+    vi.mocked(getDiscoveryCategories).mockResolvedValue({ ...categories, categories: [{ ...categories.categories[0], meta_ads: meta }, categories.categories[1]] });
+    vi.mocked(getUpside).mockResolvedValue(upside);
+    render(<MarketDiscovery token="t" role="client_admin" />);
+    await screen.findByText("Air Fryer 5L");
+    expect(screen.queryByText(/brands advertising “air fryer”/)).toBeNull();  // only for a selected category
+    fireEvent.click(screen.getByRole("button", { name: /^air fryer/ }));
+    expect(await screen.findByText(/Meta ads: 9 brands advertising “air fryer” on Facebook and Instagram, 2 new this week/)).toBeTruthy();
   });
 
   it("filters by marketplace", async () => {

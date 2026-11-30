@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Copy, Loader2, PenLine, TrendingUp } from "lucide-react";
+import { Copy, Loader2, PenLine, Search, TrendingUp } from "lucide-react";
 import { GlassCard } from "@/components/GlassCard";
-import { ApiError, getKeywords, KeywordRow, Keywords, ListingCopy, ListingRank, PhraseKeywords, writeListingCopy } from "@/lib/api";
+import { ApiError, getKeywords, getListingGaps, KeywordRow, Keywords, ListingCopy, ListingGaps as Gaps, ListingRank, PhraseKeywords, writeListingCopy } from "@/lib/api";
+import { ListingGaps } from "@/components/ListingGaps";
 import { count, formatCurrency } from "@/lib/utils";
 
 /** 22 → "+22%"; a percent value, not a share. */
@@ -103,13 +104,23 @@ function PhraseCard({ phrase, token }: { phrase: PhraseKeywords; token: string }
   const [copy, setCopy] = useState<ListingCopy | null>(null);
   const [writing, setWriting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [gaps, setGaps] = useState<Gaps | null>(null);
+  const [finding, setFinding] = useState(false);
   const canWrite = phrase.kind === "product" && phrase.captured_on !== null && phrase.product_ids.length > 0;
-  const write = () => {
+  const canFind = phrase.kind === "product" && phrase.product_ids.length > 0;
+  const write = (keywords: string[] = []) => {
     setWriting(true);
     setError(null);
-    writeListingCopy(token, phrase.product_ids[0]).then(setCopy)
+    writeListingCopy(token, phrase.product_ids[0], keywords).then(setCopy)
       .catch((e) => setError(e instanceof ApiError && e.status < 500 ? e.message : "The listing writer is busy or unavailable right now; try again in a minute."))
       .finally(() => setWriting(false));
+  };
+  const find = () => {
+    setFinding(true);
+    setError(null);
+    getListingGaps(token, phrase.product_ids[0]).then(setGaps)
+      .catch((e) => setError(e instanceof ApiError && e.status < 500 ? e.message : "Could not check the listing right now; try again in a minute."))
+      .finally(() => setFinding(false));
   };
   return (
     <GlassCard className="p-0">
@@ -118,13 +129,21 @@ function PhraseCard({ phrase, token }: { phrase: PhraseKeywords; token: string }
           <h3 className="flex items-center gap-2 text-sm font-semibold text-white">“{phrase.phrase}”{phrase.kind === "idea" && <span className="rounded-full border border-white/10 px-2 text-[10px] font-normal text-white/50">market idea</span>}</h3>
           <p className="mt-0.5 text-[11px] text-white/40">{phrase.products.join(", ")}{phrase.captured_on ? ` · read ${phrase.captured_on}` : ""}</p>
         </div>
+        <div className="flex flex-wrap gap-2">
+        {canFind && (
+          <button type="button" onClick={find} disabled={finding} className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/30 px-3 py-1.5 text-xs text-amber-200 hover:bg-amber-400/10 disabled:opacity-50">
+            {finding ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />} Find missing keywords
+          </button>
+        )}
         {canWrite && (
-          <button type="button" onClick={write} disabled={writing} className="inline-flex items-center gap-1.5 rounded-lg border border-teal-400/30 px-3 py-1.5 text-xs text-teal-200 hover:bg-teal-400/10 disabled:opacity-50">
+          <button type="button" onClick={() => write()} disabled={writing} className="inline-flex items-center gap-1.5 rounded-lg border border-teal-400/30 px-3 py-1.5 text-xs text-teal-200 hover:bg-teal-400/10 disabled:opacity-50">
             {writing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PenLine className="h-3.5 w-3.5" />} Write listing copy
           </button>
         )}
+        </div>
       </div>
       <Ranks ranks={phrase.ranks ?? []} />
+      {gaps && <ListingGaps gaps={gaps} drafting={writing} onDraft={write} />}
       {writing && <p className="mx-5 mt-3 text-xs text-white/50">Writing… this can take up to a minute.</p>}
       {error && <p className="mx-5 mt-3 text-xs text-rose-300">{error}</p>}
       {phrase.captured_on === null ? (
