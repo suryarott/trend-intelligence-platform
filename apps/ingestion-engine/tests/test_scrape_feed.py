@@ -137,6 +137,60 @@ def test_an_admin_off_switch_drops_that_sources_rows_and_snapshots(feed):
     assert {r["source"] for r in staged} == {"scrape_youtube_search", "scrape_generic_product"} and snaps == []
 
 
+def amazon_rec(asin, title, page_rank, organic_rank, sponsored_page_rank, site="amazon.in", **attrs):
+    return {**rec("search", "marketplace", "product", f"{site}:{asin}", "in:face wash", title, rank=page_rank, price=281.0,
+                  currency="INR", rating=4.1, review_count=3153, in_stock=None, page_rank=page_rank, organic_rank=organic_rank,
+                  sponsored_page_rank=sponsored_page_rank, bought_past_month=70000),
+            "schema_version": 5, "market": "in", "attributes": attrs}
+
+
+def test_amazon_search_results_fill_the_tables_dataforseo_fills(tmp_path, monkeypatch):
+    """Feed v5 Amazon results land in amazon_listing_snapshots (organic) and amazon_sponsored_snapshots (ads), keyed by the keyword,
+    so run_amazon_snapshots finds a fresh snapshot and skips the phrase. Other sites and ad-only listings stay out of the listings."""
+    write_day(tmp_path, "search", [
+        amazon_rec("B000LQUA6M", "Simple Facial Wash", 1, None, 1),  # an ad only
+        amazon_rec("B0GYCT961V", "Ghar Soaps De-Tan Face Wash", 2, 2, 2, best_seller=False, amazon_choice=True,
+                   special_offers=["You pay ₹266.95 with coupon"], image_url="https://m.media-amazon.com/images/I/x.jpg"),
+        amazon_rec("B096PJMGPL", "Minimalist Face Wash", 5, 3, None, best_seller=True, image_url="http://not-https.test/x.jpg"),
+        amazon_rec("/itm/1", "Not an ASIN", 6, 4, None),
+        {**amazon_rec("5257371669", "Walmart result", 1, 1, None), "entity_id": "walmart.com:5257371669"}])
+    monkeypatch.setattr(settings, "scrape_feed_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "scrape_feed_lookback_days", 1)
+    monkeypatch.setattr(settings, "scrape_feed_sources", "search")
+    monkeypatch.setattr(settings, "market", "IN")
+    written = {"listings": [], "sponsored": [], "snaps": []}
+
+    def fake(name):
+        async def insert(rows):
+            written[name].extend(rows)
+            return len(rows)
+        return insert
+    monkeypatch.setattr(db, "insert_amazon_snapshots", fake("listings"))
+    monkeypatch.setattr(db, "insert_amazon_sponsored", fake("sponsored"))
+    monkeypatch.setattr(db, "insert_marketplace_listings", fake("snaps"))
+
+    summary = asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES)))
+    assert summary["amazon_listings"] == 2 and summary["amazon_sponsored"] == 2 and len(written["snaps"]) == 5
+    ghar, minimalist = written["listings"]
+    assert ghar == {"captured_on": date(2026, 11, 2), "phrase": "face wash", "asin": "B0GYCT961V", "rank": 2, "organic_rank": 2,
+                    "title": "Ghar Soaps De-Tan Face Wash", "price": 281.0, "rating": 4.1, "reviews": 3153, "bought_past_month": 70000,
+                    "best_seller": False, "amazon_choice": True, "special_offers": ["You pay ₹266.95 with coupon"],
+                    "image_url": "https://m.media-amazon.com/images/I/x.jpg"}
+    assert minimalist["best_seller"] and minimalist["image_url"] is None and minimalist["special_offers"] == []
+    assert [(r["asin"], r["page_rank"], r["phrase"]) for r in written["sponsored"]] == [("B000LQUA6M", 1, "face wash"),
+                                                                                     ("B0GYCT961V", 2, "face wash")]
+
+    for rows in written.values():
+        rows.clear()
+    asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES) - {"scrape_search"}))  # an admin's off-switch stops them too
+    assert written == {"listings": [], "sponsored": [], "snaps": []}
+
+
+def test_a_search_record_from_before_v5_is_no_amazon_listing():
+    old = rec("search", "marketplace", "product", "amazon.com:B0AAAAAAA1", "us:dog bed", "Dog bed", rank=1, price=20.0, currency="USD")
+    assert sf.amazon_listing_row(old) is None and sf.amazon_sponsored_row(old) is None
+
+
 def test_a_part_that_does_not_match_its_sha256_is_not_read(tmp_path, monkeypatch):
     write_day(tmp_path, "youtube_search", [rec("youtube_search", "social", "post", "v", "q", "t")], corrupt=True)
     monkeypatch.setattr(settings, "scrape_feed_dir", str(tmp_path))
