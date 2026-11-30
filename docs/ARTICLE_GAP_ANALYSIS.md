@@ -35,7 +35,7 @@ to a forecast from the client's own sales as that data arrives.* Both halves tog
 | **Social, news, viral signals** | News feed, Apify social collectors, trend detection with lifecycle stages | Have (social still thin, see the Apify probe) |
 | **Competitor pricing and assortment** | Yes: market price band, closest matches, history (US live; UK, India, Germany measured) | Have |
 | **Demand sensing alerts for viral spikes** | Built 2026-10-06: daily events on the client's own products (selling faster, searches rising, trend accelerating), shown in the app and sent through the client's own alert rule | **Built** |
-| **New-product cold start** | Built 2026-10-06: an early read from 3 weeks of sales (rough, labelled, scored over time) beside the client's similar products. Fallback chain and market ideas as before | **Partial**: a launch-curve look-alike forecast needs launch dates a sales file cannot give |
+| **New-product cold start** | Built 2026-10-06: an early read from 3 weeks of sales (rough, labelled, scored over time) beside the client's similar products. Built 2026-11-26: a launch date per product and a launch-curve look-alike forecast from the client's similar launches, before the first sale (rough, scored, not used for quantities yet). Fallback chain and market ideas as before | **Built** (quantities wait on the ledger) |
 | **Explainability for planner trust** | Every opportunity carries evidence, risks and a next step | Have, a strength |
 | **Weekly purchase-order output** | Built: `/buy-list`, most urgent first, last day to order, why, CSV download | **Built** |
 | **Planner overrides and their value** | Built: change a quantity with a required reason; later scored against what was needed (Your changes tab) | **Built** |
@@ -48,8 +48,9 @@ to a forecast from the client's own sales as that data arrives.* Both halves tog
 Status: slices 1, 1b, 2, 3 and 4 below are built and tested locally (not yet deployed). The restock rate now comes from sales when
 nothing is typed, and for every client once scoring rule v3.1 is published. Added 2026-10-06: demand-sensing events on the client's
 own products, suggested stockouts, an early read plus similar-products reference for new products, and the outcome ledger that scores
-every forecast and recommendation against what happened (`docs/OUTCOME_LEDGER.md`). Not built: a launch-curve look-alike forecast
-(needs launch dates), and a model trained on pooled outcomes (slice 5, needs real client data).
+every forecast and recommendation against what happened (`docs/OUTCOME_LEDGER.md`). Added 2026-11-26: launch dates and a launch-curve
+look-alike forecast for new products (`app/launch_forecast.py`). Not built: a model trained on pooled outcomes (slice 5, needs real
+client data).
 
 **The restock quantity does not use the client's sales history.** The sales rate it multiplies
 (`avg_weekly_sell_through`) is a number the client types in or uploads in the catalogue sheet.
@@ -67,7 +68,7 @@ budget", "in-sample accuracy is meaningless").
 | 2 | **Trend uplift on top of the baseline** | Baseline vs trend-adjusted, shown separately (the article's uplift separation), using the Google Trends score we already have | 2 to 3 days | slice 1 |
 | 3 | **Fix the data the forecast reads** | Stockout days (so they are not read as low demand), returns, promotion flag; channel view | 2 to 3 days | slice 1 |
 | 4 | **Close the loop to a decision** | A weekly buy list (what to order, how many, order-by date from lead time, why), CSV export, quantity override with a reason, and tracking whether overrides helped | about 4 days | slices 1 and 2 |
-| 5 | **Later** | Look-alike forecasts for new products, a pooled machine-learning model once enough outcomes exist (already planned), multi-location, finance view | not scheduled | real client data |
+| 5 | **Later** | A pooled machine-learning model once enough outcomes exist (already planned), multi-location, finance view | not scheduled | real client data |
 
 Skipped on purpose: weather and macro data, multi-warehouse positioning, and machine learning before a
 baseline exists (the article itself says a naive baseline often beats a poorly trained model).
