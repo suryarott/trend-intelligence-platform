@@ -171,7 +171,8 @@ def snapshot_row(rec: dict, rank_fallback: int) -> dict | None:
 def search_row(rec: dict) -> dict | None:
     """A `search` result (one product on one site's results for a keyword; the scraper's adapters/search.py to_record) as a
     marketplace_listing_snapshots row, or None without a price. entity_id is `<site>:<id>`; the marketplace is the site's name
-    (amazon.com and amazon.in are both `amazon`, told apart by country). An id longer than the column keeps a stable hash."""
+    (amazon.com and amazon.in are both `amazon`, told apart by country). An id longer than the column keeps a stable hash. `mrp` is
+    the scraper's `list_price` (the struck-out MRP or "was" price, from 2026-12-01), null when the result showed none."""
     m = rec["metrics"]
     site, _, product_id = rec["entity_id"].partition(":")
     if m.get("price") is None or not m.get("currency") or not product_id or not m.get("rank"):
@@ -180,7 +181,7 @@ def search_row(rec: dict) -> dict | None:
         product_id = f"{product_id[:99]}#{hashlib.sha1(product_id.encode()).hexdigest()[:20]}"
     return {"marketplace": site.split(".")[0].lower(), "country": market_of(rec), "captured_on": date.fromisoformat(rec["observed_at"][:10]),
             "page_type": "search", "query": (rec["query"] or "").partition(":")[2][:200], "city": "", "pincode": None, "rank": m["rank"],
-            "product_id": product_id, "title": rec["title_or_snippet"][:300], "brand": None, "price": m["price"], "mrp": None,
+            "product_id": product_id, "title": rec["title_or_snippet"][:300], "brand": None, "price": m["price"], "mrp": m.get("list_price"),
             "currency": m["currency"], "rating": m.get("rating"), "rating_count": m.get("review_count"), "in_stock": m.get("in_stock"),
             "badges": [], "seller": None, "url": rec["url"], "image_url": None, "source": "scraper"}
 
