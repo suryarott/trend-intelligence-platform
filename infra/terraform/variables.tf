@@ -137,3 +137,9 @@ variable "api_port_cidr_blocks" {
   type        = list(string)
   default     = ["0.0.0.0/0"]
 }
+
+variable "github_repo" {
+  description = "owner/name of the GitHub repository whose main branch may deploy (github_deploy.tf)."
+  type        = string
+  default     = "suryarott/trend-intelligence-platform"
+}

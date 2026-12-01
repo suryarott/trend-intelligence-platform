@@ -43,3 +43,13 @@ output "raw_archive_bucket" {
   description = "Put in infra/.env as RAW_ARCHIVE_BUCKET on the app server."
   value       = aws_s3_bucket.raw.bucket
 }
+
+output "github_deploy_role_arn" {
+  description = "Put in GitHub -> Settings -> Secrets and variables -> Actions -> Variables as AWS_DEPLOY_ROLE_ARN (github_deploy.tf)."
+  value       = aws_iam_role.github_deploy.arn
+}
+
+output "app_instance_id" {
+  description = "Put in the same place as APP_INSTANCE_ID."
+  value       = aws_instance.app.id
+}
