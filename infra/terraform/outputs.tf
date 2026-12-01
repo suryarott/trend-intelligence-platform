@@ -45,11 +45,11 @@ output "raw_archive_bucket" {
 }
 
 output "github_deploy_role_arn" {
-  description = "Put in GitHub -> Settings -> Secrets and variables -> Actions -> Variables as AWS_DEPLOY_ROLE_ARN (github_deploy.tf)."
+  description = "The role .github/workflows/deploy.yml assumes (github_deploy.tf); the workflow names it literally."
   value       = aws_iam_role.github_deploy.arn
 }
 
 output "app_instance_id" {
-  description = "Put in the same place as APP_INSTANCE_ID."
+  description = "The app server; .github/workflows/deploy.yml names it literally as APP_INSTANCE_ID."
   value       = aws_instance.app.id
 }

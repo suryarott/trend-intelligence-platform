@@ -9,16 +9,16 @@ apps deploy themselves on Vercel when `main` is pushed (project 5bvx for the US,
 When CI passes on a push to `main`, `.github/workflows/deploy.yml` runs `infra/github_deploy.sh`, which starts the same detached
 `deploy.sh` through SSM, waits for it, prints its log and fails the run if the deploy failed. GitHub signs in to AWS with OIDC (no
 AWS keys in GitHub); the role (`terraform/github_deploy.tf`) can only send shell commands to the app server and read their output.
-One deploy runs at a time. Until the variables below exist, the workflow is skipped.
+One deploy runs at a time. The workflow names the role ARN and instance id literally (not secrets); change them there if
+the server is replaced.
 
 One-time setup:
 
 1. `cd infra/terraform && terraform plan` (expect 3 to add: the GitHub OIDC provider, the role and its policy), then `terraform apply`.
    If the account already has a GitHub OIDC provider, import it first:
    `terraform import aws_iam_openid_connect_provider.github arn:aws:iam::<account id>:oidc-provider/token.actions.githubusercontent.com`.
-2. GitHub -> Settings -> Secrets and variables -> Actions -> Variables: `AWS_DEPLOY_ROLE_ARN` = `terraform output -raw
-   github_deploy_role_arn`, `APP_INSTANCE_ID` = `terraform output -raw app_instance_id`.
-3. Actions -> Deploy -> Run workflow (on `main`) to try it once.
+   `terraform-cli` needs IAM rights for the two roles and the OIDC provider, and DLM rights (an inline policy an admin adds once).
+2. Actions -> Deploy -> Run workflow (on `main`) to try it once.
 
 ## Run it from your own machine
 

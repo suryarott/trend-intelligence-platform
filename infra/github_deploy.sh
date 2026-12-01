@@ -5,7 +5,7 @@
 set -euo pipefail
 
 : "${AWS_REGION:?AWS_REGION is not set}"
-: "${APP_INSTANCE_ID:?APP_INSTANCE_ID is not set: add it under Settings -> Secrets and variables -> Actions -> Variables}"
+: "${APP_INSTANCE_ID:?APP_INSTANCE_ID is not set}"
 MAX_WAIT_SECONDS="${MAX_WAIT_SECONDS:-1800}"
 POLL_SECONDS="${POLL_SECONDS:-20}"
 EXIT_FILE=/tmp/deploy.exit
