@@ -21,7 +21,9 @@ resource "aws_iam_role" "github_deploy" {
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
           # Only workflows running on main of this one repository: a pull request or another branch can't assume it.
-          "token.actions.githubusercontent.com:sub" = "repo:${var.github_repo}:ref:refs/heads/main"
+          # The repo uses GitHub's immutable subject (owner@ownerId/repo@repoId), so a renamed or re-created repo can't match.
+          # Check it with: gh api repos/<owner>/<repo>/actions/oidc/customization/sub
+          "token.actions.githubusercontent.com:sub" = "repo:suryarott@23504358/trend-intelligence-platform@1349116005:ref:refs/heads/main"
         }
       }
     }]
