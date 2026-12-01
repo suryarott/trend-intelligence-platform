@@ -82,17 +82,18 @@ resource "aws_cloudwatch_metric_alarm" "rds_free_storage" {
   alarm_actions       = local.alarm_actions
 }
 
-# The audit saw this dip to ~124 MB on a 1 GB instance. 64 MB is "close to swapping hard".
+# On the 1 GB instance free memory normally sits at 45–90 MB (Postgres keeps most of it as cache),
+# so 64 MB flapped dozens of times a day. 32 MB is "really close to swapping hard".
 resource "aws_cloudwatch_metric_alarm" "rds_memory" {
   alarm_name          = "${var.project_name}-rds-freeable-memory-low"
-  alarm_description   = "The database has under 64 MB of free memory for 15 minutes. Consider a larger instance class."
+  alarm_description   = "The database has under 32 MB of free memory for 15 minutes. Consider a larger instance class."
   namespace           = "AWS/RDS"
   metric_name         = "FreeableMemory"
   dimensions          = local.db_dimensions
   statistic           = "Average"
   period              = 300
   evaluation_periods  = 3
-  threshold           = 64 * 1024 * 1024
+  threshold           = 32 * 1024 * 1024
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = local.alarm_actions
