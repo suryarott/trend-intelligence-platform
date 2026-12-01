@@ -83,7 +83,7 @@ def feed(tmp_path, monkeypatch):
 def test_a_complete_day_is_routed_by_kind(feed):
     _, staged, snaps = feed
     summary = asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES)))
-    assert summary["days"] == {f"amazon_charts/{DAY}": "ok", f"youtube_search/{DAY}": "ok",
+    assert summary["days"] == {f"amazon_charts/{DAY}": "ok", f"amazon_products/{DAY}": "not_complete", f"youtube_search/{DAY}": "ok",
                                f"pinterest_trends/{DAY}": "not_complete", f"search/{DAY}": "ok", f"signals/{DAY}": "ok",
                                f"stores/{DAY}": "not_complete"}  # in the default sources: no store day was written here
     by_id = {r["external_id"]: r for r in staged}
@@ -345,3 +345,42 @@ def test_the_reader_runs_daily_at_11_utc():
     from app.celery_app import celery_app
     s = celery_app.conf.beat_schedule["run-scrape-feed"]
     assert s["task"] == "app.tasks.run_scrape_feed" and sorted(s["schedule"].hour) == [11] and sorted(s["schedule"].minute) == [0]
+
+
+def product_rec(asin, market="in", **attrs):
+    return {**rec("amazon_products", "marketplace", "product", asin, f"{market}:bestsellers/beauty", "Minimalist Face Wash",
+                  price=284, list_price=299, currency="INR", rating=4.2, review_count=21904, in_stock=False,
+                  bought_past_month=10000, bsr=12),
+            "schema_version": 7, "market": market, "url": f"https://www.amazon.in/dp/{asin}",
+            "attributes": {"brand": "Minimalist", "image_url": "https://m.media-amazon.com/images/I/x.jpg", "bsr_category": "Beauty",
+                           "sub_ranks": ["#1 in Face Washes"], "seller": "Clicktech Retail", "first_available": "2 March 2021", **attrs}}
+
+
+def test_best_seller_product_pages_fill_their_snapshot_table(tmp_path, monkeypatch):
+    """Feed v7 `amazon_products` records land in bestseller_product_snapshots, this market's only; a bad id is skipped; the admin's
+    scrape_amazon_products switch stops them."""
+    write_day(tmp_path, "amazon_products", [product_rec("B08CHKQ4W1"), product_rec("B000000001", market="us"),
+                                            product_rec("not-an-asin", image_url="http://x.test/a.jpg")])
+    monkeypatch.setattr(settings, "scrape_feed_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "scrape_feed_lookback_days", 1)
+    monkeypatch.setattr(settings, "scrape_feed_sources", "amazon_products")
+    monkeypatch.setattr(settings, "market", "IN")
+    written = []
+
+    async def insert(rows):
+        written.extend(rows)
+        return len(rows)
+    monkeypatch.setattr(db, "insert_bestseller_products", insert)
+
+    summary = asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES)))
+    assert summary["bestseller_products"] == 1 and summary["skipped_rows"] == 1 and summary["other_market"] == 1
+    [row] = written
+    assert row == {"country": "IN", "captured_on": date(2026, 11, 2), "asin": "B08CHKQ4W1", "chart": "bestsellers/beauty",
+                   "title": "Minimalist Face Wash", "brand": "Minimalist", "price": Decimal("284.00"), "mrp": Decimal("299.00"),
+                   "currency": "INR", "rating": Decimal("4.2"), "rating_count": 21904, "in_stock": False, "bought_past_month": 10000,
+                   "bsr": 12, "bsr_category": "Beauty", "sub_ranks": ["#1 in Face Washes"], "seller": "Clicktech Retail",
+                   "first_available": "2 March 2021", "url": "https://www.amazon.in/dp/B08CHKQ4W1",
+                   "image_url": "https://m.media-amazon.com/images/I/x.jpg"}
+    written.clear()
+    asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES) - {"scrape_amazon_products"}))
+    assert written == []

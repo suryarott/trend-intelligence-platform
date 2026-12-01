@@ -2432,7 +2432,13 @@ export interface TrendingItem {
   places_per_week: number | null;
   reviews_per_day: number | null;
   new_on_chart: boolean;
-  bought_past_month: number | null; // Amazon's rounded figure, only where a search snapshot showed the product
+  bought_past_month: number | null; // Amazon's rounded figure: the product page's (Best Sellers' top 10), else a search snapshot's
+  // From the product page, Best Sellers only (the scraper reads the top 10 of each chart's page daily):
+  bsr: number | null; // Best Sellers Rank in the main category
+  bsr_category: string | null;
+  bsr_change: number | null; // places gained in that rank against the page reading a week or more older; null until there is one
+  mrp: number | null;
+  seller: string | null;
 }
 
 export interface CategoryTrending {

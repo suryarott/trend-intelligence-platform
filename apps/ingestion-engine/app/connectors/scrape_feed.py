@@ -14,6 +14,8 @@ decision 2026-11-02, the scraper's UPSCALE_PLAN.md D4):
                                                phrase = the keyword: run_amazon_snapshots then skips a phrase the scraper read
                                                in the last amazon_refresh_days
   product-crawl rows                        -> not read: they stay in S3 (that table needs a rank, the crawl has none)
+  Best Sellers product pages (`amazon_products`, feed v7) -> bestseller_product_snapshots (Best Sellers Rank, bought past month,
+                                               MRP, seller), one row per ASIN per day; app/category_charts.py reads them
   competitor store products (`stores`)      -> competitor_product_snapshots, "New at <store>" signals (source firecrawl_store),
                                                and each store's read outcome onto its collector_scrape_targets row (Admin -> Stores)
 
@@ -46,9 +48,10 @@ CHART_PAGE_TYPES = {"new-releases": "new_arrivals", "bestsellers": "bestseller"}
 # stores through Firecrawl itself (moved to the scraper 2026-11-06), so their history and Admin -> Sources row carry on.
 NEW_AT_SOURCE = "firecrawl_store"
 STAGED_SOURCES = ("scrape_generic_product", "scrape_amazon_charts", "scrape_youtube_search", "scrape_pinterest_trends",
-                  "scrape_search", NEW_AT_SOURCE)
+                  "scrape_search", "scrape_amazon_products", NEW_AT_SOURCE)
 STORES = "stores"
 SEARCH = "search"
+AMAZON_PRODUCTS = "amazon_products"
 
 
 def staged_source(scraper_source: str) -> str:
@@ -217,6 +220,21 @@ def amazon_sponsored_row(rec: dict) -> dict | None:
             "asin": asin, "page_rank": rank}
 
 
+def bestseller_product_row(rec: dict) -> dict | None:
+    """An `amazon_products` record (the scraper's adapters/amazon_products.py) as a bestseller_product_snapshots row; None when its id is
+    not an ASIN. `chart` is the chart code it was read for (`us:bestsellers/kitchen` -> `bestsellers/kitchen`)."""
+    m, a = rec["metrics"], rec.get("attributes") or {}
+    if not ASIN.fullmatch(rec["entity_id"]):
+        return None
+    return {"country": market_of(rec), "captured_on": date.fromisoformat(rec["observed_at"][:10]), "asin": rec["entity_id"],
+            "chart": (rec["query"] or "").partition(":")[2][:200], "title": rec["title_or_snippet"][:300], "brand": a.get("brand"),
+            "price": _money(m.get("price")), "mrp": _money(m.get("list_price")), "currency": m.get("currency"),
+            "rating": Decimal(str(m["rating"])) if m.get("rating") is not None else None, "rating_count": m.get("review_count"),
+            "in_stock": m.get("in_stock"), "bought_past_month": m.get("bought_past_month"), "bsr": m.get("bsr"),
+            "bsr_category": a.get("bsr_category"), "sub_ranks": a.get("sub_ranks") or [], "seller": a.get("seller"),
+            "first_available": a.get("first_available"), "url": rec["url"], "image_url": image_link(a.get("image_url"))}
+
+
 def _money(value) -> Decimal | None:
     return Decimal(str(value)).quantize(Decimal("0.01")) if value is not None else None
 
@@ -296,12 +314,13 @@ async def collect(today: date, enabled_sources: set[str], stores_on: bool = True
     from app.db import (
         insert_amazon_snapshots,
         insert_amazon_sponsored,
+        insert_bestseller_products,
         insert_marketplace_listings,
         insert_raw_signals,
     )
 
-    summary = {"days": {}, "staged": 0, "snapshots": 0, "amazon_listings": 0, "amazon_sponsored": 0, "skipped_rows": 0,
-               "other_market": 0, "stores": {}}
+    summary = {"days": {}, "staged": 0, "snapshots": 0, "amazon_listings": 0, "amazon_sponsored": 0, "bestseller_products": 0,
+               "skipped_rows": 0, "other_market": 0, "stores": {}}
     for source in [s.strip() for s in settings.scrape_feed_sources.split(",") if s.strip()]:
         if source == STORES and not stores_on:
             continue
@@ -316,6 +335,12 @@ async def collect(today: date, enabled_sources: set[str], stores_on: bool = True
             summary["other_market"] += len(records) - len(mine)
             if source == STORES:
                 summary["stores"][day] = await load_store_day(manifest, mine, NEW_AT_SOURCE in enabled_sources)
+                continue
+            if source == AMAZON_PRODUCTS:
+                rows = [bestseller_product_row(r) for r in mine]
+                summary["skipped_rows"] += rows.count(None)
+                if staged_source(source) in enabled_sources:
+                    summary["bestseller_products"] += await insert_bestseller_products([r for r in rows if r])
                 continue
             for rec in mine:
                 if source == "signals":

@@ -7,13 +7,14 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 import { getCategoryTrending, getChartCategories, type ChartCategory, type TrendingItem } from "@/lib/api";
-import { CategoryTrending, filterCategories, sortItems, velocityText } from "@/components/CategoryTrending";
+import { CategoryTrending, filterCategories, pageText, sortItems, velocityText } from "@/components/CategoryTrending";
 
 const category = (path: string, label: string): ChartCategory => ({ path, label, latest_on: "2026-11-28", readings: 2, has_best_sellers: true, has_new_releases: true });
 const categories = [category("kitchen", "Kitchen & Dining"), category("pet-supplies", "Pet Supplies"), category("fashion/1040658", "Men's clothing")];
 const item = (over: Partial<TrendingItem>): TrendingItem => ({
   rank: 1, asin: "B000000001", title: "Air Fryer", price: 59.99, currency: "USD", rating: 4.6, reviews: 1200, url: "https://www.amazon.com/dp/B000000001",
-  image_url: null, previous_rank: 1, rank_change: 0, places_per_week: 0, reviews_per_day: 3, new_on_chart: false, bought_past_month: null, ...over,
+  image_url: null, previous_rank: 1, rank_change: 0, places_per_week: 0, reviews_per_day: 3, new_on_chart: false, bought_past_month: null,
+  bsr: null, bsr_category: null, bsr_change: null, mrp: null, seller: null, ...over,
 });
 const items = [
   item({}),
@@ -36,6 +37,7 @@ describe("CategoryTrending helpers", () => {
     expect(sortItems(items, "climb").map((i) => i.rank)).toEqual([3, 2, 1, 4]);
     expect(sortItems(items, "reviews").map((i) => i.rank)).toEqual([2, 1, 4, 3]);
     expect(sortItems([...items].reverse(), "rank").map((i) => i.rank)).toEqual([1, 2, 3, 4]);
+    expect(sortItems(items, "bought").map((i) => i.rank)).toEqual([2, 1, 3, 4]);
   });
 
   it("says how fast a product moves", () => {
@@ -43,6 +45,13 @@ describe("CategoryTrending helpers", () => {
     expect(velocityText(items[2])).toBe("new on the chart");
     expect(velocityText(items[3])).toBe("-2 places a week · +1 reviews a day");
     expect(velocityText(item({ places_per_week: null, reviews_per_day: null }))).toBe("");
+  });
+
+  it("says what the product page adds: its Best Sellers Rank and how it moved, the MRP above the price, the seller", () => {
+    expect(pageText(item({ bsr: 1240, bsr_category: "Kitchen & Dining", bsr_change: 1800, mrp: 89.99, seller: "Amazon.com" })))
+      .toBe("Best Sellers Rank #1,240 in Kitchen & Dining (+1,800 in a week) · MRP $89.99 · sold by Amazon.com");
+    expect(pageText(item({ bsr: 40, bsr_change: -3, mrp: 59.99 }))).toBe("Best Sellers Rank #40 (-3 in a week)");  // MRP = price: not shown
+    expect(pageText(item({}))).toBe("");
   });
 });
 

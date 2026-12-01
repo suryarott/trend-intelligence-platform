@@ -18,6 +18,7 @@ const SOURCE_INFO: Record<string, { label: string; purpose: string }> = {
   scrape_youtube_search: { label: "YouTube (our scraper)", purpose: "This week's uploads for the tracked keywords" },
   scrape_pinterest_trends: { label: "Pinterest Trends (our scraper)", purpose: "Pinterest's top trending searches" },
   scrape_search: { label: "Shopping-site search (our scraper)", purpose: "Each keyword's results on Amazon, Walmart, eBay, Flipkart and other top sites" },
+  scrape_amazon_products: { label: "Amazon best-seller pages (our scraper)", purpose: "Best Sellers Rank, bought in past month and MRP of each Best Sellers chart's top 10" },
   seed_list_editorial: { label: "Editorial seed list", purpose: "Hand-picked trend observations kept in the app" },
   seed_list_industry_newsletter: { label: "Industry newsletter seed list", purpose: "Hand-picked newsletter trends kept in the app" },
 };
