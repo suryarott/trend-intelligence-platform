@@ -37,7 +37,7 @@ import ProductDetailPage from "@/app/products/[id]/page";
 const product: api.Product = {
   id: "p1", name: "Trail Vest", description: null, category: "outdoor", tags: null,
   attributes: { client_category: "Running Gear" }, source: "csv", status: "active", sku: null, image_url: null, price: null,
-  launch_date: null,
+  launch_date: null, search_phrase: "trail vest",
 };
 
 beforeEach(() => {
@@ -125,5 +125,26 @@ describe("the product's launch date", () => {
     await renderPage();
     expect(await screen.findByText("Launch 2026-03-02")).toBeTruthy();
     expect(screen.queryByLabelText("Launch date")).toBeNull();
+  });
+});
+
+describe("the product's search phrase", () => {
+  it("saves a phrase an editor corrects and ignores an empty one", async () => {
+    await renderPage();
+    const field = (await screen.findByLabelText("Searched as")) as HTMLInputElement;
+    expect(field.value).toBe("trail vest");
+    await userEvent.clear(field);
+    await act(async () => field.blur());
+    expect(api.updateProduct).not.toHaveBeenCalled();
+    await userEvent.type(field, "running vest");
+    await act(async () => field.blur());
+    await waitFor(() => expect(api.updateProduct).toHaveBeenCalledWith("tok", "p1", { search_phrase: "running vest" }));
+  });
+
+  it("is read-only for a viewer", async () => {
+    auth.session.role = "client_viewer";
+    await renderPage();
+    expect(await screen.findByText(/Searched as .trail vest./)).toBeTruthy();
+    expect(screen.queryByLabelText("Searched as")).toBeNull();
   });
 });

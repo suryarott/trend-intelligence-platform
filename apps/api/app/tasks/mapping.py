@@ -52,6 +52,11 @@ def _cosine(a, b) -> float:
     return float(np.dot(a, b) / denom) if denom > 0 else 0.0
 
 
+def _extraction_text(product: Product) -> str:
+    """What attribute extraction reads: the name, plus the description when there is one (a name alone still gives a phrase)."""
+    return "\n\n".join(t for t in (product.name, product.description) if t)
+
+
 @celery_app.task(name="app.tasks.mapping.map_products_to_trends_task")
 def map_products_to_trends_task() -> dict:
     return asyncio.run(_map_all_orgs())
@@ -166,11 +171,9 @@ async def _ensure_product_attributes(db, product: Product) -> None:
             product.description_embedding = await get_embedding_client().embed_document(product.description)
         except Exception:  # noqa: BLE001
             pass
-    if product.attributes is None and product.description:
+    if product.attributes is None:
         try:
-            attrs = await get_llm_client().extract_attributes(
-                f"{product.name}\n\n{product.description}"
-            )
+            attrs = await get_llm_client().extract_attributes(_extraction_text(product))
             product.attributes = attrs
         except Exception:  # noqa: BLE001
             pass
@@ -178,9 +181,9 @@ async def _ensure_product_attributes(db, product: Product) -> None:
     # The short Google-style phrase used for the market-trend reading
     # (app/market_trend.py). Products extracted before that field existed are
     # asked once; an empty answer is stored too, so they are not asked again.
-    if product.attributes and "search_query" not in product.attributes and product.description and product.status == "active":
+    if product.attributes and "search_query" not in product.attributes and product.status == "active":
         try:
-            fresh = await get_llm_client().extract_attributes(f"{product.name}\n\n{product.description}")
+            fresh = await get_llm_client().extract_attributes(_extraction_text(product))
             product.attributes = {**product.attributes, "search_query": fresh.get("search_query", [])}
         except Exception:  # noqa: BLE001 — best effort; asked again next run
             pass

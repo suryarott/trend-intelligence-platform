@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app.models import KeywordMarketTrend, Product
+from app.search_phrase import phrase_of
 
 DEFAULT_MAX_AGE_DAYS = 21
 
@@ -27,10 +28,7 @@ def search_keyword(product: Product) -> str | None:
     """What the engine searched Google Trends for: the product's short search
     phrase (AI-extracted at import, app/llm.py) or else its name. Must stay in
     step with keyword_for_product in the forecasting engine's product_keywords.py."""
-    attrs = product.attributes or {}
-    phrases = attrs.get("search_query") or []
-    raw = phrases[0] if phrases else product.name
-    return " ".join(str(raw).lower().split()) or None
+    return phrase_of(product.name, product.attributes)
 
 
 async def readings_for(db, keywords: list[str], max_age_days: int = DEFAULT_MAX_AGE_DAYS) -> dict[str, KeywordMarketTrend]:

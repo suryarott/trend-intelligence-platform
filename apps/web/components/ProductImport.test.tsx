@@ -14,7 +14,7 @@ describe("adding a product by hand", () => {
   it("sends the launch date when one is picked and leaves it out when not", async () => {
     vi.mocked(api.createProduct).mockImplementation(async (_t, body) => ({
       id: "p1", name: body.name, description: null, category: null, tags: null, attributes: null, source: "manual",
-      status: "active", sku: null, image_url: null, price: null, launch_date: body.launch_date ?? null,
+      status: "active", sku: null, image_url: null, price: null, launch_date: body.launch_date ?? null, search_phrase: null,
     }));
     await act(async () => render(<ProductImport token="tok" />));
     await userEvent.type(screen.getByPlaceholderText("Product name *"), "Kurta");

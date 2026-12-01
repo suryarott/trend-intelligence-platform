@@ -11,7 +11,7 @@ import uuid
 from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, computed_field, field_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +19,7 @@ from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_
 from app.catalog_fields import SUPPLIER_MAX, check_launch_date, clean_image_url, clean_sku, clean_supplier, decode_csv_bytes
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
+from app.search_phrase import check_client_phrase, phrase_of, with_client_phrase
 from app.connectors.dataforseo_merchant import MerchantAPI, MerchantNotConfiguredError
 from app.db import get_db
 from app.llm import CATEGORY_TAXONOMY, get_llm_client
@@ -69,6 +70,12 @@ class ProductResponse(BaseModel):
     image_url: str | None = None  # migration 0039
     price: float | None = None  # migration 0046, USD
     launch_date: date | None = None  # migration 0105
+
+    @computed_field
+    @property
+    def search_phrase(self) -> str | None:
+        """What the collectors search for this product (app/search_phrase.py)."""
+        return phrase_of(self.name, self.attributes)
 
     class Config:
         from_attributes = True
@@ -122,6 +129,7 @@ class ProductUpdateRequest(BaseModel):
     image_url: str | None = None
     price: float | None = Field(default=None, ge=0)
     launch_date: date | None = None
+    search_phrase: str | None = None  # stored in attributes, marked as the client's (app/search_phrase.py)
 
     @field_validator("sku")
     @classmethod
@@ -137,6 +145,11 @@ class ProductUpdateRequest(BaseModel):
     @classmethod
     def _launch_date(cls, v):
         return check_launch_date(v, datetime.now(timezone.utc).date())
+
+    @field_validator("search_phrase")
+    @classmethod
+    def _search_phrase(cls, v):
+        return check_client_phrase(v)
 
     @field_validator("category")
     @classmethod
@@ -223,8 +236,8 @@ async def create_product(
         launch_date=payload.launch_date,
         source="manual",
     )
-    if payload.description:
-        await _extract_attributes_best_effort(product, f"{payload.name}\n\n{payload.description}")
+    # Always asked, name alone included: without it the raw name became the search phrase ("Acme X200 Recovery Slide Black").
+    await _extract_attributes_best_effort(product, "\n\n".join(t for t in (payload.name, payload.description) if t))
     db.add(product)
     await db.flush()
     await save_inventory(
@@ -766,6 +779,8 @@ async def update_product(
     if product.status == WATCH_STATUS and changes.get("status") not in (None, WATCH_STATUS):
         # A market idea becoming a catalogue product counts toward the plan's product limit, like adding one.
         await require_product_room(db, await db.get(Organization, current_user.organization_id))
+    if "search_phrase" in changes:
+        product.attributes = with_client_phrase(product.attributes, changes.pop("search_phrase"))
     for field, value in changes.items():
         setattr(product, field, value)
     if changes.get("sku"):

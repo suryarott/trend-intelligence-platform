@@ -225,6 +225,7 @@ export interface Product {
   image_url: string | null;
   price: number | null;
   launch_date: string | null; // YYYY-MM-DD: when it went (or goes) on sale; lines similar products up for a launch forecast
+  search_phrase: string | null; // what the collectors search (Google, Amazon, Flipkart): the AI's 2-3 words, or the client's own
 }
 
 export function listProducts(token: string) {

@@ -42,6 +42,7 @@ from app.llm import get_llm_client
 from app.models import CatalogUpload, Organization, Product, ProductInventory
 from app.plan_limits import product_limit_message, product_room
 from app.sales_fields import parse_sale_date, resolve_day_first
+from app.search_phrase import keep_client_phrase
 from app.stock import record_stock
 from app.worker import celery_app
 
@@ -358,7 +359,7 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
         else:
             product.category = attrs["category"][0] if attrs.get("category") else None
             product.tags = attrs.get("tags") or None
-            product.attributes = attrs
+            product.attributes = keep_client_phrase(product.attributes, attrs)
         # A category the client states outright beats the model's guess.
         if taxonomy_category:
             product.category = taxonomy_category
