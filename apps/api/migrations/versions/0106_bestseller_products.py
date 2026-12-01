@@ -1,7 +1,7 @@
 """Best-seller product snapshots: the product page facts of the top 10 of each Amazon Best Sellers chart, one row per product per day,
 and the scraper's `amazon_products` source in Admin -> Sources.
 
-Revision ID: 0106_bestseller_product_snapshots
+Revision ID: 0106_bestseller_products
 Revises: 0105_product_launch_date
 Create Date: 2026-12-01
 
@@ -20,7 +20,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0106_bestseller_product_snapshots"
+revision: str = "0106_bestseller_products"
 down_revision: Union[str, None] = "0105_product_launch_date"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
