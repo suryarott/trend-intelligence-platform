@@ -115,6 +115,10 @@ def test_a_complete_day_is_routed_by_kind(feed):
     long_path = wayfair["url"].removeprefix("https://x.test/wayfair.com:")
     assert len(wayfair["product_id"]) == 120 and wayfair["product_id"] == long_id(long_path)
     assert long_id(long_path.replace("w100", "w200")) != wayfair["product_id"]
+    assert wayfair["mrp"] is None
+    flipkart = sf.search_row(rec("search", "marketplace", "product", "flipkart.com:KTAG1", "in:kurta", "Cotton kurta", rank=1,
+                                 price=499, list_price=999, currency="INR"))
+    assert (flipkart["price"], flipkart["mrp"]) == (499, 999)
 
 
 def test_search_signals_read_as_one_site_and_keyword():
