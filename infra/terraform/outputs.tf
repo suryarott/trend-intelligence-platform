@@ -43,3 +43,13 @@ output "raw_archive_bucket" {
   description = "Put in infra/.env as RAW_ARCHIVE_BUCKET on the app server."
   value       = aws_s3_bucket.raw.bucket
 }
+
+output "github_deploy_role_arn" {
+  description = "The role .github/workflows/deploy.yml assumes (github_deploy.tf); the workflow names it literally."
+  value       = aws_iam_role.github_deploy.arn
+}
+
+output "app_instance_id" {
+  description = "The app server; .github/workflows/deploy.yml names it literally as APP_INSTANCE_ID."
+  value       = aws_instance.app.id
+}

@@ -1,0 +1,40 @@
+name: Deploy
+
+# After CI passes on a push to main, run infra/deploy.sh on the app server (both markets) through SSM: infra/github_deploy.sh.
+# AWS access is the OIDC role from infra/terraform/github_deploy.tf, so no AWS keys are stored in GitHub. The role ARN and the
+# instance id are not secrets (`terraform output github_deploy_role_arn` / `app_instance_id`). Setup: infra/DEPLOY.md, "Automatic deploys".
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+# One deploy at a time, and a queued one waits rather than cancelling the one running on the server.
+concurrency:
+  group: deploy-app-server
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      AWS_REGION: us-east-2
+      APP_INSTANCE_ID: i-077f31760dd0f9a4a
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::875699231251:role/nexsys-pilot-github-deploy
+          aws-region: us-east-2
+      - name: Deploy to the app server
+        run: bash infra/github_deploy.sh
