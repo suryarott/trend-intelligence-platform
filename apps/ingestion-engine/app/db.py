@@ -182,6 +182,35 @@ marketplace_listing_snapshots = Table(
 )
 MARKETPLACE_KEY = ["marketplace", "country", "captured_on", "page_type", "query", "city", "product_id"]
 
+# Migration 0106 (apps/api): the product page facts of the top 10 of each Amazon Best Sellers chart, one row per product per day
+# (the scraper's `amazon_products` source, read by connectors/scrape_feed.py).
+bestseller_product_snapshots = Table(
+    "bestseller_product_snapshots",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()),
+    Column("country", String, nullable=False),
+    Column("captured_on", Date, nullable=False),
+    Column("asin", String, nullable=False),
+    Column("chart", String, nullable=False),
+    Column("title", String, nullable=False),
+    Column("brand", String),
+    Column("price", Numeric(12, 2)),
+    Column("mrp", Numeric(12, 2)),
+    Column("currency", String),
+    Column("rating", Numeric(3, 1)),
+    Column("rating_count", Integer),
+    Column("in_stock", Boolean),
+    Column("bought_past_month", Integer),
+    Column("bsr", Integer),
+    Column("bsr_category", String),
+    Column("sub_ranks", ARRAY(String), nullable=False, server_default="{}"),
+    Column("seller", String),
+    Column("first_available", String),
+    Column("url", Text, nullable=False),
+    Column("image_url", Text),
+)
+BESTSELLER_PRODUCT_KEY = ["country", "captured_on", "asin"]
+
 amazon_listing_snapshots = Table(
     "amazon_listing_snapshots",
     metadata,
@@ -546,6 +575,12 @@ async def meta_ad_search_dates(phrases: list[str], country: str) -> dict[str, da
 async def insert_marketplace_listings(rows: list[dict]) -> int:
     """rows from connectors/flipkart.parse_listing. Idempotent per capture key (MARKETPLACE_KEY): a second run the same day adds nothing."""
     return sum([await _insert_snapshot_rows(marketplace_listing_snapshots, rows[i:i + 1000], MARKETPLACE_KEY) for i in range(0, len(rows), 1000)])
+
+
+async def insert_bestseller_products(rows: list[dict]) -> int:
+    """rows from connectors/scrape_feed.bestseller_product_row. Idempotent per (country, day, ASIN): a re-read of the day adds nothing."""
+    return sum([await _insert_snapshot_rows(bestseller_product_snapshots, rows[i:i + 1000], BESTSELLER_PRODUCT_KEY)
+                for i in range(0, len(rows), 1000)])
 
 
 async def marketplace_snapshot_dates(marketplace: str, country: str, page_type: str, queries: list[str]) -> dict[str, date]:

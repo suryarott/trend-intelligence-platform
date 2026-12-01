@@ -7,11 +7,12 @@ import { ApiError, CategoryTrending as Trending, ChartCategory, getCategoryTrend
 import { MARKET } from "@/lib/market";
 import { count, formatCurrency } from "@/lib/utils";
 
-export type SortKey = "rank" | "climb" | "reviews";
+export type SortKey = "rank" | "climb" | "reviews" | "bought";
 const SORTS: { key: SortKey; label: string }[] = [
   { key: "rank", label: "Chart rank" },
   { key: "climb", label: "Fastest climbing" },
   { key: "reviews", label: "Most reviews a day" },
+  { key: "bought", label: "Most bought last month" },
 ];
 
 /** The departments whose name contains every word typed, in their own order. */
@@ -23,7 +24,8 @@ export function filterCategories(categories: ChartCategory[], query: string): Ch
 /** The chart sorted by `by`; products without the figure go last, in chart order. New entries count as the fastest climbers. */
 export function sortItems(items: TrendingItem[], by: SortKey): TrendingItem[] {
   if (by === "rank") return [...items].sort((a, b) => a.rank - b.rank);
-  const value = (i: TrendingItem) => (by === "climb" ? (i.new_on_chart ? Infinity : i.places_per_week) : i.reviews_per_day);
+  const value = (i: TrendingItem) =>
+    by === "climb" ? (i.new_on_chart ? Infinity : i.places_per_week) : by === "reviews" ? i.reviews_per_day : i.bought_past_month;
   return [...items].sort((a, b) => (value(b) ?? -Infinity) - (value(a) ?? -Infinity) || a.rank - b.rank);
 }
 
@@ -38,8 +40,21 @@ export function velocityText(item: TrendingItem): string {
   return bits.join(" · ");
 }
 
+/** What the product's own page adds, in words: "Best Sellers Rank #40 in Kitchen & Dining (+60 in a week) · MRP $129.99 · sold by Amazon.com". */
+export function pageText(item: TrendingItem): string {
+  const bits: string[] = [];
+  if (item.bsr != null) {
+    const moved = item.bsr_change ? ` (${item.bsr_change > 0 ? "+" : ""}${count(item.bsr_change)} in a week)` : "";
+    bits.push(`Best Sellers Rank #${count(item.bsr)}${item.bsr_category ? ` in ${item.bsr_category}` : ""}${moved}`);
+  }
+  if (item.mrp != null && (item.price == null || item.mrp > item.price)) bits.push(`MRP ${formatCurrency(item.mrp, item.currency)}`);
+  if (item.seller) bits.push(`sold by ${item.seller}`);
+  return bits.join(" · ");
+}
+
 function ItemRow({ item }: { item: TrendingItem }) {
   const velocity = velocityText(item);
+  const page = pageText(item);
   return (
     <li className="flex items-start gap-3 py-2">
       <span className="w-8 shrink-0 text-right text-sm font-semibold text-white/60">#{item.rank}</span>
@@ -51,6 +66,7 @@ function ItemRow({ item }: { item: TrendingItem }) {
           {item.reviews != null && ` · ${count(item.reviews)} ratings`}
         </p>
         {velocity && <p className={`mt-0.5 text-xs ${item.new_on_chart || (item.places_per_week ?? 0) > 0 ? "text-teal-300" : "text-white/55"}`}>{velocity}</p>}
+        {page && <p className="mt-0.5 text-xs text-white/45">{page}</p>}
       </div>
     </li>
   );

@@ -11,7 +11,8 @@ import httpx
 import pytest
 
 from app import category_charts
-from app.category_charts import build_categories, build_trending, compared_day, label_for, with_velocity
+from app.category_charts import (TrendingItem, build_categories, build_trending, compared_day, label_for, page_facts, with_page,
+                                 with_velocity)
 from app.pricing_markets import MARKETS
 from tests.test_switches import user_token
 
@@ -89,6 +90,28 @@ def test_only_chart_paths_are_accepted(path):
 # --- the endpoints, per market (database) ----------------------------------------------------------------------------------------
 
 
+def page_row(asin, day, bsr, bought=None, mrp=None, seller=None):
+    return {"asin": asin, "captured_on": day, "bsr": bsr, "bsr_category": "Kitchen & Dining", "bought_past_month": bought,
+            "mrp": Decimal(mrp) if mrp else None, "seller": seller}
+
+
+def test_the_product_page_adds_its_rank_and_how_far_it_moved_in_a_week():
+    facts = page_facts([page_row("A", NEW, 40, bought=5000, mrp="129.99", seller="Amazon.com"), page_row("A", NEW - timedelta(days=3), 60),
+                        page_row("A", WEEK_AGO, 100), page_row("B", NEW, None), page_row("C", NEW, 7), page_row("C", WEEK_AGO, None)])
+    assert facts["A"] == {"bsr": 40, "bsr_category": "Kitchen & Dining", "bsr_change": 60, "mrp": 129.99, "seller": "Amazon.com",
+                          "bought_past_month": 5000}  # against the reading a week older, not the one 3 days older
+    assert (facts["B"]["bsr"], facts["B"]["bsr_change"]) == (None, None)  # no rank on the page
+    assert facts["C"]["bsr_change"] is None  # the older reading had no rank
+
+
+def test_the_pages_bought_figure_wins_and_a_page_without_one_keeps_the_search_figure():
+    item = TrendingItem(rank=1, asin="A", title="t", price=1.0, currency="USD", rating=None, reviews=None, url="u", bought_past_month=1000)
+    assert with_page(item, page_facts([page_row("A", NEW, 40, bought=5000)])["A"]).bought_past_month == 5000
+    kept = with_page(item, page_facts([page_row("A", NEW, 40)])["A"])
+    assert (kept.bought_past_month, kept.bsr) == (1000, 40)
+    assert with_page(item, None) == item
+
+
 @pytest.fixture
 async def chart_path(admin_conn):
     """A department code no other test uses, and its rows removed afterwards."""
@@ -96,6 +119,7 @@ async def chart_path(admin_conn):
     yield path
     await admin_conn.execute("DELETE FROM marketplace_listing_snapshots WHERE query LIKE $1", f"%/{path}")
     await admin_conn.execute("DELETE FROM amazon_listing_snapshots WHERE phrase = $1", path)
+    await admin_conn.execute("DELETE FROM bestseller_product_snapshots WHERE chart LIKE $1", f"%/{path}")
 
 
 async def add_chart(admin_conn, country, kind, path, asin, rank, days_ago, reviews):
@@ -124,6 +148,11 @@ async def test_a_client_sees_its_markets_departments_and_one_departments_trendin
     await add_chart(admin_conn, other, "bestsellers", chart_path, "B0000000ZZ", 1, 0, 5)  # the other market's chart
     await admin_conn.execute("INSERT INTO amazon_listing_snapshots (captured_on, phrase, asin, rank, bought_past_month) "
                              "VALUES (current_date - 3, $1, 'B0000000AA', 1, 1000), (current_date - 60, $1, 'B0000000BB', 1, 50)", chart_path)
+    for days_ago, bsr, bought, place in ((0, 40, 5000, country), (8, 100, None, country), (0, 1, 9, other)):  # the other market's page
+        await admin_conn.execute(
+            "INSERT INTO bestseller_product_snapshots (country, captured_on, asin, chart, title, mrp, bought_past_month, bsr, bsr_category,"
+            " seller, url) VALUES ($1, current_date - $2::int, 'B0000000AA', $3, 'Item', 599, $4, $5, 'Kitchen', 'Seller', 'https://amazon/x')",
+            place, days_ago, f"bestsellers/{chart_path}", bought, bsr)
     _, token = await user_token(admin_conn, await make_org(), "viewer")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
         listed = (await client.get("/market-discovery/charts", headers=headers(token))).json()
@@ -135,7 +164,9 @@ async def test_a_client_sees_its_markets_departments_and_one_departments_trendin
         body = response.json()
         assert body["previous_on"] == (date.today() - timedelta(days=7)).isoformat()
         aa, bb = body["best_sellers"]
-        assert (aa["asin"], aa["rank_change"], aa["places_per_week"], aa["reviews_per_day"], aa["bought_past_month"]) == ("B0000000AA", 8, 8.0, 10.0, 1000)
+        assert (aa["asin"], aa["rank_change"], aa["places_per_week"], aa["reviews_per_day"], aa["bought_past_month"]) == ("B0000000AA", 8, 8.0, 10.0, 5000)
+        assert (aa["bsr"], aa["bsr_change"], aa["bsr_category"], aa["mrp"], aa["seller"]) == (40, 60, "Kitchen", 599.0, "Seller")
+        assert bb["bsr"] is None  # no product page read
         assert aa["currency"] == {"US": "USD", "IN": "INR"}[country]
         assert (bb["new_on_chart"], bb["bought_past_month"]) == (True, None)  # its only "bought" figure is two months old
         assert [(i["asin"], i["rank_change"]) for i in body["new_releases"]] == [("B0000000NN", 4)]

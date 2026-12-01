@@ -15,9 +15,16 @@ the newest one and the newest one at least COMPARE_DAYS older (a weekly comparis
                     compare products by, not a sales figure. None when either count is missing or the count went down (Amazon merges
                     and removes ratings)
   new_on_chart      on the chart now, not in that reading
-  bought_past_month Amazon's own rounded "bought in the past month", from the newest search snapshot (DataForSEO, app/connectors/
-                    amazon_products.py in the ingestion engine) that showed the product in the last BOUGHT_DAYS days. Only products that
-                    turned up under a searched phrase have one; the chart pages do not show it
+  bought_past_month Amazon's own rounded "bought in the past month": from the product's own page (bestseller_product_snapshots, the
+                    scraper's amazon_products source, top 10 of each Best Sellers chart) when read in the last BOUGHT_DAYS days, else
+                    the newest search snapshot (amazon_listing_snapshots) that showed it. The chart pages do not show it
+
+From the product page (bestseller_product_snapshots, migration 0106), for the top 10 of each Best Sellers chart:
+
+  bsr, bsr_category Amazon's Best Sellers Rank in the product's main category, from its newest page reading
+  bsr_change        places gained in that rank since its page reading at least COMPARE_DAYS older (negative = fell); None until
+                    there is one. A main-category rank covers every product in the category, so it moves more than the chart rank
+  mrp, seller       the list price / MRP and the seller the page showed
 
 Rank is Amazon's own and the only popularity figure on a chart: there are no unit sales here, and none are estimated.
 """
@@ -116,6 +123,15 @@ _ROWS = text(
     """
 ).bindparams(bindparam("days", type_=ARRAY(Date)))
 
+_PAGES = text(
+    """
+    SELECT DISTINCT ON (asin, captured_on) asin, captured_on, bsr, bsr_category, bought_past_month, mrp, seller
+    FROM bestseller_product_snapshots
+    WHERE country = :country AND asin = ANY(:asins) AND captured_on >= :since
+    ORDER BY asin, captured_on DESC
+    """
+).bindparams(bindparam("asins", type_=ARRAY(String)))
+
 _BOUGHT = text(
     """
     SELECT DISTINCT ON (asin) asin, bought_past_month
@@ -151,6 +167,11 @@ class TrendingItem(BaseModel):
     reviews_per_day: float | None = None
     new_on_chart: bool = False
     bought_past_month: int | None = None
+    bsr: int | None = None
+    bsr_category: str | None = None
+    bsr_change: int | None = None
+    mrp: float | None = None
+    seller: str | None = None
 
 
 class CategoryTrending(BaseModel):
@@ -231,6 +252,32 @@ def with_velocity(item: TrendingItem, before: Mapping[str, Any] | None, span_day
                                    "places_per_week": round(change * 7 / span_days, 1), "reviews_per_day": reviews_per_day})
 
 
+def page_facts(pages: list[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """{asin: what its product page adds to a TrendingItem}: the newest page reading's facts, and bsr_change against the newest reading at
+    least COMPARE_DAYS older that has a rank. `pages` = _PAGES rows, newest first per ASIN."""
+    by_asin: dict[str, list[Mapping[str, Any]]] = {}
+    for row in pages:
+        by_asin.setdefault(row["asin"], []).append(row)
+    out = {}
+    for asin, rows in by_asin.items():
+        newest = rows[0]
+        older = next((r for r in rows[1:] if (newest["captured_on"] - r["captured_on"]).days >= COMPARE_DAYS and r["bsr"] is not None), None)
+        change = older["bsr"] - newest["bsr"] if older is not None and newest["bsr"] is not None else None
+        out[asin] = {"bsr": newest["bsr"], "bsr_category": newest["bsr_category"], "bsr_change": change, "mrp": _number(newest["mrp"]),
+                     "seller": newest["seller"], "bought_past_month": newest["bought_past_month"]}
+    return out
+
+
+def with_page(item: TrendingItem, facts: Mapping[str, Any] | None) -> TrendingItem:
+    """The item with its product page's facts; the page's "bought in past month" wins over a search snapshot's, being the product's own."""
+    if not facts:
+        return item
+    update = {k: v for k, v in facts.items() if k != "bought_past_month"}
+    if facts["bought_past_month"] is not None:
+        update["bought_past_month"] = facts["bought_past_month"]
+    return item.model_copy(update=update)
+
+
 def chart_items(rows: list[Mapping[str, Any]], latest: date | None, previous: date | None, bought: Mapping[str, int]) -> list[TrendingItem]:
     """One chart's reading of `latest`, each product with its movement since `previous` (None = nothing to compare yet)."""
     before = {r["product_id"]: r for r in rows if r["captured_on"] == previous} if previous else {}
@@ -267,6 +314,14 @@ async def _rows(db, page_type: str, query: str, days: list[date]) -> list[dict]:
     return [dict(r) for r in (await db.execute(_ROWS, params)).mappings().all()]
 
 
+async def _pages(db, asins: list[str], today: date) -> list[dict]:
+    """The Best Sellers' product page readings of the last BOUGHT_DAYS days, newest first per ASIN (one a day)."""
+    if not asins:
+        return []
+    params = {"country": HOME.country, "asins": asins, "since": today - timedelta(days=BOUGHT_DAYS)}
+    return [dict(r) for r in (await db.execute(_PAGES, params)).mappings().all()]
+
+
 async def _bought(db, asins: list[str], today: date) -> dict[str, int]:
     if not asins:
         return {}
@@ -287,4 +342,6 @@ async def category_trending(db, path: str, today: date) -> CategoryTrending | No
     best_rows = await _rows(db, "bestseller", best_query, [d for d in (latest, previous) if d])
     new_rows = await _rows(db, "new_arrivals", new_query, [d for d in (new_on, new_previous) if d])
     bought = await _bought(db, sorted({r["product_id"] for r in best_rows + new_rows}), today)
-    return build_trending(path, label_for(HOME.country, path), (best_rows, latest, previous), (new_rows, new_on, new_previous), bought)
+    trending = build_trending(path, label_for(HOME.country, path), (best_rows, latest, previous), (new_rows, new_on, new_previous), bought)
+    facts = page_facts(await _pages(db, sorted({i.asin for i in trending.best_sellers}), today))
+    return trending.model_copy(update={"best_sellers": [with_page(i, facts.get(i.asin)) for i in trending.best_sellers]})
