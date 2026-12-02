@@ -108,7 +108,7 @@ _SCRAPER_TWO = text(
         SELECT query, max(captured_on) AS day FROM chart GROUP BY query
     ), previous AS (
         SELECT c.query, max(c.captured_on) AS day FROM chart c JOIN latest l ON l.query = c.query
-        WHERE c.captured_on <= l.day - :gap GROUP BY c.query
+        WHERE c.captured_on <= l.day - CAST(:gap AS integer) GROUP BY c.query
     )
     SELECT c.query AS list_key, c.captured_on, CASE WHEN c.captured_on = l.day THEN 1 ELSE 2 END AS n, c.rank, c.product_id AS asin, c.title,
            c.price, c.rating, c.rating_count AS reviews, c.image_url
