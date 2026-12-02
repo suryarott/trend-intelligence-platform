@@ -89,7 +89,7 @@ def test_the_connector_refuses_to_start_without_a_token(monkeypatch):
         mal.MetaAdLibraryConnector()
 
 
-def _wire_task(monkeypatch, *, phrases, last, switch=True, budget=True):
+def _wire_task(monkeypatch, *, phrases, last, switch=True, budget=True, no_ads=()):
     monkeypatch.setattr(settings, "meta_ads_enabled", True)
     monkeypatch.setattr(settings, "treg_token", "team-token")
     monkeypatch.setattr(settings, "meta_ads_refresh_days", 6)
@@ -120,7 +120,12 @@ def _wire_task(monkeypatch, *, phrases, last, switch=True, budget=True):
             return mal.MetaAdsResult(searches=[{"phrase": p} for p in ps])
 
     monkeypatch.setattr(tasks, "client_seed_keywords", seeds)
+    async def without_ads(ps, country, since):
+        assert country == "IN" and since == datetime.now(timezone.utc).date() - timedelta(days=6)
+        return {p for p in ps if p in no_ads}
+
     monkeypatch.setattr(tasks, "meta_ad_search_dates", dates)
+    monkeypatch.setattr(tasks, "phrases_without_meta_ads", without_ads)
     monkeypatch.setattr(tasks, "switch_is_on", on)
     monkeypatch.setattr(tasks, "try_reserve", reserve)
     monkeypatch.setattr(tasks, "insert_meta_ad_searches", count)
@@ -142,8 +147,17 @@ def test_the_task_takes_only_the_phrases_that_are_due_up_to_the_run_cap(monkeypa
 def test_nothing_due_means_no_paid_call(monkeypatch):
     today = datetime.now(timezone.utc).date()
     searched, reserved = _wire_task(monkeypatch, phrases=["fresh"], last={"fresh": today})
-    assert asyncio.run(tasks._run_meta_ads()) == {"phrases": 1, "due": 0}
+    assert asyncio.run(tasks._run_meta_ads()) == {"phrases": 1, "due": 0, "no_ads_per_scraper": 0}
     assert searched == [] and reserved == []
+
+
+def test_a_phrase_the_scraper_counted_no_ads_for_is_not_bought(monkeypatch):
+    """The scraper's free count of 0 active ads means no brands to list: the paid search skips it, and the run cap goes to the others."""
+    searched, reserved = _wire_task(monkeypatch, phrases=["quiet", "busy", "new"], last={}, no_ads={"quiet"})
+    monkeypatch.setattr(settings, "meta_ads_max_phrases_per_run", 2)
+    summary = asyncio.run(tasks._run_meta_ads())
+    assert searched == ["busy", "new"] and summary["no_ads_per_scraper"] == 1
+    assert reserved == [("treg_meta_ads", settings.meta_ads_daily_search_budget, "day", 2)]
 
 
 @pytest.mark.parametrize("what", ["env", "token", "switch", "budget"])

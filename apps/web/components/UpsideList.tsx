@@ -50,10 +50,15 @@ export function adLine(item: UpsideItem): string | null {
 /** Meta ads in words: the brands running Facebook and Instagram ads for the phrase now. Shown, not scored. */
 export function metaAdsLine(ads: MetaAds | null | undefined): string | null {
   if (!ads) return null;
+  const counted = ads.active_ads != null ? `${count(ads.active_ads)} active ad${ads.active_ads === 1 ? "" : "s"}` : null;
+  if (ads.brands_searched === false) {
+    return counted ? `Meta ads: ${counted} for “${ads.phrase}” on Facebook and Instagram (counted ${ads.active_ads_on}, not in the score)` : null;
+  }
   if (ads.advertisers === 0) return `Meta ads: no brands advertising “${ads.phrase}” on Facebook or Instagram (searched ${ads.captured_on})`;
   const brands = `${ads.advertisers} brand${ads.advertisers === 1 ? "" : "s"}`;
   const fresh = ads.new_advertisers ? `, ${ads.new_advertisers} new this week` : "";
-  return `Meta ads: ${brands} advertising “${ads.phrase}” on Facebook and Instagram${fresh} (searched ${ads.captured_on}, not in the score)`;
+  const total = counted ? `, ${counted} in all` : "";
+  return `Meta ads: ${brands} advertising “${ads.phrase}” on Facebook and Instagram${fresh}${total} (searched ${ads.captured_on}, not in the score)`;
 }
 
 /** The Meta ads line and its top brands, each linked to its ads in Meta's Ad Library. */

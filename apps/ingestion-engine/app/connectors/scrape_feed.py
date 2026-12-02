@@ -16,6 +16,8 @@ decision 2026-11-02, the scraper's UPSCALE_PLAN.md D4):
   product-crawl rows                        -> not read: they stay in S3 (that table needs a rank, the crawl has none)
   Best Sellers product pages (`amazon_products`, feed v7) -> bestseller_product_snapshots (Best Sellers Rank, bought past month,
                                                MRP, seller), one row per ASIN per day; app/category_charts.py reads them
+  Meta ad counts (`meta_ads`, feed v6)     -> meta_ad_counts (active ads per keyword, country and day); read before the paid
+                                               brand search, which skips a phrase counted at 0 (app/tasks.py run_meta_ads)
   competitor store products (`stores`)      -> competitor_product_snapshots, "New at <store>" signals (source firecrawl_store),
                                                and each store's read outcome onto its collector_scrape_targets row (Admin -> Stores)
 
@@ -48,10 +50,11 @@ CHART_PAGE_TYPES = {"new-releases": "new_arrivals", "bestsellers": "bestseller"}
 # stores through Firecrawl itself (moved to the scraper 2026-11-06), so their history and Admin -> Sources row carry on.
 NEW_AT_SOURCE = "firecrawl_store"
 STAGED_SOURCES = ("scrape_generic_product", "scrape_amazon_charts", "scrape_youtube_search", "scrape_pinterest_trends",
-                  "scrape_search", "scrape_amazon_products", NEW_AT_SOURCE)
+                  "scrape_search", "scrape_amazon_products", "scrape_meta_ads", NEW_AT_SOURCE)
 STORES = "stores"
 SEARCH = "search"
 AMAZON_PRODUCTS = "amazon_products"
+META_ADS = "meta_ads"
 
 
 def staged_source(scraper_source: str) -> str:
@@ -235,6 +238,15 @@ def bestseller_product_row(rec: dict) -> dict | None:
             "first_available": a.get("first_available"), "url": rec["url"], "image_url": image_link(a.get("image_url"))}
 
 
+def meta_ad_count_row(rec: dict) -> dict | None:
+    """A `meta_ads` record (the scraper's adapters/meta_ads.py to_record) as a meta_ad_counts row; None without a whole, non-negative count."""
+    count = rec["metrics"].get("ad_count")
+    phrase = (rec["query"] or "").partition(":")[2].strip().lower()
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0 or not phrase:
+        return None
+    return {"captured_on": date.fromisoformat(rec["observed_at"][:10]), "country": market_of(rec), "phrase": phrase, "ad_count": count}
+
+
 def _money(value) -> Decimal | None:
     return Decimal(str(value)).quantize(Decimal("0.01")) if value is not None else None
 
@@ -316,11 +328,12 @@ async def collect(today: date, enabled_sources: set[str], stores_on: bool = True
         insert_amazon_sponsored,
         insert_bestseller_products,
         insert_marketplace_listings,
+        insert_meta_ad_counts,
         insert_raw_signals,
     )
 
     summary = {"days": {}, "staged": 0, "snapshots": 0, "amazon_listings": 0, "amazon_sponsored": 0, "bestseller_products": 0,
-               "skipped_rows": 0, "other_market": 0, "stores": {}}
+               "meta_ad_counts": 0, "skipped_rows": 0, "other_market": 0, "stores": {}}
     for source in [s.strip() for s in settings.scrape_feed_sources.split(",") if s.strip()]:
         if source == STORES and not stores_on:
             continue
@@ -341,6 +354,12 @@ async def collect(today: date, enabled_sources: set[str], stores_on: bool = True
                 summary["skipped_rows"] += rows.count(None)
                 if staged_source(source) in enabled_sources:
                     summary["bestseller_products"] += await insert_bestseller_products([r for r in rows if r])
+                continue
+            if source == META_ADS:
+                rows = [meta_ad_count_row(r) for r in mine]
+                summary["skipped_rows"] += rows.count(None)
+                if staged_source(source) in enabled_sources:
+                    summary["meta_ad_counts"] += await insert_meta_ad_counts([r for r in rows if r])
                 continue
             for rec in mine:
                 if source == "signals":

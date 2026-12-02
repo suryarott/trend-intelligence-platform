@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from app.celery_app import celery_app
 from app.client_keywords import refresh_client_keywords, refresh_market_keywords
@@ -41,6 +41,7 @@ from app.db import (
     insert_meta_ad_searches,
     insert_meta_ads,
     meta_ad_search_dates,
+    phrases_without_meta_ads,
     switch_is_on,
 )
 from app.quota import try_reserve
@@ -393,14 +394,17 @@ async def _run_meta_ads() -> dict:
         return {"phrases": 0}
     today = datetime.now(timezone.utc).date()
     last = await meta_ad_search_dates(phrases, settings.market)
-    due = [p for p in phrases if p not in last or (today - last[p]).days >= settings.meta_ads_refresh_days][: settings.meta_ads_max_phrases_per_run]
+    due = [p for p in phrases if p not in last or (today - last[p]).days >= settings.meta_ads_refresh_days]
+    # The product scraper's free count (meta_ad_counts) says when a phrase has no active ads: no brands to list, so no paid search.
+    no_ads = await phrases_without_meta_ads(due, settings.market, today - timedelta(days=settings.meta_ads_refresh_days))
+    due = [p for p in due if p not in no_ads][: settings.meta_ads_max_phrases_per_run]
     if not due:
-        return {"phrases": len(phrases), "due": 0}
+        return {"phrases": len(phrases), "due": 0, "no_ads_per_scraper": len(no_ads)}
     if not await try_reserve("treg_meta_ads", settings.meta_ads_daily_search_budget, period="day", cost=len(due)):
         return {"skipped_disabled": True, "reason": "the daily Meta ads search budget is used up"}
     result = await MetaAdLibraryConnector().fetch_for(due, today)
     summary = {
-        "phrases": len(phrases), "due": len(due), "searches": await insert_meta_ad_searches(result.searches),
+        "phrases": len(phrases), "due": len(due), "no_ads_per_scraper": len(no_ads), "searches": await insert_meta_ad_searches(result.searches),
         "ads": await insert_meta_ads(result.ads), "failed": result.failed[:10], "cost_usd": round(result.cost_usd, 4),
     }
     logger.info("meta_ads: %s", summary)

@@ -38,6 +38,31 @@ def test_only_the_top_five_brands_are_listed_and_a_search_with_no_ads_says_none(
     assert (empty.ads, empty.advertisers, empty.new_advertisers, empty.top) == (0, 0, 0, [])
 
 
+@pytest.mark.parametrize("country", ["US", "IN"])
+def test_the_scrapers_count_joins_the_brand_search_or_stands_alone_without_brands(country):
+    searched = meta_ads.summarise("Saree", country, DAY, 40, [("p1", "Brand A", None)])
+    joined = meta_ads.with_count(searched, "Saree", country, (DAY + timedelta(days=1), 52))
+    assert (joined.advertisers, joined.brands_searched, joined.active_ads, joined.active_ads_on) == (1, True, 52, DAY + timedelta(days=1))
+    alone = meta_ads.with_count(None, "Saree", country, (DAY, 0))
+    assert (alone.brands_searched, alone.active_ads, alone.advertisers, alone.top, alone.country) == (False, 0, 0, [], country)
+    assert meta_ads.with_count(searched, "Saree", country, None) is searched
+    assert meta_ads.with_count(None, "Saree", country, None) is None
+
+
+async def test_a_phrase_only_the_scraper_counted_is_shown_with_its_count_in_this_market(admin_conn):
+    phrase = f"zzmeta Lamp {uuid.uuid4().hex[:6]}"
+    await admin_conn.execute("INSERT INTO meta_ad_counts (captured_on, country, phrase, ad_count) VALUES (current_date - 1, 'IN', $1, 31), "
+                             "(current_date - 3, 'IN', $1, 5), (current_date - 1, 'US', $1, 999)", phrase.lower())
+    try:
+        today = await admin_conn.fetchval("SELECT current_date")
+        async with fresh_worker_session() as db:
+            out = await meta_ads.meta_ads(db, {phrase}, "IN", today - timedelta(days=14))
+        ads = out[phrase]
+        assert (ads.brands_searched, ads.active_ads, ads.active_ads_on, ads.country) == (False, 31, today - timedelta(days=1), "IN")
+    finally:
+        await admin_conn.execute("DELETE FROM meta_ad_counts WHERE phrase = $1", phrase.lower())
+
+
 async def add_search(admin_conn, phrase, country, days_ago, brands):
     """One Ad Library search of `phrase` in `country`, `days_ago` days ago, with one active ad per brand name in `brands`."""
     await admin_conn.execute("INSERT INTO meta_ad_searches (captured_on, country, phrase, ads_returned) VALUES (current_date - $1::int, $2, $3, $4)",

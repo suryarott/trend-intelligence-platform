@@ -2338,6 +2338,9 @@ export interface MetaAds {
   advertisers: number;
   new_advertisers: number; // brands whose first ad in the search started in the 7 days before it
   top: MetaBrand[];
+  brands_searched?: boolean; // false: only our scraper's count is known, the brand search has not run for this phrase yet
+  active_ads?: number | null; // our scraper's count of active ads in the market (free, daily for the top keywords)
+  active_ads_on?: string | null;
 }
 
 /** How much of a search is bought with ads (apps/api/app/ad_pressure.py): sponsored listings over all listings on the newest search. */
