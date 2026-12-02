@@ -26,6 +26,7 @@ from sqlalchemy import select
 from app.catalog_fields import (
     check_launch_date,
     clean_count,
+    clean_fsn,
     clean_image_url,
     clean_lead_time_days,
     clean_money,
@@ -52,10 +53,10 @@ REQUIRED_COLUMNS = ("name",)
 # Optional: sku (re-uploading a SKU updates that product instead of adding
 # a duplicate — and it's how sales rows are matched to products),
 # category (a CATEGORY_TAXONOMY key, or the client's own label), image_url,
-# price, launch_date (migration 0105) and the inventory fields (INVENTORY_FIELDS)
+# price, launch_date (migration 0105), flipkart_fsn (migration 0108) and the inventory fields (INVENTORY_FIELDS)
 # that feed the restock recommendation.
 INVENTORY_FIELDS = ("current_stock", "avg_weekly_sell_through", "lead_time_days", "moq", "safety_stock_days", "supplier", "unit_cost")
-OPTIONAL_COLUMNS = ("sku", "category", "image_url", "price", "launch_date", *INVENTORY_FIELDS)
+OPTIONAL_COLUMNS = ("sku", "category", "image_url", "price", "launch_date", "flipkart_fsn", *INVENTORY_FIELDS)
 
 # Headers are matched ignoring case, spacing and punctuation, so the
 # onboarding sheet's own wording works as-is: "SKU", "Product Name",
@@ -72,6 +73,8 @@ _HEADER_ALIASES = {
     "product_description": "description", "desc": "description", "details": "description", "long_description": "description",
     # sku
     "item_code": "sku", "product_code": "sku", "sku_code": "sku", "article_number": "sku", "item_number": "sku",
+    # flipkart_fsn (Seller Hub calls it FSN)
+    "fsn": "flipkart_fsn", "flipkart_id": "flipkart_fsn", "flipkart_product_id": "flipkart_fsn",
     # price
     "unit_price": "price", "selling_price": "price", "retail_price": "price", "sale_price": "price", "mrp": "price",
     # launch date
@@ -264,6 +267,7 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
             image_url = clean_image_url(row.get("image_url"))
             price = clean_price(row.get("price"))
             launch_date = clean_launch_date(row.get("launch_date"), day_first, started.date())
+            flipkart_fsn = clean_fsn(row.get("flipkart_fsn"))
             inventory = clean_inventory(row)
         except ValueError as exc:
             row_errors += 1
@@ -292,6 +296,8 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
                 product.price = price
             if launch_date is not None:
                 product.launch_date = launch_date
+            if flipkart_fsn is not None:
+                product.flipkart_fsn = flipkart_fsn
             updated += 1
         elif room <= 0:
             row_errors += 1
@@ -308,6 +314,7 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
                 image_url=image_url,
                 price=price,
                 launch_date=launch_date,
+                flipkart_fsn=flipkart_fsn,
                 source="csv_upload",
             )
 

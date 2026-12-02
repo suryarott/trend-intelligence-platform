@@ -10,6 +10,8 @@ vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; chil
 vi.mock("@/components/AppShell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 // One stable session object: the page reloads whenever the session changes identity.
 vi.mock("@/lib/session", () => ({ useRequireSession: () => auth }));
+const market = vi.hoisted(() => ({ MARKET: { code: "US" as "US" | "IN", country: "United States", amazon: "Amazon US", currency: "USD" } }));
+vi.mock("@/lib/market", () => market);
 // The cards below the header load their own data; not what these tests are about.
 vi.mock("@/components/MarketTrendCard", () => ({ MarketTrendCard: () => null }));
 vi.mock("@/components/MarketplaceMomentumCard", () => ({ MarketplaceMomentumCard: () => null }));
@@ -51,6 +53,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllMocks();
   auth.session.role = "client_admin";
+  market.MARKET.code = "US";
 });
 
 async function renderPage() {
@@ -146,5 +149,34 @@ describe("the product's search phrase", () => {
     await renderPage();
     expect(await screen.findByText(/Searched as .trail vest./)).toBeTruthy();
     expect(screen.queryByLabelText("Searched as")).toBeNull();
+  });
+});
+
+describe("the product's Flipkart FSN", () => {
+  it("is not asked for on the US server", async () => {
+    await renderPage();
+    await screen.findByLabelText("Launch date");
+    expect(screen.queryByLabelText("Flipkart FSN")).toBeNull();
+  });
+
+  it("saves what an editor types on the India server and clears it when emptied", async () => {
+    market.MARKET.code = "IN";
+    await renderPage();
+    const field = (await screen.findByLabelText("Flipkart FSN")) as HTMLInputElement;
+    await userEvent.type(field, "ktagz7yqh8xj2mpa");
+    await act(async () => field.blur());
+    await waitFor(() => expect(api.updateProduct).toHaveBeenCalledWith("tok", "p1", { flipkart_fsn: "ktagz7yqh8xj2mpa" }));
+    await userEvent.clear(field);
+    await act(async () => field.blur());
+    await waitFor(() => expect(api.updateProduct).toHaveBeenLastCalledWith("tok", "p1", { flipkart_fsn: null }));
+  });
+
+  it("is read-only for a viewer", async () => {
+    market.MARKET.code = "IN";
+    auth.session.role = "client_viewer";
+    vi.mocked(api.getProduct).mockResolvedValue({ ...product, flipkart_fsn: "KTAGZ7YQH8XJ2MPA" });
+    await renderPage();
+    expect(await screen.findByText("FSN KTAGZ7YQH8XJ2MPA")).toBeTruthy();
+    expect(screen.queryByLabelText("Flipkart FSN")).toBeNull();
   });
 });

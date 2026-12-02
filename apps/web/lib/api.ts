@@ -225,6 +225,7 @@ export interface Product {
   image_url: string | null;
   price: number | null;
   launch_date: string | null; // YYYY-MM-DD: when it went (or goes) on sale; lines similar products up for a launch forecast
+  flipkart_fsn?: string | null; // the client's own Flipkart listing (FSN, 16 letters and digits): India rank, listing gaps, velocity
   search_phrase: string | null; // what the collectors search (Google, Amazon, Flipkart): the AI's 2-3 words, or the client's own
 }
 
@@ -2525,6 +2526,18 @@ export interface TrackedRank {
   sponsored_rank?: number | null; // the client's own listing as an ad: its best place on the page
   competitors?: CompetitorRank[];
   above?: { asin: string; title: string | null; rank: number }[]; // listings ranking above the client's own, to pick competitors from
+  flipkart?: FlipkartRank | null; // India: the client's Flipkart listing under the same phrase
+}
+
+/** The client's Flipkart listing on Flipkart's search page (apps/api app/flipkart.py): its page place, ads included. */
+export interface FlipkartRank {
+  captured_on: string;
+  rank: number | null; // null: not in that day's results
+  depth: number; // how far down that day's results were read
+  held: boolean; // also in the reading before (Flipkart reshuffles page one daily)
+  before_on: string | null;
+  rank_before: number | null;
+  change: number | null; // places moved up since about a week before; only for a held place
 }
 
 export interface CompetitorRank {
@@ -2556,6 +2569,7 @@ export interface ProductRanks {
   top10_before: number;
   phrases: TrackedRank[];
   competitors?: { id: string; asin: string; label: string | null }[];
+  flipkart_fsn?: string | null;
 }
 
 export interface RisingPhrase {

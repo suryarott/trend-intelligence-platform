@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Download, LineChart, Loader2, Plus, X } from "lucide-react";
 import { GlassCard } from "@/components/GlassCard";
 import {
-  addCompetitor, ApiError, CompetitorRank, downloadRankCsv, getRankEvents, getRankHistory, getRankTracker, ProductRanks, RankEvent, RankPoint,
+  addCompetitor, ApiError, CompetitorRank, downloadRankCsv, FlipkartRank, getRankEvents, getRankHistory, getRankTracker, ProductRanks, RankEvent, RankPoint,
   RankTracker as Tracker, removeCompetitor, RisingPhrase, TrackedRank, trackPhrase, untrackPhrase,
 } from "@/lib/api";
 import { MARKET } from "@/lib/market";
@@ -12,6 +12,7 @@ import { count } from "@/lib/utils";
 
 const TH = "px-3 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-white/40";
 const TD = "px-3 py-2 text-xs text-white/75";
+const IN = MARKET.code === "IN"; // the Flipkart column: India only
 
 /** What a tracked phrase's rank cell says. A listing missing from the results is "not in the top N", never rank 0. */
 export function rankCell(r: TrackedRank): string {
@@ -27,6 +28,17 @@ export function competitorLine(c: CompetitorRank, depth: number | null): string 
   const place = c.rank === null ? `not in top ${depth ?? 50}` : `#${c.rank}`;
   const move = c.change ? ` ${c.change > 0 ? "▲" : "▼"}${Math.abs(c.change)}` : "";
   return `${name} ${place}${move}${c.sponsored_rank ? ` · ad #${c.sponsored_rank}` : ""}`;
+}
+
+/** India: the Flipkart listing's page place under the same phrase. A place seen on one reading only is marked (Flipkart reshuffles page
+ * one daily), and a move is only shown for a place held on two readings. */
+export function flipkartCell(f: FlipkartRank | null | undefined, hasFsn: boolean): string {
+  if (!hasFsn) return "Add FSN";
+  if (!f) return "Not read yet";
+  if (f.rank === null) return `Not in top ${f.depth}`;
+  if (!f.held) return `#${f.rank} (1 read)`;
+  const move = f.change ? ` ${f.change > 0 ? "▲" : "▼"}${Math.abs(f.change)}` : "";
+  return `#${f.rank}${move}`;
 }
 
 /** "▲ 6", "▼ 3", "same", or "—" when there is nothing of the same kind to compare with. */
@@ -93,8 +105,8 @@ export function HistoryChart({ points }: { points: RankPoint[] }) {
   );
 }
 
-function PhraseRow({ r, productId, token, onRemove, onFollow, note }: {
-  r: TrackedRank; productId: string; token: string; onRemove: () => void; onFollow: (asin: string) => void; note: string | null;
+function PhraseRow({ r, productId, token, onRemove, onFollow, note, fsn }: {
+  r: TrackedRank; productId: string; token: string; onRemove: () => void; onFollow: (asin: string) => void; note: string | null; fsn: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [points, setPoints] = useState<RankPoint[] | null>(null);
@@ -117,6 +129,7 @@ function PhraseRow({ r, productId, token, onRemove, onFollow, note }: {
           {r.sponsored_rank ? <span className="block text-[10px] text-amber-200/70">ad #{r.sponsored_rank}</span> : null}
         </td>
         <td className={`${TD} tabular-nums ${tone}`}>{changeCell(r)}</td>
+        {IN && <td className={`${TD} tabular-nums ${r.flipkart?.rank == null ? "text-white/45" : "text-white"}`}>{flipkartCell(r.flipkart, !!fsn)}</td>}
         <td className={`${TD} tabular-nums`}>{r.monthly_searches == null ? "—" : count(r.monthly_searches)}</td>
         <td className={`${TD} text-[11px] text-white/60`}>
           {(r.competitors ?? []).length === 0 ? "—" : (r.competitors ?? []).map((c) => <span key={c.asin} className="block tabular-nums">{competitorLine(c, r.depth)}</span>)}
@@ -137,7 +150,7 @@ function PhraseRow({ r, productId, token, onRemove, onFollow, note }: {
       </tr>
       {open && (
         <tr>
-          <td colSpan={7} className="space-y-2 px-3 pb-3">
+          <td colSpan={IN ? 8 : 7} className="space-y-2 px-3 pb-3">
             {points === null ? <Loader2 className="h-4 w-4 animate-spin text-white/40" /> : <HistoryChart points={points} />}
             {(r.above ?? []).length > 0 && (
               <div className="text-[11px] text-white/55">
@@ -321,18 +334,22 @@ export function RankTracker({ token }: { token: string }) {
         <GlassCard key={p.product_id} className="p-0">
           <div className="px-5 pt-4">
             <h3 className="text-sm font-semibold text-white">{p.product}</h3>
-            <p className="text-[11px] text-white/40">{p.asin ? <span className="font-mono">{p.asin}</span> : "No ASIN yet"}</p>
+            <p className="text-[11px] text-white/40">
+              {p.asin ? <span className="font-mono">{p.asin}</span> : "No ASIN yet"}
+              {IN && <> · {p.flipkart_fsn ? <span className="font-mono">FSN {p.flipkart_fsn}</span> : "No Flipkart FSN yet (add it on the product page)"}</>}
+            </p>
           </div>
           <Overview p={p} />
           <Competitors p={p} token={token} onChange={load} />
           <Rising items={data.rising?.[p.product_id] ?? []} onTrack={(phrase) => trackRising(p.product_id, phrase)} />
           <div className="mt-3 overflow-x-auto">
             <table className="w-full min-w-[760px]">
-              <thead><tr><th className={TH}>Phrase</th><th className={TH}>Rank</th><th className={TH}>Week</th><th className={TH}>Searches / month</th><th className={TH}>Competitors</th><th className={TH}>Read</th><th className={TH} /></tr></thead>
+              <thead><tr><th className={TH}>Phrase</th><th className={TH}>Rank</th><th className={TH}>Week</th>{IN && <th className={TH}>Flipkart</th>}<th className={TH}>Searches / month</th><th className={TH}>Competitors</th><th className={TH}>Read</th><th className={TH} /></tr></thead>
               <tbody>
                 {p.phrases.map((r) => (
                   <PhraseRow key={r.phrase} r={r} productId={p.product_id} token={token} onRemove={() => r.tracked_id && remove(r.tracked_id)}
-                             onFollow={(asin) => follow(p.product_id, asin)} note={noteFor(r, data.new_phrases_on ?? false)} />
+                             onFollow={(asin) => follow(p.product_id, asin)} note={noteFor(r, data.new_phrases_on ?? false)}
+                             fsn={p.flipkart_fsn ?? null} />
                 ))}
               </tbody>
             </table>

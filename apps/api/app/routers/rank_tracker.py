@@ -241,6 +241,10 @@ async def export_csv(current_user: CurrentUser = Depends(get_current_user), db: 
                 w.writerow([p.product, c.label or "competitor", c.asin, r.phrase, r.tag or "", r.captured_on or "", c.rank or "",
                             r.depth if c.rank is None and r.depth else "", c.sponsored_rank or "", c.change if c.change is not None else "",
                             r.monthly_searches or "", "competitor"])
+            if (f := r.flipkart) is not None:  # India: the Flipkart listing under the same phrase, its FSN in the id column
+                w.writerow([p.product, "yours on Flipkart", p.flipkart_fsn, r.phrase, r.tag or "", f.captured_on, f.rank or "",
+                            f.depth if f.rank is None else "", "", f.change if f.change is not None else "", r.monthly_searches or "",
+                            "flipkart_ranked" if f.rank is not None else "flipkart_not_found"])
             if r.status in ("ranked", "not_found") and product is not None:
                 for pt in await history(db, product, r.phrase):
                     if pt.captured_on != r.captured_on:
