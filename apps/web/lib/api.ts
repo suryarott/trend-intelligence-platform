@@ -2667,6 +2667,14 @@ export interface ListingGaps {
   title: string;
   title_source: "amazon" | "catalogue";
   phrases: PhraseGaps[];
+  flipkart?: FlipkartGaps | null; // India: the same against the top Flipkart listings of each phrase
+}
+
+export interface FlipkartGaps {
+  fsn: string | null;
+  title: string;
+  title_source: "flipkart" | "catalogue"; // flipkart: the listing as a Flipkart search last showed it
+  phrases: PhraseGaps[];
 }
 
 export function getListingGaps(token: string, productId: string) {

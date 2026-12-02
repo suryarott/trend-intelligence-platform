@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
 from app.catalog_fields import FSN
 from app.models import MarketplaceListingSnapshot
@@ -90,3 +90,31 @@ def rank_of(r: Readings | None, fsn: str, gap_days: int) -> FlipkartRank | None:
     change = rank_before - rank if held and rank_before is not None else None
     return FlipkartRank(captured_on=newest, rank=rank, depth=r.depths[newest], held=held, before_on=before_on, rank_before=rank_before,
                         change=change)
+
+
+# --- listing gaps: the top Flipkart titles for a phrase and the client's own live title (app/routers/keywords.py) -------------------
+
+TOP_N = 10  # the top listings read for a phrase, as for Amazon (app/listing_keywords.py)
+
+
+async def top_titles(db, phrase: str, since: date) -> tuple[date | None, list[str]]:
+    """(day read, titles of the top TOP_N listings) on the newest Flipkart search of `phrase` since `since`, one title per listing."""
+    where = (M.marketplace == MARKETPLACE, M.country == COUNTRY, M.page_type == PAGE_TYPE, M.query == phrase, M.captured_on >= since)
+    newest = await db.scalar(select(func.max(M.captured_on)).where(*where))
+    if newest is None:
+        return None, []
+    rows = (await db.execute(select(M.product_id, M.title).where(*where, M.captured_on == newest).order_by(M.rank))).all()
+    best: dict[str, str] = {}
+    for product_id, title in rows:  # rank order: a listing twice on a page keeps its best place
+        best.setdefault(product_id, title)
+    return newest, list(best.values())[:TOP_N]
+
+
+async def live_title(db, fsn: str | None, since: date) -> str | None:
+    """The client's own Flipkart title as a Flipkart search last showed it since `since`, if it showed at all."""
+    if not fsn:
+        return None
+    return await db.scalar(
+        select(M.title).where(M.marketplace == MARKETPLACE, M.country == COUNTRY, M.captured_on >= since,
+                              or_(M.product_id == fsn, M.url.like(f"%pid={fsn}%")))
+        .order_by(M.captured_on.desc()).limit(1))
