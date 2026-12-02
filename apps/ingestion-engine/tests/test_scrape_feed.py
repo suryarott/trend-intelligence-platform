@@ -119,6 +119,18 @@ def test_a_complete_day_is_routed_by_kind(feed):
     flipkart = sf.search_row(rec("search", "marketplace", "product", "flipkart.com:KTAG1", "in:kurta", "Cotton kurta", rank=1,
                                  price=499, list_price=999, currency="INR"))
     assert (flipkart["price"], flipkart["mrp"]) == (499, 999)
+    assert flipkart["product_id"] == "KTAG1"  # a link without pid= keeps the scraper's id
+
+
+def test_flipkart_search_rows_are_keyed_by_fsn():
+    r = rec("search", "marketplace", "product", "flipkart.com:/cotton-kurta/p/itm0a1b2c3d4e5f6", "in:kurta", "Cotton kurta", rank=3,
+            price=499, currency="INR")
+    r["url"] = "https://www.flipkart.com/cotton-kurta/p/itm0a1b2c3d4e5f6?pid=KTAGZ7YQH8XJ2MPA&lid=LSTKTAGZ7YQH8XJ2MPAABC&marketplace=FLIPKART"
+    assert sf.search_row(r)["product_id"] == "KTAGZ7YQH8XJ2MPA"
+    other = rec("search", "marketplace", "product", "ajio.com:/p/pid=KTAGZ7YQH8XJ2MPA", "in:kurta", "Kurta", rank=1, price=1, currency="INR")
+    other["url"] = "https://www.ajio.com/p/x?pid=KTAGZ7YQH8XJ2MPA"
+    assert sf.search_row(other)["product_id"] == "/p/pid=KTAGZ7YQH8XJ2MPA"  # only Flipkart links are read for an FSN
+    assert sf.flipkart_fsn("https://www.flipkart.com/x/p/itm1?pid=short&lid=1") is None
 
 
 def test_search_signals_read_as_one_site_and_keyword():
