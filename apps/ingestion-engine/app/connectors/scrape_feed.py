@@ -55,6 +55,7 @@ STORES = "stores"
 SEARCH = "search"
 AMAZON_PRODUCTS = "amazon_products"
 META_ADS = "meta_ads"
+SEARCH_BADGES = (("best_seller", "Best Seller"), ("amazon_choice", "Amazon's Choice"))  # never "Sponsored": ad_pressure.py reads that label
 
 
 def staged_source(scraper_source: str) -> str:
@@ -178,8 +179,9 @@ def search_row(rec: dict) -> dict | None:
     """A `search` result (one product on one site's results for a keyword; the scraper's adapters/search.py to_record) as a
     marketplace_listing_snapshots row, or None without a price. entity_id is `<site>:<id>`; the marketplace is the site's name
     (amazon.com and amazon.in are both `amazon`, told apart by country). An id longer than the column keeps a stable hash. `mrp` is
-    the scraper's `list_price` (the struck-out MRP or "was" price, from 2026-12-01), null when the result showed none."""
-    m = rec["metrics"]
+    the scraper's `list_price` (the struck-out MRP or "was" price, from 2026-12-01), null when the result showed none. An Amazon result's
+    image and its Best Seller / Amazon's Choice labels (feed v5 attributes) are kept; other sites send none."""
+    m, a = rec["metrics"], rec.get("attributes") or {}
     site, _, product_id = rec["entity_id"].partition(":")
     if m.get("price") is None or not m.get("currency") or not product_id or not m.get("rank"):
         return None
@@ -189,7 +191,8 @@ def search_row(rec: dict) -> dict | None:
             "page_type": "search", "query": (rec["query"] or "").partition(":")[2][:200], "city": "", "pincode": None, "rank": m["rank"],
             "product_id": product_id, "title": rec["title_or_snippet"][:300], "brand": None, "price": m["price"], "mrp": m.get("list_price"),
             "currency": m["currency"], "rating": m.get("rating"), "rating_count": m.get("review_count"), "in_stock": m.get("in_stock"),
-            "badges": [], "seller": None, "url": rec["url"], "image_url": None, "source": "scraper"}
+            "badges": [label for key, label in SEARCH_BADGES if a.get(key)], "seller": None, "url": rec["url"],
+            "image_url": image_link(a.get("image_url")), "source": "scraper"}
 
 
 def _amazon_asin(rec: dict) -> str | None:

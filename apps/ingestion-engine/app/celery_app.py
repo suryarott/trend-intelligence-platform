@@ -64,8 +64,9 @@ celery_app.conf.beat_schedule = {
     # Flipkart category listings (app/connectors/flipkart.py): daily at 04:15 UTC (09:45 IST), only categories read 6+ days ago, so each about
     # weekly. India only; off unless FLIPKART_COLLECTOR_ENABLED, and the Admin switch `flipkart` is seeded OFF (migration 0095).
     "run-flipkart-listings": {"task": "app.tasks.run_flipkart_listings", "schedule": crontab(minute=15, hour=4)},
-    # The product scraper's daily feed (app/connectors/scrape_feed.py): daily at 11:00 UTC. The scraper crawls at 03:00 and runs its adapters
-    # at 04:30 New York time (08:00-09:30 UTC), so the day's _SUCCESS files are there by then; the last 3 days are re-read in case one was late.
+    # The product scraper's daily feed (app/connectors/scrape_feed.py): every 3 hours from 11:00 UTC. The scraper runs its adapters one after
+    # another from 04:30 New York time (09:30 UTC); the slow ones (Best Sellers product pages, search) publish hours later, so one read at 11:00
+    # left them for the next day. Re-reading is idempotent (rows are unique per capture) and costs only S3 GETs of the last 3 days.
     # Off unless SCRAPE_FEED_ENABLED; the Admin switch `scrape_feed` is seeded OFF (migration 0096).
-    "run-scrape-feed": {"task": "app.tasks.run_scrape_feed", "schedule": crontab(minute=0, hour=11)},
+    "run-scrape-feed": {"task": "app.tasks.run_scrape_feed", "schedule": crontab(minute=0, hour="2,5,8,11,14,17,20,23")},
 }
