@@ -31,6 +31,7 @@ SOURCE_SCRAPE_YOUTUBE_SEARCH = "scrape_youtube_search"  # this week's YouTube up
 SOURCE_SCRAPE_PINTEREST_TRENDS = "scrape_pinterest_trends"  # Pinterest's top trending searches
 SOURCE_SCRAPE_SEARCH = "scrape_search"  # the day's keywords on the top shopping sites of each market (migration 0100)
 SOURCE_SCRAPE_AMAZON_PRODUCTS = "scrape_amazon_products"  # product pages of the Best Sellers' top 10 (migration 0106): BSR, bought
+SOURCE_SCRAPE_META_ADS = "scrape_meta_ads"  # active Meta ads per keyword (migration 0107): fills meta_ad_counts, not raw signals
 SOURCE_PINTEREST = "pinterest"  # family label only (no collector has this name)
 
 # Collectors removed 2026-10-03 (migrations 0043, 0044): reddit (official
@@ -58,6 +59,7 @@ ENGINE_SOURCES = (
     SOURCE_SCRAPE_PINTEREST_TRENDS,
     SOURCE_SCRAPE_SEARCH,
     SOURCE_SCRAPE_AMAZON_PRODUCTS,
+    SOURCE_SCRAPE_META_ADS,
 )
 
 # Connectors can observe the SAME underlying platform through different

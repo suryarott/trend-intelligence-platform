@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { AlertCircle, MessageSquare, Send, Trash2 } from "lucide-react";
 import { GlassCard } from "@/components/GlassCard";
+import { MARKET } from "@/lib/market";
 import {
   ApiError,
   DeliveryOutcome,
@@ -17,10 +18,11 @@ import {
 export const KIND_LABEL: Record<DigestDestinationKind, string> = { slack: "Slack", whatsapp: "WhatsApp" };
 const PLACEHOLDER: Record<DigestDestinationKind, string> = {
   slack: "https://hooks.slack.com/services/…",
-  whatsapp: "+91 98765 43210",
+  whatsapp: MARKET.code === "IN" ? "+91 98765 43210" : "+1 415 555 0123",
 };
 const SLACK_HELP_URL = "https://api.slack.com/messaging/webhooks";
 const EDITOR_ROLES = ["client_admin", "client_manager"];
+const KINDS: DigestDestinationKind[] = ["slack", "whatsapp"];
 
 function errorText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
@@ -59,7 +61,7 @@ function AddForm({ kind, busy, onAdd }: { kind: DigestDestinationKind; busy: boo
 }
 
 /** Where the weekly brief goes besides email: Slack channels everywhere, WhatsApp numbers where the market uses it (India). */
-export function DigestDestinations({ token, role, showWhatsApp }: { token: string; role: string; showWhatsApp: boolean }) {
+export function DigestDestinations({ token, role }: { token: string; role: string }) {
   const canEdit = EDITOR_ROLES.includes(role);
   const [items, setItems] = useState<DigestDestination[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -119,7 +121,6 @@ export function DigestDestinations({ token, role, showWhatsApp }: { token: strin
     }
   };
 
-  const kinds: DigestDestinationKind[] = showWhatsApp ? ["slack", "whatsapp"] : ["slack"];
   return (
     <GlassCard className="p-6 space-y-4" aria-label="Also send the brief to">
       <div className="flex items-center gap-2 text-sm font-semibold text-white">
@@ -169,7 +170,7 @@ export function DigestDestinations({ token, role, showWhatsApp }: { token: strin
       )}
       {items && items.length === 0 && <p className="text-xs text-white/40">Only email for now.</p>}
 
-      {canEdit && kinds.map((k) => <AddForm key={k} kind={k} busy={busy !== null} onAdd={add} />)}
+      {canEdit && KINDS.map((k) => <AddForm key={k} kind={k} busy={busy !== null} onAdd={add} />)}
     </GlassCard>
   );
 }

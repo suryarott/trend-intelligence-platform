@@ -33,8 +33,8 @@ make() {  # make APP KEY=VALUE...
 }
 
 make api MARKET=IN COMPETITOR_PRICING_MARKETS=IN WEB_APP_URL="$WEB_URL"
-# Firecrawl stays off in India until the owner approves Indian stores: it shares the US account's credits. The US Best Sellers charts are
-# amazon.com only. Flipkart category listings and creator tracking (the 26 approved YouTube wholesale channels) are on.
-make ingestion-engine MARKET=IN INGESTION_QUERY_CATEGORIES=india_generic FLIPKART_COLLECTOR_ENABLED=true FIRECRAWL_CONNECTOR_ENABLED=false \
+# The ingestion engine uses Firecrawl only as Flipkart's fallback for a refused page, and only when FIRECRAWL_API_KEY is set (it shares
+# the US account's credits). The Apify Best Sellers charts are amazon.com only; India's charts come from the product scraper. Flipkart category listings and creator tracking (the 26 approved YouTube wholesale channels) are on.
+make ingestion-engine MARKET=IN INGESTION_QUERY_CATEGORIES=india_generic FLIPKART_COLLECTOR_ENABLED=true \
   AMAZON_BESTSELLERS_ENABLED=false CREATOR_TRACKING_ENABLED=true
 make forecasting-engine MARKET=IN

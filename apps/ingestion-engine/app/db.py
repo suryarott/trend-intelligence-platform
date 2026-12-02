@@ -254,6 +254,16 @@ meta_ad_searches = Table(
     Column("reported_total", Integer, nullable=True),
     Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
 )
+# SELECT, INSERT (migration 0107) — the product scraper's free count of active Meta ads per keyword, country and day (scrape_feed.py).
+meta_ad_counts = Table(
+    "meta_ad_counts",
+    metadata,
+    Column("captured_on", Date, primary_key=True),
+    Column("country", String(2), primary_key=True),
+    Column("phrase", String, primary_key=True),
+    Column("ad_count", Integer, nullable=False),
+    Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
+)
 # INSERT-only (migration 0104) — the active ads of each Meta Ad Library search: advertiser and start day, never the ad's text or media.
 meta_ad_snapshots = Table(
     "meta_ad_snapshots",
@@ -557,6 +567,26 @@ async def insert_meta_ad_searches(rows: list[dict]) -> int:
 
 async def insert_meta_ads(rows: list[dict]) -> int:
     return await _insert_snapshot_rows(meta_ad_snapshots, rows, ["captured_on", "country", "phrase", "ad_id"])
+
+
+async def insert_meta_ad_counts(rows: list[dict]) -> int:
+    """rows from connectors/scrape_feed.meta_ad_count_row. Idempotent per (day, country, phrase)."""
+    return await _insert_snapshot_rows(meta_ad_counts, rows, ["captured_on", "country", "phrase"])
+
+
+async def phrases_without_meta_ads(phrases: list[str], country: str, since: date) -> set[str]:
+    """The phrases whose newest scraper count in `country` since `since` is 0 active ads: no brands to list, so no paid search."""
+    if not phrases:
+        return set()
+    t = meta_ad_counts.c
+    async with session() as db:
+        rows = await db.execute(
+            select(t.phrase, t.ad_count).distinct(t.phrase)
+            .where(t.phrase.in_([p.lower() for p in phrases]), t.country == country, t.captured_on >= since)
+            .order_by(t.phrase, t.captured_on.desc())
+        )
+        zero = {phrase for phrase, count in rows if count == 0}
+    return {p for p in phrases if p.lower() in zero}
 
 
 async def meta_ad_search_dates(phrases: list[str], country: str) -> dict[str, date]:

@@ -84,7 +84,7 @@ def test_a_complete_day_is_routed_by_kind(feed):
     _, staged, snaps = feed
     summary = asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES)))
     assert summary["days"] == {f"amazon_charts/{DAY}": "ok", f"amazon_products/{DAY}": "not_complete", f"youtube_search/{DAY}": "ok",
-                               f"pinterest_trends/{DAY}": "not_complete", f"search/{DAY}": "ok", f"signals/{DAY}": "ok",
+                               f"pinterest_trends/{DAY}": "not_complete", f"search/{DAY}": "ok", f"meta_ads/{DAY}": "not_complete", f"signals/{DAY}": "ok",
                                f"stores/{DAY}": "not_complete"}  # in the default sources: no store day was written here
     by_id = {r["external_id"]: r for r in staged}
     post = by_id["post:vid00000001"]  # a post is one mention, whatever day it is seen
@@ -183,6 +183,10 @@ def test_amazon_search_results_fill_the_tables_dataforseo_fills(tmp_path, monkey
     assert minimalist["best_seller"] and minimalist["image_url"] is None and minimalist["special_offers"] == []
     assert [(r["asin"], r["page_rank"], r["phrase"]) for r in written["sponsored"]] == [("B000LQUA6M", 1, "face wash"),
                                                                                      ("B0GYCT961V", 2, "face wash")]
+    snaps = {r["product_id"]: r for r in written["snaps"]}  # the search rows keep the Amazon image and labels, never a "Sponsored" one
+    assert (snaps["B0GYCT961V"]["image_url"], snaps["B0GYCT961V"]["badges"]) == ("https://m.media-amazon.com/images/I/x.jpg", ["Amazon's Choice"])
+    assert (snaps["B096PJMGPL"]["image_url"], snaps["B096PJMGPL"]["badges"]) == (None, ["Best Seller"])
+    assert snaps["B000LQUA6M"]["badges"] == []
 
     for rows in written.values():
         rows.clear()
@@ -341,10 +345,12 @@ def test_the_task_does_nothing_while_off_or_switched_off(monkeypatch):
     assert asyncio.run(tasks._run_scrape_feed()) == {"skipped_disabled": True}
 
 
-def test_the_reader_runs_daily_at_11_utc():
+def test_the_reader_runs_every_3_hours_from_11_utc():
+    """The scraper's adapters start 09:30 UTC and run one after another; a source that publishes after 11:00 is read the same day."""
     from app.celery_app import celery_app
     s = celery_app.conf.beat_schedule["run-scrape-feed"]
-    assert s["task"] == "app.tasks.run_scrape_feed" and sorted(s["schedule"].hour) == [11] and sorted(s["schedule"].minute) == [0]
+    assert s["task"] == "app.tasks.run_scrape_feed" and sorted(s["schedule"].hour) == [2, 5, 8, 11, 14, 17, 20, 23]
+    assert sorted(s["schedule"].minute) == [0]
 
 
 def product_rec(asin, market="in", **attrs):
@@ -384,3 +390,43 @@ def test_best_seller_product_pages_fill_their_snapshot_table(tmp_path, monkeypat
     written.clear()
     asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES) - {"scrape_amazon_products"}))
     assert written == []
+
+
+def meta_rec(keyword, count, market="us"):
+    return {**rec("meta_ads", "social", "search_term", keyword.lower(), f"{market}:{keyword}", keyword, ad_count=count),
+            "schema_version": 6, "market": market}
+
+
+def test_meta_ad_counts_fill_their_table_for_this_market_only(tmp_path, monkeypatch):
+    """Feed v6 `meta_ads` records land in meta_ad_counts (phrase lower case); a missing or negative count is skipped; the admin's
+    scrape_meta_ads switch stops them; nothing goes to staged signals."""
+    write_day(tmp_path, "meta_ads", [meta_rec("Air Fryer", 87), meta_rec("Yoga Mat", 0), meta_rec("saree", 31, market="in"),
+                                     meta_rec("bad", -1), meta_rec("none", None)])
+    monkeypatch.setattr(settings, "scrape_feed_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "scrape_feed_lookback_days", 1)
+    monkeypatch.setattr(settings, "scrape_feed_sources", "meta_ads")
+    monkeypatch.setattr(settings, "market", "US")
+    written, staged = [], []
+
+    async def insert(rows):
+        written.extend(rows)
+        return len(rows)
+
+    async def stage(rows):
+        staged.extend(rows)
+        return len(rows)
+    monkeypatch.setattr(db, "insert_meta_ad_counts", insert)
+    monkeypatch.setattr(db, "insert_raw_signals", stage)
+
+    summary = asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES)))
+    assert summary["meta_ad_counts"] == 2 and summary["skipped_rows"] == 2 and summary["other_market"] == 1 and staged == []
+    assert written == [{"captured_on": date(2026, 11, 2), "country": "US", "phrase": "air fryer", "ad_count": 87},
+                       {"captured_on": date(2026, 11, 2), "country": "US", "phrase": "yoga mat", "ad_count": 0}]
+    written.clear()
+    asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES) - {"scrape_meta_ads"}))
+    assert written == []
+
+
+def test_meta_ads_is_read_by_default():
+    from app.config import Settings
+    assert "meta_ads" in Settings.model_fields["scrape_feed_sources"].default.split(",")

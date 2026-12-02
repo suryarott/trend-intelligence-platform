@@ -9,6 +9,9 @@ migration 0104).
 Both markets: each server searches its own country (US or IN) and reads only that country's rows. One search reads one page of active
 ads ordered by reach (about 30), so the counts describe the biggest advertisers, not every one; `reported_total` is the Library's own count
 of matching ads when it gives one. Shown beside the upside score, never part of it (the same rule as app/ad_pressure.py).
+
+  active_ads       the product scraper's free count of active ads for the phrase (meta_ad_counts, migration 0107), newest in the window.
+                   A phrase the scraper counted but the paid search has not read yet comes back with brands_searched False and no brands.
 """
 
 from __future__ import annotations
@@ -41,6 +44,9 @@ class MetaAds(BaseModel):
     advertisers: int
     new_advertisers: int
     top: list[MetaBrand]
+    brands_searched: bool = True  # False: only the scraper's count is known, the brand search has not run for this phrase yet
+    active_ads: int | None = None  # the scraper's count of active ads in the country (newest in the window)
+    active_ads_on: date | None = None
 
 
 def library_url(country: str, page_id: str | None) -> str | None:
@@ -82,10 +88,40 @@ _NEWEST = text(
 ).bindparams(bindparam("phrases", type_=ARRAY(String)))
 
 
+# Per phrase (lower case, as the scraper searched it): its newest count of active ads in the country since `since`.
+_COUNTS = text(
+    """
+    SELECT DISTINCT ON (phrase) phrase, captured_on, ad_count FROM meta_ad_counts
+    WHERE country = :country AND phrase = ANY(:phrases) AND captured_on >= :since
+    ORDER BY phrase, captured_on DESC
+    """
+).bindparams(bindparam("phrases", type_=ARRAY(String)))
+
+
+def with_count(found: MetaAds | None, phrase: str, country: str, count: tuple[date, int] | None) -> MetaAds | None:
+    """The brand search's MetaAds with the scraper's count added; a count alone gives a MetaAds with no brands searched."""
+    if count is None:
+        return found
+    day, ads = count
+    if found is None:
+        return MetaAds(phrase=phrase, country=country, captured_on=day, ads=0, reported_total=None, advertisers=0, new_advertisers=0, top=[],
+                       brands_searched=False, active_ads=ads, active_ads_on=day)
+    return found.model_copy(update={"active_ads": ads, "active_ads_on": day})
+
+
 async def meta_ads(db, phrases: set[str], country: str, since: date) -> dict[str, MetaAds]:
-    """MetaAds for each phrase searched in `country` since `since`; a phrase never searched there is left out."""
+    """MetaAds for each phrase searched or counted in `country` since `since`; a phrase neither searched nor counted there is left out."""
     if not phrases:
         return {}
+    found = await _searched(db, phrases, country, since)
+    counts = {p: (day, n) for p, day, n in (await db.execute(_COUNTS, {"phrases": sorted({p.lower() for p in phrases}), "country": country,
+                                                                       "since": since})).all()}
+    out = {p: with_count(found.get(p), p, country, counts.get(p.lower())) for p in phrases}
+    return {p: m for p, m in out.items() if m is not None}
+
+
+async def _searched(db, phrases: set[str], country: str, since: date) -> dict[str, MetaAds]:
+    """MetaAds from the paid brand search for each phrase searched in `country` since `since`."""
     searches: dict[str, tuple[date, int | None]] = {}
     ads: dict[str, list] = defaultdict(list)
     for phrase, day, total, page_id, name, started in (await db.execute(_NEWEST, {"phrases": sorted(phrases), "country": country, "since": since})).all():

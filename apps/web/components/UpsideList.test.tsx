@@ -73,6 +73,13 @@ describe("meta ads", () => {
     expect(metaAdsLine(undefined)).toBeNull();
   });
 
+  it("adds our scraper's free count of active ads, and shows the count alone before the brand search has run", () => {
+    expect(metaAdsLine({ ...meta, active_ads: 1240, active_ads_on: "2026-11-25" })).toBe("Meta ads: 12 brands advertising “slow feeder bowl” on Facebook and Instagram, 3 new this week, 1,240 active ads in all (searched 2026-11-24, not in the score)");
+    const countOnly = { ...meta, ads: 0, reported_total: null, advertisers: 0, new_advertisers: 0, top: [], brands_searched: false, active_ads: 1, active_ads_on: "2026-11-25" };
+    expect(metaAdsLine(countOnly)).toBe("Meta ads: 1 active ad for “slow feeder bowl” on Facebook and Instagram (counted 2026-11-25, not in the score)");
+    expect(metaAdsLine({ ...countOnly, active_ads: null })).toBeNull();
+  });
+
   it("links the top brands to Meta's Ad Library", () => {
     const { container } = render(<MetaAdsNote ads={meta} />);
     const link = container.querySelector("a");

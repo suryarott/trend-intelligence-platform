@@ -147,6 +147,24 @@ def test_meta_ad_searches_and_ads_are_stored_once_per_capture_and_the_newest_sea
         _admin("DELETE FROM meta_ad_searches WHERE phrase = $1", phrase)
 
 
+def test_scraper_meta_ad_counts_are_stored_once_and_a_newest_zero_marks_a_phrase_with_no_ads():
+    from datetime import date, timedelta
+
+    phrase = f"Desk Lamp {uuid.uuid4().hex[:6]}"
+    today = date.today()
+    count = lambda day, country, n: {"captured_on": day, "country": country, "phrase": phrase.lower(), "ad_count": n}  # noqa: E731
+    try:
+        assert asyncio.run(db.insert_meta_ad_counts([count(today - timedelta(days=2), "US", 40), count(today, "US", 0),
+                                                     count(today, "IN", 12)])) == 3
+        assert asyncio.run(db.insert_meta_ad_counts([count(today, "US", 0)])) == 0  # a re-read adds nothing
+        since = today - timedelta(days=6)
+        assert asyncio.run(db.phrases_without_meta_ads([phrase, "never counted"], "US", since)) == {phrase}  # matched case-blind
+        assert asyncio.run(db.phrases_without_meta_ads([phrase], "IN", since)) == set()
+        assert asyncio.run(db.phrases_without_meta_ads([phrase], "US", today + timedelta(days=1))) == set()  # too old to trust
+    finally:
+        _admin("DELETE FROM meta_ad_counts WHERE phrase = $1", phrase.lower())
+
+
 def test_amazons_related_searches_are_stored_once_per_day_phrase_and_search():
     """amazon_related_searches has no id column: the insert asked for one and failed every Amazon snapshot run (2026-11-09 to 11-20)."""
     from datetime import date

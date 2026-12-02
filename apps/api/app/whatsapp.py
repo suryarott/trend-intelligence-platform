@@ -33,7 +33,7 @@ def normalize_phone(raw: str) -> str:
     """"+91 98765-43210" -> "+919876543210". Raises ValueError unless the result is an international (E.164) number."""
     phone = re.sub(r"[\s\-().]", "", raw or "")
     if not _E164.match(phone):
-        raise ValueError("Enter the number with its country code, for example +91 98765 43210.")
+        raise ValueError("Enter the number with its country code, for example +1 415 555 0123 or +91 98765 43210.")
     return phone
 
 

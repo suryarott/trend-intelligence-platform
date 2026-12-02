@@ -323,3 +323,68 @@ async def test_a_failed_stock_sync_is_recorded_not_raised(admin_conn, make_org):
 
 async def test_an_organization_with_no_store_is_skipped(make_org):
     assert await shopify_sync.sync_inventory(await make_org()) == {"no_connection": True}
+
+
+def _webhook_headers(body: bytes, shop: str) -> dict:
+    signature = base64.b64encode(hmac.new(SECRET.encode(), body, hashlib.sha256).digest()).decode()
+    return {"X-Shopify-Hmac-Sha256": signature, "X-Shopify-Shop-Domain": shop, "Content-Type": "application/json"}
+
+
+async def _connected_store(admin_conn, org_id) -> str:
+    shop = f"t{uuid.uuid4().hex[:10]}.myshopify.com"
+    await admin_conn.execute(
+        "INSERT INTO shopify_connections (organization_id, shop_domain, access_token_encrypted) VALUES ($1, $2, $3)",
+        org_id, shop, encrypt("tok"))
+    return shop
+
+
+@pytest.mark.parametrize("path", ["app-uninstalled", "customers-data-request", "customers-redact", "shop-redact"])
+async def test_a_webhook_without_a_valid_signature_is_refused(asgi_app, path):
+    body = b'{"shop_domain":"my-store.myshopify.com"}'
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        unsigned = await client.post(f"/integrations/shopify/webhooks/{path}", content=body)
+        forged = await client.post(f"/integrations/shopify/webhooks/{path}", content=body,
+                                   headers={**_webhook_headers(body, "my-store.myshopify.com"), "X-Shopify-Hmac-Sha256": "AAAA"})
+    assert unsigned.status_code == 401 and forged.status_code == 401
+
+
+@pytest.mark.parametrize("path", ["customers-data-request", "customers-redact"])
+async def test_the_customer_privacy_webhooks_say_no_customer_data_is_stored(asgi_app, path):
+    body = b'{"shop_domain":"my-store.myshopify.com","customer":{"id":1}}'
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        reply = await client.post(f"/integrations/shopify/webhooks/{path}", content=body, headers=_webhook_headers(body, "my-store.myshopify.com"))
+    assert reply.status_code == 200 and reply.json() == {"ok": True, "customer_data_stored": False}
+
+
+async def test_an_uninstall_marks_the_connection_revoked(admin_conn, make_org, asgi_app):
+    org_id = await make_org()
+    shop = await _connected_store(admin_conn, org_id)
+    body = json.dumps({"myshopify_domain": shop}).encode()
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+            reply = await client.post("/integrations/shopify/webhooks/app-uninstalled", content=body, headers=_webhook_headers(body, shop))
+        assert reply.status_code == 200
+        row = await admin_conn.fetchrow("SELECT status, last_error FROM shopify_connections WHERE organization_id = $1", org_id)
+        assert row["status"] == "revoked" and "uninstalled" in row["last_error"]
+    finally:
+        await admin_conn.execute("DELETE FROM shopify_connections WHERE organization_id = $1", org_id)
+
+
+async def test_a_shop_redact_erases_the_connection_and_only_the_shopify_sales(admin_conn, make_org, asgi_app):
+    org_id = await make_org()
+    shop = await _connected_store(admin_conn, org_id)
+    for source in ("shopify", "csv_upload"):
+        await admin_conn.execute(
+            "INSERT INTO sales_history (organization_id, sku, sale_date, units_sold, source, external_id) VALUES ($1, 'S', '2026-11-01', 2, $2, $3)",
+            org_id, source, f"{source}-1")
+    body = json.dumps({"shop_domain": shop}).encode()
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+            reply = await client.post("/integrations/shopify/webhooks/shop-redact", content=body, headers=_webhook_headers(body, shop))
+        assert reply.status_code == 200
+        assert await admin_conn.fetchval("SELECT count(*) FROM shopify_connections WHERE organization_id = $1", org_id) == 0
+        left = await admin_conn.fetch("SELECT source FROM sales_history WHERE organization_id = $1", org_id)
+        assert [r["source"] for r in left] == ["csv_upload"]
+    finally:
+        await admin_conn.execute("DELETE FROM sales_history WHERE organization_id = $1", org_id)
+        await admin_conn.execute("DELETE FROM shopify_connections WHERE organization_id = $1", org_id)

@@ -16,3 +16,8 @@ def test_collector_cadence():
     assert _when("run-news") == ([0, 6, 12, 18], [40])  # free RSS, 8 requests a run
     assert _when("run-social-counters") == ([14], [0])  # daily, but it counts only the hashtags that are due (about weekly each)
     assert celery_app.conf.beat_schedule["run-social-counters"]["schedule"].day_of_week == set(range(7))
+
+
+def test_the_paid_apify_best_sellers_read_is_not_scheduled():
+    """The scraper's free daily charts (both markets) replaced it: apps/api app/bestsellers.py reads them first."""
+    assert "run-amazon-bestsellers" not in celery_app.conf.beat_schedule
