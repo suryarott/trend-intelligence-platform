@@ -20,7 +20,6 @@ import {
 } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
 import { formatRelativeTime } from "@/lib/utils";
-import { MARKET } from "@/lib/market";
 
 const DAY_LABELS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -277,7 +276,7 @@ export default function ReportsPage() {
               </form>
             </GlassCard>
 
-            {session && <DigestDestinations token={session.accessToken} role={session.role} showWhatsApp={MARKET.code === "IN"} />}
+            {session && <DigestDestinations token={session.accessToken} role={session.role} />}
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {/* Reports List */}

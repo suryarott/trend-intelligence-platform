@@ -1130,27 +1130,6 @@ export function getPilotActivity(token: string, days = 14) {
   return request<AdminPilotActivity>(`/admin/pilot-metrics/activity?days=${days}`, { token });
 }
 
-// --- manual opportunity search ------------------------------------------------------
-
-export interface ExploreResult {
-  trend_id: string;
-  name: string;
-  lifecycle_stage: string | null;
-  category: string[] | null;
-  signal_count: number;
-  source_count: number;
-  total_engagement: number;
-  opportunity_id: string | null;
-  action: "ACT_NOW" | "TEST" | "MARKET" | "MONITOR" | "IGNORE" | null;
-  opportunity: number | null;
-  opportunity_status: string | null;
-  closest_products: { product_id: string; name: string; sku: string | null; similarity: number; mapped: boolean }[];
-}
-
-export function exploreOpportunities(token: string, q: string) {
-  return request<ExploreResult[]>(`/opportunities/explore${query({ q })}`, { token });
-}
-
 // --- product enrichment (Google Shopping via DataForSEO Merchant API) ---------------
 
 export interface EnrichmentCandidate {

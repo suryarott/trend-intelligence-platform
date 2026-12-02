@@ -22,21 +22,18 @@ afterEach(() => {
 });
 
 describe("DigestDestinations", () => {
-  it("offers WhatsApp only where the market uses it", async () => {
+  it("offers Slack and WhatsApp in every market", async () => {
     list.mockResolvedValue([]);
-    render(<DigestDestinations token="t" role="client_admin" showWhatsApp={false} />);
+    render(<DigestDestinations token="t" role="client_admin" />);
     expect(await screen.findByText("Only email for now.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Add Slack" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Add WhatsApp" })).toBeNull();
-    cleanup();
-    render(<DigestDestinations token="t" role="client_admin" showWhatsApp />);
-    expect(await screen.findByRole("button", { name: "Add WhatsApp" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add WhatsApp" })).toBeTruthy();
   });
 
   it("adds a Slack webhook and shows only its masked hint", async () => {
     list.mockResolvedValue([]);
     add.mockResolvedValue(slack);
-    render(<DigestDestinations token="t" role="client_admin" showWhatsApp={false} />);
+    render(<DigestDestinations token="t" role="client_admin" />);
     fireEvent.change(await screen.findByLabelText("Slack incoming webhook"), { target: { value: " https://hooks.slack.com/services/T/B/abcdWXYZ " } });
     fireEvent.click(screen.getByRole("button", { name: "Add Slack" }));
     await waitFor(() => expect(add).toHaveBeenCalledWith("t", { kind: "slack", target: "https://hooks.slack.com/services/T/B/abcdWXYZ" }));
@@ -47,7 +44,7 @@ describe("DigestDestinations", () => {
   it("shows the server's reason when a number is refused and keeps what was typed", async () => {
     list.mockResolvedValue([]);
     add.mockRejectedValue(new ApiError(422, "Enter the number with its country code, for example +91 98765 43210."));
-    render(<DigestDestinations token="t" role="client_admin" showWhatsApp />);
+    render(<DigestDestinations token="t" role="client_admin" />);
     fireEvent.change(await screen.findByLabelText(/WhatsApp number/), { target: { value: "98765 43210" } });
     fireEvent.click(screen.getByRole("button", { name: "Add WhatsApp" }));
     expect((await screen.findByRole("alert")).textContent).toContain("country code");
@@ -58,7 +55,7 @@ describe("DigestDestinations", () => {
     list.mockResolvedValue([slack]);
     sendTest.mockResolvedValue({ kind: "slack", hint: slack.hint, status: "failed", error: "Slack 404: no_service" });
     remove.mockResolvedValue(undefined);
-    render(<DigestDestinations token="t" role="client_admin" showWhatsApp={false} />);
+    render(<DigestDestinations token="t" role="client_admin" />);
     fireEvent.click(await screen.findByRole("button", { name: "Send test" }));
     expect(await screen.findByText("Test failed: Slack 404: no_service")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: `Remove Slack ${slack.hint}` }));
@@ -68,7 +65,7 @@ describe("DigestDestinations", () => {
 
   it("lets a viewer see the destinations but not change them", async () => {
     list.mockResolvedValue([slack]);
-    render(<DigestDestinations token="t" role="viewer" showWhatsApp />);
+    render(<DigestDestinations token="t" role="viewer" />);
     expect(await screen.findByText(slack.hint)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Send test" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Add / })).toBeNull();
