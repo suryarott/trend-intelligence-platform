@@ -3,7 +3,7 @@ two equal parts, sales speed and virality, each a percentile, each shown with wh
 shown beside the score but are not part of it (owner, 2026-10-14).
 
   sales speed  Amazon's rounded "bought in the past month", its change since a snapshot 5+ days older, reviews gained a day, and the
-               product's Best Sellers chart rank and how many places it climbed (amazon_listing_snapshots, amazon_bestseller_snapshots)
+               product's Best Sellers chart rank and how many places it climbed (amazon_listing_snapshots; the charts from app/bestsellers.py, both markets)
   virality     the trend-strength formula for the product's phrase (app/phrase_virality.py, stored daily in phrase_virality):
                velocity 30%, persistence 20%, source confirmation 20%, commercial intent 15%, novelty 10%, volatility -15%. It is a
                0-100 score on its own, not a rank. Hashtag growth, video views a day and tracked creators' posts are shown beside it as
