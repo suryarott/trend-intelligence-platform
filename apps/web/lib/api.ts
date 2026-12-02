@@ -2605,6 +2605,33 @@ export function getRankHistory(token: string, productId: string, phrase: string)
   return request<RankPoint[]>(`/rank-tracker/history${query({ product_id: productId, phrase })}`, { token });
 }
 
+/** India: one listing on the newest Flipkart search of a phrase (apps/api app/flipkart.py). No unit sales: a pace, not a sales figure. */
+export interface FlipkartVelocity {
+  fsn: string | null;
+  title: string;
+  url: string;
+  rank: number;
+  rank_before: number | null;
+  places_per_week: number | null;
+  rating_count: number | null;
+  ratings_per_day: number | null; // new ratings a day since the comparison read
+  price: number;
+  mrp: number | null;
+  discount_pct: number | null;
+  yours: boolean;
+}
+
+export interface PhraseVelocity {
+  phrase: string;
+  captured_on: string | null;
+  compared_on: string | null; // the newest read at least 7 days older; null until there is one
+  listings: FlipkartVelocity[];
+}
+
+export function getFlipkartVelocity(token: string, productId: string) {
+  return request<PhraseVelocity[]>(`/rank-tracker/flipkart-velocity${query({ product_id: productId })}`, { token });
+}
+
 export function trackPhrase(token: string, productId: string, phrase: string, tag?: string) {
   return request<{ id: string }>("/rank-tracker/keywords", { token, json: { product_id: productId, phrase, tag: tag || null } });
 }

@@ -7,6 +7,7 @@ import uuid
 from datetime import date, timedelta
 
 import pytest
+from fastapi import HTTPException
 
 from app import flipkart as fk
 from app.config import settings
@@ -88,3 +89,36 @@ async def test_the_us_tracker_reads_no_flipkart(kurta_shop, monkeypatch):
     monkeypatch.setattr(settings, "market", "US")
     out = await call(kurta_shop.org, rk.get_tracker)
     assert all(r.flipkart is None for p in out.products for r in p.phrases)
+
+
+# --- velocity -----------------------------------------------------------------------------------------------------------------------
+
+
+def test_velocity_is_ratings_a_day_and_places_a_week_never_a_sales_figure():
+    newest = [(2, FSN, "https://www.flipkart.com/x", "Mine", 499, 999, 1300), (1, "RIVALAAAABBBBCCC", "https://www.flipkart.com/x", "Rival", 450, None, 500),
+              (3, "/x/p/itm9", "https://www.flipkart.com/x/p/itm9?pid=NEWBAAAABBBBCCCC", "New", 300, 300, 10)]
+    older = [(9, "/m/p/itm1", f"https://www.flipkart.com/m/p/itm1?pid={FSN}", "Mine", 499, 999, 600),  # an older row: matched by pid=
+             (1, "RIVALAAAABBBBCCC", "https://www.flipkart.com/x", "Rival", 450, None, 520)]
+    rival, mine, new = fk.velocity_rows(newest, older, 7, FSN)
+    assert (rival.fsn, rival.rank) == ("RIVALAAAABBBBCCC", 1)
+    assert (mine.yours, mine.rank_before, mine.places_per_week, mine.ratings_per_day, mine.discount_pct) == (True, 9, 7.0, 100.0, 50)
+    assert (rival.places_per_week, rival.ratings_per_day, rival.discount_pct) == (0.0, None, None)  # the count went down: no pace
+    assert (new.rank_before, new.places_per_week, new.ratings_per_day, new.discount_pct) == (None, None, None, None)
+    alone = fk.velocity_rows(newest, [], None, FSN)
+    assert all(v.ratings_per_day is None and v.places_per_week is None for v in alone)
+    deep = [(i, f"P{i:015d}", "https://www.flipkart.com/x", "x", 1, None, 1) for i in range(1, 30)] + [(40, FSN, "https://www.flipkart.com/x", "Mine", 1, None, 1)]
+    out = fk.velocity_rows(deep, [], None, FSN)
+    assert len(out) == fk.VELOCITY_TOP + 1 and out[-1].yours  # my listing stays even below the top 20
+
+
+async def test_the_velocity_route_compares_with_a_read_a_week_older_on_india_only(kurta_shop, admin_conn, monkeypatch):
+    await admin_conn.execute("UPDATE marketplace_listing_snapshots SET rating_count = CASE WHEN captured_on = $2 THEN 140 ELSE 70 END"
+                             " WHERE query = $1 AND url LIKE $3", kurta_shop.phrase, TODAY, f"%pid={FSN}%")
+    (v,) = await call(kurta_shop.org, rk.flipkart_velocity, kurta_shop.pid)
+    assert (v.phrase, v.captured_on, v.compared_on) == (kurta_shop.phrase, TODAY, D7)
+    mine = next(x for x in v.listings if x.yours)
+    assert (mine.rank, mine.rank_before, mine.places_per_week, mine.ratings_per_day) == (4, 18, 14.0, 10.0)
+    monkeypatch.setattr(settings, "market", "US")
+    with pytest.raises(HTTPException) as e:
+        await call(kurta_shop.org, rk.flipkart_velocity, kurta_shop.pid)
+    assert e.value.status_code == 409

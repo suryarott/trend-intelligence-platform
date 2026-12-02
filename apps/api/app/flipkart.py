@@ -118,3 +118,82 @@ async def live_title(db, fsn: str | None, since: date) -> str | None:
         select(M.title).where(M.marketplace == MARKETPLACE, M.country == COUNTRY, M.captured_on >= since,
                               or_(M.product_id == fsn, M.url.like(f"%pid={fsn}%")))
         .order_by(M.captured_on.desc()).limit(1))
+
+
+# --- velocity: how fast the top Flipkart listings of a phrase gather ratings (app/routers/rank_tracker.py) ----------------------------
+
+VELOCITY_TOP = 20  # the listings of the newest read shown
+VELOCITY_MIN_DAYS = 7  # rating counts closer together than this are mostly rounding (the scraper's own review_velocity window)
+
+
+class Velocity(BaseModel):
+    """One listing on the newest Flipkart search of a phrase. Flipkart shows no unit sales: new ratings a day is a pace to compare listings
+    by (it lags sales, and some sellers push it), never a sales figure, and none is estimated."""
+    fsn: str | None
+    title: str
+    url: str
+    rank: int
+    rank_before: int | None  # its place on the comparison read; None when it was not in it
+    places_per_week: float | None  # places climbed, scaled to 7 days (negative = fell)
+    rating_count: int | None
+    ratings_per_day: float | None  # None when either count is missing or the count went down (Flipkart merges and removes ratings)
+    price: float
+    mrp: float | None
+    discount_pct: int | None
+    yours: bool = False
+
+
+class PhraseVelocity(BaseModel):
+    phrase: str
+    captured_on: date | None
+    compared_on: date | None  # the newest read at least VELOCITY_MIN_DAYS older; None until there is one
+    listings: list[Velocity]
+
+
+def listing_key(product_id: str, url: str | None) -> str:
+    """One listing across reads: its FSN, else the scraper's id (the link's path)."""
+    return row_fsn(product_id, url) or product_id
+
+
+def velocity_rows(newest: list, older: list, days_apart: int | None, fsn: str | None) -> list[Velocity]:
+    """`newest` / `older` = rows (rank, product_id, url, title, price, mrp, rating_count) of the newest read and the comparison read."""
+    before = {}
+    for rank, product_id, url, _, _, _, count in older:
+        before.setdefault(listing_key(product_id, url), (rank, count))
+    out, seen = [], set()
+    for rank, product_id, url, title, price, mrp, count in sorted(newest, key=lambda r: r[0]):
+        key = listing_key(product_id, url)
+        if key in seen:
+            continue
+        seen.add(key)
+        rank_before, count_before = before.get(key, (None, None))
+        climbed = rank_before - rank if rank_before is not None and days_apart else None
+        gained = count - count_before if count is not None and count_before is not None and count >= count_before else None
+        out.append(Velocity(
+            fsn=row_fsn(product_id, url), title=title, url=url, rank=rank, rank_before=rank_before,
+            places_per_week=round(climbed * 7 / days_apart, 1) if climbed is not None else None, rating_count=count,
+            ratings_per_day=round(gained / days_apart, 2) if gained is not None and days_apart else None,
+            price=float(price), mrp=float(mrp) if mrp is not None else None,
+            discount_pct=round((float(mrp) - float(price)) * 100 / float(mrp)) if mrp and float(mrp) > float(price) else None,
+            yours=fsn is not None and row_fsn(product_id, url) == fsn,
+        ))
+    return out[:VELOCITY_TOP] + [v for v in out[VELOCITY_TOP:] if v.yours]
+
+
+async def phrase_velocity(db, phrase: str, since: date, fsn: str | None) -> PhraseVelocity:
+    """The listings of the newest Flipkart search of `phrase` (read since `since`) with their pace against the newest read at least
+    VELOCITY_MIN_DAYS older. The client's own listing is marked, and kept even below the top VELOCITY_TOP."""
+    where = (M.marketplace == MARKETPLACE, M.country == COUNTRY, M.page_type == PAGE_TYPE, M.query == phrase)
+    days = (await db.execute(select(M.captured_on).where(*where, M.captured_on >= since).distinct()
+                             .order_by(M.captured_on.desc()))).scalars().all()
+    if not days:
+        return PhraseVelocity(phrase=phrase, captured_on=None, compared_on=None, listings=[])
+    newest = days[0]
+    compared_on = next((d for d in days if d <= newest - timedelta(days=VELOCITY_MIN_DAYS)), None)
+    cols = (M.rank, M.product_id, M.url, M.title, M.price, M.mrp, M.rating_count)
+
+    async def read(day):
+        return (await db.execute(select(*cols).where(*where, M.captured_on == day))).all() if day else []
+
+    rows = velocity_rows(await read(newest), await read(compared_on), (newest - compared_on).days if compared_on else None, fsn)
+    return PhraseVelocity(phrase=phrase, captured_on=newest, compared_on=compared_on, listings=rows)

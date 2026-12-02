@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { Download, LineChart, Loader2, Plus, X } from "lucide-react";
+import { FlipkartVelocity } from "@/components/FlipkartVelocity";
 import { GlassCard } from "@/components/GlassCard";
 import {
   addCompetitor, ApiError, CompetitorRank, downloadRankCsv, FlipkartRank, getRankEvents, getRankHistory, getRankTracker, ProductRanks, RankEvent, RankPoint,
@@ -340,6 +341,7 @@ export function RankTracker({ token }: { token: string }) {
             </p>
           </div>
           <Overview p={p} />
+          {IN && <FlipkartVelocity token={token} productId={p.product_id} />}
           <Competitors p={p} token={token} onChange={load} />
           <Rising items={data.rising?.[p.product_id] ?? []} onTrack={(phrase) => trackRising(p.product_id, phrase)} />
           <div className="mt-3 overflow-x-auto">
