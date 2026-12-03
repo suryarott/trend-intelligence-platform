@@ -26,6 +26,9 @@ from datetime import date, timedelta
 from pydantic import BaseModel
 from sqlalchemy import func, select
 
+from app import flipkart
+from app.config import settings
+from app.flipkart import FlipkartRank
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.models import AmazonListingSnapshot, AmazonSponsoredSnapshot, KeywordSearchVolume, Product, TrackedCompetitor, TrackedKeyword
@@ -180,6 +183,7 @@ class TrackedRank(BaseModel):
     sponsored_rank: int | None = None  # the client's own listing as an ad: its best place on the page
     competitors: list[CompetitorRank] = []
     above: list[Listing] = []  # the listings ranking above the client's own (the top ones when it is not found), to pick competitors from
+    flipkart: FlipkartRank | None = None  # India: the client's Flipkart listing under the same phrase (app/flipkart.py)
 
 
 class ProductRanks(BaseModel):
@@ -193,6 +197,7 @@ class ProductRanks(BaseModel):
     top10_before: int  # phrases in the top 10 about a week before
     phrases: list[TrackedRank]
     competitors: list[Competitor] = []
+    flipkart_fsn: str | None = None
 
 
 async def readable_phrases(db) -> set[str]:
@@ -232,6 +237,8 @@ async def tracker(db, today: date | None = None) -> tuple[list[ProductRanks], se
     since = today - timedelta(days=WINDOW_DAYS)
     depths, organic, days = _trim(await _captures(db, to_read, asins, since), since_by_phrase)
     newest = {ph: max(d) for ph, d in depths.items() if d}
+    on_flipkart = settings.market == "IN" and any(p.flipkart_fsn for p in products)
+    fk = await flipkart.readings(db, to_read, since, since_by_phrase) if on_flipkart else {}
     ads: dict[str, dict[str, int]] = defaultdict(dict)  # phrase -> {asin: sponsored page place} on the phrase's newest capture
     tops: dict[str, list[Listing]] = defaultdict(list)  # phrase -> the top listings of its newest capture
     if newest:
@@ -253,7 +260,8 @@ async def tracker(db, today: date | None = None) -> tuple[list[ProductRanks], se
         asin = asin_of(p)
         rows = []
         for tracked_id, phrase, tag in wanted[str(p.id)]:
-            base = {"tracked_id": tracked_id, "phrase": phrase, "tag": tag, "monthly_searches": volumes.get(phrase)}
+            base = {"tracked_id": tracked_id, "phrase": phrase, "tag": tag, "monthly_searches": volumes.get(phrase),
+                    "flipkart": flipkart.rank_of(fk.get(phrase), p.flipkart_fsn, WEEK_GAP_DAYS) if p.flipkart_fsn else None}
             if not asin:
                 rows.append(TrackedRank(**base, status="no_asin"))
             elif not depths.get(phrase):  # a new phrase not read yet (or its switch is off)
@@ -277,7 +285,7 @@ async def tracker(db, today: date | None = None) -> tuple[list[ProductRanks], se
             top10=sum(1 for r in rows if r.rank is not None and r.rank <= TOP), top50=sum(1 for r in rows if r.rank is not None),
             not_found=sum(1 for r in rows if r.status == "not_found"), not_read=sum(1 for r in rows if r.status == "not_read"),
             top10_before=sum(1 for r in rows if r.rank_before is not None and r.rank_before <= TOP),
-            competitors=[Competitor(id=str(c.id), asin=c.asin, label=c.label) for c in rivals.get(str(p.id), [])],
+            competitors=[Competitor(id=str(c.id), asin=c.asin, label=c.label) for c in rivals.get(str(p.id), [])], flipkart_fsn=p.flipkart_fsn,
         ))
     return out, readable, typical_gap(depths)
 

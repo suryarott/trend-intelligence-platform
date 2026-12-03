@@ -54,6 +54,19 @@ def clean_sku(value: str | None) -> str | None:
     return sku
 
 
+FSN = re.compile(r"^[A-Z0-9]{16}$")  # Flipkart's product id, as in its links (`pid=`) and Seller Hub
+
+
+def clean_fsn(value: str | None) -> str | None:
+    """A Flipkart FSN in upper case, None when blank; anything else is refused (a wrong id would silently never match)."""
+    fsn = (value or "").strip().upper()
+    if not fsn:
+        return None
+    if not FSN.match(fsn):
+        raise ValueError("flipkart_fsn must be Flipkart's 16-character product id (FSN), letters and digits only")
+    return fsn
+
+
 def clean_image_url(value: str | None) -> str | None:
     """http(s) only — the URL is rendered as an <img src> in every
     teammate's browser, so javascript:/data: URLs are refused."""

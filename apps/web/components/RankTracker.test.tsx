@@ -7,7 +7,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 import { addCompetitor, ApiError, downloadRankCsv, getRankEvents, getRankHistory, getRankTracker, trackPhrase, untrackPhrase, type RankTracker as Tracker, type TrackedRank } from "@/lib/api";
-import { changeCell, competitorLine, HistoryChart, noteFor, rankCell, RankTracker, risingLine } from "@/components/RankTracker";
+import { changeCell, competitorLine, flipkartCell, HistoryChart, noteFor, rankCell, RankTracker, risingLine } from "@/components/RankTracker";
 
 const ranked = (over: Partial<TrackedRank> = {}): TrackedRank => ({
   tracked_id: null, phrase: "cork yoga mat", tag: null, status: "ranked", rank: 4, depth: 50, organic: true, captured_on: "2026-11-02",
@@ -38,6 +38,15 @@ describe("the cells", () => {
     expect(changeCell(ranked({ change: -3 }))).toBe("▼ 3");
     expect(changeCell(ranked({ change: 0 }))).toBe("same");
     expect(changeCell(ranked({ change: null }))).toBe("—");
+  });
+
+  it("show a Flipkart place, marking one seen on a single reading and moving only a held one", () => {
+    const f = { captured_on: "2026-11-02", rank: 4, depth: 40, held: true, before_on: "2026-10-27", rank_before: 18, change: 14 };
+    expect(flipkartCell(f, true)).toBe("#4 ▲14");
+    expect(flipkartCell({ ...f, held: false, change: null }, true)).toBe("#4 (1 read)");
+    expect(flipkartCell({ ...f, rank: null, change: null }, true)).toBe("Not in top 40");
+    expect(flipkartCell(null, true)).toBe("Not read yet");
+    expect(flipkartCell(f, false)).toBe("Add FSN");
   });
 
   it("draws a gap where the listing was not in the results", () => {

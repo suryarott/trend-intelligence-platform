@@ -22,7 +22,8 @@ from app.models import AmazonRelatedSearch, KeywordDynamic, Product, RankEvent, 
 from app.market_trend import search_keyword
 from app.routers.keywords import SURGE_MIN_VOLUME, SURGE_PCT
 from app.switches import RANK_NEW_PHRASES, is_on
-from app.rank_tracking import ASIN, ProductRanks, RankPoint, asin_of, clean_phrase, history, tracker
+from app.flipkart import PhraseVelocity, phrase_velocity
+from app.rank_tracking import ASIN, WINDOW_DAYS, ProductRanks, RankPoint, asin_of, clean_phrase, history, readable_phrases, tracked_since, tracker
 from app.tasks.rank_events import headline
 
 router = APIRouter(prefix="/rank-tracker", tags=["rank-tracker"])
@@ -145,6 +146,26 @@ async def get_history(
     return await history(db, product, clean_phrase(phrase))
 
 
+@router.get("/flipkart-velocity", response_model=list[PhraseVelocity])
+async def flipkart_velocity(product_id: uuid.UUID, current_user: CurrentUser = Depends(get_current_user),
+                            db: AsyncSession = Depends(get_db)) -> list[PhraseVelocity]:
+    """India: per phrase of the product (its own, then the ones it tracks), the top Flipkart listings with how fast each gathers ratings
+    and climbs (app/flipkart.py), the client's own listing marked. A tracked phrase the client does not own shows only reads made after it
+    started tracking it (app/rank_tracking.py)."""
+    if settings.market != "IN":
+        raise HTTPException(status_code=409, detail="Flipkart is read on the India server only.")
+    product = await db.get(Product, product_id)  # RLS: another client's product is simply not found
+    if product is None:
+        raise HTTPException(status_code=404, detail="Product not found")
+    own = search_keyword(product)
+    tracked = (await db.execute(select(TrackedKeyword.phrase).where(TrackedKeyword.product_id == product.id)
+                                .order_by(TrackedKeyword.created_at))).scalars().all()
+    after = await tracked_since(db, await readable_phrases(db))
+    window = date.today() - timedelta(days=WINDOW_DAYS)
+    return [await phrase_velocity(db, ph, max(window, after[ph] + timedelta(days=1)) if ph in after else window, product.flipkart_fsn)
+            for ph in dict.fromkeys(p for p in [own, *tracked] if p)]
+
+
 @router.post("/keywords", response_model=TrackedOut, status_code=201)
 async def track(
     payload: TrackIn, current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)), db: AsyncSession = Depends(get_db),
@@ -241,6 +262,10 @@ async def export_csv(current_user: CurrentUser = Depends(get_current_user), db: 
                 w.writerow([p.product, c.label or "competitor", c.asin, r.phrase, r.tag or "", r.captured_on or "", c.rank or "",
                             r.depth if c.rank is None and r.depth else "", c.sponsored_rank or "", c.change if c.change is not None else "",
                             r.monthly_searches or "", "competitor"])
+            if (f := r.flipkart) is not None:  # India: the Flipkart listing under the same phrase, its FSN in the id column
+                w.writerow([p.product, "yours on Flipkart", p.flipkart_fsn, r.phrase, r.tag or "", f.captured_on, f.rank or "",
+                            f.depth if f.rank is None else "", "", f.change if f.change is not None else "", r.monthly_searches or "",
+                            "flipkart_ranked" if f.rank is not None else "flipkart_not_found"])
             if r.status in ("ranked", "not_found") and product is not None:
                 for pt in await history(db, product, r.phrase):
                     if pt.captured_on != r.captured_on:

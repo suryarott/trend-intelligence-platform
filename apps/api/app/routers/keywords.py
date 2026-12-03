@@ -14,9 +14,11 @@ from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import flipkart
 from app.auth.dependencies import CurrentUser, get_current_user
+from app.config import settings
 from app.db import get_db
-from app.listing_keywords import KeywordGap, keyword_gaps, live_title, related_searches, searched_keywords, top_titles
+from app.listing_keywords import KeywordGap, keyword_gaps, live_title, read_since, related_searches, searched_keywords, top_titles
 from app.llm import get_llm_client
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
@@ -141,12 +143,21 @@ class PhraseGaps(BaseModel):
     gaps: list[KeywordGap]
 
 
+class FlipkartGaps(BaseModel):
+    """The missing keywords of the client's Flipkart title against the top Flipkart listings of each phrase (app/flipkart.py)."""
+    fsn: str | None
+    title: str
+    title_source: str  # flipkart (its listing as a Flipkart search last showed it) | catalogue
+    phrases: list[PhraseGaps]
+
+
 class ListingGapsOut(BaseModel):
     product: str
     asin: str | None
     title: str  # what was compared
     title_source: str  # amazon (the live listing as last read) | catalogue (the product's name here: its listing was not in the results read)
     phrases: list[PhraseGaps]
+    flipkart: FlipkartGaps | None = None  # India: the same against the top Flipkart listings
 
 
 async def _phrase_gaps(db: AsyncSession, phrase: str, tracked: bool, after: date | None, title: str, description: str) -> PhraseGaps:
@@ -156,6 +167,20 @@ async def _phrase_gaps(db: AsyncSession, phrase: str, tracked: bool, after: date
     related = await related_searches(db, phrase, after)
     gaps, covered = keyword_gaps(title, description, titles, keywords, related)
     return PhraseGaps(phrase=phrase, tracked=tracked, captured_on=captured_on, top_listings=len(titles), covered=covered, gaps=gaps)
+
+
+async def _flipkart_phrase_gaps(db: AsyncSession, phrase: str, tracked: bool, after: date | None, title: str, description: str) -> PhraseGaps:
+    """The missing keywords for one phrase against its newest Flipkart search and keyword read (Amazon's related searches are Amazon's own)."""
+    captured_on, titles = await flipkart.top_titles(db, phrase, read_since(None, after))
+    gaps, covered = keyword_gaps(title, description, titles, await searched_keywords(db, phrase, after), [])
+    return PhraseGaps(phrase=phrase, tracked=tracked, captured_on=captured_on, top_listings=len(titles), covered=covered, gaps=gaps)
+
+
+async def _flipkart_gaps(db: AsyncSession, product: Product, phrases: list[str], own: str, since: dict[str, date]) -> FlipkartGaps:
+    live = await flipkart.live_title(db, product.flipkart_fsn, read_since(None))
+    title = live or product.name
+    out = [await _flipkart_phrase_gaps(db, ph, ph != own, since.get(ph), title, product.description or "") for ph in phrases]
+    return FlipkartGaps(fsn=product.flipkart_fsn, title=title, title_source="flipkart" if live else "catalogue", phrases=out)
 
 
 @router.get("/gaps", response_model=ListingGapsOut)
@@ -174,7 +199,9 @@ async def listing_gaps(product_id: uuid.UUID, current_user: CurrentUser = Depend
     live = await live_title(db, asin)
     title = live or product.name
     out = [await _phrase_gaps(db, ph, ph != own, since.get(ph), title, product.description or "") for ph in phrases]
-    return ListingGapsOut(product=product.name, asin=asin, title=title, title_source="amazon" if live else "catalogue", phrases=out)
+    on_flipkart = await _flipkart_gaps(db, product, phrases, own, since) if settings.market == "IN" else None
+    return ListingGapsOut(product=product.name, asin=asin, title=title, title_source="amazon" if live else "catalogue", phrases=out,
+                          flipkart=on_flipkart)
 
 
 class CopyIn(BaseModel):
