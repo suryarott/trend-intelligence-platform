@@ -4,6 +4,7 @@ The platform knows nothing about scraping: it only publishes what is worth searc
 back (apps/ingestion-engine app/connectors/scrape_feed.py). The file, one per market, in order:
 
   client    what the clients sell (collector_seed_keywords, own products first, then market ideas; app/tasks/client_keywords.py)
+  rank      the phrases clients track in the rank tracker beyond their products' own (collector_rank_phrases, same task)
   rising    search phrases whose weekly Google Trends reading is rising (keyword_market_trends, read in the last 14 days)
   trend     the names of live trends: not merged or retired, seen in the last 7 days, not declining or dormant
   chart     phrases of products on the Best Sellers charts in the last 7 days (market_product_phrases)
@@ -28,7 +29,7 @@ from app import raw_archive
 from app.config import settings
 from app.db import fresh_worker_session
 from app.jobs import track_job
-from app.models import CollectorSeedKeyword, KeywordMarketTrend, MarketProductPhrase, Trend
+from app.models import CollectorRankPhrase, CollectorSeedKeyword, KeywordMarketTrend, MarketProductPhrase, Trend
 from app.worker import celery_app
 
 LIVE_STAGES = ("EMERGING", "ACCELERATING")  # plus no stage yet: a new trend has too little history for one
@@ -59,6 +60,7 @@ async def compile_keywords(now: datetime) -> list[tuple[str, str]]:
     async with fresh_worker_session() as db:
         groups = {
             "client": (await db.execute(select(CollectorSeedKeyword.keyword).order_by(CollectorSeedKeyword.rank))).scalars().all(),
+            "rank": (await db.execute(select(CollectorRankPhrase.phrase).order_by(CollectorRankPhrase.rank))).scalars().all(),
             "rising": (await db.execute(
                 select(KeywordMarketTrend.keyword)
                 .where(KeywordMarketTrend.status == "ok", KeywordMarketTrend.direction == "rising",
