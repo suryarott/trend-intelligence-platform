@@ -20,6 +20,7 @@ for M in US IN; do
 done
 rm -f /tmp/mse.py
 "@
+$shell = $shell -replace "`r", ""  # a Windows checkout has CRLF line ends; bash on the server rejects them
 $params = @{ commands = @($shell); executionTimeout = @("600") } | ConvertTo-Json -Compress
 $tmp = New-TemporaryFile; Set-Content -Path $tmp -Value $params -Encoding ascii
 $id = aws ssm send-command --region $Region --instance-ids $Instance --document-name AWS-RunShellScript --parameters "file://$tmp" --query Command.CommandId --output text
