@@ -347,6 +347,7 @@ _SIGNAL_COLUMNS = (
     "source", "external_id", "raw_text", "engagement",
     "url", "published_at", "query", "metrics", "collector", "collector_run_id", "query_set_version",
 )
+POSTGRES_MAX_PARAMS = 32_767  # values one INSERT statement may carry
 SIGNAL_BATCH = 1000  # rows per INSERT: 12 values each, well under Postgres' 32,767 a statement
 
 # INSERT-only (migration 0053) — headlines from publishers' RSS feeds (app/connectors/news_rss.py).
@@ -456,14 +457,19 @@ async def _insert_snapshot_rows(table: Table, rows: list[dict], conflict_columns
     if not rows:
         return 0
     has_id = "id" in table.c
+    # One INSERT takes at most 32,767 values: a day of amazon.in search results (~2,900 rows x 15 columns) failed every
+    # India feed read from 2026-12-01 in one statement. Batches sized by the widest row stay under it, in one transaction.
+    batch = POSTGRES_MAX_PARAMS // (max(len(r) for r in rows) + has_id)
+    inserted = 0
     async with session() as db:
-        stmt = (
-            pg_insert(table)
-            .values([{**r, "id": uuid.uuid4()} if has_id else r for r in rows])
-            .on_conflict_do_nothing(index_elements=conflict_columns)
-            .returning(table.c.id if has_id else table.c[conflict_columns[0]])
-        )
-        inserted = len((await db.execute(stmt)).all())
+        for i in range(0, len(rows), batch):
+            stmt = (
+                pg_insert(table)
+                .values([{**r, "id": uuid.uuid4()} if has_id else r for r in rows[i:i + batch]])
+                .on_conflict_do_nothing(index_elements=conflict_columns)
+                .returning(table.c.id if has_id else table.c[conflict_columns[0]])
+            )
+            inserted += len((await db.execute(stmt)).all())
         await db.commit()
     return inserted
 

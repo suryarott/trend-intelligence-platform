@@ -128,6 +128,21 @@ def test_amazon_snapshots_are_stored_once_per_day_phrase_and_asin_and_the_newest
         _admin("DELETE FROM amazon_listing_snapshots WHERE phrase = $1", phrase)
 
 
+def test_a_day_of_amazon_listings_over_postgres_32767_value_limit_is_written_in_batches():
+    """A day of amazon.in search results (~2,900 rows, 15 values each) failed every India feed read from 2026-12-01."""
+    from datetime import date
+
+    phrase = f"saree {uuid.uuid4().hex[:6]}"
+    rows = [{"captured_on": date.today(), "phrase": phrase, "asin": f"B{i:09d}", "rank": i, "organic_rank": i, "title": "t", "price": 9.99,
+             "rating": 4.5, "reviews": 10, "bought_past_month": 100, "best_seller": False, "amazon_choice": False, "special_offers": [],
+             "image_url": None} for i in range(3000)]  # 45,000 values with the id
+    try:
+        assert asyncio.run(db.insert_amazon_snapshots(rows)) == 3000
+        assert asyncio.run(db.insert_amazon_snapshots(rows)) == 0  # every batch still skips what's there
+    finally:
+        _admin("DELETE FROM amazon_listing_snapshots WHERE phrase = $1", phrase)
+
+
 def test_meta_ad_searches_and_ads_are_stored_once_per_capture_and_the_newest_search_is_found_per_country():
     from datetime import date, timedelta
 
