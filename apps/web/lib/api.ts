@@ -225,6 +225,7 @@ export interface Product {
   image_url: string | null;
   price: number | null;
   launch_date: string | null; // YYYY-MM-DD: when it went (or goes) on sale; lines similar products up for a launch forecast
+  flipkart_fsn?: string | null; // the client's own Flipkart listing (FSN, 16 letters and digits): India rank, listing gaps, velocity
   search_phrase: string | null; // what the collectors search (Google, Amazon, Flipkart): the AI's 2-3 words, or the client's own
 }
 
@@ -2525,6 +2526,18 @@ export interface TrackedRank {
   sponsored_rank?: number | null; // the client's own listing as an ad: its best place on the page
   competitors?: CompetitorRank[];
   above?: { asin: string; title: string | null; rank: number }[]; // listings ranking above the client's own, to pick competitors from
+  flipkart?: FlipkartRank | null; // India: the client's Flipkart listing under the same phrase
+}
+
+/** The client's Flipkart listing on Flipkart's search page (apps/api app/flipkart.py): its page place, ads included. */
+export interface FlipkartRank {
+  captured_on: string;
+  rank: number | null; // null: not in that day's results
+  depth: number; // how far down that day's results were read
+  held: boolean; // also in the reading before (Flipkart reshuffles page one daily)
+  before_on: string | null;
+  rank_before: number | null;
+  change: number | null; // places moved up since about a week before; only for a held place
 }
 
 export interface CompetitorRank {
@@ -2556,6 +2569,7 @@ export interface ProductRanks {
   top10_before: number;
   phrases: TrackedRank[];
   competitors?: { id: string; asin: string; label: string | null }[];
+  flipkart_fsn?: string | null;
 }
 
 export interface RisingPhrase {
@@ -2589,6 +2603,33 @@ export function getRankTracker(token: string) {
 
 export function getRankHistory(token: string, productId: string, phrase: string) {
   return request<RankPoint[]>(`/rank-tracker/history${query({ product_id: productId, phrase })}`, { token });
+}
+
+/** India: one listing on the newest Flipkart search of a phrase (apps/api app/flipkart.py). No unit sales: a pace, not a sales figure. */
+export interface FlipkartVelocity {
+  fsn: string | null;
+  title: string;
+  url: string;
+  rank: number;
+  rank_before: number | null;
+  places_per_week: number | null;
+  rating_count: number | null;
+  ratings_per_day: number | null; // new ratings a day since the comparison read
+  price: number;
+  mrp: number | null;
+  discount_pct: number | null;
+  yours: boolean;
+}
+
+export interface PhraseVelocity {
+  phrase: string;
+  captured_on: string | null;
+  compared_on: string | null; // the newest read at least 7 days older; null until there is one
+  listings: FlipkartVelocity[];
+}
+
+export function getFlipkartVelocity(token: string, productId: string) {
+  return request<PhraseVelocity[]>(`/rank-tracker/flipkart-velocity${query({ product_id: productId })}`, { token });
 }
 
 export function trackPhrase(token: string, productId: string, phrase: string, tag?: string) {
@@ -2652,6 +2693,14 @@ export interface ListingGaps {
   asin: string | null;
   title: string;
   title_source: "amazon" | "catalogue";
+  phrases: PhraseGaps[];
+  flipkart?: FlipkartGaps | null; // India: the same against the top Flipkart listings of each phrase
+}
+
+export interface FlipkartGaps {
+  fsn: string | null;
+  title: string;
+  title_source: "flipkart" | "catalogue"; // flipkart: the listing as a Flipkart search last showed it
   phrases: PhraseGaps[];
 }
 

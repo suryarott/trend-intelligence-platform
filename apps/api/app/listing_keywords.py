@@ -104,7 +104,7 @@ def keyword_gaps(title: str, description: str, titles: list[str], keywords: list
     return ordered[:GAPS_SHOWN], covered
 
 
-def _since(today: date | None, after: date | None = None) -> date:
+def read_since(today: date | None, after: date | None = None) -> date:
     """The first day a read may be used: within WINDOW_DAYS, and after `after` (the day a client started tracking a phrase that is not
     its own: another client may read the same phrase, see app/rank_tracking.py)."""
     since = (today or date.today()) - timedelta(days=WINDOW_DAYS)
@@ -115,13 +115,13 @@ async def live_title(db, asin: str | None, today: date | None = None) -> str | N
     """The client's own listing title as Amazon last showed it in a saved search, if it showed at all."""
     if not asin:
         return None
-    return await db.scalar(select(S.title).where(S.asin == asin, S.title.isnot(None), S.captured_on >= _since(today))
+    return await db.scalar(select(S.title).where(S.asin == asin, S.title.isnot(None), S.captured_on >= read_since(today))
                            .order_by(S.captured_on.desc()).limit(1))
 
 
 async def top_titles(db, phrase: str, after: date | None = None, today: date | None = None) -> tuple[date | None, list[str]]:
     """(day read, titles of the top TOP_N organic listings) on the newest read of `phrase`."""
-    newest = await db.scalar(select(func.max(S.captured_on)).where(S.phrase == phrase, S.captured_on >= _since(today, after)))
+    newest = await db.scalar(select(func.max(S.captured_on)).where(S.phrase == phrase, S.captured_on >= read_since(today, after)))
     if newest is None:
         return None, []
     rows = (await db.execute(select(S.title).where(S.phrase == phrase, S.captured_on == newest, S.title.isnot(None))
@@ -132,7 +132,7 @@ async def top_titles(db, phrase: str, after: date | None = None, today: date | N
 async def searched_keywords(db, phrase: str, after: date | None = None, today: date | None = None) -> list[tuple[str, str, int | None, float | None]]:
     """(keyword, marketplace, monthly searches, 3-month change) from the newest keyword read of `phrase`."""
     k = KeywordDynamic
-    newest = await db.scalar(select(func.max(k.captured_on)).where(k.phrase == phrase, k.captured_on >= _since(today, after)))
+    newest = await db.scalar(select(func.max(k.captured_on)).where(k.phrase == phrase, k.captured_on >= read_since(today, after)))
     if newest is None:
         return []
     rows = (await db.execute(select(k.keyword, k.marketplace, k.search_volume, k.change_3m_pct).where(k.phrase == phrase, k.captured_on == newest))).all()
@@ -142,7 +142,7 @@ async def searched_keywords(db, phrase: str, after: date | None = None, today: d
 async def related_searches(db, phrase: str, after: date | None = None, today: date | None = None) -> list[str]:
     """Amazon's related searches on the newest read of `phrase`, in Amazon's order."""
     a = AmazonRelatedSearch
-    newest = await db.scalar(select(func.max(a.captured_on)).where(a.phrase == phrase, a.captured_on >= _since(today, after)))
+    newest = await db.scalar(select(func.max(a.captured_on)).where(a.phrase == phrase, a.captured_on >= read_since(today, after)))
     if newest is None:
         return []
     return list((await db.execute(select(a.related).where(a.phrase == phrase, a.captured_on == newest).order_by(a.position))).scalars().all())

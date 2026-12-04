@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Download, Loader2, Plus, Upload } from "lucide-react";
 import { ApiError, CatalogUpload, createProduct, getCatalogUpload, Product, uploadCatalog } from "@/lib/api";
+import { MARKET } from "@/lib/market";
 
 // The onboarding sheet. Kept in step with apps/api/app/tasks/catalog.py:
 // Only Product Name is required (a missing Description falls back to the name), the rest optional; headers are
@@ -121,6 +122,9 @@ export function ProductImport({ token, onChange }: { token: string; onChange?: (
             Cost (what you pay per unit, not your selling price) puts a value on each order and on your stock. Launch Date
             (YYYY-MM-DD is safest) is when the product went or goes on sale: it lets us forecast a new product from how your
             similar products sold after their own launch. Re-uploading a SKU updates that product.
+            {MARKET.code === "IN" && (
+              <> Selling on Flipkart? Add an <code>FSN</code> column (Seller Hub&apos;s 16-character product id) to track your Flipkart rank.</>
+            )}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

@@ -256,6 +256,9 @@ class Product(Base):
     # Migration 0105: when the product went (or goes) on sale, given by the client; the launch forecast lines similar
     # products up by weeks since this date. A sales file cannot say it (app/lookalikes.py).
     launch_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Migration 0108: Flipkart's id for the client's own Flipkart listing (FSN), given by the client; app/flipkart.py finds the listing
+    # in the Flipkart search results by it (India rank tracker, listing gaps, velocity).
+    flipkart_fsn: Mapped[str | None] = mapped_column(String(16), nullable=True)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

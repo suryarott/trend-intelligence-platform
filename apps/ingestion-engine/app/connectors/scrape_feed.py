@@ -34,6 +34,7 @@ import gzip
 import hashlib
 import json
 import logging
+import re
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import lru_cache
@@ -56,6 +57,8 @@ SEARCH = "search"
 AMAZON_PRODUCTS = "amazon_products"
 META_ADS = "meta_ads"
 SEARCH_BADGES = (("best_seller", "Best Seller"), ("amazon_choice", "Amazon's Choice"))  # never "Sponsored": ad_pressure.py reads that label
+# Flipkart's product id (FSN) in a result's link, `pid=`: the id its category pages (connectors/flipkart.py) and its sellers use
+FLIPKART_PID = re.compile(r"[?&]pid=([A-Z0-9]{16})(?:&|$)")
 
 
 def staged_source(scraper_source: str) -> str:
@@ -175,14 +178,23 @@ def snapshot_row(rec: dict, rank_fallback: int) -> dict | None:
             "badges": [], "seller": None, "url": rec["url"], "image_url": None, "source": "scraper"}
 
 
+def flipkart_fsn(url: str) -> str | None:
+    """The FSN of a Flipkart product link (`pid=`), or None when the link has none."""
+    match = FLIPKART_PID.search(url or "")
+    return match.group(1) if match else None
+
+
 def search_row(rec: dict) -> dict | None:
     """A `search` result (one product on one site's results for a keyword; the scraper's adapters/search.py to_record) as a
     marketplace_listing_snapshots row, or None without a price. entity_id is `<site>:<id>`; the marketplace is the site's name
     (amazon.com and amazon.in are both `amazon`, told apart by country). An id longer than the column keeps a stable hash. `mrp` is
     the scraper's `list_price` (the struck-out MRP or "was" price, from 2026-12-01), null when the result showed none. An Amazon result's
-    image and its Best Seller / Amazon's Choice labels (feed v5 attributes) are kept; other sites send none."""
+    image and its Best Seller / Amazon's Choice labels (feed v5 attributes) are kept; other sites send none. A Flipkart result is keyed
+    by its FSN when its link carries one (the scraper keys it by the link's path), so it matches the seller's own id."""
     m, a = rec["metrics"], rec.get("attributes") or {}
     site, _, product_id = rec["entity_id"].partition(":")
+    if site == "flipkart.com":
+        product_id = flipkart_fsn(rec["url"]) or product_id
     if m.get("price") is None or not m.get("currency") or not product_id or not m.get("rank"):
         return None
     if len(product_id) > 120:

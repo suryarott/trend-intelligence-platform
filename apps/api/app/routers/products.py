@@ -16,7 +16,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
-from app.catalog_fields import SUPPLIER_MAX, check_launch_date, clean_image_url, clean_sku, clean_supplier, decode_csv_bytes
+from app.catalog_fields import SUPPLIER_MAX, check_launch_date, clean_fsn, clean_image_url, clean_sku, clean_supplier, decode_csv_bytes
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.search_phrase import check_client_phrase, phrase_of, with_client_phrase
@@ -70,6 +70,7 @@ class ProductResponse(BaseModel):
     image_url: str | None = None  # migration 0039
     price: float | None = None  # migration 0046, USD
     launch_date: date | None = None  # migration 0105
+    flipkart_fsn: str | None = None  # migration 0108: the client's own Flipkart listing (India)
 
     @computed_field
     @property
@@ -88,6 +89,7 @@ class ProductCreateRequest(BaseModel):
     image_url: str | None = None
     price: float | None = Field(default=None, ge=0)
     launch_date: date | None = None
+    flipkart_fsn: str | None = None
     # The restock inputs, same limits as PATCH /products/{id}/inventory
     # (moq at least 1: it is the divisor of the order-quantity rounding).
     current_stock: int | None = Field(default=None, ge=0)
@@ -107,6 +109,11 @@ class ProductCreateRequest(BaseModel):
     @classmethod
     def _sku(cls, v):
         return clean_sku(v)
+
+    @field_validator("flipkart_fsn")
+    @classmethod
+    def _flipkart_fsn(cls, v):
+        return clean_fsn(v)
 
     @field_validator("image_url")
     @classmethod
@@ -129,12 +136,18 @@ class ProductUpdateRequest(BaseModel):
     image_url: str | None = None
     price: float | None = Field(default=None, ge=0)
     launch_date: date | None = None
+    flipkart_fsn: str | None = None
     search_phrase: str | None = None  # stored in attributes, marked as the client's (app/search_phrase.py)
 
     @field_validator("sku")
     @classmethod
     def _sku(cls, v):
         return clean_sku(v)
+
+    @field_validator("flipkart_fsn")
+    @classmethod
+    def _flipkart_fsn(cls, v):
+        return clean_fsn(v)
 
     @field_validator("image_url")
     @classmethod
@@ -234,6 +247,7 @@ async def create_product(
         image_url=payload.image_url,
         price=payload.price,
         launch_date=payload.launch_date,
+        flipkart_fsn=payload.flipkart_fsn,
         source="manual",
     )
     # Always asked, name alone included: without it the raw name became the search phrase ("Acme X200 Recovery Slide Black").
