@@ -29,6 +29,8 @@ def no_side_effects(monkeypatch):
 
     monkeypatch.setattr(client_graph.build_client_graph_task, "delay", lambda *a, **k: None)
     monkeypatch.setattr(products_router, "_trigger_client_graph_rebuild", lambda org: None)
+    monkeypatch.setattr(settings, "scraper_jobs_url", "https://scraper.test/api/jobs")
+    monkeypatch.setattr(settings, "scraper_jobs_secret", "test-secret")
 
 
 @pytest.fixture
@@ -116,6 +118,15 @@ async def test_a_catalog_upload_queues_its_first_products_only(admin_conn, make_
     assert await admin_conn.fetchval("SELECT success_count FROM catalog_uploads WHERE id = $1", upload_id) == 3
     queued = {r["phrase"] for r in await admin_conn.fetch("SELECT phrase FROM scrape_jobs WHERE organization_id = $1", org)}
     assert len(queued) == 2 and queued < set(names)
+
+
+async def test_no_job_while_the_scraper_is_not_configured(admin_conn, make_org, asgi_app, monkeypatch):
+    monkeypatch.setattr(settings, "scraper_jobs_secret", "")
+    org = await make_org()
+    headers = await _client_headers(admin_conn, org)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        assert (await client.post("/products", json={"name": _phrase()}, headers=headers)).status_code == 201
+    assert await admin_conn.fetchval("SELECT count(*) FROM scrape_jobs WHERE organization_id = $1", org) == 0
 
 
 def test_a_misconfigured_market_fails_loudly(monkeypatch):

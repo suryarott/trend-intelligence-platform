@@ -214,6 +214,10 @@ class Settings(BaseSettings):
     dataforseo_merchant_enrichments_per_org_per_day: int = 50
     # On-demand scrape jobs (app/scrape_jobs.py): live marketplace reads a client's new products start, per day; the same cap as above.
     scrape_jobs_per_org_per_day: int = 50
+    # The product scraper's job API (product-scraper backend/jobs_api.py), e.g. https://<scraper domain>/api/jobs, and the shared
+    # SCRAPER_JOBS_SECRET it signs with. Both unset: no on-demand job is queued.
+    scraper_jobs_url: str = ""
+    scraper_jobs_secret: str = ""
     # Market Research (Google Trends via DataForSEO, $0.011 per report): the
     # same search by the same org inside the cache window is read back free;
     # 20 new reports a day caps one org at ~$0.22/day.

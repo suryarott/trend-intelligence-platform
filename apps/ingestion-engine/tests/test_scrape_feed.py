@@ -22,13 +22,14 @@ def rec(source, kind, etype, eid, query, title, **metrics):
             "collector": f"product_scraper/{source}@abc", "run_id": "7", "watchlist_version": "w1"}
 
 
-def write_day(root, source, rows, complete=True, corrupt=False, targets=None):
-    folder = root / "scrape" / source / f"dt={DAY}"
+def write_day(root, source, rows, complete=True, corrupt=False, targets=None, rel=None):
+    rel = rel or f"scrape/{source}/dt={DAY}"
+    folder = root / rel
     folder.mkdir(parents=True)
     part = gzip.compress("".join(json.dumps(r) + "\n" for r in rows).encode(), mtime=0)
     (folder / "part-0000.jsonl.gz").write_bytes(part if not corrupt else part + b"x")
     manifest = {"schema_version": 2, "source": source, "day": DAY, "attempt": 3, "collector": f"product_scraper/{source}@abc",
-                "parts": [{"key": f"scrape/{source}/dt={DAY}/part-0000.jsonl.gz", "rows": len(rows),
+                "parts": [{"key": f"{rel}/part-0000.jsonl.gz", "rows": len(rows),
                            "sha256": hashlib.sha256(part).hexdigest()}], "targets": targets or []}
     (folder / "manifest.json").write_text(json.dumps(manifest))
     if complete:
@@ -446,3 +447,50 @@ def test_meta_ad_counts_fill_their_table_for_this_market_only(tmp_path, monkeypa
 def test_meta_ads_is_read_by_default():
     from app.config import Settings
     assert "meta_ads" in Settings.model_fields["scrape_feed_sources"].default.split(",")
+
+
+def test_an_ondemand_job_lands_in_the_search_tables_for_this_market_only(tmp_path, monkeypatch):
+    """scrape/ondemand/job=<id>/ holds the daily search source's records for one phrase: same mappers, same tables, this market's rows."""
+    rows = [{**amazon_rec("B0GYCT961V", "Ghar Soaps De-Tan Face Wash", 1, 1, None), "market": "in"},
+            {**rec("search", "marketplace", "product", "flipkart.com:/p/x", "in:face wash", "Face wash 100 ml", rank=2, price=199.0,
+                   currency="INR"), "market": "in"},
+            {**rec("search", "marketplace", "product", "walmart.com:1", "us:face wash", "Face wash", rank=1, price=5.0,
+                   currency="USD"), "market": "us"}]
+    write_day(tmp_path, "search", rows, rel="scrape/ondemand/job=job-0001")
+    write_day(tmp_path, "search", rows, complete=False, rel="scrape/ondemand/job=job-0002")
+    monkeypatch.setattr(settings, "scrape_feed_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "market", "IN")
+    written = {"listings": [], "sponsored": [], "snaps": []}
+
+    def fake(name):
+        async def insert(rows):
+            written[name].extend(rows)
+            return len(rows)
+        return insert
+    monkeypatch.setattr(db, "insert_amazon_snapshots", fake("listings"))
+    monkeypatch.setattr(db, "insert_amazon_sponsored", fake("sponsored"))
+    monkeypatch.setattr(db, "insert_marketplace_listings", fake("snaps"))
+
+    summary = asyncio.run(sf.load_ondemand("job-0001"))
+    assert (summary["status"], summary["snapshots"], summary["amazon_listings"], summary["other_market"]) == ("ok", 2, 1, 1)
+    assert sorted((r["marketplace"], r["query"], r["country"]) for r in written["snaps"]) == [
+        ("amazon", "face wash", "IN"), ("flipkart", "face wash", "IN")]
+    assert asyncio.run(sf.load_ondemand("job-0002")) == {"status": "not_complete"}
+    with pytest.raises(ValueError, match="job id"):
+        asyncio.run(sf.load_ondemand("../x"))
+
+
+def test_the_ondemand_load_follows_the_search_feeds_switches(monkeypatch):
+    monkeypatch.setattr(settings, "scrape_feed_enabled", False)
+    assert asyncio.run(tasks._load_ondemand_job("job-0001"))["status"] == "switched_off"
+    monkeypatch.setattr(settings, "scrape_feed_enabled", True)
+    monkeypatch.setattr(settings, "scrape_feed_dir", "/tmp/feed")
+
+    async def on(name):
+        return True
+
+    async def without_search(names):
+        return set(names) - {"scrape_search"}
+    monkeypatch.setattr(tasks, "switch_is_on", on)
+    monkeypatch.setattr(tasks, "enabled_in_admin", without_search)
+    assert asyncio.run(tasks._load_ondemand_job("job-0001"))["status"] == "switched_off"

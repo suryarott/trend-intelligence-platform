@@ -551,6 +551,26 @@ async def _run_scrape_feed() -> dict:
     return summary
 
 
+@celery_app.task(name="app.tasks.load_ondemand_job")
+def load_ondemand_job(job_id: str) -> dict:
+    """Called by apps/api (app/tasks/scrape_jobs.py) once the product scraper has published an on-demand job."""
+    return asyncio.run(_load_ondemand_job(job_id))
+
+
+async def _load_ondemand_job(job_id: str) -> dict:
+    """The job's results into the snapshot tables (scrape_feed.load_ondemand), under the daily search feed's stops:
+    SCRAPE_FEED_ENABLED, a feed location, the Admin switch `scrape_feed` and the Admin -> Sources row `scrape_search`."""
+    from app.connectors import scrape_feed
+
+    if not settings.scrape_feed_enabled or not (settings.scrape_feed_dir or settings.scrape_feed_bucket or settings.raw_archive_bucket):
+        return {"status": "switched_off", "reason": "SCRAPE_FEED_ENABLED or the feed location is not set"}
+    if not await switch_is_on("scrape_feed") or scrape_feed.staged_source(scrape_feed.SEARCH) not in await enabled_in_admin(scrape_feed.STAGED_SOURCES):
+        return {"status": "switched_off", "reason": "the scrape feed or its search source is off in Admin"}
+    summary = await scrape_feed.load_ondemand(job_id)
+    logger.info("ondemand job %s: %s", job_id, summary)
+    return summary
+
+
 @celery_app.task(name="app.tasks.run_apify_social")
 def run_apify_social() -> dict:
     return asyncio.run(track_run("collect_apify_social", _run_apify_social()))

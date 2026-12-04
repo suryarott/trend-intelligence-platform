@@ -137,6 +137,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.batch_alerts.send_batch_summary_task",
         "schedule": crontab(minute=0, hour=12),
     },
+    "advance-scrape-jobs": {
+        # On-demand scrape jobs (app/tasks/scrape_jobs.py): a new product's marketplaces read within a minute or two of adding it.
+        # A no-op without SCRAPER_JOBS_URL / SCRAPER_JOBS_SECRET or with nothing queued.
+        "task": "app.tasks.scrape_jobs.advance_scrape_jobs_task",
+        "schedule": 15.0,
+    },
     "poll-product-enrichments": {
         # DataForSEO Merchant tasks (app/tasks/product_enrichment.py) —
         # priority-2 tasks finish in ~1 minute; a no-op when nothing is pending.
@@ -277,6 +283,7 @@ from app.tasks import price_checks  # noqa: E402,F401 — registers plan_price_c
 from app.tasks import price_events  # noqa: E402,F401 — registers evaluate_price_events_task
 from app.tasks import rank_events  # noqa: E402,F401 — registers evaluate_rank_events_task
 from app.tasks import product_enrichment  # noqa: E402,F401 — registers poll_product_enrichments_task
+from app.tasks import scrape_jobs  # noqa: E402,F401 — registers advance_scrape_jobs_task
 from app.tasks import purchase_recommendation  # noqa: E402,F401 — registers compute_purchase_recommendations_task
 from app.tasks import relevance  # noqa: E402,F401 — registers score_trend_relevance_task
 from app.tasks import reports  # noqa: E402,F401 — registers send_scheduled_reports_task

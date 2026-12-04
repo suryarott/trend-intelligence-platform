@@ -5,7 +5,7 @@ ranks and competing listings within seconds.
 This module records the job (queued) and answers the product page (live_data). Sending and loading the results are separate.
 Only the phrase and the market leave the platform, never the organisation or the product (the rule in app/tasks/client_keywords.py).
 
-No job when: the phrase was read in the last FRESH_FOR (the daily run or another client: the stored rows show at once), a job for
+No job when: the scraper's job API is not configured (configured()), the phrase was read in the last FRESH_FOR (the daily run or another client: the stored rows show at once), a job for
 it is already running for this client, or the client has started settings.scrape_jobs_per_org_per_day today. A catalog upload
 starts jobs for its first CATALOG_LIVE_PRODUCTS products only; the daily run reads the rest the next morning.
 """
@@ -25,6 +25,11 @@ FRESH_FOR = timedelta(hours=12)
 CATALOG_LIVE_PRODUCTS = 20
 MARKETS = ("US", "IN")
 MAX_LISTINGS = 60
+
+
+def configured() -> bool:
+    """Whether jobs can reach the scraper: without its address and secret none is queued."""
+    return bool(settings.scraper_jobs_url and settings.scraper_jobs_secret)
 
 
 def market() -> str:
@@ -69,6 +74,8 @@ async def jobs_today(db, organization_id) -> int:
 
 async def queue_live_read(db, product: Product) -> ScrapeJob | None:
     """A queued job for the product's phrase, or None when none is needed or allowed (module docstring). Caller commits."""
+    if not configured():
+        return None
     phrase, code = phrase_for(product), market()
     if not phrase or await recently_read(db, phrase, code) or await running_job(db, phrase, code):
         return None
