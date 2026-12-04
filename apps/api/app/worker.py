@@ -174,6 +174,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.phrase_virality.compute_phrase_virality_task",
         "schedule": crontab(minute=15, hour=10),
     },
+    "compute-market-readings": {
+        # Each search phrase's daily market reading per marketplace (app/tasks/market_readings.py), 30 minutes after each scrape feed
+        # read (ingestion engine, every 3 hours from 02:00 UTC), so a newly loaded day is read the same hour.
+        "task": "app.tasks.market_readings.compute_market_readings_task",
+        "schedule": crontab(minute=30, hour="2,5,8,11,14,17,20,23"),
+    },
     "check-upside-picks": {
         # Compares the upside picks of 28+ days ago with Amazon now (app/tasks/upside_picks.py). Idempotent: each pick is checked once.
         "task": "app.tasks.upside_picks.check_upside_picks_task",
@@ -280,5 +286,6 @@ from app.tasks import shopify_sync  # noqa: E402,F401 — registers sync_shopify
 from app.tasks import sources  # noqa: E402,F401 — registers source_health_check_task
 from app.tasks import upside_picks  # noqa: E402,F401 — registers record_upside_picks_task
 from app.tasks import phrase_virality  # noqa: E402,F401 — registers compute_phrase_virality_task
+from app.tasks import market_readings  # noqa: E402,F401 — registers compute_market_readings_task
 from app.tasks import stock_checks  # noqa: E402,F401 — registers plan_stock_checks_task / poll_stock_checks_task
 from app.tasks import market_phrases  # noqa: E402,F401 — registers name_chart_products_task

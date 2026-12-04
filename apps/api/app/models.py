@@ -1588,6 +1588,25 @@ class PhraseVirality(Base):
     basis: Mapped[dict | None] = mapped_column(JSONB, nullable=True)  # migration 0074: what velocity and volatility were read from
 
 
+class PhraseMarketReading(Base):
+    """Migration 0109 — one search phrase on one marketplace on one day, from that day's top 20 results (app/market_readings.py).
+    Market data shared by every client: no RLS."""
+
+    __tablename__ = "phrase_market_readings"
+
+    marketplace: Mapped[str] = mapped_column(String(40), primary_key=True)
+    phrase: Mapped[str] = mapped_column(String(200), primary_key=True)
+    captured_on: Mapped[date] = mapped_column(Date, primary_key=True)
+    listings: Mapped[int] = mapped_column(Integer, nullable=False)
+    demand: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    median_price: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    discount_share: Mapped[float | None] = mapped_column(Float, nullable=True)
+    churn_7d: Mapped[float | None] = mapped_column(Float, nullable=True)
+    price_change_7d: Mapped[float | None] = mapped_column(Float, nullable=True)
+    review_gain_per_day: Mapped[float | None] = mapped_column(Float, nullable=True)
+    computed_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+
+
 class AmazonBestsellerSnapshot(Base):
     """Migration 0068 — Amazon US Best Sellers charts, one row per product per chart per collection (written by apps/ingestion-engine;
     read here by app/bestsellers.py and the upside 28-day check). Public data, no RLS."""
