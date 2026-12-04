@@ -4,7 +4,8 @@
 $ErrorActionPreference = "Stop"
 $Instance = "i-077f31760dd0f9a4a"; $Region = "us-east-2"
 $Branch = "claude/project-thread-n6ftgn"
-git fetch -q origin $Branch
+cmd /c "git fetch -q origin $Branch 2>nul"  # stderr kept off PowerShell: leftover worktree warnings must not stop the run
+if ($LASTEXITCODE -ne 0) { throw "git fetch origin $Branch failed" }
 $Py = (git show "FETCH_HEAD:apps/api/scripts/market_stage_evidence.py") -join "`n"
 if (-not $Py) { throw "could not read the evidence script from origin/$Branch" }
 $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Py))
