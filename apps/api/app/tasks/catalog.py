@@ -44,6 +44,7 @@ from app.models import CatalogUpload, Organization, Product, ProductInventory
 from app.plan_limits import product_limit_message, product_room
 from app.sales_fields import parse_sale_date, resolve_day_first
 from app.search_phrase import keep_client_phrase
+from app.scrape_jobs import queue_catalog_reads
 from app.stock import record_stock
 from app.worker import celery_app
 
@@ -378,6 +379,9 @@ async def _process_rows(db, upload: CatalogUpload, organization_id: str, csv_con
         if inventory:
             await db.flush()  # a new product needs its id first
             await save_inventory(db, product.id, uuid.UUID(organization_id), inventory)
+
+    await db.flush()  # new products need their ids for their jobs
+    await queue_catalog_reads(db, [product for _, product, *_ in pending])  # the first products' marketplaces read now
 
     upload.status = "completed"
     upload.total_rows = total_rows

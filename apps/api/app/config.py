@@ -212,6 +212,8 @@ class Settings(BaseSettings):
     # Each enrichment is at most 2 tasks (search + details), so 50/day caps
     # one org at ~$0.20/day at priority 2.
     dataforseo_merchant_enrichments_per_org_per_day: int = 50
+    # On-demand scrape jobs (app/scrape_jobs.py): live marketplace reads a client's new products start, per day; the same cap as above.
+    scrape_jobs_per_org_per_day: int = 50
     # Market Research (Google Trends via DataForSEO, $0.011 per report): the
     # same search by the same org inside the cache window is read back free;
     # 20 new reports a day caps one org at ~$0.22/day.

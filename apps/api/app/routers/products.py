@@ -20,6 +20,7 @@ from app.catalog_fields import SUPPLIER_MAX, check_launch_date, clean_fsn, clean
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.search_phrase import check_client_phrase, phrase_of, with_client_phrase
+from app.scrape_jobs import live_data, queue_live_read
 from app.connectors.dataforseo_merchant import MerchantAPI, MerchantNotConfiguredError
 from app.db import get_db
 from app.llm import CATEGORY_TAXONOMY, get_llm_client
@@ -262,6 +263,7 @@ async def create_product(
     if product.sku:
         # Sales uploaded before this SKU existed get attached to it now.
         await link_unmatched_sales(db, current_user.organization_id)
+    await queue_live_read(db, product)  # its marketplaces read now, not at the next daily run
     await db.commit()
     # §16 "Update triggers: ... product added" — event-driven graph rebuild.
     _trigger_client_graph_rebuild(current_user.organization_id)
@@ -875,3 +877,50 @@ async def get_product_market_trend(
         series=reading.series, fetched_at=reading.fetched_at,
     )
 
+
+
+class LiveListing(BaseModel):
+    marketplace: str
+    rank: int
+    title: str
+    brand: str | None
+    price: float
+    mrp: float | None
+    currency: str
+    rating: float | None
+    rating_count: int | None
+    in_stock: bool | None
+    url: str
+    image_url: str | None
+
+    class Config:
+        from_attributes = True
+
+
+class LiveDataResponse(BaseModel):
+    phrase: str | None
+    market: str
+    status: str  # collecting | ready | failed | none
+    captured_on: date | None
+    job_status: str | None
+    job_error: str | None
+    listings: list[LiveListing]
+
+
+@router.get("/{product_id}/live-data", response_model=LiveDataResponse)
+async def get_product_live_data(
+    product_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> LiveDataResponse:
+    """The product's phrase on its market's marketplaces (app/scrape_jobs.py): the product page polls it while a live read runs."""
+    product = await db.get(Product, product_id)
+    if product is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+    data = await live_data(db, product)
+    job = data["job"]
+    return LiveDataResponse(
+        phrase=data["phrase"], market=data["market"], status=data["status"], captured_on=data["captured_on"],
+        job_status=job.status if job else None, job_error=job.error if job else None,
+        listings=[LiveListing.model_validate(row) for row in data["listings"]],
+    )
