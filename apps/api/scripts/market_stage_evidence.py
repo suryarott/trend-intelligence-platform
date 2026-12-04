@@ -14,6 +14,9 @@ C. Reviews (Amazon) / rating counts (marketplaces) gained per day by the same pr
 D. Noise floor: the same changes between consecutive days, which a real 7-day move has to beat.
 E. The 7-day changes grouped by the lifecycle stage of the trends the phrase's products map to (does the attention
    stage already agree with the market?).
+F. Measures that don't move with page 1's mix (the first run showed the page-1 median price swings ~25% a day): the
+   same product's price change, and churn (the share of today's top TOP_N that wasn't there before: crowding, where
+   search rows carry no brand). Over 7 days, against the same over 1 day as the noise floor.
 """
 
 import asyncio
@@ -84,6 +87,27 @@ join trends t on t.id = m.trend_id
 where t.lifecycle_stage is not null
 """
 
+# Page 1 on `lag` days earlier against page 1 now, per phrase and day: churn and the same products' median price change.
+PAGE_PAIRS = f"""
+with page as (
+    select 'amazon' as source, phrase, captured_on as day, asin as item, price
+    from amazon_listing_snapshots where coalesce(organic_rank, rank) <= {TOP_N}
+    union all
+    select marketplace || ':' || country, query, captured_on, product_id, price
+    from marketplace_listing_snapshots where page_type = 'search' and rank <= {TOP_N}
+),
+days as (select distinct source, phrase, day from page)
+select now_.source, now_.phrase, now_.day,
+       avg(case when before.item is null then 1.0 else 0.0 end) as churn,
+       percentile_cont(0.5) within group (order by now_.price / before.price - 1)
+           filter (where before.price > 0) as same_product_price
+from page now_
+join days d on d.source = now_.source and d.phrase = now_.phrase and d.day = now_.day - cast(:lag as integer)
+left join page before on before.source = now_.source and before.phrase = now_.phrase and before.day = d.day
+ and before.item = now_.item
+group by now_.source, now_.phrase, now_.day
+"""
+
 MEASURES = ("demand", "brands", "median_price", "discount_share")
 
 
@@ -151,6 +175,7 @@ async def main():
         rows += (await db.execute(text(MARKETPLACE_DAILY))).mappings().all()
         gains = (await db.execute(text(AMAZON_GAIN))).all() + (await db.execute(text(MARKETPLACE_GAIN))).all()
         stages = (await db.execute(text(PHRASE_STAGES))).all()
+        pairs = {lag: (await db.execute(text(PAGE_PAIRS), {"lag": lag})).all() for lag in (1, 7)}
     await engine.dispose()
 
     # source -> phrase -> day -> measures; demand only where most of page 1 shows a "bought past month" figure
@@ -194,6 +219,27 @@ async def main():
         print("   no product seen twice 6-8 days apart yet")
     for source, values in sorted(by_src.items()):
         show(source, values, unit="/day")
+
+    print("\nF. churn and same-product price change (7 days: latest per phrase; 1 day: every pair, the noise floor)")
+    for lag in (7, 1):
+        if lag == 7:  # one value per phrase, its newest pair, so a phrase with many days doesn't outweigh the rest
+            newest = {}
+            for source, phrase, day, churn, price in pairs[lag]:
+                if (source, phrase) not in newest or day > newest[(source, phrase)][0]:
+                    newest[(source, phrase)] = (day, churn, price)
+            values = [(source, churn, price) for (source, _), (_, churn, price) in newest.items()]
+        else:
+            values = [(source, churn, price) for source, _, _, churn, price in pairs[lag]]
+        by_src = defaultdict(lambda: {"churn": [], "price": []})
+        for source, churn, price in values:
+            by_src[source]["churn"].append(float(churn))
+            if price is not None:
+                by_src[source]["price"].append(float(price))
+        if not by_src:
+            print(f"   {lag}d: no pairs yet")
+        for source, v in sorted(by_src.items()):
+            show(f"{source} {lag}d churn", v["churn"])
+            show(f"{source} {lag}d same-product price", v["price"])
 
     print("\nE. 7-day change by the attention stage of trends mapped to the phrase")
     stage_of = defaultdict(set)
