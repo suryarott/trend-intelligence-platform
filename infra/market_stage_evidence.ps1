@@ -12,7 +12,8 @@ $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Py))
 $shell = @"
 echo $b64 | base64 -d > /tmp/mse.py
 for M in US IN; do
-  C=`$(for c in `$(docker ps --format '{{.Names}}' | grep -i api); do docker exec `$c printenv MARKET 2>/dev/null | grep -qx `$M && echo `$c && break; done)
+  # The India API sets MARKET=IN; the US one leaves MARKET unset (US is the default). Workers are skipped by name.
+  C=`$(for c in `$(docker ps --format '{{.Names}}' | grep -E -- '-api(-in)?-[0-9]+`$'); do m=`$(docker exec `$c printenv MARKET 2>/dev/null); [ "`$`{m:-US}" = "`$M" ] && echo `$c && break; done)
   echo; echo "########## MARKET `$M (container `$C) ##########"
   if [ -z "`$C" ]; then echo "no API container with MARKET=`$M"; continue; fi
   docker cp /tmp/mse.py `$C:/tmp/mse.py
