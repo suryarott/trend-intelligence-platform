@@ -124,6 +124,8 @@ def test_amazon_snapshots_are_stored_once_per_day_phrase_and_asin_and_the_newest
         assert asyncio.run(db.insert_amazon_snapshots([row(today, "B1")])) == 0  # a retry adds nothing
         assert asyncio.run(db.amazon_snapshot_dates([phrase, "never searched"])) == {phrase: today}
         assert asyncio.run(db.insert_amazon_snapshots([])) == 0
+        # a day of 5-page amazon.in searches: more rows than one statement takes (32,767 values) still all go in
+        assert asyncio.run(db.insert_amazon_snapshots([row(today - timedelta(days=1), f"C{i}") for i in range(3000)])) == 3000
     finally:
         _admin("DELETE FROM amazon_listing_snapshots WHERE phrase = $1", phrase)
 
