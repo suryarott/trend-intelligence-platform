@@ -201,7 +201,8 @@ def search_row(rec: dict) -> dict | None:
         product_id = f"{product_id[:99]}#{hashlib.sha1(product_id.encode()).hexdigest()[:20]}"
     return {"marketplace": site.split(".")[0].lower(), "country": market_of(rec), "captured_on": date.fromisoformat(rec["observed_at"][:10]),
             "page_type": "search", "query": (rec["query"] or "").partition(":")[2][:200], "city": "", "pincode": None, "rank": m["rank"],
-            "product_id": product_id, "title": rec["title_or_snippet"][:300], "brand": None, "price": m["price"], "mrp": m.get("list_price"),
+            "product_id": product_id, "title": rec["title_or_snippet"][:300], "brand": (a.get("brand") or "")[:120] or None,
+            "price": m["price"], "mrp": m.get("list_price"),
             "currency": m["currency"], "rating": m.get("rating"), "rating_count": m.get("review_count"), "in_stock": m.get("in_stock"),
             "badges": [label for key, label in SEARCH_BADGES if a.get(key)], "seller": None, "url": rec["url"],
             "image_url": image_link(a.get("image_url")), "source": "scraper"}

@@ -456,14 +456,19 @@ async def _insert_snapshot_rows(table: Table, rows: list[dict], conflict_columns
     if not rows:
         return 0
     has_id = "id" in table.c
+    # Postgres takes at most 32,767 values a statement: a day of the scraper's amazon.in search results (~2,900 rows x 15) failed
+    # every India feed read from 2026-12-01, so rows go in batches under that, in one transaction.
+    batch = max(1, 32767 // (len(rows[0]) + has_id))
+    inserted = 0
     async with session() as db:
-        stmt = (
-            pg_insert(table)
-            .values([{**r, "id": uuid.uuid4()} if has_id else r for r in rows])
-            .on_conflict_do_nothing(index_elements=conflict_columns)
-            .returning(table.c.id if has_id else table.c[conflict_columns[0]])
-        )
-        inserted = len((await db.execute(stmt)).all())
+        for i in range(0, len(rows), batch):
+            stmt = (
+                pg_insert(table)
+                .values([{**r, "id": uuid.uuid4()} if has_id else r for r in rows[i:i + batch]])
+                .on_conflict_do_nothing(index_elements=conflict_columns)
+                .returning(table.c.id if has_id else table.c[conflict_columns[0]])
+            )
+            inserted += len((await db.execute(stmt)).all())
         await db.commit()
     return inserted
 

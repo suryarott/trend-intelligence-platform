@@ -120,6 +120,10 @@ def test_a_complete_day_is_routed_by_kind(feed):
                                  price=499, list_price=999, currency="INR"))
     assert (flipkart["price"], flipkart["mrp"]) == (499, 999)
     assert flipkart["product_id"] == "KTAG1"  # a link without pid= keeps the scraper's id
+    assert flipkart["brand"] is None  # no brand attribute sent
+    flipkart_rec = rec("search", "marketplace", "product", "flipkart.com:KTAG1", "in:kurta", "Cotton kurta", rank=1, price=499, currency="INR")
+    flipkart_rec["attributes"] = {"brand": "Libas"}
+    assert sf.search_row(flipkart_rec)["brand"] == "Libas"
 
 
 def test_flipkart_search_rows_are_keyed_by_fsn():
