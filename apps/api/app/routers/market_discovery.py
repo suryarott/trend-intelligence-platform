@@ -1,6 +1,7 @@
 """Market discovery: the product categories a client chooses to explore (app/market_discovery.py). List, add and remove; the products
 found for them show in the upside list (GET /upside), the same as industry ideas. Also trending by category (app/category_charts.py): the
-Amazon departments with chart readings in this market, and one department's climbers, their velocity and its New Releases."""
+Amazon departments with chart readings in this market, and one department's climbers, their velocity and its New Releases; and one
+department's best-selling lists on every marketplace with the market analysis (app/category_market.py)."""
 
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.category_charts import CategoryTrending, ChartCategory, category_trending, chart_categories, valid_path
+from app.category_market import CategoryMarket, category_market
 from app.config import settings
 from app.db import get_db
 from app.market_discovery import MAX_CATEGORIES, CategoryError, CategoryLimit, DuplicateCategory, add_category, list_categories, remove_category
@@ -86,4 +88,17 @@ async def trending(
     result = await category_trending(db, category, date.today())
     if result is None:
         raise HTTPException(status_code=404, detail="No chart readings for this category yet")
+    return result
+
+
+@router.get("/charts/market", response_model=CategoryMarket)
+async def market(
+    category: str = Query(..., max_length=60), current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+) -> CategoryMarket:
+    """One department's best-selling list on every marketplace of this market, side by side, with the market analysis."""
+    if not valid_path(category):
+        raise HTTPException(status_code=422, detail="Not a chart category")
+    result = await category_market(db, category)
+    if result is None:
+        raise HTTPException(status_code=404, detail="No best-seller readings for this category yet")
     return result

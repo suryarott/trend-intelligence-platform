@@ -1,15 +1,15 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, getChartCategories: vi.fn(), getCategoryTrending: vi.fn() };
+  return { ...actual, getChartCategories: vi.fn(), getCategoryTrending: vi.fn(), getCategoryMarket: vi.fn() };
 });
 
-import { getCategoryTrending, getChartCategories, type ChartCategory, type TrendingItem } from "@/lib/api";
+import { ApiError, getCategoryMarket, getCategoryTrending, getChartCategories, type ChartCategory, type TrendingItem } from "@/lib/api";
 import { CategoryTrending, filterCategories, pageText, sortItems, velocityText } from "@/components/CategoryTrending";
 
-const category = (path: string, label: string): ChartCategory => ({ path, label, latest_on: "2026-11-28", readings: 2, has_best_sellers: true, has_new_releases: true });
+const category = (path: string, label: string): ChartCategory => ({ path, label, latest_on: "2026-11-28", readings: 2, has_best_sellers: true, has_new_releases: true, sites: [] });
 const categories = [category("kitchen", "Kitchen & Dining"), category("pet-supplies", "Pet Supplies"), category("fashion/1040658", "Men's clothing")];
 const item = (over: Partial<TrendingItem>): TrendingItem => ({
   rank: 1, asin: "B000000001", title: "Air Fryer", price: 59.99, currency: "USD", rating: 4.6, reviews: 1200, url: "https://www.amazon.com/dp/B000000001",
@@ -23,6 +23,9 @@ const items = [
   item({ rank: 4, asin: "B000000004", title: "Kettle", previous_rank: 2, rank_change: -2, places_per_week: -2, reviews_per_day: 1 }),
 ];
 
+beforeEach(() => {
+  vi.mocked(getCategoryMarket).mockRejectedValue(new ApiError(404, "No best-seller readings for this category yet"));
+});
 afterEach(() => vi.clearAllMocks());
 
 describe("CategoryTrending helpers", () => {
@@ -95,5 +98,18 @@ describe("CategoryTrending", () => {
     vi.mocked(getChartCategories).mockResolvedValue([]);
     render(<CategoryTrending token="t" />);
     expect(await screen.findByText("No category charts have been read in your market yet.")).toBeTruthy();
+  });
+
+  it("shows a department only another site lists with its market analysis and no Amazon chart call", async () => {
+    vi.mocked(getChartCategories).mockResolvedValue([{ ...category("headphones", "Headphones"), has_best_sellers: false, has_new_releases: false, sites: ["bestbuy"] }]);
+    vi.mocked(getCategoryMarket).mockResolvedValue({ path: "headphones", label: "Headphones", findings: [], sites: [{
+      marketplace: "bestbuy", name: "Best Buy", captured_on: "2026-12-05", previous_on: null, products: 1, currency: "USD", price_low: 99, price_median: 99,
+      price_high: 99, rating_median: 4.5, ratings_median: 800, discounted_share: null, discount_median_pct: null, new_entrants: null,
+      items: [item({ asin: "6505727", title: "Wireless Earbuds", previous_rank: null, rank_change: null, places_per_week: null })] }] });
+    render(<CategoryTrending token="t" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Headphones" }));
+    expect(within(await screen.findByRole("list", { name: "Best Buy best sellers" })).getByText("Wireless Earbuds")).toBeTruthy();
+    expect(getCategoryTrending).not.toHaveBeenCalled();
+    expect(getCategoryMarket).toHaveBeenCalledWith("t", "headphones");
   });
 });

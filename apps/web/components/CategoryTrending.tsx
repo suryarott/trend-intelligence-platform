@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { Loader2, Plus, Search, TrendingUp } from "lucide-react";
+import { CategoryMarket } from "@/components/CategoryMarket";
 import { GlassCard } from "@/components/GlassCard";
 import { ApiError, CategoryTrending as Trending, ChartCategory, getCategoryTrending, getChartCategories, TrendingItem } from "@/lib/api";
 import { MARKET } from "@/lib/market";
@@ -87,8 +88,11 @@ export function CategoryTrending({ token, onExplore }: { token: string; onExplor
     getChartCategories(token).then(setCategories).catch((err) => setError(err instanceof ApiError ? err.message : "Could not load the categories."));
   }, [token]);
 
+  const chosen = categories?.find((c) => c.path === selected) ?? null;
+  const hasCharts = Boolean(chosen && (chosen.has_best_sellers || chosen.has_new_releases));
+
   useEffect(() => {
-    if (!selected) return;
+    if (!selected || !hasCharts) { setTrending(null); return; }
     let live = true;
     setLoading(true);
     setError(null);
@@ -97,14 +101,14 @@ export function CategoryTrending({ token, onExplore }: { token: string; onExplor
       .catch((err) => { if (live) { setTrending(null); setError(err instanceof ApiError ? err.message : "Could not load this category."); } })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [token, selected]);
+  }, [token, selected, hasCharts]);
 
   const shown = filterCategories(categories ?? [], query);
   return (
     <section className="space-y-3">
       <div>
         <h2 className="flex items-center gap-2 text-lg font-bold text-white"><TrendingUp className="h-4 w-4 text-teal-300" />Trending by category</h2>
-        <p className="mt-1 text-sm text-white/45">What climbs the {MARKET.amazon} Best Sellers chart of a department, how fast each product moves, and what is new. Movement is measured against the reading a week earlier; Amazon shows no sales numbers on its charts.</p>
+        <p className="mt-1 text-sm text-white/45">What climbs the {MARKET.amazon} Best Sellers chart of a department, how fast each product moves, and what is new, then each marketplace&apos;s best sellers side by side with a market analysis. Movement is measured against the reading a week earlier; no site shows sales numbers.</p>
       </div>
       <div className="relative">
         <label htmlFor="chart-category-search" className="sr-only">Search categories</label>
@@ -164,6 +168,7 @@ export function CategoryTrending({ token, onExplore }: { token: string; onExplor
           )}
         </GlassCard>
       )}
+      {chosen && !loading && <CategoryMarket token={token} path={chosen.path} Row={ItemRow} />}
     </section>
   );
 }

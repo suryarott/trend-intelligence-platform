@@ -2445,6 +2445,7 @@ export interface ChartCategory {
   readings: number; // Best Sellers readings so far; movement needs two a week apart
   has_best_sellers: boolean;
   has_new_releases: boolean;
+  sites: string[]; // other marketplaces with a best-selling list of this department: "flipkart", "target", ...
 }
 
 /** One product on a department's chart, with its movement and velocity against the reading a week or more older. */
@@ -2489,6 +2490,38 @@ export function getChartCategories(token: string) {
 
 export function getCategoryTrending(token: string, path: string) {
   return request<CategoryTrending>(`/market-discovery/charts/trending?category=${encodeURIComponent(path)}`, { token });
+}
+
+/** One marketplace's best-selling list of a department and what it says about the market (apps/api/app/category_market.py).
+ * Amazon's is its Best Sellers chart; the other sites' is their own best-selling order, read weekly. `asin` on its items is the
+ * product's id on that site. */
+export interface SiteBestSellers {
+  marketplace: string;
+  name: string;
+  captured_on: string;
+  previous_on: string | null;
+  products: number;
+  currency: string;
+  price_low: number | null; // 25th percentile: half the list sells between price_low and price_high
+  price_median: number | null;
+  price_high: number | null; // 75th percentile
+  rating_median: number | null;
+  ratings_median: number | null;
+  discounted_share: number | null; // 0-1; null when the site shows no MRP
+  discount_median_pct: number | null;
+  new_entrants: number | null; // null until there is a reading a week older
+  items: TrendingItem[];
+}
+
+export interface CategoryMarket {
+  path: string;
+  label: string;
+  sites: SiteBestSellers[];
+  findings: string[];
+}
+
+export function getCategoryMarket(token: string, path: string) {
+  return request<CategoryMarket>(`/market-discovery/charts/market?category=${encodeURIComponent(path)}`, { token });
 }
 
 /** A secondary keyword around a client phrase (apps/api/app/routers/keywords.py), on Google or Amazon. */

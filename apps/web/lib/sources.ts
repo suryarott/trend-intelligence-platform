@@ -20,6 +20,7 @@ const SOURCE_INFO: Record<string, { label: string; purpose: string }> = {
   scrape_search: { label: "Shopping-site search (our scraper)", purpose: "Each keyword's results on Amazon, Walmart, eBay, Flipkart and other top sites" },
   scrape_amazon_products: { label: "Amazon best-seller pages (our scraper)", purpose: "Best Sellers Rank, bought in past month and MRP of each Best Sellers chart's top 10" },
   scrape_meta_ads: { label: "Meta ad counts (our scraper)", purpose: "Active Facebook and Instagram ads per keyword, free; a phrase with none skips the paid brand search" },
+  scrape_site_bestsellers: { label: "Site best sellers (our scraper)", purpose: "Each department's best-selling list on Flipkart, Myntra, Snapdeal, Target and Best Buy, weekly" },
   seed_list_editorial: { label: "Editorial seed list", purpose: "Hand-picked trend observations kept in the app" },
   seed_list_industry_newsletter: { label: "Industry newsletter seed list", purpose: "Hand-picked newsletter trends kept in the app" },
 };

@@ -14,6 +14,8 @@ decision 2026-11-02, the scraper's UPSCALE_PLAN.md D4):
                                                phrase = the keyword: run_amazon_snapshots then skips a phrase the scraper read
                                                in the last amazon_refresh_days
   product-crawl rows                        -> not read: they stay in S3 (that table needs a rank, the crawl has none)
+  other sites' best-selling lists (`site_bestsellers`) -> marketplace_listing_snapshots (page_type bestseller, marketplace = the
+                                               site's name, query = the department code, e.g. `kitchen`); app/category_market.py reads them
   Best Sellers product pages (`amazon_products`, feed v7) -> bestseller_product_snapshots (Best Sellers Rank, bought past month,
                                                MRP, seller), one row per ASIN per day; app/category_charts.py reads them
   Meta ad counts (`meta_ads`, feed v6)     -> meta_ad_counts (active ads per keyword, country and day); read before the paid
@@ -51,9 +53,10 @@ CHART_PAGE_TYPES = {"new-releases": "new_arrivals", "bestsellers": "bestseller"}
 # stores through Firecrawl itself (moved to the scraper 2026-11-06), so their history and Admin -> Sources row carry on.
 NEW_AT_SOURCE = "firecrawl_store"
 STAGED_SOURCES = ("scrape_generic_product", "scrape_amazon_charts", "scrape_youtube_search", "scrape_pinterest_trends",
-                  "scrape_search", "scrape_amazon_products", "scrape_meta_ads", NEW_AT_SOURCE)
+                  "scrape_search", "scrape_amazon_products", "scrape_meta_ads", "scrape_site_bestsellers", NEW_AT_SOURCE)
 STORES = "stores"
 SEARCH = "search"
+SITE_BESTSELLERS = "site_bestsellers"
 AMAZON_PRODUCTS = "amazon_products"
 META_ADS = "meta_ads"
 SEARCH_BADGES = (("best_seller", "Best Seller"), ("amazon_choice", "Amazon's Choice"))  # never "Sponsored": ad_pressure.py reads that label
@@ -215,6 +218,14 @@ def search_row(rec: dict) -> dict | None:
             "currency": m["currency"], "rating": m.get("rating"), "rating_count": m.get("review_count"), "in_stock": m.get("in_stock"),
             "badges": [label for key, label in SEARCH_BADGES if a.get(key)], "seller": None, "url": rec["url"],
             "image_url": image_link(a.get("image_url")), "source": "scraper"}
+
+
+def site_bestseller_row(rec: dict) -> dict | None:
+    """A `site_bestsellers` result (one product on a site's best-selling list for a department; the scraper's
+    adapters/site_bestsellers.py, `search`'s shape with query `<market>:<department>`) as a marketplace_listing_snapshots row of
+    page_type `bestseller`, or None without a price."""
+    row = search_row(rec)
+    return {**row, "page_type": "bestseller"} if row else None
 
 
 def _amazon_asin(rec: dict) -> str | None:
@@ -391,8 +402,9 @@ async def collect(today: date, enabled_sources: set[str], stores_on: bool = True
                     staged.append(signal_row(rec, manifest))
                 elif rec.get("entity_type") in ("post", "search_term", "hashtag"):
                     staged.append(staged_row(rec, manifest))
-                elif rec.get("entity_type") in ("chart_entry", "product") and source in ("amazon_charts", SEARCH):
-                    row = search_row(rec) if source == SEARCH else snapshot_row(rec, rank_fallback=len(snapshots) + 1)
+                elif rec.get("entity_type") in ("chart_entry", "product") and source in ("amazon_charts", SEARCH, SITE_BESTSELLERS):
+                    row = (search_row(rec) if source == SEARCH else site_bestseller_row(rec) if source == SITE_BESTSELLERS
+                           else snapshot_row(rec, rank_fallback=len(snapshots) + 1))
                     if row:
                         snapshots.append(row)
                     else:

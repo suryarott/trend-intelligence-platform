@@ -85,7 +85,8 @@ def test_a_complete_day_is_routed_by_kind(feed):
     _, staged, snaps = feed
     summary = asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES)))
     assert summary["days"] == {f"amazon_charts/{DAY}": "ok", f"amazon_products/{DAY}": "not_complete", f"youtube_search/{DAY}": "ok",
-                               f"pinterest_trends/{DAY}": "not_complete", f"search/{DAY}": "ok", f"meta_ads/{DAY}": "not_complete", f"signals/{DAY}": "ok",
+                               f"pinterest_trends/{DAY}": "not_complete", f"search/{DAY}": "ok", f"meta_ads/{DAY}": "not_complete",
+                               f"site_bestsellers/{DAY}": "not_complete", f"signals/{DAY}": "ok",
                                f"stores/{DAY}": "not_complete"}  # in the default sources: no store day was written here
     by_id = {r["external_id"]: r for r in staged}
     post = by_id["post:vid00000001"]  # a post is one mention, whatever day it is seen
@@ -494,3 +495,41 @@ def test_the_ondemand_load_follows_the_search_feeds_switches(monkeypatch):
     monkeypatch.setattr(tasks, "switch_is_on", on)
     monkeypatch.setattr(tasks, "enabled_in_admin", without_search)
     assert asyncio.run(tasks._load_ondemand_job("job-0001"))["status"] == "switched_off"
+
+
+def site_bestseller_rec(site, pid, rank, market="in", price=499.0, query="in:kitchen"):
+    return {**rec("site_bestsellers", "marketplace", "product", f"{site}:{pid}", query, f"Product {pid}", rank=rank, price=price,
+                  list_price=999.0, currency="INR", rating=4.3, review_count=1200, in_stock=True),
+            "schema_version": 7, "market": market, "attributes": {}, "url": f"https://www.{site}{pid}?pid=ABCDEFGH12345678&lid=x"}
+
+
+def test_site_best_seller_lists_land_as_bestseller_snapshots_keyed_by_department(tmp_path, monkeypatch):
+    """`site_bestsellers` results become page_type bestseller rows, marketplace = the site's name, query = the department code; a
+    Flipkart one is keyed by its FSN; a result without a price is skipped; the other market's rows and the admin's switch keep them out."""
+    write_day(tmp_path, "site_bestsellers", [site_bestseller_rec("flipkart.com", "/p/itm1", 1),
+                                             site_bestseller_rec("myntra.com", "/p/2", 2, price=None),
+                                             site_bestseller_rec("target.com", "/p/3", 1, market="us", query="us:kitchen")])
+    monkeypatch.setattr(settings, "scrape_feed_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "scrape_feed_lookback_days", 1)
+    monkeypatch.setattr(settings, "scrape_feed_sources", "site_bestsellers")
+    monkeypatch.setattr(settings, "market", "IN")
+    written = []
+
+    async def insert(rows):
+        written.extend(rows)
+        return len(rows)
+
+    async def none(rows):
+        return 0
+    monkeypatch.setattr(db, "insert_marketplace_listings", insert)
+    for name in ("insert_raw_signals", "insert_amazon_snapshots", "insert_amazon_sponsored"):
+        monkeypatch.setattr(db, name, none)
+
+    summary = asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES)))
+    assert summary["snapshots"] == 1 and summary["skipped_rows"] == 1 and summary["other_market"] == 1
+    [row] = written
+    assert (row["marketplace"], row["country"], row["page_type"], row["query"], row["product_id"], row["rank"], row["mrp"]) == (
+        "flipkart", "IN", "bestseller", "kitchen", "ABCDEFGH12345678", 1, 999.0)
+    written.clear()
+    asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES) - {"scrape_site_bestsellers"}))
+    assert written == []
