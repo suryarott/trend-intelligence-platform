@@ -1468,6 +1468,24 @@ class ProductEnrichment(Base):
     updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
+class ScrapeJob(Base):
+    """Migration 0110 — a client's product phrase to be read on its market's marketplaces now by the product scraper
+    (app/scrape_jobs.py): queued -> sent -> done | failed. Tenant-scoped (RLS); only phrase and market leave the platform."""
+
+    __tablename__ = "scrape_jobs"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    market: Mapped[str] = mapped_column(String(2), nullable=False)
+    phrase: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, server_default="queued")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    sent_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
 class ResearchReport(Base):
     """Migration 0048 — one saved Market Research report (Google Trends via
     DataForSEO, app/connectors/dataforseo_trends.py). Doubles as the cache

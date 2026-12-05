@@ -8,6 +8,7 @@ import { GlassCard } from "@/components/GlassCard";
 import { StatusBadge, StatusVariant } from "@/components/StatusBadge";
 import { CATEGORY_OPTIONS, ProductImage, categoryLabel } from "@/components/ProductImage";
 import { ProductEnrichmentCard } from "@/components/ProductEnrichmentCard";
+import { LiveMarketplaceCard } from "@/components/LiveMarketplaceCard";
 import { MarketTrendCard } from "@/components/MarketTrendCard";
 import { MarketplaceMomentumCard } from "@/components/MarketplaceMomentumCard";
 import { PricePositionCard } from "@/components/PricePositionCard";
@@ -275,6 +276,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
               </div>
             </GlassCard>
 
+            {session && <LiveMarketplaceCard token={session.accessToken} productId={product.id} />}
             {session && <MarketTrendCard token={session.accessToken} productId={product.id} />}
             {session && <MarketplaceMomentumCard token={session.accessToken} productId={product.id} />}
 

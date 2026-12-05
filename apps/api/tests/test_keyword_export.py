@@ -1,5 +1,5 @@
-"""The day's search phrases as a CSV for the product scraper (app/tasks/keyword_export.py): clients' phrases first, then
-rising searches, live trends and chart products; each phrase once; the scraper's Watchlist columns; a dated copy and latest."""
+"""The day's search phrases as a CSV for the product scraper (app/tasks/keyword_export.py): clients' phrases first (products, then
+rank-tracker phrases), then rising searches, live trends and chart products; each phrase once; the scraper's Watchlist columns; a dated copy and latest."""
 
 import csv
 from datetime import datetime, timedelta, timezone
@@ -13,6 +13,7 @@ async def test_the_export_lists_client_then_trending_phrases_once_each(admin_con
     monkeypatch.setattr(settings, "keyword_export_limit", 100_000)  # other tests' rows must not push ours out
     old = datetime.now(timezone.utc) - timedelta(days=10)
     await admin_conn.execute("INSERT INTO collector_seed_keywords (keyword, rank) VALUES ('kx dog bed', -2), ('kx cricket bat', -1)")
+    await admin_conn.execute("INSERT INTO collector_rank_phrases (phrase, rank) VALUES ('kx memory foam dog bed', 1), ('kx dog bed', 2)")
     await admin_conn.execute(
         "INSERT INTO keyword_market_trends (keyword, status, score, direction, fetched_at) VALUES "
         "('kx Cricket Bat', 'ok', 80, 'rising', now()), ('kx headlamp', 'ok', 70, 'rising', now()), "
@@ -35,12 +36,13 @@ async def test_the_export_lists_client_then_trending_phrases_once_each(admin_con
         rows = list(csv.DictReader(latest.open()))
         assert list(rows[0]) == ["kind", "value", "market", "origin", "rank"]
         ours = [(r["value"], r["origin"]) for r in rows if r["value"].lower().startswith("kx")]
-        assert ours == [("kx dog bed", "client"), ("kx cricket bat", "client"), ("kx headlamp", "rising"),
+        assert ours == [("kx dog bed", "client"), ("kx cricket bat", "client"), ("kx memory foam dog bed", "rank"), ("kx headlamp", "rising"),
                         ("kx pour-over coffee", "trend"), ("kx hiking gear", "trend"), ("kx wireless earbuds", "chart")]
         assert {r["kind"] for r in rows} == {"keyword"} and {r["market"] for r in rows} == {settings.market.lower()}
         assert [int(r["rank"]) for r in rows] == list(range(1, len(rows) + 1)) and result["keywords"] == len(rows)
     finally:
         await admin_conn.execute("DELETE FROM collector_seed_keywords WHERE keyword LIKE 'kx %'")
+        await admin_conn.execute("DELETE FROM collector_rank_phrases WHERE phrase LIKE 'kx %'")
         await admin_conn.execute("DELETE FROM keyword_market_trends WHERE keyword LIKE 'kx %'")
         await admin_conn.execute("DELETE FROM market_product_phrases WHERE asin LIKE 'KX%'")
 

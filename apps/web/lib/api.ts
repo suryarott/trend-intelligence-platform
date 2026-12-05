@@ -1450,6 +1450,37 @@ export function getProductMarketTrend(token: string, productId: string) {
   return request<MarketTrend | null>(`/products/${productId}/market-trend`, { token });
 }
 
+// --- live marketplace data (on-demand scrape of the product's phrase; apps/api/app/scrape_jobs.py) ---
+
+export interface LiveListing {
+  marketplace: string; // amazon, walmart, flipkart, ...
+  rank: number;
+  title: string;
+  brand: string | null;
+  price: number;
+  mrp: number | null;
+  currency: string;
+  rating: number | null;
+  rating_count: number | null;
+  in_stock: boolean | null;
+  url: string;
+  image_url: string | null;
+}
+
+export interface LiveData {
+  phrase: string | null;
+  market: string;
+  status: "collecting" | "ready" | "failed" | "none";
+  captured_on: string | null;
+  job_status: string | null;
+  job_error: string | null;
+  listings: LiveListing[]; // the latest day's search results, by marketplace then rank
+}
+
+export function getProductLiveData(token: string, productId: string) {
+  return request<LiveData>(`/products/${productId}/live-data`, { token });
+}
+
 // --- marketplace momentum (the scraper's Amazon chart and search signals per product; apps/api/app/marketplace_momentum.py) ---
 
 export interface MarketplaceMovement {

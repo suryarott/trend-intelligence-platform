@@ -61,6 +61,10 @@ SEARCH_BADGES = (("best_seller", "Best Seller"), ("amazon_choice", "Amazon's Cho
 FLIPKART_PID = re.compile(r"[?&]pid=([A-Z0-9]{16})(?:&|$)")
 
 
+ONDEMAND = "ondemand"
+JOB_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
+
+
 def staged_source(scraper_source: str) -> str:
     return f"scrape_{scraper_source}"
 
@@ -86,8 +90,13 @@ def _read(key: str) -> bytes | None:
 
 
 def read_day(source: str, day: str) -> tuple[dict | None, list[dict], str]:
-    """(manifest, records, status): status is 'ok', 'not_complete' (no _SUCCESS yet) or 'bad_part: …' (sha256 mismatch)."""
-    base = f"{settings.scrape_feed_prefix}/{source}/dt={day}"
+    """One source's day: read_batch of scrape/<source>/dt=<day>/."""
+    return read_batch(f"{settings.scrape_feed_prefix}/{source}/dt={day}")
+
+
+def read_batch(base: str) -> tuple[dict | None, list[dict], str]:
+    """(manifest, records, status) of the batch under `base`: status is 'ok', 'not_complete' (no _SUCCESS yet) or 'bad_part: …'
+    (sha256 mismatch)."""
     if _read(f"{base}/_SUCCESS") is None:
         return None, [], "not_complete"
     manifest = json.loads(_read(f"{base}/manifest.json"))
@@ -399,3 +408,23 @@ async def collect(today: date, enabled_sources: set[str], stores_on: bool = True
             summary["amazon_listings"] += await insert_amazon_snapshots(amazon_listings)
             summary["amazon_sponsored"] += await insert_amazon_sponsored(amazon_sponsored)
     return summary
+
+
+async def load_ondemand(job_id: str) -> dict:
+    """One on-demand job (product-scraper backend/ondemand.py, asked for by apps/api app/tasks/scrape_jobs.py): one phrase read now
+    on the market's sites, published under scrape/ondemand/job=<id>/ as the daily `search` source's records, so it lands in the same
+    tables through the same mappers. The inserts are idempotent per capture key: the next daily run of the same day adds nothing."""
+    from app.db import insert_amazon_snapshots, insert_amazon_sponsored, insert_marketplace_listings
+
+    if not JOB_ID.fullmatch(job_id):
+        raise ValueError(f"not a job id: {job_id!r}")
+    manifest, records, status = await asyncio.to_thread(read_batch, f"{settings.scrape_feed_prefix}/{ONDEMAND}/job={job_id}")
+    if status != "ok":
+        return {"status": status}
+    mine = [r for r in records if market_of(r) == settings.market and r.get("entity_type") == "product"]
+    snapshots = [row for row in map(search_row, mine) if row]
+    return {"status": "ok", "records": len(records), "other_market": len(records) - len(mine),
+            "skipped_rows": len(mine) - len(snapshots),
+            "snapshots": await insert_marketplace_listings(snapshots),
+            "amazon_listings": await insert_amazon_snapshots([row for row in map(amazon_listing_row, mine) if row]),
+            "amazon_sponsored": await insert_amazon_sponsored([row for row in map(amazon_sponsored_row, mine) if row])}
