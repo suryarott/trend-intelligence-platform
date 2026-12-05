@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -47,8 +47,7 @@ describe("CategoryMarket", () => {
     const { ApiError } = await import("@/lib/api");
     vi.mocked(getCategoryMarket).mockRejectedValue(new ApiError(404, "No best-seller readings for this category yet"));
     const { container } = render(<CategoryMarket token="t" path="kitchen" Row={Row} />);
-    await vi.waitFor(() => expect(getCategoryMarket).toHaveBeenCalled());
-    await new Promise((r) => setTimeout(r, 0));
-    expect(container.textContent).toBe("");
+    await waitFor(() => expect(container.textContent).toBe(""));
+    expect(getCategoryMarket).toHaveBeenCalledWith("t", "kitchen");
   });
 });
