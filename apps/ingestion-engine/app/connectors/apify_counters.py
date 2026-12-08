@@ -41,6 +41,7 @@ IG_CHUNK = 50  # 50 x $0.002 stays far under the $0.50 run cap
 TIKTOK_CHUNK = 8  # about 30 s a hashtag: 8 stays inside the 10-minute run limit and under the cap
 TRENDING_MAX_ROWS = 150
 MIN_TAG, MAX_TAG = 3, 40
+BROKEN_MIN_TAGS = 5  # a platform that counts none of at least this many hashtags is broken, not short of a few rare tags
 _SUFFIX = {"k": 1_000, "m": 1_000_000, "b": 1_000_000_000}
 
 
@@ -163,6 +164,7 @@ class CounterResult:
     counters: list[dict] = field(default_factory=list)
     trending: list[dict] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
+    broken: list[str] = field(default_factory=list)  # a whole platform returned nothing usable: the run fails even if another worked
     run_ids: list[str] = field(default_factory=list)
     cost_usd: float = 0.0
     monthly_usage_usd: float | None = None
@@ -226,9 +228,15 @@ async def collect(hashtags: list[str], today: date | None = None, include_trendi
                         returned[label].add(row["hashtag"])
                         result.counters.append({**row, "captured_on": today, "collector_run_id": outcome.run_id})
         for label in ("instagram", "tiktok"):
-            missing = len(set(hashtags)) - len(returned[label])
-            if missing > 0 and any(j[0] == label for j in jobs):
-                result.failed.append(f"{label}: {missing} of {len(set(hashtags))} hashtags returned no counts")
+            asked, missing = len(set(hashtags)), len(set(hashtags)) - len(returned[label])
+            if missing <= 0 or not any(j[0] == label for j in jobs):
+                continue
+            if missing == asked >= BROKEN_MIN_TAGS:
+                # 2026-12-07: the Instagram Actor began answering every hashtag with postsCount "0" and no `posts` text, in both
+                # markets. The US run still looked ok on TikTok's rows, so this is its own, louder outcome.
+                result.broken.append(f"{label}: none of the {asked} hashtags came back with a post count; the Actor's output may have changed")
+            else:
+                result.failed.append(f"{label}: {missing} of {asked} hashtags returned no counts")
 
         for label, items in raw.items():  # the full vendor output, before anything is dropped
             await archive("apify-counters", label, items, run_ids=result.run_ids)

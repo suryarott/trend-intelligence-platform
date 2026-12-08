@@ -247,6 +247,39 @@ async def test_an_email_that_could_not_go_out_is_tried_again_on_the_next_check(a
     assert len([m for m in sent.messages if job in m[1]]) == 2  # the failed attempt and the one that went out
 
 
+async def test_an_open_alert_nobody_acknowledged_is_emailed_again_a_day_later_and_not_before(admin_conn, job, sent):
+    await add_run(admin_conn, job, "failed", minutes_ago=10, error=TRACEBACK)
+    await tasks._check()
+    assert len([m for m in sent.messages if job in m[1]]) == 1
+    await admin_conn.execute("UPDATE admin_alerts SET emailed_at = now() - interval '23 hours', last_seen_at = now() - interval '23 hours' "
+                             "WHERE job_name = $1", job)
+    await tasks._check()  # under a day since the email: quiet
+    assert len([m for m in sent.messages if job in m[1]]) == 1
+    await admin_conn.execute("UPDATE admin_alerts SET emailed_at = now() - interval '25 hours' WHERE job_name = $1", job)
+    await tasks._check()  # a day on and still open, though its last failure is older than the retry window: emailed again
+    mine = [m for m in sent.messages if job in m[1]]
+    assert len(mine) == 2 and "still open" in mine[1][0].lower()  # other open alerts may share the email
+    (alert,) = await alerts_for(admin_conn, job)
+    assert alert["emailed_at"] > datetime.now(timezone.utc) - timedelta(minutes=5)
+
+    await admin_conn.execute("UPDATE admin_alerts SET emailed_at = now() - interval '25 hours', acknowledged_at = now() WHERE job_name = $1", job)
+    await tasks._check()  # acknowledged: no more reminders
+    assert len([m for m in sent.messages if job in m[1]]) == 2
+
+
+async def test_a_run_left_running_by_a_dead_worker_is_closed_as_failed_and_reported(admin_conn, job, sent):
+    for hours in (7, 1):
+        await admin_conn.execute(
+            "INSERT INTO job_runs (job_name, started_at, status) VALUES ($1, now() - make_interval(hours => $2), 'running')", job, hours)
+    result = await tasks._check()
+    assert result["stuck_closed"] >= 1
+    rows = await admin_conn.fetch("SELECT status, error_message, finished_at FROM job_runs WHERE job_name = $1 ORDER BY started_at", job)
+    assert [r["status"] for r in rows] == ["failed", "running"]  # an hour is not stuck
+    assert rows[0]["error_message"] == tasks.STUCK_MESSAGE and rows[0]["finished_at"] is not None
+    (alert,) = await alerts_for(admin_conn, job)
+    assert alert["kind"] == "job_failed" and "did not finish within 6 hours" in alert["message"]
+
+
 async def test_the_daily_summary_is_stored_born_acknowledged_emailed_once_and_not_repeated(admin_conn, job, sent, monkeypatch):
     async def spend():
         return {"runs": 2, "spent_usd": 0.4}

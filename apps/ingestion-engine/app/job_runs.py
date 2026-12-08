@@ -44,16 +44,21 @@ def _outcome(result) -> tuple[bool, str | None]:
         return False, None  # Apify with every platform switched off in Admin
 
     failures: list[str] = []
+    broken: list[str] = []  # a whole source or platform gave nothing usable: failed even when another part inserted rows
     inserted = 0
     # Top level, plus one level down for Apify's {platform: {...}} results.
     for part in (result, *nested):
         for key, value in part.items():
-            if key.startswith("failed") and value:
+            if key == "broken" and value:
+                broken.extend(str(v) for v in value) if isinstance(value, list) else broken.append(str(value))
+            elif key.startswith("failed") and value:
                 failures.extend(str(v) for v in value) if isinstance(value, list) else failures.append(str(value))
             elif key.startswith("inserted") and isinstance(value, int):
                 inserted += value
     # ponytail: partial failure (some rows inserted, some requests failed)
     # stays `ok`, details in result_json. Make it `failed` if that proves too quiet.
+    if broken:
+        return True, "; ".join(broken + failures)
     return True, "; ".join(failures) if failures and not inserted else None
 
 

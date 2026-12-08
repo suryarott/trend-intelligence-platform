@@ -321,6 +321,7 @@ async def _run_social_counters() -> dict:
         "failed": result.failed,
         "cost_usd": round(result.cost_usd, 4),
         "monthly_usage_usd": result.monthly_usage_usd,
+        **({"broken": result.broken} if result.broken else {}),  # fails the run (app/job_runs.py), whatever else was inserted
     }
     logger.info("social_counters: %s", summary)
     return summary
