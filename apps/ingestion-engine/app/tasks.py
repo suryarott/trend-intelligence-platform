@@ -294,7 +294,11 @@ async def _run_social_counters() -> dict:
         return {"skipped_disabled": True}
     if not settings.apify_api_token:
         return {"skipped_disabled": True, "reason": "social_counters_enabled but apify_api_token is not set"}
+    from app.config import MARKET
     from app.connectors.apify_counters import ApifyBudgetReached, all_candidate_hashtags, collect, counter_hashtags
+
+    if not settings.social_counters_instagram and not MARKET.tiktok:
+        return {"skipped_disabled": True}  # India with Instagram switched off (app/config.py): TikTok is banned there, nothing to count
 
     await refresh_client_keywords()
     await refresh_market_keywords()  # the chart products' phrases, counted after the clients' own

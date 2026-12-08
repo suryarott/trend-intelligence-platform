@@ -33,14 +33,14 @@ class FakeApify:
         self.starts = []  # (actor, params, input)
         self.failed_actors = set()
         self.tiktok_missing = set()
-        self.instagram_stubs = False  # the Actor's answer from 2026-12-07: every tag, postsCount "0", no `posts` text
+        self.instagram_stubs = False  # how the old Actor failed from 2026-12-07: every tag, a count of 0
         self.monthly_usage = 1.0
 
     def _items(self, actor, run_input):
-        if actor.startswith("apify~instagram-hashtag-analytics"):
+        if actor.startswith("instagram-data-api~instagram-hashtag-stats"):
             if self.instagram_stubs:
-                return [{"name": h, "postsCount": "0", "searchSource": "instagram", "id": h, "url": f"https://x/{h}"} for h in run_input["hashtags"]]
-            return [{"name": h, "posts": f"{100 + i}.5 K", "postsCount": (100 + i) * 100_000, "related": [{"hash": "#cricket", "info": "45.25 m"}, "junk"]}
+                return [{"hashtag": h, "postsCount": 0, "type": "hashtag"} for h in run_input["hashtags"]]
+            return [{"hashtag": h, "postsCount": 100_500 + i, "postsCountText": "100,5 тис.", "relatedHashtags": [{"hashtag": "cricket", "posts": 45250000}, "junk"]}
                     for i, h in enumerate(run_input["hashtags"])]
         if actor.startswith("parseforge"):
             tags = [h for h in run_input["hashtags"] if h not in self.tiktok_missing]
@@ -80,6 +80,7 @@ def fake(monkeypatch):
     monkeypatch.setattr(settings, "apify_max_charge_usd_per_run", 0.5)
     monkeypatch.setattr(settings, "apify_monthly_budget_usd", 45.0)
     monkeypatch.setattr(settings, "social_counters_trending", True)
+    monkeypatch.setattr(settings, "social_counters_instagram", True)  # off in production since 2026-12-08; its own test turns it off
     return api
 
 
@@ -99,12 +100,13 @@ def test_counts_in_every_shape_the_actors_send():
         587360, 45250000, 1200000000, 1234, 5, 5, None, None, None, None, None]
 
 
-def test_instagram_text_is_parsed_not_the_inflated_posts_count_field():
-    row = mod.parse_instagram({"name": "CricketBat", "posts": "587.36 K", "postsCount": 58736000,
-                               "related": [{"hash": "#cricket", "info": "45.25 m"}, {"hash": "#icc", "info": "—"}, "junk"]})
-    assert (row["hashtag"], row["posts_total"], row["views_total"]) == ("cricketbat", 587360, None)  # not 58,736,000
-    assert row["related"] == [{"hashtag": "cricket", "posts": 45250000}, {"hashtag": "icc", "posts": None}]
-    assert mod.parse_instagram({"name": "x", "posts": "—"}) is None  # no usable count: no row
+def test_instagram_rows_take_the_exact_count_never_the_localized_text():
+    row = mod.parse_instagram({"hashtag": "DogBed", "postsCount": 932950, "postsCountText": "932 Tsd.",
+                               "relatedHashtags": [{"hashtag": "dogbeds", "posts": 210544}, {"hashtag": "#icc", "posts": None}, "junk"]})
+    assert (row["hashtag"], row["posts_total"], row["views_total"]) == ("dogbed", 932950, None)
+    assert row["related"] == [{"hashtag": "dogbeds", "posts": 210544}, {"hashtag": "icc", "posts": None}]
+    assert mod.parse_instagram({"hashtag": "x", "postsCount": None}) is None  # a tag Instagram does not know: no row
+    assert mod.parse_instagram({"hashtag": "x", "postsCount": 0}) is None  # 0 is how the old Actor failed: no row
 
 
 def test_tiktok_and_trending_rows():
@@ -121,7 +123,9 @@ def test_full_snapshot_is_chunked_capped_and_costed(fake):
     result = _collect(tags)
 
     actors = [s[0] for s in fake.starts]
-    assert actors.count("apify~instagram-hashtag-analytics-scraper") == 1  # one run for up to 50 hashtags
+    assert actors.count("instagram-data-api~instagram-hashtag-stats") == 1  # one run for up to 50 hashtags
+    ig_input = next(s[2] for s in fake.starts if s[0].startswith("instagram-data-api"))
+    assert not ig_input["includeTopPosts"] and not ig_input["includeLatestPosts"]  # counts only: posts cost extra
     assert actors.count("parseforge~tiktok-hashtag-analytics-scraper") == 2  # 8 + 2: inside the run time limit
     assert actors.count("webdata_labs~tiktok-hashtag-trends-scraper") == 1
     for _, params, _ in fake.starts:  # Apify enforces the dollar cap and the item cap on every run
@@ -131,7 +135,7 @@ def test_full_snapshot_is_chunked_capped_and_costed(fake):
 
     ig = [r for r in result.counters if r["platform"] == "instagram"]
     tt = [r for r in result.counters if r["platform"] == "tiktok"]
-    assert len(ig) == 10 and ig[0]["posts_total"] == 100_500 and ig[0]["related"][0] == {"hashtag": "cricket", "posts": 45250000}
+    assert len(ig) == 10 and ig[0]["posts_total"] == 100_500 and ig[0]["related"] == [{"hashtag": "cricket", "posts": 45250000}]
     assert len(tt) == 9 and "tag03" not in {r["hashtag"] for r in tt}
     assert all(r["captured_on"] == TODAY and r["collector_run_id"] for r in result.counters)
     assert result.failed == ["tiktok: 1 of 10 hashtags returned no counts"]  # not lost silently
@@ -146,6 +150,25 @@ def test_a_platform_that_counts_none_of_the_hashtags_is_broken_not_a_few_missing
     assert len([r for r in result.counters if r["platform"] == "tiktok"]) == 10  # TikTok still counted
     assert result.broken == ["instagram: none of the 10 hashtags came back with a post count; the Actor's output may have changed"]
     assert not any(f.startswith("instagram") for f in result.failed)
+
+
+def test_instagram_switched_off_starts_no_instagram_run_and_tiktok_still_counts(fake, monkeypatch):
+    monkeypatch.setattr(settings, "social_counters_instagram", False)
+    result = _collect([f"tag{i:02d}" for i in range(10)])
+    assert not any(s[0].startswith("instagram-data-api") for s in fake.starts)
+    assert len(result.counters) == 10 and {r["platform"] for r in result.counters} == {"tiktok"}
+    assert not result.broken and not any(f.startswith("instagram") for f in result.failed)
+
+
+def test_the_task_does_nothing_where_instagram_is_off_and_there_is_no_tiktok(monkeypatch):
+    import dataclasses
+    from app import config
+    _task_env(monkeypatch, social_counters_instagram=False)
+    monkeypatch.setattr(config, "MARKET", dataclasses.replace(config.MARKET, tiktok=False))  # India
+    async def must_not_run(hashtags, include_trending=None):
+        raise AssertionError("nothing should be collected")
+    monkeypatch.setattr(mod, "collect", must_not_run)
+    assert asyncio.run(tasks._run_social_counters()) == {"skipped_disabled": True}
 
 
 def test_one_failed_run_keeps_its_partial_data_and_does_not_stop_the_others(fake):

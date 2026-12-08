@@ -90,6 +90,9 @@ class Settings(BaseSettings):
     # because it spends Apify credit; the same Tier 2 vendor-scraping category as the social pull above.
     social_counters_enabled: bool = False
     social_counters_max_hashtags: int = 160  # clients' keywords, then chart products' phrases (owner 2026-10-14), then fixed sets
+    # Instagram hashtag counts (app/connectors/apify_counters.py). The kill switch for Instagram alone: its first Actor stopped
+    # counting on 2026-12-07 and was replaced on 2026-12-08; TikTok is unaffected by this switch.
+    social_counters_instagram: bool = True
     social_counters_trending: bool = True  # one extra run, about $0.09, taken on Tuesdays only
     # The counters job runs every day but counts only hashtags whose last count is at least this old (or that were never counted): a
     # hashtag added on a Wednesday gets its second count 6 days later, not up to 13, and growth (which needs two counts at least 5 days
