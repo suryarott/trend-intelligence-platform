@@ -32,6 +32,8 @@ ADMIN_DSN = os.environ.get("TEST_ADMIN_DATABASE_URL", "")
         # Apify: {platform: {...}}, one platform worked
         ({"x": {"inserted": 0, "failed": ["limit"]}, "tiktok": {"inserted": 5, "failed": []}, "total_cost_usd": 0.1}, (True, None)),
         ({"x": {"inserted": 0, "failed": ["limit"]}, "total_cost_usd": 0.0}, (True, "limit")),
+        # a whole platform broken fails the run even when another platform inserted rows (Instagram counters, 2026-12-07)
+        ({"inserted_counters": 9, "failed": [], "broken": ["instagram: none of the 9 hashtags"]}, (True, "instagram: none of the 9 hashtags")),
     ],
 )
 def test_outcome(result, expected):

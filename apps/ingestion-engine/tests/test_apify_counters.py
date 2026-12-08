@@ -33,10 +33,13 @@ class FakeApify:
         self.starts = []  # (actor, params, input)
         self.failed_actors = set()
         self.tiktok_missing = set()
+        self.instagram_stubs = False  # the Actor's answer from 2026-12-07: every tag, postsCount "0", no `posts` text
         self.monthly_usage = 1.0
 
     def _items(self, actor, run_input):
         if actor.startswith("apify~instagram-hashtag-analytics"):
+            if self.instagram_stubs:
+                return [{"name": h, "postsCount": "0", "searchSource": "instagram", "id": h, "url": f"https://x/{h}"} for h in run_input["hashtags"]]
             return [{"name": h, "posts": f"{100 + i}.5 K", "postsCount": (100 + i) * 100_000, "related": [{"hash": "#cricket", "info": "45.25 m"}, "junk"]}
                     for i, h in enumerate(run_input["hashtags"])]
         if actor.startswith("parseforge"):
@@ -134,6 +137,15 @@ def test_full_snapshot_is_chunked_capped_and_costed(fake):
     assert result.failed == ["tiktok: 1 of 10 hashtags returned no counts"]  # not lost silently
     assert [(r["industry_id"], r["hashtag"]) for r in result.trending] == [("", "reggie"), ("10000000000", "mandiri")]
     assert result.cost_usd == pytest.approx(0.02 * 4) and result.monthly_usage_usd == 1.0
+
+
+def test_a_platform_that_counts_none_of_the_hashtags_is_broken_not_a_few_missing(fake):
+    fake.instagram_stubs = True
+    result = _collect([f"tag{i:02d}" for i in range(10)])
+    assert not [r for r in result.counters if r["platform"] == "instagram"]
+    assert len([r for r in result.counters if r["platform"] == "tiktok"]) == 10  # TikTok still counted
+    assert result.broken == ["instagram: none of the 10 hashtags came back with a post count; the Actor's output may have changed"]
+    assert not any(f.startswith("instagram") for f in result.failed)
 
 
 def test_one_failed_run_keeps_its_partial_data_and_does_not_stop_the_others(fake):
