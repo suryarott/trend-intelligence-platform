@@ -28,7 +28,7 @@ def test_the_hashtag_counters_never_start_a_tiktok_run_in_india(fake, monkeypatc
     monkeypatch.setattr(apify_counters, "MARKET", IN)
     asyncio.run(apify_counters.collect(["dogbed"], today=TODAY))
     actors = [s[0] for s in fake.starts]
-    assert actors and all(a.startswith("apify~instagram") for a in actors)
+    assert actors and all(a.startswith("instagram-data-api~") for a in actors)
 
 
 def test_the_social_pull_drops_tiktok_in_india(monkeypatch):

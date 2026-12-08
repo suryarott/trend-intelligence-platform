@@ -3,14 +3,16 @@ hashtag, plus TikTok's trending hashtags. One snapshot a week; the change betwee
 real growth figure, which a daily pull of top posts can never give (docs/APIFY_PROBE_2026-10.md).
 
 Why these Actors, from the probe of 2026-10-04 ($1.09, three catalogue keywords):
-  apify/instagram-hashtag-analytics-scraper     $0.002 a hashtag; identical numbers on a repeat run
+  instagram-data-api/instagram-hashtag-stats    about $0.001 a hashtag, 20 in 18 s; the exact count (replaced
+                                                apify/instagram-hashtag-analytics-scraper on 2026-12-08: from 2026-12-07
+                                                that one answered every hashtag with 0 posts, in both markets)
   parseforge/tiktok-hashtag-analytics-scraper   $0.0063 a hashtag, about 30 s each
   webdata_labs/tiktok-hashtag-trends-scraper    $0.002 a row; the top 3 per industry, mostly seasonal tags
 The TikTok Creative Center Actors by clockworks and doliz do not work (blocked / needs a login cookie).
 
-Instagram's `postsCount` field is 100x the number shown in its `posts` text ("587.36 K" next to
-58,736,000), so the text is parsed instead. Only growth between snapshots matters, but a wrong scale
-would make every absolute number false.
+The Instagram Actor's `postsCount` is the exact count (#dogbed 932,950 on 2026-12-08, against the old Actor's
+887.23 K on 2026-11-10); its `postsCountText` is in whatever language its browser had ("37,4 млн"), so it is never
+parsed. A count of 0 is no count: that is how the old Actor failed.
 
 Same risk category as apify_social.py (vendor-mediated scraping of public pages, Tier 2; nothing needs
 a login). The Actor runner is apify_social's: start, bounded polls, read the dataset even from a failed
@@ -34,7 +36,7 @@ from app.phrases import broader_phrases
 from app.query_sets import counter_keywords
 from app.raw_archive import archive
 
-IG_ACTOR = "apify/instagram-hashtag-analytics-scraper"
+IG_ACTOR = "instagram-data-api/instagram-hashtag-stats"
 TIKTOK_ACTOR = "parseforge/tiktok-hashtag-analytics-scraper"
 TRENDS_ACTOR = "webdata_labs/tiktok-hashtag-trends-scraper"
 IG_CHUNK = 50  # 50 x $0.002 stays far under the $0.50 run cap
@@ -120,13 +122,13 @@ def _tag(value) -> str:
 
 
 def parse_instagram(item: dict) -> dict | None:
-    tag, posts = _tag(item.get("name")), _count(item.get("posts"))
-    if not tag or posts is None:
+    tag, posts = _tag(item.get("hashtag")), _count(item.get("postsCount"))
+    if not tag or not posts:
         return None
     related = [
-        {"hashtag": _tag(r.get("hash")), "posts": _count(r.get("info"))}
-        for r in (item.get("related") or [])[:10]
-        if isinstance(r, dict) and _tag(r.get("hash"))
+        {"hashtag": _tag(r.get("hashtag")), "posts": _count(r.get("posts"))}
+        for r in (item.get("relatedHashtags") or [])[:10]
+        if isinstance(r, dict) and _tag(r.get("hashtag"))
     ]
     return {"platform": "instagram", "hashtag": tag, "posts_total": posts, "views_total": None, "related": related or None}
 
@@ -190,8 +192,9 @@ async def collect(hashtags: list[str], today: date | None = None, include_trendi
 
         # (label, Actor, input, items expected, hashtags asked for)
         jobs: list[tuple[str, str, dict, int, list[str]]] = []
-        for chunk in _chunks(hashtags, IG_CHUNK):
-            jobs.append(("instagram", IG_ACTOR, {"hashtags": chunk}, len(chunk), chunk))
+        for chunk in _chunks(hashtags, IG_CHUNK) if settings.social_counters_instagram else ():
+            ig_input = {"hashtags": chunk, "includeTopPosts": False, "includeLatestPosts": False, "maxPostsPerHashtag": 1}
+            jobs.append(("instagram", IG_ACTOR, ig_input, len(chunk), chunk))
         for chunk in _chunks(hashtags, TIKTOK_CHUNK) if MARKET.tiktok else ():
             jobs.append(("tiktok", TIKTOK_ACTOR, {"mode": "specificHashtags", "hashtags": chunk, "period": 7, "countryCode": "US", "maxItems": len(chunk)}, len(chunk), chunk))
         if include_trending and MARKET.tiktok:
