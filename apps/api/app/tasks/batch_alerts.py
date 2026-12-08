@@ -5,6 +5,9 @@ check_batch_jobs  every 10 minutes. Reads the last 24 hours of job_runs (written
                   job that has not started when it should have (app/batch_schedule.py). While a problem goes on there is ONE open alert
                   (its count and last-seen grow); it closes when the job next runs well. New alerts are emailed to the platform admins in one
                   message. Runs already reported are never reported again, even after an acknowledgement (they are older than the alert).
+                  An alert still open and unacknowledged a day after its email is emailed again, once a day, until someone acts on it
+                  (the Apify and DataForSEO outages of 2026-11 sat open for 13 days after one email). A run still "running" after
+                  STUCK_AFTER_HOURS lost its worker (a deploy or a crash): it is closed as failed, so it is reported, not left running.
 send_batch_summary  daily at 12:00 UTC (08:00 New York): what ran, what failed and what the paid calls cost, emailed and kept in the list.
 
 The rules are in app/batch_alerts.py. If email is not configured or fails, the alerts stay in Admin Monitoring and the next check tries again
@@ -18,7 +21,7 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -35,6 +38,9 @@ logger = logging.getLogger(__name__)
 WINDOW_HOURS = 24  # how far back runs are read each check; every alert key remembers what it has already counted
 HISTORY_DAYS = 7  # alerts this old still stop the same runs from being reported again
 EMAIL_RETRY_HOURS = 6
+REMIND_HOURS = 24  # an open, unacknowledged alert is emailed again this long after its last email
+STUCK_AFTER_HOURS = 6  # a run still "running" this long lost its worker; track_job still records the real end if it ever comes
+STUCK_MESSAGE = f"did not finish within {STUCK_AFTER_HOURS} hours: its worker stopped (a deploy or a crash) or it hung"
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
@@ -102,6 +108,13 @@ async def _check() -> dict:
     now = datetime.now(timezone.utc)
     counts = {"created": 0, "updated": 0, "resolved": 0}
     async with fresh_worker_session() as db:
+        # 0. runs whose worker died with them: 17 sat "running" for days on 2026-12-07 (detect_trends, score_opportunities)
+        stuck = await db.execute(
+            update(JobRun).where(JobRun.status == "running", JobRun.started_at < now - timedelta(hours=STUCK_AFTER_HOURS))
+            .values(status="failed", finished_at=now, error_message=STUCK_MESSAGE)
+        )
+        counts["stuck_closed"] = stuck.rowcount or 0
+        await db.commit()
         runs = (await db.execute(
             select(JobRun).where(JobRun.started_at >= now - timedelta(hours=WINDOW_HOURS), JobRun.status != "running").order_by(JobRun.started_at)
         )).scalars().all()
@@ -173,16 +186,23 @@ async def _check() -> dict:
                 counts["created"] += 1
         await db.commit()
 
-        # 4. email what is new, once: open alerts nobody has been emailed about, seen within the last few hours
+        # 4. email what is new, once: open alerts nobody has been emailed about, seen within the last few hours; and, once a day, every
+        #    alert still open that nobody has acknowledged
         pending = (await db.execute(
             select(AdminAlert).where(
-                AdminAlert.kind != "daily_summary", AdminAlert.emailed_at.is_(None), AdminAlert.acknowledged_at.is_(None),
-                AdminAlert.resolved_at.is_(None), AdminAlert.last_seen_at >= now - timedelta(hours=EMAIL_RETRY_HOURS),
+                AdminAlert.kind != "daily_summary", AdminAlert.acknowledged_at.is_(None), AdminAlert.resolved_at.is_(None),
+                or_(
+                    and_(AdminAlert.emailed_at.is_(None), AdminAlert.last_seen_at >= now - timedelta(hours=EMAIL_RETRY_HOURS)),
+                    AdminAlert.emailed_at <= now - timedelta(hours=REMIND_HOURS),
+                ),
             ).order_by(AdminAlert.first_seen_at)
         )).scalars().all()
         emailed = False
         if pending:
+            still_open = sum(a.emailed_at is not None for a in pending)
             subject = f"[Nexsys] Batch job alert: {pending[0].job_name}" if len(pending) == 1 else f"[Nexsys] {len(pending)} batch job alerts"
+            if still_open:
+                subject = subject.replace("[Nexsys] ", "[Nexsys] Still open: ", 1) if still_open == len(pending) else f"{subject} ({still_open} still open)"
             emailed = await _send(subject, render_alerts_email(
                 [{"kind": a.kind, "job_name": a.job_name, "message": a.message, "count": a.count} for a in pending], app_url("/admin/monitoring")))
             if emailed:
