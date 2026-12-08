@@ -36,8 +36,8 @@ urllib3==2.8.0
 # torch pulls in an old setuptools with known issues; keep it current.
 setuptools>=83.0.0
 # Not imported directly: torch, transformers and huggingface_hub need it. 3.32.3 has three known advisories (2026-10-24);
-# 4.2.1 checked with a real embedding call.
-filelock==4.2.1
+# 4.2.1 checked with a real embedding call; 4.2.1 has new advisories (2026-12-08, fixed in 4.3.0), so 4.3.3.
+filelock==4.3.3
 # Purchase order PDFs (app/purchase_order_export.py): pure Python, no system libraries. Text is drawn in DejaVu Sans from the
 # fonts-dejavu-core apt package (Dockerfile, CI), since the built-in PDF fonts have no ₹.
 fpdf2==2.9.0  # 2.8.7 has CVE-2026-114609 and CVE-2026-114610 (fixed in 2.8.8)
