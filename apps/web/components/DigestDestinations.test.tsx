@@ -14,7 +14,8 @@ const list = vi.mocked(listDigestDestinations);
 const add = vi.mocked(addDigestDestination);
 const remove = vi.mocked(removeDigestDestination);
 const sendTest = vi.mocked(testDigestDestination);
-const slack: DigestDestination = { id: "d1", kind: "slack", hint: "hooks.slack.com/…WXYZ", created_at: "2026-11-22T00:00:00Z" };
+const slack: DigestDestination = { id: "d1", kind: "slack", hint: "hooks.slack.com/…WXYZ", created_at: "2026-11-22T00:00:00Z", mine: false };
+const myPhone: DigestDestination = { id: "w1", kind: "whatsapp", hint: "+91 ••••••3210", created_at: "2026-12-09T00:00:00Z", mine: true };
 
 afterEach(() => {
   cleanup();
@@ -46,6 +47,7 @@ describe("DigestDestinations", () => {
     add.mockRejectedValue(new ApiError(422, "Enter the number with its country code, for example +91 98765 43210."));
     render(<DigestDestinations token="t" role="client_admin" />);
     fireEvent.change(await screen.findByLabelText(/WhatsApp number/), { target: { value: "98765 43210" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /I agree/ }));
     fireEvent.click(screen.getByRole("button", { name: "Add WhatsApp" }));
     expect((await screen.findByRole("alert")).textContent).toContain("country code");
     expect((screen.getByLabelText(/WhatsApp number/) as HTMLInputElement).value).toBe("98765 43210");
@@ -63,11 +65,27 @@ describe("DigestDestinations", () => {
     expect(await screen.findByText("Only email for now.")).toBeTruthy();
   });
 
-  it("lets a viewer see the destinations but not change them", async () => {
+  it("lets a viewer see the Slack channels but not change them, and add their own WhatsApp number", async () => {
     list.mockResolvedValue([slack]);
     render(<DigestDestinations token="t" role="viewer" />);
     expect(await screen.findByText(slack.hint)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Send test" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Add / })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add Slack" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Add WhatsApp" })).toBeTruthy();
+  });
+
+  it("adds a WhatsApp number only with the user's consent, then lets only them test or remove it", async () => {
+    list.mockResolvedValue([]);
+    add.mockResolvedValue(myPhone);
+    render(<DigestDestinations token="t" role="viewer" />);
+    fireEvent.change(await screen.findByLabelText(/Your WhatsApp number/), { target: { value: "+91 98765 43210" } });
+    const button = screen.getByRole("button", { name: "Add WhatsApp" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: /I agree/ }));
+    fireEvent.click(button);
+    await waitFor(() => expect(add).toHaveBeenCalledWith("t", { kind: "whatsapp", target: "+91 98765 43210", consent: true }));
+    expect(await screen.findByText("WhatsApp (you)")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Send test" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add WhatsApp" })).toBeNull();  // one number per user
   });
 });

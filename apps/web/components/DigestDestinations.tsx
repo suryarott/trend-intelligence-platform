@@ -28,18 +28,23 @@ function errorText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
 
-/** One "add" row: a target for one kind of destination. */
-function AddForm({ kind, busy, onAdd }: { kind: DigestDestinationKind; busy: boolean; onAdd: (kind: DigestDestinationKind, target: string) => Promise<boolean> }) {
+/** One "add" row: a target for one kind of destination. WhatsApp is the user's own number and needs their consent. */
+function AddForm({ kind, busy, onAdd }: { kind: DigestDestinationKind; busy: boolean; onAdd: (kind: DigestDestinationKind, target: string, consent: boolean) => Promise<boolean> }) {
   const [target, setTarget] = useState("");
+  const [consent, setConsent] = useState(false);
+  const needsConsent = kind === "whatsapp";
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (await onAdd(kind, target.trim())) setTarget("");
+    if (await onAdd(kind, target.trim(), consent)) {
+      setTarget("");
+      setConsent(false);
+    }
   };
   return (
     <form onSubmit={submit} className="flex flex-wrap items-end gap-2 text-xs">
       <div className="grow min-w-[16rem]">
         <label htmlFor={`digest-${kind}`} className="block text-white/60 mb-1">
-          {kind === "slack" ? "Slack incoming webhook" : "WhatsApp number, with country code"}
+          {kind === "slack" ? "Slack incoming webhook" : "Your WhatsApp number, with country code"}
         </label>
         <input
           id={`digest-${kind}`}
@@ -51,11 +56,17 @@ function AddForm({ kind, busy, onAdd }: { kind: DigestDestinationKind; busy: boo
       </div>
       <button
         type="submit"
-        disabled={busy || !target.trim()}
+        disabled={busy || !target.trim() || (needsConsent && !consent)}
         className="px-4 py-2 rounded-xl bg-teal-400 text-slate-950 font-bold text-xs hover:bg-teal-300 disabled:opacity-50"
       >
         Add {KIND_LABEL[kind]}
       </button>
+      {needsConsent && (
+        <label className="basis-full flex items-start gap-2 text-white/60">
+          <input type="checkbox" className="mt-0.5 accent-teal-400" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+          <span>I agree to get the weekly brief from Nexsys on WhatsApp at this number. I can remove it here at any time. Only I see it.</span>
+        </label>
+      )}
     </form>
   );
 }
@@ -80,11 +91,11 @@ export function DigestDestinations({ token, role }: { token: string; role: strin
     void load();
   }, [load]);
 
-  const add = async (kind: DigestDestinationKind, target: string): Promise<boolean> => {
+  const add = async (kind: DigestDestinationKind, target: string, consent: boolean): Promise<boolean> => {
     setBusy(`add-${kind}`);
     setError(null);
     try {
-      const created = await addDigestDestination(token, { kind, target });
+      const created = await addDigestDestination(token, kind === "whatsapp" ? { kind, target, consent } : { kind, target });
       setItems((prev) => [...(prev ?? []), created]);
       return true;
     } catch (err) {
@@ -146,14 +157,14 @@ export function DigestDestinations({ token, role }: { token: string; role: strin
         <ul className="space-y-2">
           {items.map((d) => (
             <li key={d.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-white/[0.08] px-3 py-2 text-xs">
-              <span className="font-mono text-teal-300">{KIND_LABEL[d.kind]}</span>
+              <span className="font-mono text-teal-300">{KIND_LABEL[d.kind]}{d.mine ? " (you)" : ""}</span>
               <span className="text-white/80">{d.hint}</span>
               {outcomes[d.id] && (
                 <span className={outcomes[d.id].status === "sent" ? "text-emerald-400" : "text-rose-300"}>
                   {outcomes[d.id].status === "sent" ? "Test sent" : `Test failed: ${outcomes[d.id].error}`}
                 </span>
               )}
-              {canEdit && (
+              {(d.kind === "slack" ? canEdit : d.mine) && (
                 <span className="ml-auto flex gap-2">
                   <button type="button" onClick={() => test(d.id)} disabled={busy !== null} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-white disabled:opacity-50">
                     <Send className="h-3 w-3" />
@@ -170,7 +181,10 @@ export function DigestDestinations({ token, role }: { token: string; role: strin
       )}
       {items && items.length === 0 && <p className="text-xs text-white/40">Only email for now.</p>}
 
-      {canEdit && KINDS.map((k) => <AddForm key={k} kind={k} busy={busy !== null} onAdd={add} />)}
+      {/* Slack channels are the organization's (editors); a WhatsApp number is each user's own, one per user. */}
+      {KINDS.filter((k) => (k === "slack" ? canEdit : !(items ?? []).some((d) => d.kind === "whatsapp" && d.mine))).map((k) => (
+        <AddForm key={k} kind={k} busy={busy !== null} onAdd={add} />
+      ))}
     </GlassCard>
   );
 }

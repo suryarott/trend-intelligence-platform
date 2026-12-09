@@ -5,12 +5,13 @@ own org, same as products.py/opportunities.py.
 """
 
 import hashlib
+from datetime import datetime, timezone
 import uuid
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
@@ -174,12 +175,14 @@ async def generate_now(
 
 # Each "Send test" posts to a team channel or pays for a WhatsApp message, so it is limited per caller.
 TEST_SEND_LIMIT = "5/hour"
-MAX_DESTINATIONS_PER_KIND = 5  # [ASSUMPTION] a few team channels or buyers' phones; each WhatsApp message is paid
+MAX_DESTINATIONS_PER_KIND = 5  # [ASSUMPTION] a few team channels; WhatsApp is one number per user, their own (migration 0112)
+WHATSAPP_CONSENT_NEEDED = "Tick the box to agree to get the weekly brief on WhatsApp at this number."
 
 
 class DestinationRequest(BaseModel):
     kind: Literal["slack", "whatsapp"]
     target: str = Field(min_length=1, max_length=500)  # a Slack webhook URL or a phone number
+    consent: bool = False  # WhatsApp: the user agrees to get the brief at their own number
 
 
 class DestinationResponse(BaseModel):
@@ -187,6 +190,7 @@ class DestinationResponse(BaseModel):
     kind: str
     hint: str
     created_at: str
+    mine: bool  # a WhatsApp number of the signed-in user's own
 
 
 class DeliveryOutcome(BaseModel):
@@ -196,8 +200,14 @@ class DeliveryOutcome(BaseModel):
     error: str | None
 
 
-def _destination_response(d: DigestDestination) -> DestinationResponse:
-    return DestinationResponse(id=d.id, kind=d.kind, hint=d.target_hint, created_at=d.created_at.isoformat())
+def _destination_response(d: DigestDestination, current_user: CurrentUser) -> DestinationResponse:
+    return DestinationResponse(id=d.id, kind=d.kind, hint=d.target_hint, created_at=d.created_at.isoformat(), mine=d.user_id == current_user.user_id)
+
+
+def _may_manage(d_kind: str, current_user: CurrentUser) -> None:
+    """Slack channels are the organization's: editors manage them. A WhatsApp number is its owner's: anyone may add their own."""
+    if d_kind == "slack" and current_user.role not in CLIENT_EDITOR_ROLES:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only an admin or manager can change the Slack channels.")
 
 
 async def _normalized_target(kind: str, raw: str) -> str:
@@ -226,6 +236,8 @@ async def _refuse_duplicate_or_too_many(db: AsyncSession, kind: str, fingerprint
     same = await db.scalar(select(DigestDestination.id).where(DigestDestination.kind == kind, DigestDestination.target_fingerprint == fingerprint))
     if same is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="That destination is already added.")
+    if kind == "whatsapp":
+        return  # one per user, checked by the caller
     count = await db.scalar(select(func.count()).select_from(DigestDestination).where(DigestDestination.kind == kind))
     if count >= MAX_DESTINATIONS_PER_KIND:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"You can add up to {MAX_DESTINATIONS_PER_KIND} of these.")
@@ -238,10 +250,12 @@ def _encrypted(target: str) -> str:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Saving destinations is not set up on this server yet.") from exc
 
 
-async def _destination_or_404(db: AsyncSession, destination_id: uuid.UUID) -> DigestDestination:
+async def _destination_or_404(db: AsyncSession, destination_id: uuid.UUID, current_user: CurrentUser) -> DigestDestination:
+    """A Slack channel of the organization (editors only), or the signed-in user's own WhatsApp number; anyone else's is not found."""
     destination = await db.get(DigestDestination, destination_id)
-    if destination is None:
+    if destination is None or (destination.kind == "whatsapp" and destination.user_id != current_user.user_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Destination not found")
+    _may_manage(destination.kind, current_user)
     return destination
 
 
@@ -250,17 +264,26 @@ async def list_destinations(
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[DestinationResponse]:
-    rows = (await db.execute(select(DigestDestination).order_by(DigestDestination.created_at))).scalars().all()
-    return [_destination_response(d) for d in rows]
+    # Colleagues' WhatsApp numbers are theirs alone: not listed, even masked.
+    mine_or_shared = or_(DigestDestination.kind != "whatsapp", DigestDestination.user_id == current_user.user_id)
+    rows = (await db.execute(select(DigestDestination).where(mine_or_shared).order_by(DigestDestination.created_at))).scalars().all()
+    return [_destination_response(d, current_user) for d in rows]
 
 
 @router.post("/destinations", response_model=DestinationResponse, status_code=status.HTTP_201_CREATED)
 async def add_destination(
     payload: DestinationRequest,
-    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
+    current_user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> DestinationResponse:
-    """A Slack webhook or WhatsApp number the weekly brief also goes to. Stored encrypted; only the masked hint is ever returned."""
+    """A Slack webhook (editors) or the signed-in user's own WhatsApp number, with their consent, that the weekly brief also goes
+    to. Stored encrypted; only the masked hint is ever returned."""
+    _may_manage(payload.kind, current_user)
+    whatsapp = payload.kind == "whatsapp"
+    if whatsapp and not payload.consent:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=WHATSAPP_CONSENT_NEEDED)
+    if whatsapp and await db.scalar(select(DigestDestination.id).where(DigestDestination.kind == "whatsapp", DigestDestination.user_id == current_user.user_id)):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="You already get the brief on WhatsApp: remove that number first.")
     target = await _normalized_target(payload.kind, payload.target)
     fingerprint = _fingerprint(payload.kind, target)
     await _refuse_duplicate_or_too_many(db, payload.kind, fingerprint)
@@ -270,11 +293,13 @@ async def add_destination(
         target_encrypted=_encrypted(target),
         target_hint=_hint(payload.kind, target),
         target_fingerprint=fingerprint,
+        user_id=current_user.user_id if whatsapp else None,
+        opted_in_at=datetime.now(timezone.utc) if whatsapp else None,
     )
     db.add(destination)
     await db.flush()
     await db.refresh(destination)  # created_at, before commit: RLS + SET LOCAL end with the transaction (app/db.py)
-    response = _destination_response(destination)
+    response = _destination_response(destination, current_user)
     await db.commit()
     return response
 
@@ -282,10 +307,10 @@ async def add_destination(
 @router.delete("/destinations/{destination_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def remove_destination(
     destination_id: uuid.UUID,
-    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
+    current_user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    await db.delete(await _destination_or_404(db, destination_id))
+    await db.delete(await _destination_or_404(db, destination_id, current_user))
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -295,11 +320,11 @@ async def remove_destination(
 async def test_destination(
     request: Request,
     destination_id: uuid.UUID,
-    current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)),
+    current_user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> DeliveryOutcome:
     """Sends this week's brief, as it stands now, to one destination; the outcome (with the channel's reason) is the answer."""
-    destination = await _destination_or_404(db, destination_id)
+    destination = await _destination_or_404(db, destination_id, current_user)
     return DeliveryOutcome(**await deliver_one(destination, await current_brief(current_user.organization_id)))
 
 
