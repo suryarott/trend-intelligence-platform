@@ -33,7 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.db import fresh_worker_session, set_tenant
-from app.email import EmailDeliveryError, EmailNotConfiguredError, org_notification_recipients, send_email
+from app.email import EmailDeliveryError, EmailNotConfiguredError, app_url, org_notification_recipients, send_email
 from app.jobs import track_job
 from app.org_status import active_organization_ids
 from app.models import AlertHistory, AlertRule, Opportunity, Organization, Trend, TrendRelevanceScore
@@ -145,8 +145,10 @@ async def _dispatch(db, rule: AlertRule, opportunity_row: Opportunity, trend_nam
     if existing is not None:
         return False
 
-    message = f"{trend_name} — {rule.name} (opportunity={opportunity_score}, action={opportunity_row.action})"
-    status, message_suffix = await _attempt_channel_delivery(db, rule, message)
+    score = "no score" if opportunity_score is None else f"{opportunity_score:.0f}/100"
+    action = ACTION_LABEL.get(opportunity_row.action, opportunity_row.action)
+    message = f"{trend_name}: opportunity score {score}, best action {action} ({rule.name})"
+    status, message_suffix = await _attempt_channel_delivery(db, rule, message, f"/opportunities/{opportunity_row.id}")
 
     history_row = AlertHistory(
         alert_rule_id=rule.id,
@@ -168,7 +170,28 @@ async def _dispatch(db, rule: AlertRule, opportunity_row: Opportunity, trend_nam
     return True
 
 
-async def _attempt_channel_delivery(db, rule: AlertRule, message: str) -> tuple[str, str]:
+# The web app's words for an opportunity's best action (apps/web/components/AnalysisPanel.tsx).
+ACTION_LABEL = {"ACT_NOW": "Act now", "TEST": "Test", "MARKET": "Market it", "MONITOR": "Watch", "IGNORE": "Ignore"}
+# The screen an alert email links to when the caller names none: where that kind of event is shown.
+EVENT_PAGE = {"price_event": "/pricing", "rank_event": "/rank-tracker", "demand_event": "/buy-list"}
+
+
+def render_alert_email(rule_name: str, message: str, url: str, alerts_url: str) -> str:
+    """The client alert email: what happened, one button to it, and which rule sent it (inline styles: mail clients drop <style>)."""
+    e = html.escape
+    return (
+        '<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#1f2937">'
+        '<p style="font-size:13px;font-weight:bold;letter-spacing:.08em;color:#4f46e5;margin:0 0 16px">NEXSYS TREND INTELLIGENCE</p>'
+        f'<p style="font-size:18px;line-height:1.4;margin:0 0 20px">{e(message)}</p>'
+        f'<p style="margin:0 0 28px"><a href="{e(url, quote=True)}" style="background:#4f46e5;color:#ffffff;text-decoration:none;'
+        'padding:10px 18px;border-radius:6px;display:inline-block;font-weight:bold">Open in Nexsys</a></p>'
+        '<p style="font-size:12px;color:#6b7280;border-top:1px solid #e5e7eb;padding-top:12px;margin:0">'
+        f"Sent to everyone in your organization by the alert rule &ldquo;{e(rule_name)}&rdquo;. "
+        f'<a href="{e(alerts_url, quote=True)}" style="color:#6b7280">Change or turn off your alerts</a>.</p></div>'
+    )
+
+
+async def _attempt_channel_delivery(db, rule: AlertRule, message: str, path: str | None = None) -> tuple[str, str]:
     if rule.channel == "webhook" and rule.webhook_url:
         # Checked again here, not only when the rule was saved: DNS can change, and rules saved before the check existed.
         problem = await webhook_url_problem(rule.webhook_url)
@@ -191,10 +214,11 @@ async def _attempt_channel_delivery(db, rule: AlertRule, message: str) -> tuple[
     if not recipients:
         return "failed", " (no active users to email in this organization)"
     try:
+        page = path or EVENT_PAGE.get((rule.rule_json or {}).get("metric"), "/alerts")
         await send_email(
             recipients,
-            subject=f"Trend Intelligence alert — {rule.name}",
-            html=f"<p>{html.escape(message)}</p>",
+            subject=f"Nexsys alert: {message if len(message) <= 110 else message[:107] + '...'}",
+            html=render_alert_email(rule.name, message, app_url(page), app_url("/alerts")),
         )
         return "sent", ""
     except EmailNotConfiguredError:
