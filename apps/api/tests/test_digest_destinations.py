@@ -1,4 +1,5 @@
-"""Slack and WhatsApp destinations for the weekly brief: editors add and remove them, the target is stored encrypted and only a
+"""Slack and WhatsApp destinations for the weekly brief: editors add and remove Slack channels, each user adds only their own
+WhatsApp number with their consent (migration 0112), the target is stored encrypted and only a
 masked hint ever comes back, another client cannot see or touch them (RLS), and the weekly job records each channel's outcome
 without one failure stopping the rest. Slack and WhatsApp themselves are faked."""
 
@@ -29,11 +30,19 @@ def keys_and_dns(monkeypatch):
     monkeypatch.setattr(reports_router, "webhook_url_problem", public)
 
 
-async def headers_for(admin_conn, org, role="client_admin"):
+async def new_user(admin_conn, org, role="client_admin"):
     uid = await admin_conn.fetchval(
         "INSERT INTO users (organization_id, role_id, email) VALUES ($1, (SELECT id FROM roles WHERE name = $2), $3) RETURNING id",
         org, role, f"{uuid.uuid4().hex[:8]}@test.invalid")
-    return {"Authorization": f"Bearer {issue_app_token(uid, org, role)}"}
+    return uid, {"Authorization": f"Bearer {issue_app_token(uid, org, role)}"}
+
+
+async def headers_for(admin_conn, org, role="client_admin"):
+    return (await new_user(admin_conn, org, role))[1]
+
+
+def whatsapp(phone, consent=True):
+    return {"kind": "whatsapp", "target": phone, "consent": consent}
 
 
 def client(app):
@@ -45,11 +54,11 @@ async def test_destinations_are_stored_encrypted_and_only_hints_come_back(admin_
     headers = await headers_for(admin_conn, org)
     async with client(asgi_app) as c:
         slack = await c.post("/reports/destinations", json={"kind": "slack", "target": HOOK}, headers=headers)
-        wa = await c.post("/reports/destinations", json={"kind": "whatsapp", "target": "+91 98765 43210"}, headers=headers)
+        wa = await c.post("/reports/destinations", json=whatsapp("+91 98765 43210"), headers=headers)
         listed = (await c.get("/reports/destinations", headers=headers)).json()
     assert slack.status_code == 201 and slack.json()["hint"] == "hooks.slack.com/…WXYZ"
     assert wa.status_code == 201 and wa.json()["hint"] == "+91 ••••••3210"
-    assert [d["kind"] for d in listed] == ["slack", "whatsapp"] and "B000" not in str(listed)
+    assert [(d["kind"], d["mine"]) for d in listed] == [("slack", False), ("whatsapp", True)] and "B000" not in str(listed)
     stored = await admin_conn.fetch("SELECT target_encrypted FROM digest_destinations WHERE organization_id = $1", org)
     assert all("hooks.slack.com" not in r["target_encrypted"] and "98765" not in r["target_encrypted"] for r in stored)
 
@@ -62,7 +71,7 @@ async def test_destinations_are_stored_encrypted_and_only_hints_come_back(admin_
 async def test_a_bad_destination_is_refused_with_the_reason(admin_conn, make_org, asgi_app, kind, target, code, reason):
     headers = await headers_for(admin_conn, await make_org())
     async with client(asgi_app) as c:
-        response = await c.post("/reports/destinations", json={"kind": kind, "target": target}, headers=headers)
+        response = await c.post("/reports/destinations", json={"kind": kind, "target": target, "consent": True}, headers=headers)
     assert response.status_code == code
     if reason:
         assert reason in response.json()["detail"]
@@ -70,14 +79,18 @@ async def test_a_bad_destination_is_refused_with_the_reason(admin_conn, make_org
 
 async def test_the_same_target_twice_and_more_than_the_limit_are_refused(admin_conn, make_org, asgi_app, monkeypatch):
     monkeypatch.setattr(reports_router, "MAX_DESTINATIONS_PER_KIND", 2)
-    headers = await headers_for(admin_conn, await make_org())
+    org = await make_org()
+    headers, colleague = await headers_for(admin_conn, org), await headers_for(admin_conn, org, "viewer")
     async with client(asgi_app) as c:
-        add = lambda phone: c.post("/reports/destinations", json={"kind": "whatsapp", "target": phone}, headers=headers)  # noqa: E731
-        assert (await add("+919876543210")).status_code == 201
-        duplicate = await add("+91 98765-43210")  # the same number, typed differently
+        add = lambda hook: c.post("/reports/destinations", json={"kind": "slack", "target": hook}, headers=headers)  # noqa: E731
+        assert (await add(HOOK)).status_code == 201
+        duplicate = await add(f"  {HOOK} ")  # the same address, typed differently
         assert duplicate.status_code == 409 and "already" in duplicate.json()["detail"]
-        assert (await add("+919876543211")).status_code == 201
-        assert (await add("+919876543212")).status_code == 409
+        assert (await add(HOOK + "2")).status_code == 201
+        assert (await add(HOOK + "3")).status_code == 409
+        assert (await c.post("/reports/destinations", json=whatsapp("+919876543210"), headers=headers)).status_code == 201
+        same_number = await c.post("/reports/destinations", json=whatsapp("+91 98765-43210"), headers=colleague)
+        assert same_number.status_code == 409 and "already" in same_number.json()["detail"]
 
 
 async def test_without_an_encryption_key_nothing_is_saved(admin_conn, make_org, asgi_app, monkeypatch):
@@ -119,20 +132,24 @@ async def test_send_test_delivers_the_current_brief_and_reports_the_outcome(admi
     assert sent[0][0] == HOOK and "Nothing to order this week." in sent[0][1] and "/buy-list|Open your Buy List>" in sent[0][1]
 
 
-async def add_destination(org, kind, target):
+async def add_destination(org, kind, target, user_id=None):
+    from datetime import datetime, timezone
+
     from app.crypto import encrypt
     from app.db import fresh_worker_session, set_tenant
     from app.models import DigestDestination
 
     async with fresh_worker_session() as db:
         await set_tenant(db, str(org))
-        db.add(DigestDestination(organization_id=org, kind=kind, target_encrypted=encrypt(target), target_hint=kind, target_fingerprint=uuid.uuid4().hex))
+        db.add(DigestDestination(organization_id=org, kind=kind, target_encrypted=encrypt(target), target_hint=kind, target_fingerprint=uuid.uuid4().hex,
+                                 user_id=user_id, opted_in_at=datetime.now(timezone.utc) if user_id else None))
         await db.commit()
 
 
 async def test_the_weekly_job_records_each_channel_and_one_failure_does_not_stop_the_rest(admin_conn, make_org, monkeypatch):
     org = await make_org()
-    await add_destination(org, "whatsapp", "+919876543210")
+    owner, _ = await new_user(admin_conn, org, "viewer")
+    await add_destination(org, "whatsapp", "+919876543210", owner)
     await add_destination(org, "slack", "https://hooks.slack.com/services/dead")
     await add_destination(org, "slack", HOOK)
     sent = []
@@ -190,3 +207,39 @@ async def test_send_test_is_limited_because_each_send_posts_or_is_paid(admin_con
         assert codes == [200] * 5 + [429]
     finally:
         limiter.reset()
+
+
+async def test_whatsapp_is_each_users_own_number_added_with_their_consent(admin_conn, make_org, asgi_app):
+    org = await make_org()
+    (_, viewer), editor = await new_user(admin_conn, org, "viewer"), await headers_for(admin_conn, org)
+    async with client(asgi_app) as c:
+        no_consent = await c.post("/reports/destinations", json=whatsapp("+919876543210", consent=False), headers=viewer)
+        assert no_consent.status_code == 422 and "agree" in no_consent.json()["detail"]
+        mine = await c.post("/reports/destinations", json=whatsapp("+919876543210"), headers=viewer)  # any role, for themselves
+        assert mine.status_code == 201 and mine.json()["mine"] is True
+        second = await c.post("/reports/destinations", json=whatsapp("+919876543211"), headers=viewer)
+        assert second.status_code == 409 and "remove that number first" in second.json()["detail"]
+        # a colleague, even an admin, neither sees it nor can test or remove it
+        assert (await c.get("/reports/destinations", headers=editor)).json() == []
+        assert (await c.post(f"/reports/destinations/{mine.json()['id']}/test", headers=editor)).status_code == 404
+        assert (await c.delete(f"/reports/destinations/{mine.json()['id']}", headers=editor)).status_code == 404
+        assert (await c.delete(f"/reports/destinations/{mine.json()['id']}", headers=viewer)).status_code == 204
+    assert await admin_conn.fetchval("SELECT count(*) FROM digest_destinations WHERE organization_id = $1", org) == 0
+
+
+async def test_the_weekly_brief_is_not_sent_to_the_number_of_someone_who_left(admin_conn, make_org, monkeypatch):
+    org = await make_org()
+    stays, _ = await new_user(admin_conn, org, "viewer")
+    left, _ = await new_user(admin_conn, org, "viewer")
+    await add_destination(org, "whatsapp", "+919876543210", stays)
+    await add_destination(org, "whatsapp", "+919876543299", left)
+    await admin_conn.execute("UPDATE users SET status = 'removed' WHERE id = $1", left)
+    phones = []
+
+    async def fake_whatsapp(phone, params):
+        phones.append(phone)
+
+    monkeypatch.setattr(digest_delivery, "send_whatsapp", fake_whatsapp)
+    schedule = await admin_conn.fetchval("INSERT INTO scheduled_reports (organization_id) VALUES ($1) RETURNING id", org)
+    await reports._generate_and_record(org, schedule)
+    assert phones == ["+919876543210"]

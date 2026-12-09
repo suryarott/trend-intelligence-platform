@@ -8,12 +8,12 @@ Expects the caller to have set the tenant on the session (RLS).
 from __future__ import annotations
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crypto import decrypt
 from app.digest_text import Brief, slack_text, whatsapp_params
-from app.models import DigestDestination
+from app.models import DigestDestination, User
 from app.slack import SlackDeliveryError, send_slack
 from app.whatsapp import WhatsAppDeliveryError, WhatsAppNotConfiguredError, send_whatsapp
 
@@ -23,7 +23,14 @@ _DELIVERY_ERRORS = (SlackDeliveryError, WhatsAppDeliveryError, WhatsAppNotConfig
 
 
 async def destinations(db: AsyncSession) -> list[DigestDestination]:
-    return list((await db.execute(select(DigestDestination).order_by(DigestDestination.created_at))).scalars().all())
+    """The organization's Slack channels, and the WhatsApp numbers of users still active in it (each their owner's own, migration 0112)."""
+    query = (
+        select(DigestDestination)
+        .outerjoin(User, User.id == DigestDestination.user_id)
+        .where(or_(DigestDestination.kind != "whatsapp", User.status == "active"))
+        .order_by(DigestDestination.created_at)
+    )
+    return list((await db.execute(query)).scalars().all())
 
 
 async def _send(kind: str, target: str, brief: Brief) -> None:

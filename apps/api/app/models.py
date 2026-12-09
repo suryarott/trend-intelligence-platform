@@ -1066,6 +1066,9 @@ class DigestDestination(Base):
     target_hint: Mapped[str] = mapped_column(String(80), nullable=False)
     target_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    # WhatsApp only (migration 0112): the user whose own number it is, and when they agreed to get the brief there.
+    user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
+    opted_in_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
 
 
 class ProductInventory(Base):

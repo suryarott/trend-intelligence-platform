@@ -688,6 +688,8 @@ export interface DigestDestination {
   kind: DigestDestinationKind;
   hint: string;
   created_at: string;
+  /** A WhatsApp number of the signed-in user's own: only its owner sees, tests or removes it. */
+  mine: boolean;
 }
 
 export interface DeliveryOutcome {
@@ -730,7 +732,7 @@ export function listDigestDestinations(token: string) {
   return request<DigestDestination[]>("/reports/destinations", { token });
 }
 
-export function addDigestDestination(token: string, payload: { kind: DigestDestinationKind; target: string }) {
+export function addDigestDestination(token: string, payload: { kind: DigestDestinationKind; target: string; consent?: boolean }) {
   return request<DigestDestination>("/reports/destinations", { method: "POST", token, json: payload });
 }
 
