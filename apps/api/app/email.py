@@ -54,17 +54,18 @@ async def send_email(to: list[str], subject: str, html: str) -> None:
         raise EmailDeliveryError(f"Resend {response.status_code}: {response.text}")
 
 
-async def org_notification_recipients(db: AsyncSession, organization_id) -> list[str]:
-    """Every active user's email in the org — alert/report emails go to
-    the whole org, not just editors, since they're informational rather
-    than gated behind CLIENT_EDITOR_ROLES the way act/dismiss/feedback
-    are. Relies on the caller already having called set_tenant() for this
+async def org_notification_recipients(db: AsyncSession, organization_id, wants: str) -> list[str]:
+    """The emails of the org's active users who want this kind of email —
+    wants: "email_alerts" or "email_reports", each user's own choice
+    (migration 0111, on by default). Any role, not just editors, since
+    these are informational rather than gated behind CLIENT_EDITOR_ROLES
+    the way act/dismiss/feedback are. Relies on the caller already having called set_tenant() for this
     org (both call sites — app/tasks/alerts.py, app/tasks/reports.py —
     already do, for their own RLS-protected queries on the same session).
     """
     rows = (
         await db.execute(
-            select(User.email).where(User.organization_id == organization_id, User.status == "active")
+            select(User.email).where(User.organization_id == organization_id, User.status == "active", getattr(User, wants).is_(True))
         )
     ).scalars().all()
     return list(rows)

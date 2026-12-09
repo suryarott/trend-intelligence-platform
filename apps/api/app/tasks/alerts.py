@@ -210,9 +210,9 @@ async def _attempt_channel_delivery(db, rule: AlertRule, message: str, path: str
     # 'email' — real delivery via Resend (app/email.py) once configured;
     # honestly recorded as failed with the reason otherwise, same as the
     # webhook branch above never fakes success either.
-    recipients = await org_notification_recipients(db, rule.organization_id)
+    recipients = await org_notification_recipients(db, rule.organization_id, "email_alerts")
     if not recipients:
-        return "failed", " (no active users to email in this organization)"
+        return "failed", " (nobody in this organization gets alert emails: each user chooses on the Alerts page)"
     try:
         page = path or EVENT_PAGE.get((rule.rule_json or {}).get("metric"), "/alerts")
         await send_email(

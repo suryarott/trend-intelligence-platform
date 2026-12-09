@@ -19,6 +19,7 @@ import {
   ApiError,
 } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
+import { MyEmailChoice } from "@/components/MyEmailChoice";
 import { formatRelativeTime } from "@/lib/utils";
 
 const DAY_LABELS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -274,6 +275,11 @@ export default function ReportsPage() {
                   </span>
                 )}
               </form>
+              {session && (
+                <div className="mt-3">
+                  <MyEmailChoice token={session.accessToken} field="email_reports" label="Email me the weekly report (your choice only; others choose their own)" />
+                </div>
+              )}
             </GlassCard>
 
             {session && <DigestDestinations token={session.accessToken} role={session.role} />}

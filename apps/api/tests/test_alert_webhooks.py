@@ -77,7 +77,7 @@ async def test_nothing_is_sent_to_an_unsafe_address_even_if_a_rule_with_one_was_
 async def test_an_alert_email_says_what_happened_links_to_it_and_names_the_rule(monkeypatch):
     sent = []
 
-    async def recipients(db, org):
+    async def recipients(db, org, wants):
         return ["a@test.invalid", "b@test.invalid"]
 
     async def send(to, subject, html):

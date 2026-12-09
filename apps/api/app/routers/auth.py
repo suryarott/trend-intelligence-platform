@@ -283,6 +283,35 @@ class MeResponse(BaseModel):
     role: str
 
 
+class EmailChoices(BaseModel):
+    email_alerts: bool
+    email_reports: bool
+
+
+class EmailChoicesIn(BaseModel):
+    email_alerts: bool | None = None
+    email_reports: bool | None = None
+
+
+@router.get("/me/emails", response_model=EmailChoices)
+async def my_email_choices(current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> EmailChoices:
+    """Which organization emails the signed-in user gets (alert emails, the weekly report)."""
+    user = await db.get(User, current_user.user_id)
+    return EmailChoices(email_alerts=user.email_alerts, email_reports=user.email_reports)
+
+
+@router.patch("/me/emails", response_model=EmailChoices)
+async def set_my_email_choices(
+    payload: EmailChoicesIn, current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+) -> EmailChoices:
+    """Each user chooses for themselves; nobody can change another user's choice."""
+    user = await db.get(User, current_user.user_id)
+    for field, value in payload.model_dump(exclude_none=True).items():
+        setattr(user, field, value)
+    await db.commit()
+    return EmailChoices(email_alerts=user.email_alerts, email_reports=user.email_reports)
+
+
 @router.get("/me", response_model=MeResponse)
 async def me(current_user: CurrentUser = Depends(get_current_user)) -> MeResponse:
     return MeResponse(
