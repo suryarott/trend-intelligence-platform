@@ -166,7 +166,7 @@ export default function AdminStoresPage() {
                   <tr key={s.id} className="border-t border-white/[0.06] align-top">
                     <td className="px-4 py-3">
                       <a href={`https://${s.domain}`} target="_blank" rel="noopener noreferrer" className="font-medium text-white hover:text-teal-200">{s.domain} <ExternalLink className="inline h-3 w-3" /></a>
-                      <div className="text-[11px] text-white/40">{KIND[s.kind]} · {s.source === "admin" ? "added by an admin" : "a client's competitor"}{s.allow_stealth ? " · anti-bot proxy allowed" : ""}{s.use_llm ? " · AI extraction" : ""}</div>
+                      <div className="text-[11px] text-white/40">{KIND[s.kind]} · {s.source === "admin" ? "added by an admin" : s.source === "auto" ? "approved automatically: a Shopify store selling in Google Shopping results" : "a client's competitor"}{s.allow_stealth ? " · anti-bot proxy allowed" : ""}{s.use_llm ? " · AI extraction" : ""}</div>
                       {s.status === "approved" && <StoreSettings store={s} busy={busy === s.id} save={(body) => save(s, body)} />}
                     </td>
                     <td className="px-4 py-3 font-mono text-white/80">{s.product_count == null ? "—" : count(s.product_count)}</td>

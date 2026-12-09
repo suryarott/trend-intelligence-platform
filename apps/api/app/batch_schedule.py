@@ -43,6 +43,7 @@ SCHEDULE: dict[str, Cadence] = {
     "evaluate_alerts": Cadence("every 2 hours", 6),
     "compute_lifecycle": Cadence("daily", 36),
     "export_keywords": Cadence("daily", 36),
+    "discover_competitor_stores": Cadence("daily", 36, silent_when_off=True),
     "export_store_targets": Cadence("daily", 36),  # the approved competitor stores for the product scraper
     "score_outcomes": Cadence("daily", 36),
     "sense_demand": Cadence("daily", 36),
