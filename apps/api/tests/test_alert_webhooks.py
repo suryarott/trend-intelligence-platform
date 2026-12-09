@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from app.auth.session import issue_app_token
+from app.config import settings
 from app.tasks import alerts as alert_task
 
 PUBLIC = "https://93.184.216.34/hook"
@@ -71,3 +72,28 @@ async def test_nothing_is_sent_to_an_unsafe_address_even_if_a_rule_with_one_was_
     old_rule = types.SimpleNamespace(channel="webhook", webhook_url="https://10.1.2.3/hook", organization_id=uuid.uuid4(), name="old")
     status, note = await alert_task._attempt_channel_delivery(None, old_rule, "hello")
     assert status == "failed" and "not allowed" in note and "private network" in note
+
+
+async def test_an_alert_email_says_what_happened_links_to_it_and_names_the_rule(monkeypatch):
+    sent = []
+
+    async def recipients(db, org):
+        return ["a@test.invalid", "b@test.invalid"]
+
+    async def send(to, subject, html):
+        sent.append((to, subject, html))
+
+    monkeypatch.setattr(alert_task, "org_notification_recipients", recipients)
+    monkeypatch.setattr(alert_task, "send_email", send)
+    monkeypatch.setattr(settings, "web_app_url", "https://app.example.test")
+    price_rule = types.SimpleNamespace(channel="email", webhook_url=None, organization_id=uuid.uuid4(), name="Undercut <5%",
+                                       rule_json={"metric": "price_event"})
+    assert (await alert_task._attempt_channel_delivery(None, price_rule, "Mug: a seller undercuts you by 12%"))[0] == "sent"
+    to, subject, body = sent[-1]
+    assert to == ["a@test.invalid", "b@test.invalid"] and subject == "Nexsys alert: Mug: a seller undercuts you by 12%"
+    assert 'href="https://app.example.test/pricing"' in body and 'href="https://app.example.test/alerts"' in body
+    assert "Undercut &lt;5%" in body and "<5%" not in body  # the client's own words are escaped
+
+    opportunity_rule = types.SimpleNamespace(**{**vars(price_rule), "rule_json": {"metric": "opportunity"}})
+    await alert_task._attempt_channel_delivery(None, opportunity_rule, "x" * 200, "/opportunities/42")
+    assert 'href="https://app.example.test/opportunities/42"' in sent[-1][2] and len(sent[-1][1]) == len("Nexsys alert: ") + 110
