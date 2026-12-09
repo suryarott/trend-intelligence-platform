@@ -5,7 +5,7 @@ import { Loader2 } from "lucide-react";
 import { ApiError, getGoogleTop, GoogleRank, GoogleTop, updateMyOrganization } from "@/lib/api";
 
 const FEATURE_LABELS: Record<string, string> = {
-  ai_overview: "AI overview", people_also_ask: "People also ask", shopping: "Shopping", popular_products: "Popular products",
+  paid: "Ads", ai_overview: "AI overview", people_also_ask: "People also ask", shopping: "Shopping", popular_products: "Popular products",
   local_pack: "Local results", featured_snippet: "Featured snippet", images: "Images", video: "Videos", top_stories: "Top stories",
 };
 

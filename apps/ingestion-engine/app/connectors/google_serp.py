@@ -1,7 +1,8 @@
 """Google's organic results for a phrase in the market's country, through DataForSEO's SERP API: where each website ranks.
 
 Licensed data: we never fetch Google ourselves. Task based, like connectors/amazon_products.py: POST .../task_post (up to 100 searches a
-call), then GET .../task_get/regular/{id}; status 40601/40602 means still queued. The standard queue (priority 1) is the cheapest:
+call), then GET .../task_get/advanced/{id} (the full page: the regular format leaves out AI overviews, People also ask and the
+like, seen in the 2026-12-09 probe; the format read is not charged, the search is); status 40601/40602 means still queued. The standard queue (priority 1) is the cheapest:
 $0.0006 per 10 results (DataForSEO's pricing page, read 2026-12-09; their pages disagree on how depth is billed, so the run keeps the cost
 each task reports). One location per market (the country), desktop: a sample, not what every searcher sees.
 
@@ -95,7 +96,7 @@ class GoogleSerpConnector:
                 await asyncio.sleep(POLL_SECONDS)
                 for phrase, task_id in list(pending.items()):
                     try:
-                        body = (await client.get(f"{API_BASE}/task_get/regular/{task_id}")).json()
+                        body = (await client.get(f"{API_BASE}/task_get/advanced/{task_id}")).json()
                     except Exception:  # noqa: BLE001 - try again next round
                         continue
                     task = (body.get("tasks") or [{}])[0]
