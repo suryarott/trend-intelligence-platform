@@ -3,9 +3,11 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Download, LineChart, Loader2, Plus, X } from "lucide-react";
 import { FlipkartVelocity } from "@/components/FlipkartVelocity";
+import { PAGE1, Page1Panel } from "@/components/Page1Panel";
 import { GlassCard } from "@/components/GlassCard";
 import {
-  addCompetitor, ApiError, CompetitorRank, downloadRankCsv, FlipkartRank, getRankEvents, getRankHistory, getRankTracker, ProductRanks, RankEvent, RankPoint,
+  addCompetitor, ApiError, CompetitorRank, downloadRankCsv, FlipkartRank, getListingChanges, getRankEvents, getRankHistory, getRankTracker, ListingChange,
+  ProductRanks, RankEvent, RankPoint,
   RankTracker as Tracker, removeCompetitor, RisingPhrase, TrackedRank, trackPhrase, untrackPhrase,
 } from "@/lib/api";
 import { MARKET } from "@/lib/market";
@@ -67,7 +69,7 @@ export function risingLine(r: RisingPhrase): string {
 }
 
 /** Rank over time; a gap where the listing was not in that read's results. Lower is better, so #1 is at the top. */
-export function HistoryChart({ points }: { points: RankPoint[] }) {
+export function HistoryChart({ points, changes = [] }: { points: RankPoint[]; changes?: ListingChange[] }) {
   if (points.length === 0) return <p className="text-xs text-white/45">No reads yet.</p>;
   const W = 520, H = 140, PAD = 28;
   const deepest = Math.max(...points.map((p) => p.depth), 10);
@@ -82,6 +84,13 @@ export function HistoryChart({ points }: { points: RankPoint[] }) {
     } else current += `${current ? "L" : "M"}${x(i).toFixed(1)},${y(p.rank).toFixed(1)}`;
   });
   if (current) segments.push(current);
+  // a listing change sits on the first read on or after its day (between that read and the one before when it fell between them)
+  const marks = changes.flatMap((c) => {
+    const i = points.findIndex((p) => p.captured_on >= c.changed_on);
+    if (i === -1) return [];
+    const at = points[i].captured_on === c.changed_on || i === 0 ? x(i) : (x(i - 1) + x(i)) / 2;
+    return [{ id: c.id, at, label: `${c.changed_on}: ${c.what} changed${c.note ? ` (${c.note})` : ""}` }];
+  });
   return (
     <div className="overflow-x-auto">
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full max-w-[520px]" role="img" aria-label="Rank history">
@@ -90,6 +99,11 @@ export function HistoryChart({ points }: { points: RankPoint[] }) {
             <line x1={PAD} x2={W - PAD} y1={y(r)} y2={y(r)} stroke="currentColor" className="text-white/10" strokeDasharray={r === 1 ? undefined : "3 3"} />
             <text x={4} y={y(r) + 3} className="fill-white/40" fontSize="9">#{r}</text>
           </g>
+        ))}
+        {marks.map((m) => (
+          <line key={m.id} x1={m.at} x2={m.at} y1={8} y2={H - 16} stroke="currentColor" className="text-amber-300/70" strokeDasharray="2 2" data-testid="change-mark">
+            <title>{m.label}</title>
+          </line>
         ))}
         {segments.map((d) => <path key={d} d={d} fill="none" stroke="currentColor" className="text-teal-300" strokeWidth="1.5" />)}
         {points.map((p, i) => p.rank !== null && (
@@ -101,7 +115,7 @@ export function HistoryChart({ points }: { points: RankPoint[] }) {
           <text key={p.captured_on} x={x(i) - 3} y={H - 6} className="fill-white/35" fontSize="9"><title>{`${p.captured_on}: not in the top ${p.depth}`}</title>×</text>
         ))}
       </svg>
-      <p className="text-[10px] text-white/35">{points[0].captured_on} → {points[points.length - 1].captured_on} · × not in the results that day · hollow dot: page place with ads counted (reads before Nov 2026)</p>
+      <p className="text-[10px] text-white/35">{points[0].captured_on} → {points[points.length - 1].captured_on} · × not in the results that day · hollow dot: page place with ads counted (reads before Nov 2026){marks.length > 0 ? " · amber line: a listing change you marked" : ""}</p>
     </div>
   );
 }
@@ -111,9 +125,14 @@ function PhraseRow({ r, productId, token, onRemove, onFollow, note, fsn }: {
 }) {
   const [open, setOpen] = useState(false);
   const [points, setPoints] = useState<RankPoint[] | null>(null);
+  const [changes, setChanges] = useState<ListingChange[]>([]);
+  const loadChanges = () => getListingChanges(token, productId).then(setChanges).catch(() => setChanges([]));
   const toggle = () => {
     setOpen((o) => !o);
-    if (points === null) getRankHistory(token, productId, r.phrase).then(setPoints).catch(() => setPoints([]));
+    if (points === null) {
+      getRankHistory(token, productId, r.phrase).then(setPoints).catch(() => setPoints([]));
+      loadChanges();
+    }
   };
   const tone = r.change !== null && r.change > 0 ? "text-teal-300" : r.change !== null && r.change < 0 ? "text-rose-300" : "text-white/45";
   return (
@@ -127,6 +146,7 @@ function PhraseRow({ r, productId, token, onRemove, onFollow, note, fsn }: {
         </td>
         <td className={`${TD} tabular-nums ${r.rank === null ? "text-white/45" : "text-white"}`}>
           {rankCell(r)}
+          {r.rank !== null && r.rank <= PAGE1 && <span className="ml-1 rounded-full bg-teal-300/10 px-1.5 text-[10px] text-teal-200">page 1</span>}
           {r.sponsored_rank ? <span className="block text-[10px] text-amber-200/70">ad #{r.sponsored_rank}</span> : null}
         </td>
         <td className={`${TD} tabular-nums ${tone}`}>{changeCell(r)}</td>
@@ -139,7 +159,7 @@ function PhraseRow({ r, productId, token, onRemove, onFollow, note, fsn }: {
         <td className={`${TD} whitespace-nowrap text-right`}>
           {(r.status === "ranked" || r.status === "not_found") && (
             <button type="button" onClick={toggle} className="inline-flex items-center gap-1 text-[11px] text-teal-300 hover:underline" aria-expanded={open}>
-              <LineChart className="h-3 w-3" /> History
+              <LineChart className="h-3 w-3" /> {r.rank !== null && r.rank <= PAGE1 ? "History" : "Why not page 1?"}
             </button>
           )}
           {r.tracked_id !== null && (
@@ -152,7 +172,8 @@ function PhraseRow({ r, productId, token, onRemove, onFollow, note, fsn }: {
       {open && (
         <tr>
           <td colSpan={IN ? 8 : 7} className="space-y-2 px-3 pb-3">
-            {points === null ? <Loader2 className="h-4 w-4 animate-spin text-white/40" /> : <HistoryChart points={points} />}
+            {points === null ? <Loader2 className="h-4 w-4 animate-spin text-white/40" /> : <HistoryChart points={points} changes={changes} />}
+            {points !== null && <Page1Panel token={token} productId={productId} phrase={r.phrase} points={points} changes={changes} onChanged={loadChanges} />}
             {(r.above ?? []).length > 0 && (
               <div className="text-[11px] text-white/55">
                 <p className="text-white/45">{r.rank === null ? "Top listings for this phrase" : "Ranking above you"}:</p>
@@ -269,7 +290,7 @@ function Changes({ events }: { events: RankEvent[] }) {
       <h3 className="text-xs font-semibold text-white">Rank changes in the last 30 days</h3>
       <ul className="mt-2 space-y-1 text-xs">
         {events.slice(0, 10).map((e) => (
-          <li key={e.id} className={e.kind === "moved_up" || e.kind === "entered_top10" || e.kind === "found" ? "text-teal-200" : "text-rose-200"}>
+          <li key={e.id} className={e.kind === "moved_up" || e.kind === "entered_top10" || e.kind === "entered_page1" || e.kind === "found" ? "text-teal-200" : "text-rose-200"}>
             <span className="text-white/35">{e.captured_on}</span> {e.headline}
           </li>
         ))}

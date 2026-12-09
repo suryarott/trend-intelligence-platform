@@ -37,6 +37,8 @@ def headline(product: str, ev: RankEvent) -> str:
         return f"{product} moved {'up' if ev.kind == 'moved_up' else 'down'} {abs(ev.rank_before - ev.rank)} places under {phrase} on Amazon: #{ev.rank} (was #{ev.rank_before})"
     if ev.kind == "entered_top10":
         return f"{product} is in the top 10 under {phrase} on Amazon: #{ev.rank} (was #{ev.rank_before})"
+    if ev.kind == "entered_page1":
+        return f"{product} reached page 1 under {phrase} on Amazon: #{ev.rank} (was #{ev.rank_before})"
     if ev.kind == "left_top10":
         return f"{product} left the top 10 under {phrase} on Amazon: #{ev.rank} (was #{ev.rank_before})"
     if ev.kind == "dropped_out":

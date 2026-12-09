@@ -18,19 +18,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.config import settings
 from app.db import get_db
-from app.models import AmazonRelatedSearch, KeywordDynamic, Product, RankEvent, TrackedCompetitor, TrackedKeyword
+from app.models import AmazonRelatedSearch, KeywordDynamic, ListingChange, Product, RankEvent, TrackedCompetitor, TrackedKeyword
 from app.market_trend import search_keyword
 from app.routers.keywords import SURGE_MIN_VOLUME, SURGE_PCT
 from app.switches import RANK_NEW_PHRASES, is_on
 from app.flipkart import PhraseVelocity, phrase_velocity
 from app.rank_tracking import ASIN, WINDOW_DAYS, ProductRanks, RankPoint, asin_of, clean_phrase, history, readable_phrases, tracked_since, tracker
 from app.tasks.rank_events import headline
+from app import page1
+from app.page1 import Page1Report
 
 router = APIRouter(prefix="/rank-tracker", tags=["rank-tracker"])
 RISING_SHOWN = 8  # rising phrases suggested per product
 RISING_DAYS = 21  # how recent a keyword read or Amazon search must be to suggest from it
 COMPETITORS_PER_PRODUCT = 10
 EVENTS_DAYS = 30
+CHANGES_SHOWN = 50  # listing changes returned per product
 
 
 class RisingPhrase(BaseModel):
@@ -144,6 +147,82 @@ async def get_history(
     if product is None:
         raise HTTPException(status_code=404, detail="Product not found")
     return await history(db, product, clean_phrase(phrase))
+
+
+@router.get("/page1", response_model=Page1Report)
+async def get_page1(
+    product_id: uuid.UUID, phrase: str = Query(min_length=1, max_length=100),
+    current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+) -> Page1Report:
+    """Why the product is not on Amazon's page 1 under the phrase, and what to change (app/page1.py). Read only for a phrase the client
+    owns or tracks, and for a tracked phrase only from reads after it started tracking it (as the history)."""
+    product = await db.get(Product, product_id)  # RLS: another client's product is simply not found
+    if product is None:
+        raise HTTPException(status_code=404, detail="Product not found")
+    phrase = clean_phrase(phrase)
+    readable = await readable_phrases(db)
+    after = (await tracked_since(db, readable)).get(phrase)
+    if phrase not in readable and after is None:
+        return page1.benchmark(phrase, None, None, None, None, [], [], 0)
+    return await page1.report(db, phrase, asin_of(product), product.description or "", after)
+
+
+class ChangeIn(BaseModel):
+    product_id: uuid.UUID
+    changed_on: date
+    what: str = Field(pattern="^(title|price|images|coupon|other)$")
+    note: str | None = Field(default=None, max_length=200)
+
+
+class ChangeOut(BaseModel):
+    id: str
+    product_id: str
+    changed_on: date
+    what: str
+    note: str | None
+
+
+def _change_out(c: ListingChange) -> ChangeOut:
+    return ChangeOut(id=str(c.id), product_id=str(c.product_id), changed_on=c.changed_on, what=c.what, note=c.note)
+
+
+@router.get("/changes", response_model=list[ChangeOut])
+async def list_changes(product_id: uuid.UUID, current_user: CurrentUser = Depends(get_current_user),
+                       db: AsyncSession = Depends(get_db)) -> list[ChangeOut]:
+    """The changes the client marked on one listing, newest first (RLS: its own only)."""
+    rows = (await db.execute(select(ListingChange).where(ListingChange.product_id == product_id)
+                             .order_by(ListingChange.changed_on.desc(), ListingChange.created_at.desc()).limit(CHANGES_SHOWN))).scalars().all()
+    return [_change_out(c) for c in rows]
+
+
+@router.post("/changes", response_model=ChangeOut, status_code=201)
+async def add_change(
+    payload: ChangeIn, current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)), db: AsyncSession = Depends(get_db),
+) -> ChangeOut:
+    if payload.changed_on > date.today():
+        raise HTTPException(status_code=422, detail="Mark a change on the day it was made, not a future day.")
+    if payload.changed_on < date.today() - timedelta(days=365):
+        raise HTTPException(status_code=422, detail="Mark changes made within the last year.")
+    product = await db.get(Product, payload.product_id)
+    if product is None:
+        raise HTTPException(status_code=404, detail="Product not found")
+    row = ListingChange(organization_id=current_user.organization_id, product_id=product.id, changed_on=payload.changed_on, what=payload.what,
+                        note=(payload.note or "").strip() or None, created_by=current_user.user_id)
+    db.add(row)
+    await db.commit()
+    return _change_out(row)
+
+
+@router.delete("/changes/{change_id}", status_code=204, response_class=Response)
+async def remove_change(
+    change_id: uuid.UUID, current_user: CurrentUser = Depends(require_role(*CLIENT_EDITOR_ROLES)), db: AsyncSession = Depends(get_db),
+) -> Response:
+    row = await db.get(ListingChange, change_id)  # RLS: another client's row is not found
+    if row is None:
+        raise HTTPException(status_code=404, detail="Change not found")
+    await db.delete(row)
+    await db.commit()
+    return Response(status_code=204)
 
 
 @router.get("/flipkart-velocity", response_model=list[PhraseVelocity])

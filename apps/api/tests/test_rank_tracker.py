@@ -138,6 +138,9 @@ def _r(**over):
     ({"rank_before": 12, "change": 8}, ["moved_up", "entered_top10"]),
     ({"rank": 9, "rank_before": 10, "change": 1}, []),  # a small move is not an event
     ({"rank": 14, "rank_before": 8, "change": -6}, ["moved_down", "left_top10"]),
+    ({"rank": 14, "rank_before": 30, "change": 16}, ["moved_up", "entered_page1"]),  # onto page 1, not the top 10
+    ({"rank": 5, "rank_before": 30, "change": 25}, ["moved_up", "entered_top10"]),  # straight into the top 10: one crossing, not two
+    ({"rank": 15, "rank_before": 16, "change": 1}, []),  # already on page 1
     ({"rank": None, "status": "not_found", "change": None}, ["dropped_out"]),
     ({"rank_before": None, "change": None}, ["found"]),
     ({"rank_before": 30, "change": None}, []),  # readings of different kinds (old page place): no move, no top-10 crossing
