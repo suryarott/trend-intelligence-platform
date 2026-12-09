@@ -2267,7 +2267,7 @@ export interface CompetitorStore {
   domain: string;
   kind: "unknown" | "shopify" | "generic";
   status: StoreStatus;
-  source: "client" | "admin";
+  source: "client" | "admin" | "auto";
   allow_stealth: boolean;
   use_llm: boolean; // read its product pages by Firecrawl's AI extraction (5 credits a page)
   product_url_pattern: string | null;
