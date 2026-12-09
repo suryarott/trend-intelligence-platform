@@ -55,6 +55,11 @@ class Reading:
     features: list[str]
 
 
+class TopResult(BaseModel):
+    domain: str
+    title: str | None = None
+
+
 class GoogleRank(BaseModel):
     status: str  # ranked | not_found (read, the site is not in the top `depth`)
     captured_on: date
@@ -66,6 +71,8 @@ class GoogleRank(BaseModel):
     rank_before: int | None = None
     change: int | None = None  # places moved up (positive) or down since about a week before; None when either reading has no place
     features: list[str] = []
+    own_urls: list[str] = []  # every result of the client's site on the newest read, best first (two or more: its pages compete)
+    top: list[TopResult] = []  # Google's page 1 on the newest read, for app/seo_tips.py
 
 
 def place(results: list[dict], own: str) -> dict | None:
@@ -86,6 +93,10 @@ def google_rank(days: dict[date, Reading] | None, own: str, gap_days: int) -> Go
         status="ranked" if now else "not_found", captured_on=newest, rank=rank, position=(now or {}).get("position"), url=(now or {}).get("url"),
         depth=days[newest].depth, before_on=before_on, rank_before=rank_before,
         change=rank_before - rank if rank is not None and rank_before is not None else None, features=days[newest].features,
+        own_urls=list(dict.fromkeys(r["url"] for r in sorted(days[newest].results, key=lambda r: r.get("rank") or 10**6)
+                                    if r.get("url") and matches(str(r.get("domain") or ""), own))),
+        top=[TopResult(domain=str(r.get("domain") or ""), title=r.get("title"))
+             for r in sorted(days[newest].results, key=lambda r: r.get("rank") or 10**6)[:TOP_SHOWN]],
     )
 
 

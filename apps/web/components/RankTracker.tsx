@@ -5,6 +5,7 @@ import { Download, LineChart, Loader2, Plus, X } from "lucide-react";
 import { FlipkartVelocity } from "@/components/FlipkartVelocity";
 import { googleCell, GoogleTopList, WebsiteSetting } from "@/components/GoogleRanks";
 import { PAGE1, Page1Panel } from "@/components/Page1Panel";
+import { SearchTermsBox, Suggestions } from "@/components/RankTips";
 import { GlassCard } from "@/components/GlassCard";
 import {
   addCompetitor, ApiError, CompetitorRank, downloadRankCsv, FlipkartRank, getListingChanges, getRankEvents, getRankHistory, getRankTracker, ListingChange,
@@ -375,6 +376,8 @@ export function RankTracker({ token }: { token: string }) {
             </p>
           </div>
           <Overview p={p} />
+          <Suggestions tips={p.tips ?? []} />
+          {p.asin && <SearchTermsBox token={token} productId={p.product_id} />}
           {IN && <FlipkartVelocity token={token} productId={p.product_id} />}
           <Competitors p={p} token={token} onChange={load} />
           <Rising items={data.rising?.[p.product_id] ?? []} onTrack={(phrase) => trackRising(p.product_id, phrase)} />
