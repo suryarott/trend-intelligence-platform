@@ -611,6 +611,20 @@ export interface AlertRule {
   created_at: string;
 }
 
+/** Which organization emails the signed-in user gets: each user chooses for themselves. */
+export interface EmailChoices {
+  email_alerts: boolean;
+  email_reports: boolean;
+}
+
+export function getMyEmailChoices(token: string) {
+  return request<EmailChoices>("/auth/me/emails", { token });
+}
+
+export function setMyEmailChoices(token: string, payload: Partial<EmailChoices>) {
+  return request<EmailChoices>("/auth/me/emails", { method: "PATCH", token, json: payload });
+}
+
 export function listAlertRules(token: string) {
   return request<AlertRule[]>("/alerts", { token });
 }

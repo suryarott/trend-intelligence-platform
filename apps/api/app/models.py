@@ -163,6 +163,9 @@ class User(Base):
     role_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("roles.id"), nullable=False)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    # Which organization emails this user gets, chosen by themselves (migration 0111): alert emails, the weekly report.
+    email_alerts: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    email_reports: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
 
     organization: Mapped["Organization"] = relationship(back_populates="users")
     role: Mapped["Role"] = relationship()

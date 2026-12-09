@@ -168,7 +168,7 @@ async def _send_report_email(db, organization_id: uuid.UUID, content: str) -> st
     doesn't block the rest of the pipeline" convention as
     app/tasks/alerts.py's webhook branch.
     """
-    recipients = await org_notification_recipients(db, organization_id)
+    recipients = await org_notification_recipients(db, organization_id, "email_reports")
     if not recipients:
         return "failed"
     try:

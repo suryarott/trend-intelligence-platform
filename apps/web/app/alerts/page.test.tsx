@@ -13,7 +13,10 @@ const auth = vi.hoisted(() => ({ session: { accessToken: "tok", organizationId: 
 vi.mock("@/lib/session", () => ({ useRequireSession: () => auth }));
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, listAlertRules: vi.fn(), listAlertHistory: vi.fn(), createAlertRule: vi.fn(), updateAlertRule: vi.fn(), deleteAlertRule: vi.fn() };
+  return {
+    ...actual, listAlertRules: vi.fn(), listAlertHistory: vi.fn(), createAlertRule: vi.fn(), updateAlertRule: vi.fn(), deleteAlertRule: vi.fn(),
+    getMyEmailChoices: vi.fn().mockResolvedValue({ email_alerts: true, email_reports: true }),
+  };
 });
 
 import { createAlertRule, listAlertHistory, listAlertRules, type AlertRule } from "@/lib/api";

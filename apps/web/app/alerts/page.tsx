@@ -17,6 +17,7 @@ import {
   ApiError,
 } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
+import { MyEmailChoice } from "@/components/MyEmailChoice";
 import { formatRelativeTime } from "@/lib/utils";
 import { AlertTrigger, MIN_MOVE_PCT, MIN_RANK_MOVE, MIN_UNDERCUT_PCT, PRICE_KINDS, PRICE_KIND_LABEL, PriceKind, buildRuleJson, describeRule } from "@/lib/alerts";
 
@@ -263,6 +264,11 @@ export default function AlertsPage() {
             <p className="text-xs text-white/50">
               Configure automated notifications to email or webhook receivers on trend and opportunity changes.
             </p>
+            {session && (
+              <div className="mt-2">
+                <MyEmailChoice token={session.accessToken} field="email_alerts" label="Email me when an email alert fires (your choice only; others choose their own)" />
+              </div>
+            )}
           </div>
 
           <button
