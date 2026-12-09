@@ -27,6 +27,7 @@ MARKETPLACES = {"amazon", "ebay", "walmart", "etsy", "target", "flipkart", "alie
 FORUMS = {"reddit", "quora", "youtube", "pinterest", "tiktok", "facebook", "instagram"}
 # ponytail: a title word test, not a page classifier; a brand's own "best sellers" page counts as an article
 REVIEW_TITLE = re.compile(r"\b(best|review|reviews|reviewed|tested|top \d+|\d+ best|vs\.?|versus|compared|guide|buying)\b", re.I)
+CLAIMS = {"best", "top", "cheap", "cheapest", "sale", "new", "free", "amazing", "discount", "offer", "deal", "deals"}  # Amazon forbids these in search terms
 BLOG_PATH = re.compile(r"/(blogs?|news|articles?|journal|stories|guides?)(/|$)", re.I)
 
 
@@ -77,7 +78,7 @@ def tips_for(r, title: str | None) -> list[Tip]:
                        text=f"Not in Amazon's top {r.depth} for its own phrase “{phrase}”: Amazon may not be matching the listing to this search; {why}."))
     if r.status in ("ranked", "not_found") and (r.sponsored_slots or 0) >= ADS_HEAVY and not r.sponsored_rank and (r.rank is None or r.rank > 10):
         out.append(Tip(kind="amazon_ads_heavy", surface="amazon", phrase=phrase, priority=2, volume=volume,
-                       text=f"{r.sponsored_slots} ads on Amazon's page for “{phrase}”: organic reach is limited here, so Sponsored Products are the "
+                       text=f"{r.sponsored_slots} ads on Amazon's page 1 for “{phrase}”: organic reach is limited here, so Sponsored Products are the "
                             "faster way onto page 1."))
     if r.rank is not None and r.rank <= TOP_ORGANIC and r.sponsored_rank:
         out.append(Tip(kind="amazon_ad_overlap", surface="amazon", phrase=phrase, priority=3, volume=volume,
@@ -121,18 +122,22 @@ class SearchTerms(BaseModel):
     phrases: list[str]  # the phrases the words came from
 
 
-def backend_terms(title: str | None, keywords: list[tuple[str, int | None]], related: list[str], brands: set[str],
+def backend_terms(title: str | None, keywords: list[tuple[str, int | None]], related: list[str], titles: list[str],
                   limit: int = SEARCH_TERMS_BYTES) -> tuple[str, list[str]]:
     """Words shoppers search that the title does not have, most searched first, each once, within Amazon's byte limit. `keywords` =
-    (keyword, monthly searches); `related` = Amazon's related searches; `brands` = words to leave out (Amazon forbids other brands' names)."""
+    (keyword, monthly searches); `related` = Amazon's related searches; `titles` = the listings' titles on the phrase's newest read.
+    Amazon forbids other brands' names: searches are full of them ("nike recovery slides") and there is no brand field, so a word is kept
+    only when some listing's title uses it and no title starts with it."""
+    # ponytail: listing titles mostly leave the brand out, so "used in a title, never first" filters brands; a real brand list if one slips through
+    used = {_fold(t) for x in titles for t in _tokens(x)}
     have = {_fold(t) for t in _tokens(title)}
     picked: list[str] = []
-    seen = set(have) | {_fold(b) for b in brands}
+    seen = have | {_fold(b) for b in brand_words(titles)} | CLAIMS
     size = 0
     for text in [k for k, _ in sorted(keywords, key=lambda kv: -(kv[1] or 0))] + related:
         for t in _tokens(text):
             f = _fold(t)
-            if f in seen:
+            if f in seen or f not in used:
                 continue
             add = len(t.encode()) + (1 if picked else 0)
             if size + add > limit:
