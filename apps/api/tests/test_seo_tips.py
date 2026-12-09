@@ -59,6 +59,12 @@ def test_a_phrase_won_by_articles_and_marketplaces_suggests_a_guide_or_getting_l
     assert st.tips_for(row(google=google(rank=4, top=top)), "cork yoga mat") == []  # already on page 1
 
 
+def test_only_the_ads_before_the_16th_organic_result_count_as_page_1():
+    assert rt.page1_ads([1, 2, 3]) == 3
+    assert rt.page1_ads([5, 17, 30, 80]) == 2  # 15 organic above the ad at 17; 27 above the one at 30
+    assert rt.page1_ads([17]) == 0  # 16 organic results come first: the ad is on page 2
+
+
 def test_tips_are_ordered_by_priority_then_searches():
     tips = st.ordered(st.tips_for(row(phrase="a", monthly_searches=10, google=google(rank=15)), None)
                       + st.tips_for(row(phrase="b", monthly_searches=900, google=google(rank=15)), None)
@@ -67,11 +73,14 @@ def test_tips_are_ordered_by_priority_then_searches():
 
 
 def test_backend_search_terms_skip_title_words_and_brands_and_fit_the_limit():
+    titles = ["Liforme Cork Mat", "Gaiam mat", "Yoga Mat, Thick, Eco Friendly, for Women with Strap and Bag", "Best Cork Mat"]
     terms, words = st.backend_terms("Cork Yoga Mat, Non Slip", [("liforme cork yoga mat", 50), ("thick yoga mats for women", 900),
-                                    ("eco friendly mat", 300)], ["cork mat with strap", "yoga mat bag"], st.brand_words(["Liforme Cork Mat", "Gaiam mat"]))
+                                    ("eco friendly mat", 300), ("best nike hoka mat", 5000)], ["cork mat with strap", "yoga mat bag"], titles)
     assert words == ["thick", "women", "eco", "friendly", "strap", "bag"]  # most searched first; "mats" folds to the title's "mat"
+    # left out: "liforme"/"gaiam" start a title (brands), "nike"/"hoka" are in no title, "best" is a claim
     assert terms == "thick women eco friendly strap bag"
-    _, capped = st.backend_terms("", [(" ".join(f"word{i}" for i in range(100)), 1)], [], set(), limit=20)
+    words100 = " ".join(f"word{i}" for i in range(100))
+    _, capped = st.backend_terms("", [(words100, 1)], [], ["x " + words100], limit=20)
     assert len(" ".join(capped).encode()) <= 20
 
 
@@ -98,7 +107,7 @@ async def shop(admin_conn, make_org):
     pid = await admin_conn.fetchval("INSERT INTO products (organization_id, name, sku, source, status, attributes) VALUES ($1, 'Cork Mat', 'B0MINE0001', "
                                     "'manual', 'active', $2::jsonb) RETURNING id", org, json.dumps({"search_query": [phrase]}))
     await admin_conn.execute("INSERT INTO tracked_keywords (organization_id, product_id, phrase) VALUES ($1, $2, $3)", org, pid, secret)  # tracked today
-    for asin, place, title in (("B0RIVAL001", 1, "Liforme Cork Yoga Mat"), ("B0MINE0001", 30, f"Cork Yoga Mat {tag}")):
+    for asin, place, title in (("B0RIVAL001", 1, "Liforme Thick Cork Yoga Mat for Women"), ("B0MINE0001", 30, f"Cork Yoga Mat {tag}")):
         await admin_conn.execute("INSERT INTO amazon_listing_snapshots (captured_on, phrase, asin, rank, organic_rank, title) VALUES ($1, $2, $3, $4, $4, $5)",
                                  TODAY, phrase, asin, place, title)
     for asin, page in ((f"B0AD{i:06d}", i) for i in range(1, 8)):

@@ -119,13 +119,13 @@ async def live_title(db, asin: str | None, today: date | None = None) -> str | N
                            .order_by(S.captured_on.desc()).limit(1))
 
 
-async def top_titles(db, phrase: str, after: date | None = None, today: date | None = None) -> tuple[date | None, list[str]]:
-    """(day read, titles of the top TOP_N organic listings) on the newest read of `phrase`."""
+async def top_titles(db, phrase: str, after: date | None = None, today: date | None = None, n: int | None = TOP_N) -> tuple[date | None, list[str]]:
+    """(day read, titles of the top `n` organic listings, all of them for None) on the newest read of `phrase`."""
     newest = await db.scalar(select(func.max(S.captured_on)).where(S.phrase == phrase, S.captured_on >= read_since(today, after)))
     if newest is None:
         return None, []
     rows = (await db.execute(select(S.title).where(S.phrase == phrase, S.captured_on == newest, S.title.isnot(None))
-                             .order_by(PLACE).limit(TOP_N))).scalars().all()
+                             .order_by(PLACE).limit(n))).scalars().all()
     return newest, list(rows)
 
 

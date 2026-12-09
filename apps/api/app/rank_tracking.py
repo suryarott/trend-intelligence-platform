@@ -184,7 +184,7 @@ class TrackedRank(BaseModel):
     change: int | None = None  # places moved up (positive) since about a week before
     monthly_searches: int | None = None
     sponsored_rank: int | None = None  # the client's own listing as an ad: its best place on the page
-    sponsored_slots: int | None = None  # ads on the page of the newest read
+    sponsored_slots: int | None = None  # ads on page 1 of the newest read
     competitors: list[CompetitorRank] = []
     above: list[Listing] = []  # the listings ranking above the client's own (the top ones when it is not found), to pick competitors from
     flipkart: FlipkartRank | None = None  # India: the client's Flipkart listing under the same phrase (app/flipkart.py)
@@ -216,6 +216,16 @@ def typical_gap(depths: dict[str, dict[date, int]], default: int = WEEK_GAP_DAYS
     """The most common number of days between a phrase's last two reads: how often phrases are really read (weekly unless set daily)."""
     gaps = [(a - b).days for d in depths.values() if len(d) >= 2 for a, b in [sorted(d, reverse=True)[:2]]]
     return max(set(gaps), key=gaps.count) if gaps else default
+
+
+def page1_ads(places) -> int:
+    """How many of a read's ads (places on the whole result list, ads counted) sit on page 1: before the PAGE1-th organic result."""
+    n = 0
+    for ads_before, place in enumerate(sorted(places)):
+        if place - 1 - ads_before >= PAGE1:  # organic results above this ad
+            break
+        n += 1
+    return n
 
 
 async def tracker(db, today: date | None = None, website: str | None = None) -> tuple[list[ProductRanks], set[str], int]:
@@ -284,7 +294,7 @@ async def tracker(db, today: date | None = None, website: str | None = None) -> 
                 rows.append(TrackedRank(
                     **base, status="ranked" if r.rank is not None else "not_found", rank=r.rank, depth=r.depth, organic=r.organic,
                     captured_on=r.captured_on, rank_before=r.rank_before, before_on=r.before_on, change=r.change,
-                    sponsored_rank=ads[phrase].get(asin), sponsored_slots=len(ads[phrase]), above=above,
+                    sponsored_rank=ads[phrase].get(asin), sponsored_slots=page1_ads(ads[phrase].values()), above=above,
                     competitors=[CompetitorRank(asin=c.asin, label=c.label, rank=t.rank, change=t.change, sponsored_rank=ads[phrase].get(c.asin))
                                  for c, t in zip(mine, theirs)],
                 ))

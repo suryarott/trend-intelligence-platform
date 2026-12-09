@@ -196,9 +196,9 @@ async def get_search_terms(product_id: uuid.UUID, current_user: CurrentUser = De
         after = since.get(ph)
         keywords += [(k, v) for k, _, v, _ in await searched_keywords(db, ph, after)]
         related += await related_searches(db, ph, after)
-        tops += (await top_titles(db, ph, after))[1]
+        tops += (await top_titles(db, ph, after, n=None))[1]
     title = await live_title(db, asin_of(product)) or product.name
-    terms, words = seo_tips.backend_terms(title, keywords, related, seo_tips.brand_words(tops))
+    terms, words = seo_tips.backend_terms(title, keywords, related, tops)
     return seo_tips.SearchTerms(terms=terms, words=words, bytes=len(terms.encode()), phrases=phrases)
 
 
