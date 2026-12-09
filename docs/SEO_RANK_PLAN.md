@@ -64,7 +64,7 @@ is checked against what actually moved (A5).
 - **Show the result:** the history chart draws a line on that date, and after 2 readings it says how the rank moved.
 - **Feeds the outcome ledger (P26).** This is the proof clients and we need: "after the title change, rank 34 → 12 in 2 weeks".
 
-### A4. Data model (proposed, migration 0113)
+### A4. Data model (migration 0114)
 - `listing_changes`: organization_id, product_id, changed_on, what (`title`|`price`|`images`|`coupon`|`other`), note, created_by. Tenant-scoped (RLS).
 - No new snapshot table: the benchmark reads existing rows.
 - Rank events gain nothing. The existing kinds already cover "entered the top 10", and a new kind `entered_page1` is added.
@@ -100,7 +100,7 @@ India). It sits next to its Amazon and Flipkart ranks, with history, changes and
   Another DataForSEO page says depth is billed per 100 instead, so **phase 0 confirms the real charge with a probe**.
 - **Allowlist:** since 2026-12-09 the account allows the platform server, and keyword volumes ran ok.
 
-### B3. Data model (proposed, migration 0114)
+### B3. Data model (proposed, a later migration)
 - `organizations.website_domain`: the client's site, e.g. `example.com`. Entered in Settings and onboarding; optional, and B is hidden when
   it is empty. A Shopify connection's `shop_domain` is `*.myshopify.com`, not the public domain, so it is only a hint.
 - `google_serp_snapshots`: platform-wide, like `amazon_listing_snapshots`, so a phrase two clients share is read once.
@@ -181,7 +181,7 @@ Shared phrases are read once per market, so the real cost is lower. Proposal: de
 - **Endpoints:**
   - `GET /rank-tracker/page1`: for phrases the client owns or tracks, and for a tracked phrase only from reads after it started tracking it.
   - `GET`, `POST` and `DELETE /rank-tracker/changes`: posting and deleting are for editors; dates must be within the last year and not in the future.
-- **Migration 0113:**
+- **Migration 0114:**
   - adds the `listing_changes` table, with row-level security;
   - adds the rank event kind `entered_page1`, raised for a move onto places 11–16 from below 16. A jump straight into the top 10 stays `entered_top10`.
 - **Alerts:** the existing "My Amazon ranks move" rule sends every event kind, so a page-1 event goes out with no new rule option.

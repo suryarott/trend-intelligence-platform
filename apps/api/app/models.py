@@ -2337,7 +2337,7 @@ class TrackedKeyword(Base):
 
 
 class ListingChange(Base):
-    """Migration 0113 — a change a client made to one of its listings (title, price, images, coupon, other) on a day, shown on the rank
+    """Migration 0114 — a change a client made to one of its listings (title, price, images, coupon, other) on a day, shown on the rank
     history so the rank before and after can be compared (app/page1.py). Tenant-scoped (RLS)."""
 
     __tablename__ = "listing_changes"
@@ -2391,7 +2391,7 @@ class RankEvent(Base):
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
     product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
     phrase: Mapped[str] = mapped_column(String(100), nullable=False)
-    kind: Mapped[str] = mapped_column(String(20), nullable=False)  # moved_up | moved_down | entered_top10 | entered_page1 (0113) | left_top10 | dropped_out | found
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)  # moved_up | moved_down | entered_top10 | entered_page1 (0114) | left_top10 | dropped_out | found
     captured_on: Mapped[date] = mapped_column(Date, nullable=False)
     rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
     rank_before: Mapped[int | None] = mapped_column(Integer, nullable=True)

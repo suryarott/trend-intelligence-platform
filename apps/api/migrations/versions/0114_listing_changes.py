@@ -1,7 +1,7 @@
 """Amazon page 1 (docs/SEO_RANK_PLAN.md, part A): the changes a client made to a listing, and a rank event for reaching page 1.
 
-Revision ID: 0113_listing_changes
-Revises: 0112_personal_whatsapp
+Revision ID: 0114_listing_changes
+Revises: 0113_store_source_auto
 Create Date: 2026-12-09
 
 listing_changes: a client marks "I changed this listing" (title, price, images, coupon, other) on a day, so the rank history can show
@@ -17,8 +17,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0113_listing_changes"
-down_revision: Union[str, None] = "0112_personal_whatsapp"
+revision: str = "0114_listing_changes"
+down_revision: Union[str, None] = "0113_store_source_auto"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
