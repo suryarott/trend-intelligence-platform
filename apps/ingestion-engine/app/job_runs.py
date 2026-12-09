@@ -25,8 +25,11 @@ from app.db import job_runs, session
 
 logger = logging.getLogger(__name__)
 
-# The reason tasks.py attaches when an admin switched the source off.
+# The reasons tasks.py attaches when an admin switched a source (Admin -> Sources) or a paid collector (an Admin switch) off on
+# purpose: no row, so no alert. Before 2026-12-08 the second was recorded as a failed run, and India's Meta ads, switched off,
+# raised a "Paid call skipped" every day.
 DISABLED_IN_ADMIN_REASON = "disabled in Admin -> Sources"
+SWITCHED_OFF_IN_ADMIN_REASON = "switched off in Admin"
 
 
 def _outcome(result) -> tuple[bool, str | None]:
@@ -35,7 +38,7 @@ def _outcome(result) -> tuple[bool, str | None]:
         return True, None
     if result.get("skipped_disabled"):
         reason = result.get("reason")
-        if reason in (None, DISABLED_IN_ADMIN_REASON):
+        if reason in (None, DISABLED_IN_ADMIN_REASON, SWITCHED_OFF_IN_ADMIN_REASON):
             return False, None  # flag off in .env, or switched off on purpose
         return True, reason  # enabled but can't run, e.g. missing credentials
 

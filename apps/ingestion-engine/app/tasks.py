@@ -45,7 +45,7 @@ from app.db import (
     switch_is_on,
 )
 from app.quota import try_reserve
-from app.job_runs import DISABLED_IN_ADMIN_REASON, track_run
+from app.job_runs import DISABLED_IN_ADMIN_REASON, SWITCHED_OFF_IN_ADMIN_REASON, track_run
 
 logger = logging.getLogger(__name__)
 
@@ -345,7 +345,7 @@ async def _run_amazon_snapshots() -> dict:
     if not settings.dataforseo_connector_enabled or not settings.dataforseo_login or not settings.dataforseo_password:
         return {"skipped_disabled": True, "reason": "amazon_snapshots_enabled but DataForSEO is not configured"}
     if not await switch_is_on("amazon_snapshots"):
-        return {"skipped_disabled": True, "reason": "switched off in Admin"}
+        return {"skipped_disabled": True, "reason": SWITCHED_OFF_IN_ADMIN_REASON}
     from app.connectors.amazon_products import AmazonProductsConnector
 
     phrases = await client_seed_keywords()  # the clients' own products first
@@ -391,7 +391,7 @@ async def _run_meta_ads() -> dict:
     if not settings.treg_token:
         return {"skipped_disabled": True, "reason": "meta_ads_enabled but TREG_TOKEN is not set"}
     if not await switch_is_on("meta_ads"):
-        return {"skipped_disabled": True, "reason": "switched off in Admin"}
+        return {"skipped_disabled": True, "reason": SWITCHED_OFF_IN_ADMIN_REASON}
     from app.connectors.meta_ad_library import MetaAdLibraryConnector
 
     phrases = await client_seed_keywords()
