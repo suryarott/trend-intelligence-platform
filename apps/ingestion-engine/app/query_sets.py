@@ -13,13 +13,14 @@ the exact set that produced it. Change the version whenever any set's
 contents change.
 
 Subreddits are real, public, SFW communities. Keywords are plain shopper
-phrasing; hashtags are derived from them (spaces removed), the same way
+phrasing; hashtags are derived from them (letters and digits only, as_hashtag), the same way
 apify_social.py always derived Instagram hashtags. Review and extend these
 with the pilot's design partners before relying on any one category.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from app.config import settings
@@ -184,8 +185,13 @@ def social_keywords() -> list[str]:
     return client_keywords() if settings.apify_client_keywords_only else active_keywords()
 
 
+def as_hashtag(keyword: str) -> str:
+    """"co-ord set" -> "coordset": letters (any language) and digits only. Apify refuses a tag with "-", "&", "'" and the like."""
+    return re.sub(r"[\W_]+", "", keyword.lower())
+
+
 def social_hashtags() -> list[str]:
-    return _dedupe(k.replace(" ", "").lower() for k in social_keywords())
+    return _dedupe(t for k in social_keywords() if (t := as_hashtag(k)))
 
 
 def active_subreddits() -> list[str]:
@@ -193,4 +199,4 @@ def active_subreddits() -> list[str]:
 
 
 def active_hashtags() -> list[str]:
-    return _dedupe(k.replace(" ", "").lower() for k in active_keywords())
+    return _dedupe(t for k in active_keywords() if (t := as_hashtag(k)))

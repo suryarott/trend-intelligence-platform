@@ -49,3 +49,12 @@ def test_an_india_server_searches_indian_phrases_for_the_owners_categories(monke
     monkeypatch.setattr(settings, "market", "US")
     query_sets.set_chosen_industries(["Apparel & Footwear"])
     assert "linen pants" in query_sets.active_keywords() and "kurti for women" not in query_sets.active_keywords()
+
+
+def test_hashtags_keep_only_letters_and_digits_the_way_apify_accepts_them():
+    # IN 2026-12-08: "Apify 400: input.hashtags.9 must match pattern" for a tag made from a phrase with a hyphen
+    from app.query_sets import as_hashtag
+    assert as_hashtag("Co-ord Set for Women") == "coordsetforwomen"
+    assert as_hashtag("kid's rain boots & socks") == "kidsrainbootssocks"
+    assert as_hashtag("Kurta Set 2026") == "kurtaset2026"
+    assert as_hashtag("- & -") == ""
