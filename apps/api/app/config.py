@@ -281,6 +281,9 @@ class Settings(BaseSettings):
     # RAW_ARCHIVE_BUCKET, or under store_export_dir locally.
     store_export_prefix: str = "output/stores"
     store_export_dir: str = ""
+    # Approve competitor stores by themselves (app/tasks/store_discovery.py): Shopify stores that clients named or that sell in the
+    # market's Google Shopping results. False leaves every approval to an admin.
+    stores_auto_approve: bool = True
     # Rank tracker (app/rank_tracking.py): phrases a client may add to track beyond its products' own phrases.
     tracked_keywords_per_org: int = 50
     rank_new_phrases_total: int = 500  # at most this many new phrases published for the Amazon collector, across all clients

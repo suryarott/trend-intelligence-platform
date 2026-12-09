@@ -2125,7 +2125,7 @@ class CollectorScrapeTarget(Base):
     domain: Mapped[str] = mapped_column(String, nullable=False, unique=True)
     kind: Mapped[str] = mapped_column(String, nullable=False, server_default="unknown")  # unknown | shopify | generic
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="pending")  # pending | approved | rejected | blocked
-    source: Mapped[str] = mapped_column(String, nullable=False)  # client | admin
+    source: Mapped[str] = mapped_column(String, nullable=False)  # client | admin | auto (app/tasks/store_discovery.py)
     allow_stealth: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     use_llm: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")  # migration 0093: read pages by AI extraction
     product_url_pattern: Mapped[str | None] = mapped_column(Text, nullable=True)
