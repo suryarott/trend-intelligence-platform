@@ -1,7 +1,7 @@
 """The product scraper's `site_bestsellers` source in Admin -> Sources: other sites' own best-selling lists per department.
 
-Revision ID: 0111_site_bestsellers_source
-Revises: 0110_scrape_jobs
+Revision ID: 0116_site_bestsellers_source
+Revises: 0115_google_rank_tracker
 Create Date: 2026-12-05
 
 The scraper (its adapters/site_bestsellers.py) reads page 1 of each site's search for a department sorted by the site's own best-selling or
@@ -14,8 +14,8 @@ from typing import Sequence, Union
 
 from alembic import op
 
-revision: str = "0111_site_bestsellers_source"
-down_revision: Union[str, None] = "0110_scrape_jobs"
+revision: str = "0116_site_bestsellers_source"
+down_revision: Union[str, None] = "0115_google_rank_tracker"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
