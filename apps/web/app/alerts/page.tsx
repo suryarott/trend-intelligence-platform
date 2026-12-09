@@ -24,6 +24,7 @@ import { AlertTrigger, MIN_MOVE_PCT, MIN_RANK_MOVE, MIN_UNDERCUT_PCT, PRICE_KIND
 const CHANNEL_OPTIONS = [
   { value: "webhook", label: "Webhook (HTTP POST)" },
   { value: "email", label: "Email" },
+  { value: "slack", label: "Slack channel" },
 ];
 
 export default function AlertsPage() {
@@ -47,7 +48,7 @@ export default function AlertsPage() {
   const [undercutPct, setUndercutPct] = useState(MIN_UNDERCUT_PCT);
   const [movePct, setMovePct] = useState(MIN_MOVE_PCT);
   const [rankMove, setRankMove] = useState(5);
-  const [channel, setChannel] = useState<"webhook" | "email">("webhook");
+  const [channel, setChannel] = useState<"webhook" | "email" | "slack">("webhook");
   const [webhookUrl, setWebhookUrl] = useState("");
 
   useEffect(() => {
@@ -105,7 +106,7 @@ export default function AlertsPage() {
         name,
         rule_json,
         channel,
-        webhook_url: channel === "webhook" ? webhookUrl : undefined,
+        webhook_url: channel === "email" ? undefined : webhookUrl,
       });
       setRules((prev) => [created, ...prev]);
       setModalOpen(false);
@@ -471,7 +472,7 @@ export default function AlertsPage() {
                   <label className="block text-white/60 mb-1">Channel</label>
                   <select
                     value={channel}
-                    onChange={(e) => setChannel(e.target.value as "webhook" | "email")}
+                    onChange={(e) => setChannel(e.target.value as "webhook" | "email" | "slack")}
                     className="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] px-3 py-2 text-sm text-white focus:outline-none"
                   >
                     {CHANNEL_OPTIONS.map((c) => (
@@ -482,15 +483,15 @@ export default function AlertsPage() {
                   </select>
                 </div>
 
-                {channel === "webhook" && (
+                {channel !== "email" && (
                   <div>
-                    <label className="block text-white/60 mb-1">Webhook URL</label>
+                    <label className="block text-white/60 mb-1">{channel === "slack" ? "Slack incoming webhook URL" : "Webhook URL"}</label>
                     <input
                       type="text"
                       required
                       value={webhookUrl}
                       onChange={(e) => setWebhookUrl(e.target.value)}
-                      placeholder="https://hooks.example.com/..."
+                      placeholder={channel === "slack" ? "https://hooks.slack.com/services/..." : "https://hooks.example.com/..."}
                       className="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] px-3.5 py-2 text-sm text-white font-mono focus:outline-none focus:border-teal-400"
                     />
                   </div>

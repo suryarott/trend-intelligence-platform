@@ -16,11 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.db import get_db
 from app.models import AlertHistory, AlertRule
+from app.slack import slack_hint, slack_url_problem
 from app.webhook_safety import webhook_url_problem
 
 router = APIRouter(prefix="/alerts", tags=["alerts"])
 
-_VALID_CHANNELS = {"webhook", "email"}
+_VALID_CHANNELS = {"webhook", "email", "slack"}  # slack: a Slack incoming webhook, sent in the text Slack reads
 
 
 class AlertRuleResponse(BaseModel):
@@ -89,7 +90,8 @@ def _to_response(rule: AlertRule) -> AlertRuleResponse:
         name=rule.name,
         rule_json=rule.rule_json,
         channel=rule.channel,
-        webhook_url=rule.webhook_url,
+        # A Slack address is a secret anyone holding it can post with: shown masked, as on the Reports page.
+        webhook_url=slack_hint(rule.webhook_url) if rule.channel == "slack" and rule.webhook_url else rule.webhook_url,
         active=rule.active,
         created_at=rule.created_at.isoformat(),
     )
@@ -106,6 +108,10 @@ async def list_alert_rules(
 
 async def _check_webhook_address(channel: str, webhook_url: str | None) -> None:
     """A webhook address is where the server will POST: it must be https and public (app/webhook_safety.py)."""
+    if channel == "slack":
+        problem = slack_url_problem(webhook_url or "") or await webhook_url_problem(webhook_url or "")
+        if problem:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=problem)
     if channel == "webhook" and webhook_url:
         problem = await webhook_url_problem(webhook_url)
         if problem:

@@ -37,6 +37,8 @@ from app.email import EmailDeliveryError, EmailNotConfiguredError, app_url, org_
 from app.jobs import track_job
 from app.org_status import active_organization_ids
 from app.models import AlertHistory, AlertRule, Opportunity, Organization, Trend, TrendRelevanceScore
+from app.digest_text import _slack_escape
+from app.slack import SlackDeliveryError, send_slack
 from app.webhook_safety import webhook_url_problem
 from app.worker import celery_app
 
@@ -192,6 +194,16 @@ def render_alert_email(rule_name: str, message: str, url: str, alerts_url: str) 
 
 
 async def _attempt_channel_delivery(db, rule: AlertRule, message: str, path: str | None = None) -> tuple[str, str]:
+    def page() -> str:
+        return path or EVENT_PAGE.get((rule.rule_json or {}).get("metric"), "/alerts")
+
+    if rule.channel == "slack":
+        # A plain webhook POST ({"message": ...}) is refused by Slack, which reads only "text".
+        try:
+            await send_slack(rule.webhook_url or "", f"*Nexsys alert:* {_slack_escape(message)}\n<{app_url(page())}|Open in Nexsys>")
+            return "sent", ""
+        except (SlackDeliveryError, httpx.HTTPError) as exc:
+            return "failed", f" (Slack delivery failed: {exc})"
     if rule.channel == "webhook" and rule.webhook_url:
         # Checked again here, not only when the rule was saved: DNS can change, and rules saved before the check existed.
         problem = await webhook_url_problem(rule.webhook_url)
@@ -214,11 +226,10 @@ async def _attempt_channel_delivery(db, rule: AlertRule, message: str, path: str
     if not recipients:
         return "failed", " (nobody in this organization gets alert emails: each user chooses on the Alerts page)"
     try:
-        page = path or EVENT_PAGE.get((rule.rule_json or {}).get("metric"), "/alerts")
         await send_email(
             recipients,
             subject=f"Nexsys alert: {message if len(message) <= 110 else message[:107] + '...'}",
-            html=render_alert_email(rule.name, message, app_url(page), app_url("/alerts")),
+            html=render_alert_email(rule.name, message, app_url(page()), app_url("/alerts")),
         )
         return "sent", ""
     except EmailNotConfiguredError:
