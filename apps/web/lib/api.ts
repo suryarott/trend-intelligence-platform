@@ -2599,7 +2599,7 @@ export interface RankEvent {
   id: string;
   product_id: string;
   phrase: string;
-  kind: "moved_up" | "moved_down" | "entered_top10" | "left_top10" | "dropped_out" | "found";
+  kind: "moved_up" | "moved_down" | "entered_top10" | "entered_page1" | "left_top10" | "dropped_out" | "found";
   captured_on: string;
   headline: string;
   notify_status: string | null;
@@ -2650,6 +2650,56 @@ export function getRankTracker(token: string) {
 
 export function getRankHistory(token: string, productId: string, phrase: string) {
   return request<RankPoint[]>(`/rank-tracker/history${query({ product_id: productId, phrase })}`, { token });
+}
+
+/** Amazon page 1 (apps/api app/page1.py): the client's listing against the organic page-1 listings of the newest read of a phrase. */
+export interface Page1Check {
+  key: "title" | "price" | "rating" | "reviews";
+  label: string;
+  yours: number | null;
+  page1: number | null; // the page-1 figure compared with: median price or rating, a quarter of the review counts, or missing title terms
+  met: boolean;
+  weight: number;
+  action: string | null;
+}
+
+export interface Page1Report {
+  phrase: string;
+  captured_on: string | null; // null: the phrase has not been read yet
+  rank: number | null;
+  depth: number | null;
+  on_page1: boolean;
+  page1_listings: number;
+  score: number | null; // 0-100; null with too few checks to say
+  checks: Page1Check[];
+  context: string[];
+  note: string | null;
+}
+
+export type ListingChangeKind = "title" | "price" | "images" | "coupon" | "other";
+
+export interface ListingChange {
+  id: string;
+  product_id: string;
+  changed_on: string;
+  what: ListingChangeKind;
+  note: string | null;
+}
+
+export function getPage1(token: string, productId: string, phrase: string) {
+  return request<Page1Report>(`/rank-tracker/page1${query({ product_id: productId, phrase })}`, { token });
+}
+
+export function getListingChanges(token: string, productId: string) {
+  return request<ListingChange[]>(`/rank-tracker/changes${query({ product_id: productId })}`, { token });
+}
+
+export function addListingChange(token: string, productId: string, changedOn: string, what: ListingChangeKind, note?: string) {
+  return request<ListingChange>("/rank-tracker/changes", { token, json: { product_id: productId, changed_on: changedOn, what, note: note || null } });
+}
+
+export function removeListingChange(token: string, changeId: string) {
+  return request<void>(`/rank-tracker/changes/${changeId}`, { token, method: "DELETE" });
 }
 
 /** India: one listing on the newest Flipkart search of a phrase (apps/api app/flipkart.py). No unit sales: a pace, not a sales figure. */

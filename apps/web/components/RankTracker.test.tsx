@@ -3,10 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, getRankTracker: vi.fn(), getRankHistory: vi.fn(), trackPhrase: vi.fn(), untrackPhrase: vi.fn(), getRankEvents: vi.fn().mockResolvedValue([]), addCompetitor: vi.fn(), downloadRankCsv: vi.fn() };
+  return { ...actual, getRankTracker: vi.fn(), getRankHistory: vi.fn(), trackPhrase: vi.fn(), untrackPhrase: vi.fn(), getRankEvents: vi.fn().mockResolvedValue([]), addCompetitor: vi.fn(), downloadRankCsv: vi.fn(), getListingChanges: vi.fn().mockResolvedValue([]), getPage1: vi.fn().mockReturnValue(new Promise(() => {})) };
 });
 
-import { addCompetitor, ApiError, downloadRankCsv, getRankEvents, getRankHistory, getRankTracker, trackPhrase, untrackPhrase, type RankTracker as Tracker, type TrackedRank } from "@/lib/api";
+import { addCompetitor, ApiError, downloadRankCsv, getListingChanges, getPage1, getRankEvents, getRankHistory, getRankTracker, trackPhrase, untrackPhrase, type RankTracker as Tracker, type TrackedRank } from "@/lib/api";
 import { changeCell, competitorLine, flipkartCell, HistoryChart, noteFor, rankCell, RankTracker, risingLine } from "@/components/RankTracker";
 
 const ranked = (over: Partial<TrackedRank> = {}): TrackedRank => ({
@@ -26,7 +26,12 @@ const tracker = (over: Partial<Tracker> = {}): Tracker => ({
   available_phrases: ["cork yoga mat", "yoga block", "yoga strap"], tracked: 2, cap: 50, refresh_days: 6, as_of: "2026-11-02", ...over,
 });
 
-afterEach(() => { vi.clearAllMocks(); vi.mocked(getRankEvents).mockResolvedValue([]); });
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(getRankEvents).mockResolvedValue([]);
+  vi.mocked(getListingChanges).mockResolvedValue([]);
+  vi.mocked(getPage1).mockReturnValue(new Promise(() => {}));
+});
 
 describe("the cells", () => {
   it("never show a missing listing as rank 0 and say why a phrase has no rank", () => {
@@ -68,7 +73,9 @@ describe("the page", () => {
     expect(await screen.findByText("Cork Mat")).toBeTruthy();
     expect(screen.getByText("#4")).toBeTruthy();
     expect(screen.getByText("▲ 6")).toBeTruthy();
+    expect(screen.getByText("page 1")).toBeTruthy(); // #4 is on page 1
     expect(screen.getByText("Not in top 50")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Why not page 1\?/ })).toBeTruthy(); // the phrase it is not found under
     expect(screen.getAllByText("Not read yet")).toHaveLength(2); // the overview label and the phrase's cell
     expect(screen.getByText("9,000")).toBeTruthy();
     expect(screen.getByText(/1 \(\+1 this week\)/)).toBeTruthy();

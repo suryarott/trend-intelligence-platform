@@ -171,3 +171,25 @@ Shared phrases are read once per market, so the real cost is lower. Proposal: de
 - **Local results (maps pack) and mobile-vs-desktop splits:** not what product sellers need yet.
 - **Automatic listing edits on Amazon:** the client changes the listing. We show what to change and whether it worked.
 - **A promise of page 1:** the screen never says "do this and you will rank".
+
+## 7. Part A as built (2026-12-09, not deployed)
+- **Backend:**
+  - `app/page1.py` holds `benchmark()` (pure) and `report()`, which reads the newest saved search.
+  - **The four scored checks:** title words, price, rating and reviews, weighted 40/20/20/20.
+  - **Context only:** sales, badges, deals and ads.
+  - **Title advice:** each missing word is named once.
+- **Endpoints:**
+  - `GET /rank-tracker/page1`: for phrases the client owns or tracks, and for a tracked phrase only from reads after it started tracking it.
+  - `GET`, `POST` and `DELETE /rank-tracker/changes`: posting and deleting are for editors; dates must be within the last year and not in the future.
+- **Migration 0113:**
+  - adds the `listing_changes` table, with row-level security;
+  - adds the rank event kind `entered_page1`, raised for a move onto places 11–16 from below 16. A jump straight into the top 10 stays `entered_top10`.
+- **Alerts:** the existing "My Amazon ranks move" rule sends every event kind, so a page-1 event goes out with no new rule option.
+- **Web:**
+  - The Rank tracker marks a "page 1" badge on places 1–16, and a not-on-page-1 row's button reads "Why not page 1?".
+  - The panel shows the checks, the actions, the context and the caveat. It has a "Mark change" form.
+  - Each change shows how the rank moved after it, once there are 2 reads, and appears as an amber line on the history chart.
+- **Not in this release:**
+  - a Flipkart (India) page-1 comparison (decision 6);
+  - automatic detection of title changes from Shopify;
+  - checking the score's weights against real moves. That needs some marked changes first.

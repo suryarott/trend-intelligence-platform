@@ -41,6 +41,7 @@ EMAIL_MOVE = 5  # places moved before the email mentions it
 WEEK_GAP_DAYS = 6  # the rank tracker compares with the capture about a week before (captures come about every 6 days)
 HISTORY_DAYS = 180
 TOP = 10
+PAGE1 = 16  # [ASSUMPTION] Amazon's desktop page 1 holds about 16-22 organic results; 16 is the cautious end (app/page1.py)
 MIN_MOVE = 3  # places moved before a rank event is kept at all; an alert rule can ask for more (app/tasks/rank_events.py)
 ABOVE_SHOWN = 3  # listings shown above the client's own, to pick competitors from
 S = AmazonListingSnapshot
@@ -303,6 +304,8 @@ def event_kinds(r: TrackedRank) -> list[str]:
             kinds.append("moved_down")
         if r.rank <= TOP < r.rank_before:
             kinds.append("entered_top10")
+        elif r.rank <= PAGE1 < r.rank_before:
+            kinds.append("entered_page1")
         elif r.rank_before <= TOP < r.rank:
             kinds.append("left_top10")
     elif r.rank is None and r.rank_before is not None:

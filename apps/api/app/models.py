@@ -2336,6 +2336,22 @@ class TrackedKeyword(Base):
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
+class ListingChange(Base):
+    """Migration 0113 — a change a client made to one of its listings (title, price, images, coupon, other) on a day, shown on the rank
+    history so the rank before and after can be compared (app/page1.py). Tenant-scoped (RLS)."""
+
+    __tablename__ = "listing_changes"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    changed_on: Mapped[date] = mapped_column(Date, nullable=False)
+    what: Mapped[str] = mapped_column(String(10), nullable=False)  # title | price | images | coupon | other
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
 class AmazonSponsoredSnapshot(Base):
     """Migration 0098 — a sponsored (ad) listing in an Amazon search the ingestion engine already buys, its best place on the whole page.
     Kept apart from amazon_listing_snapshots so pages that read organic listings never see an ad. Market data, no organization_id, no RLS."""
@@ -2375,7 +2391,7 @@ class RankEvent(Base):
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
     product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
     phrase: Mapped[str] = mapped_column(String(100), nullable=False)
-    kind: Mapped[str] = mapped_column(String(20), nullable=False)  # moved_up | moved_down | entered_top10 | left_top10 | dropped_out | found
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)  # moved_up | moved_down | entered_top10 | entered_page1 (0113) | left_top10 | dropped_out | found
     captured_on: Mapped[date] = mapped_column(Date, nullable=False)
     rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
     rank_before: Mapped[int | None] = mapped_column(Integer, nullable=True)
