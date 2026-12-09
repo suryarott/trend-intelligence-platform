@@ -106,6 +106,16 @@ _CHART_DAYS = text(
     """
 )
 
+# Other sites' best-selling lists (the scraper's site_bestsellers; app/category_market.py reads them): query = the department code.
+_SITE_DAYS = text(
+    """
+    SELECT query, marketplace, max(captured_on) AS latest_on
+    FROM marketplace_listing_snapshots
+    WHERE marketplace <> 'amazon' AND country = :country AND page_type = 'bestseller'
+    GROUP BY query, marketplace
+    """
+)
+
 _DAYS = text(
     """
     SELECT DISTINCT captured_on FROM marketplace_listing_snapshots
@@ -149,6 +159,7 @@ class ChartCategory(BaseModel):
     readings: int  # Best Sellers readings so far; movement needs two at least COMPARE_DAYS apart
     has_best_sellers: bool
     has_new_releases: bool
+    sites: list[str] = []  # other marketplaces with a best-selling list of this department (flipkart, target, ...), by name
 
 
 class TrendingItem(BaseModel):
@@ -204,9 +215,15 @@ def label_for(country: str, path: str) -> str:
     return words[:1].upper() + words[1:]
 
 
-def build_categories(rows: list[Mapping[str, Any]], country: str) -> list[ChartCategory]:
-    """Rows of _CHART_DAYS into one entry per department with at least one reading, by name."""
+def build_categories(rows: list[Mapping[str, Any]], country: str, site_rows: list[Mapping[str, Any]] = ()) -> list[ChartCategory]:
+    """Rows of _CHART_DAYS and _SITE_DAYS into one entry per department with at least one reading, by name."""
     by_path: dict[str, dict[str, Any]] = {}
+    for row in site_rows:
+        if not valid_path(row["query"]):
+            continue
+        entry = by_path.setdefault(row["query"], {"latest_on": row["latest_on"], "readings": 0, "best": False, "new": False})
+        entry["latest_on"] = max(entry["latest_on"], row["latest_on"])
+        entry.setdefault("sites", set()).add(row["marketplace"])
     for row in rows:
         parsed = chart_path(row["query"])
         if parsed is None:
@@ -219,7 +236,7 @@ def build_categories(rows: list[Mapping[str, Any]], country: str) -> list[ChartC
         else:
             entry["new"] = True
     out = [ChartCategory(path=path, label=label_for(country, path), latest_on=e["latest_on"], readings=e["readings"],
-                         has_best_sellers=e["best"], has_new_releases=e["new"]) for path, e in by_path.items()]
+                         has_best_sellers=e["best"], has_new_releases=e["new"], sites=sorted(e.get("sites", ()))) for path, e in by_path.items()]
     return sorted(out, key=lambda c: (c.label.lower(), c.path))
 
 
@@ -298,9 +315,10 @@ def build_trending(path: str, label: str, best: tuple[list[Mapping[str, Any]], d
 
 
 async def chart_categories(db) -> list[ChartCategory]:
-    """Every department of this market with chart readings."""
+    """Every department of this market with Amazon chart readings or another site's best-selling list."""
     rows = (await db.execute(_CHART_DAYS, {"country": HOME.country})).mappings().all()
-    return build_categories([dict(r) for r in rows], HOME.country)
+    site_rows = (await db.execute(_SITE_DAYS, {"country": HOME.country})).mappings().all()
+    return build_categories([dict(r) for r in rows], HOME.country, [dict(r) for r in site_rows])
 
 
 async def _days(db, page_type: str, query: str) -> list[date]:
