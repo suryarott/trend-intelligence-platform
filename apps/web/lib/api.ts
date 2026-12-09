@@ -2656,6 +2656,27 @@ export interface ProductRanks {
   phrases: TrackedRank[];
   competitors?: { id: string; asin: string; label: string | null }[];
   flipkart_fsn?: string | null;
+  tips?: RankTip[]; // ranking suggestions, most useful first (apps/api app/seo_tips.py)
+}
+
+export interface RankTip {
+  kind: string;
+  surface: "amazon" | "google";
+  phrase: string;
+  priority: number;
+  volume: number | null;
+  text: string;
+}
+
+export interface SearchTerms {
+  terms: string;
+  words: string[];
+  bytes: number;
+  phrases: string[];
+}
+
+export function getSearchTerms(token: string, productId: string) {
+  return request<SearchTerms>(`/rank-tracker/search-terms${query({ product_id: productId })}`, { token });
 }
 
 export interface RisingPhrase {

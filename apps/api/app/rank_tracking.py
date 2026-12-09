@@ -30,6 +30,7 @@ from app import flipkart, google_ranks
 from app.config import settings
 from app.flipkart import FlipkartRank
 from app.google_ranks import GoogleRank
+from app.seo_tips import Tip
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.models import AmazonListingSnapshot, AmazonSponsoredSnapshot, KeywordSearchVolume, Product, TrackedCompetitor, TrackedKeyword
@@ -183,6 +184,7 @@ class TrackedRank(BaseModel):
     change: int | None = None  # places moved up (positive) since about a week before
     monthly_searches: int | None = None
     sponsored_rank: int | None = None  # the client's own listing as an ad: its best place on the page
+    sponsored_slots: int | None = None  # ads on the page of the newest read
     competitors: list[CompetitorRank] = []
     above: list[Listing] = []  # the listings ranking above the client's own (the top ones when it is not found), to pick competitors from
     flipkart: FlipkartRank | None = None  # India: the client's Flipkart listing under the same phrase (app/flipkart.py)
@@ -201,6 +203,7 @@ class ProductRanks(BaseModel):
     phrases: list[TrackedRank]
     competitors: list[Competitor] = []
     flipkart_fsn: str | None = None
+    tips: list[Tip] = []  # app/seo_tips.py, most useful first (filled by the rank tracker page)
 
 
 async def readable_phrases(db) -> set[str]:
@@ -281,7 +284,7 @@ async def tracker(db, today: date | None = None, website: str | None = None) -> 
                 rows.append(TrackedRank(
                     **base, status="ranked" if r.rank is not None else "not_found", rank=r.rank, depth=r.depth, organic=r.organic,
                     captured_on=r.captured_on, rank_before=r.rank_before, before_on=r.before_on, change=r.change,
-                    sponsored_rank=ads[phrase].get(asin), above=above,
+                    sponsored_rank=ads[phrase].get(asin), sponsored_slots=len(ads[phrase]), above=above,
                     competitors=[CompetitorRank(asin=c.asin, label=c.label, rank=t.rank, change=t.change, sponsored_rank=ads[phrase].get(c.asin))
                                  for c, t in zip(mine, theirs)],
                 ))

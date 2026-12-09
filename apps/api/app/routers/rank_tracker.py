@@ -25,7 +25,8 @@ from app.switches import GOOGLE_RANKS, RANK_NEW_PHRASES, is_on
 from app.flipkart import PhraseVelocity, phrase_velocity
 from app.rank_tracking import ASIN, WINDOW_DAYS, ProductRanks, RankPoint, asin_of, clean_phrase, history, readable_phrases, tracked_since, tracker
 from app.tasks.rank_events import headline
-from app import google_ranks, page1
+from app import google_ranks, page1, seo_tips
+from app.listing_keywords import live_title, related_searches, searched_keywords, top_titles
 from app.google_ranks import GoogleTop
 from app.page1 import Page1Report
 
@@ -98,6 +99,9 @@ class TrackedOut(BaseModel):
 async def get_tracker(current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> TrackerOut:
     website = await _website(db, current_user)
     products, readable, gap = await tracker(db, website=website)
+    titles = await seo_tips.live_titles(db, {p.asin for p in products if p.asin})
+    for p in products:
+        p.tips = seo_tips.ordered([t for r in p.phrases for t in seo_tips.tips_for(r, titles.get(p.asin or ""))])
     tracked = await db.scalar(select(func.count()).select_from(TrackedKeyword)) or 0
     days = [r.captured_on for p in products for r in p.phrases if r.captured_on]
     return TrackerOut(products=products, available_phrases=sorted(readable), tracked=tracked, cap=settings.tracked_keywords_per_org,
@@ -172,6 +176,30 @@ async def get_google_top(
     if phrase not in readable and after is None:
         return GoogleTop(phrase=phrase, captured_on=None, depth=None, features=[], results=[], mine=None)
     return await google_ranks.top(db, phrase, await _website(db, current_user), after)
+
+
+@router.get("/search-terms", response_model=seo_tips.SearchTerms)
+async def get_search_terms(product_id: uuid.UUID, current_user: CurrentUser = Depends(get_current_user),
+                           db: AsyncSession = Depends(get_db)) -> seo_tips.SearchTerms:
+    """Amazon backend search terms for one product (app/seo_tips.py): the searched words of its own and tracked phrases that its live title
+    lacks. Only the client's own phrases, and a tracked phrase only from reads after it started tracking it."""
+    product = await db.get(Product, product_id)  # RLS: another client's product is simply not found
+    if product is None:
+        raise HTTPException(status_code=404, detail="Product not found")
+    readable = await readable_phrases(db)
+    since = await tracked_since(db, readable)
+    own = search_keyword(product)
+    tracked = (await db.execute(select(TrackedKeyword.phrase).where(TrackedKeyword.product_id == product.id))).scalars().all()
+    phrases = [p for p in dict.fromkeys([own, *tracked]) if p and (p in readable or p in since)]
+    keywords, related, tops = [], [], []
+    for ph in phrases:
+        after = since.get(ph)
+        keywords += [(k, v) for k, _, v, _ in await searched_keywords(db, ph, after)]
+        related += await related_searches(db, ph, after)
+        tops += (await top_titles(db, ph, after))[1]
+    title = await live_title(db, asin_of(product)) or product.name
+    terms, words = seo_tips.backend_terms(title, keywords, related, seo_tips.brand_words(tops))
+    return seo_tips.SearchTerms(terms=terms, words=words, bytes=len(terms.encode()), phrases=phrases)
 
 
 @router.get("/page1", response_model=Page1Report)
