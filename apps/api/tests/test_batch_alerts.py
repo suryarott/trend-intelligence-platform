@@ -280,6 +280,26 @@ async def test_a_run_left_running_by_a_dead_worker_is_closed_as_failed_and_repor
     assert alert["kind"] == "job_failed" and "did not finish within 6 hours" in alert["message"]
 
 
+def test_an_alert_closes_when_quiet_for_three_days_or_twice_its_jobs_cadence():
+    assert tasks.quiet_for("llm_daily_limit") == tasks.quiet_for(None) == timedelta(hours=72)  # not a job, or not scheduled
+    assert tasks.quiet_for("detect_trends") == timedelta(hours=72)  # every 30 minutes: the 3-day floor
+    assert tasks.quiet_for("snapshot_forecasts") == timedelta(hours=2 * 8 * 24)  # weekly: a failing week is not "quiet"
+
+
+async def test_an_alert_that_stopped_happening_closes_by_itself_without_an_ok_run(admin_conn, job, sent):
+    """The LLM-limit alerts of 2026-11-19 were still open, and in the first daily reminders, on 2026-12-08: the "job" never runs ok."""
+    for i, days in enumerate((4, 2)):
+        await admin_conn.execute(
+            "INSERT INTO admin_alerts (kind, alert_key, job_name, message, first_seen_at, last_seen_at, emailed_at) "
+            "VALUES ('paid_skipped', $1, $2, 'budget used up', now() - make_interval(days => $3 + 5), "
+            "now() - make_interval(days => $3), now() - make_interval(days => $3))", f"paid_skipped:{job}:{i}", job, days)
+    await tasks._check()
+    rows = await alerts_for(admin_conn, job)
+    assert [r["resolved_at"] is not None for r in rows] == [True, False]  # 4 days quiet: closed; 2 days: still open
+    mine = [m for m in sent.messages if job in m[1]]
+    assert mine and all("budget used up" in m[1] for m in mine)  # only the open one is reminded
+
+
 async def test_the_daily_summary_is_stored_born_acknowledged_emailed_once_and_not_repeated(admin_conn, job, sent, monkeypatch):
     async def spend():
         return {"runs": 2, "spent_usd": 0.4}

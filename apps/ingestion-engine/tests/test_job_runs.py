@@ -10,7 +10,7 @@ import asyncpg
 import pytest
 
 from app.config import settings
-from app.job_runs import DISABLED_IN_ADMIN_REASON, _outcome, track_run
+from app.job_runs import DISABLED_IN_ADMIN_REASON, SWITCHED_OFF_IN_ADMIN_REASON, _outcome, track_run
 
 ADMIN_DSN = os.environ.get("TEST_ADMIN_DATABASE_URL", "")
 
@@ -22,6 +22,8 @@ ADMIN_DSN = os.environ.get("TEST_ADMIN_DATABASE_URL", "")
         ({"skipped_disabled": True}, (False, None)),
         ({"skipped_disabled": True, "reason": DISABLED_IN_ADMIN_REASON}, (False, None)),
         ({"reddit": {"skipped_disabled": True, "reason": DISABLED_IN_ADMIN_REASON}}, (False, None)),
+        # a paid collector switched off in Admin on purpose (India's Meta ads, 2026-12): silent too, not a daily failure
+        ({"skipped_disabled": True, "reason": SWITCHED_OFF_IN_ADMIN_REASON}, (False, None)),
         # enabled but can't run: the case that used to be invisible
         ({"skipped_disabled": True, "reason": "YOUTUBE_API_KEY is not set"}, (True, "YOUTUBE_API_KEY is not set")),
         # every request failed vs. some worked vs. nothing new

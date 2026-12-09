@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.batch_alerts import classify_run, missed_message, overdue_jobs, render_alerts_email, render_summary_email, summarize, summary_text
+from app.batch_schedule import SCHEDULE
 from app.config import settings
 from app.db import fresh_worker_session
 from app.email import EmailDeliveryError, EmailNotConfiguredError, app_url, send_email
@@ -39,6 +40,10 @@ WINDOW_HOURS = 24  # how far back runs are read each check; every alert key reme
 HISTORY_DAYS = 7  # alerts this old still stop the same runs from being reported again
 EMAIL_RETRY_HOURS = 6
 REMIND_HOURS = 24  # an open, unacknowledged alert is emailed again this long after its last email
+# An alert that has not happened again for this long, or twice its job's cadence if that is longer, closes by itself. Some never see
+# the "ok" run that closes the others: llm_daily_limit is not a job, a job taken off the schedule never runs, and a job switched off
+# on purpose writes no row. On 2026-12-08 the first daily reminders still carried LLM-limit alerts last seen on 2026-11-19.
+QUIET_HOURS = 72
 STUCK_AFTER_HOURS = 6  # a run still "running" this long lost its worker; track_job still records the real end if it ever comes
 STUCK_MESSAGE = f"did not finish within {STUCK_AFTER_HOURS} hours: its worker stopped (a deploy or a crash) or it hung"
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -103,6 +108,12 @@ async def _send(subject: str, html: str) -> bool:
     return False
 
 
+def quiet_for(job_name: str | None) -> timedelta:
+    """How long a failure or skip must not recur before its alert closes without an "ok" run."""
+    cadence = SCHEDULE.get(job_name or "")
+    return timedelta(hours=max(QUIET_HOURS, 2 * cadence.alert_after_hours if cadence else 0))
+
+
 @track_job("check_batch_jobs")
 async def _check() -> dict:
     now = datetime.now(timezone.utc)
@@ -149,7 +160,7 @@ async def _check() -> dict:
             if row.kind == "job_missed":
                 recovered = last_started.get(row.job_name or "", EPOCH) > row.first_seen_at
             else:
-                recovered = newest_ok.get(row.job_name or "", EPOCH) > row.last_seen_at
+                recovered = newest_ok.get(row.job_name or "", EPOCH) > row.last_seen_at or row.last_seen_at < now - quiet_for(row.job_name)
             if recovered:
                 row.resolved_at = now
                 del open_rows[key]
