@@ -173,6 +173,7 @@ export interface Organization {
   industries: string[];
   primary_market: string | null;
   price_position: string | null;
+  website_domain?: string | null; // the client's own site for the Google rank tracker
   status: string;
 }
 
@@ -182,7 +183,7 @@ export function getMyOrganization(token: string) {
 
 export function updateMyOrganization(
   token: string,
-  payload: Partial<Pick<Organization, "name" | "industries" | "primary_market" | "price_position">>,
+  payload: Partial<Pick<Organization, "name" | "industries" | "primary_market" | "price_position" | "website_domain">>,
 ) {
   return request<Organization>("/organizations/me", { method: "PATCH", token, json: payload });
 }
@@ -2574,6 +2575,43 @@ export interface TrackedRank {
   competitors?: CompetitorRank[];
   above?: { asin: string; title: string | null; rank: number }[]; // listings ranking above the client's own, to pick competitors from
   flipkart?: FlipkartRank | null; // India: the client's Flipkart listing under the same phrase
+  google?: GoogleRank | null; // the client's website in Google's results for the phrase, when it set its website
+}
+
+/** The client's website in Google's organic results (apps/api app/google_ranks.py): one location per market (the country), desktop. */
+export interface GoogleRank {
+  status: "ranked" | "not_found";
+  captured_on: string;
+  rank: number | null; // the place among organic results; null: not in the top `depth`
+  position: number | null; // the place on the whole page (AI overviews, shopping blocks and the like counted)
+  url: string | null;
+  depth: number;
+  before_on: string | null;
+  rank_before: number | null;
+  change: number | null;
+  features: string[];
+}
+
+export interface GoogleResult {
+  rank: number;
+  position: number | null;
+  domain: string;
+  url: string | null;
+  title: string | null;
+  mine: boolean;
+}
+
+export interface GoogleTop {
+  phrase: string;
+  captured_on: string | null;
+  depth: number | null;
+  features: string[];
+  results: GoogleResult[];
+  mine: GoogleResult | null;
+}
+
+export function getGoogleTop(token: string, phrase: string) {
+  return request<GoogleTop>(`/rank-tracker/google${query({ phrase })}`, { token });
 }
 
 /** The client's Flipkart listing on Flipkart's search page (apps/api app/flipkart.py): its page place, ads included. */
@@ -2600,6 +2638,7 @@ export interface RankEvent {
   product_id: string;
   phrase: string;
   kind: "moved_up" | "moved_down" | "entered_top10" | "entered_page1" | "left_top10" | "dropped_out" | "found";
+  surface?: "amazon" | "google";
   captured_on: string;
   headline: string;
   notify_status: string | null;
@@ -2635,6 +2674,8 @@ export interface RankTracker {
   cap: number;
   refresh_days: number;
   as_of: string | null;
+  website?: string | null; // the client's own site, for the Google column
+  google_on?: boolean; // the paid Google read is switched on
 }
 
 export interface RankPoint {

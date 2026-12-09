@@ -73,6 +73,7 @@ SCHEDULE: dict[str, Cadence] = {
     "collect_creator_tracking": Cadence("daily", 36, silent_when_off=True),
     "collect_social_counters": Cadence("daily", 36, silent_when_off=True),
     "collect_amazon_snapshots": Cadence("daily", 36, silent_when_off=True),
+    "collect_google_ranks": Cadence("daily", 36, silent_when_off=True),  # the Google rank tracker, paid: off until switched on
     "collect_amazon_reviews": Cadence("daily", 36, silent_when_off=True),
     "collect_flipkart_listings": Cadence("daily", 36, silent_when_off=True),
     "collect_meta_ads": Cadence("daily", 36, silent_when_off=True),

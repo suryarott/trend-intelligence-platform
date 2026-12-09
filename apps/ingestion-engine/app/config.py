@@ -118,6 +118,16 @@ class Settings(BaseSettings):
     amazon_rank_daily_budget: int = 200  # searches a day for these phrases (in Redis, apart from the client phrases' budget)
     amazon_poll_seconds: int = 240  # how long to wait for the queued searches
 
+    # Google rank tracker (app/connectors/google_serp.py, docs/SEO_RANK_PLAN.md part B): Google's organic results for the phrases of the
+    # clients that gave their website (collector_google_phrases), read only while the Admin switch `google_rank_tracker` (seeded OFF by
+    # migration 0115) is on. DataForSEO SERP API, standard queue: $0.0006 per 10 results (pricing page read 2026-12-09), so depth 30
+    # (Google pages 1-3) is about $0.0018 a phrase a read. Weekly.
+    google_rank_refresh_days: int = 7
+    google_rank_depth: int = 30
+    google_rank_max_phrases_per_run: int = 200  # at most about $0.36 a run
+    google_rank_daily_budget: int = 300  # searches a day (a second stop, in Redis)
+    google_rank_poll_seconds: int = 600  # the standard queue answers in about 5 minutes; a phrase still queued is read again the next day
+
     # Amazon reviews (app/connectors/amazon_reviews.py): the most recent reviews of the best-selling listing of a client phrase, read by the
     # API worker into "what buyers say" on the Discover page (docs/SENTIMENT_PLAN.md). Apify axesso_data/amazon-reviews-scraper charges $0.0009 a
     # review (measured 2026-10-30), so a phrase costs about $0.036 and is read every 60 days (owner, 2026-10-30: was $0.20 a month with junglee). The Admin switch `amazon_reviews` is seeded OFF
@@ -233,6 +243,7 @@ class Market:
     news_feeds: tuple[dict, ...] = ()
     currency: str = "USD"  # the currency competitor store prices must be in; a reading in another is dropped (2026-10-25 probe)
     locale_tokens: tuple[str, ...] = ("/us/", "/en-us/", "/en/us/")  # an international store's pages for this market contain one of these
+    google_language: str = "en"  # DataForSEO's Google language for the market's country (google.com, google.co.in)
 
 
 MARKETS = {

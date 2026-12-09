@@ -85,6 +85,27 @@ describe("the page", () => {
     expect(await screen.findByRole("img", { name: "Rank history" })).toBeTruthy();
   });
 
+  it("shows a Google column and the website once the client set it", async () => {
+    vi.mocked(getRankTracker).mockResolvedValue(tracker({
+      website: "example.com", google_on: true,
+      products: [{ ...tracker().products[0], phrases: [ranked({ google: { status: "ranked", captured_on: "2026-11-02", rank: 3, position: 5, url: null, depth: 30,
+        before_on: null, rank_before: null, change: null, features: [] } })] }],
+    }));
+    render(<RankTracker token="t" />);
+    expect(await screen.findByRole("columnheader", { name: "Google" })).toBeTruthy();
+    expect(screen.getByText("#3")).toBeTruthy();
+    expect(screen.getByText("#5 on the page")).toBeTruthy();
+    expect(screen.getByText("example.com")).toBeTruthy();
+  });
+
+  it("has no Google column without a website", async () => {
+    vi.mocked(getRankTracker).mockResolvedValue(tracker());
+    render(<RankTracker token="t" />);
+    expect(await screen.findByText("Cork Mat")).toBeTruthy();
+    expect(screen.queryByRole("columnheader", { name: "Google" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Add your website" })).toBeTruthy();
+  });
+
   it("adds and removes a tracked phrase, and shows the server's reason when adding is refused", async () => {
     vi.mocked(getRankTracker).mockResolvedValue(tracker());
     vi.mocked(trackPhrase).mockRejectedValueOnce(new ApiError(409, "You track 50 phrases already: remove one to add another."));

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Download, LineChart, Loader2, Plus, X } from "lucide-react";
 import { FlipkartVelocity } from "@/components/FlipkartVelocity";
+import { googleCell, GoogleTopList, WebsiteSetting } from "@/components/GoogleRanks";
 import { PAGE1, Page1Panel } from "@/components/Page1Panel";
 import { GlassCard } from "@/components/GlassCard";
 import {
@@ -120,8 +121,9 @@ export function HistoryChart({ points, changes = [] }: { points: RankPoint[]; ch
   );
 }
 
-function PhraseRow({ r, productId, token, onRemove, onFollow, note, fsn }: {
+function PhraseRow({ r, productId, token, onRemove, onFollow, note, fsn, website }: {
   r: TrackedRank; productId: string; token: string; onRemove: () => void; onFollow: (asin: string) => void; note: string | null; fsn: string | null;
+  website: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [points, setPoints] = useState<RankPoint[] | null>(null);
@@ -134,6 +136,7 @@ function PhraseRow({ r, productId, token, onRemove, onFollow, note, fsn }: {
       loadChanges();
     }
   };
+  const amazonRead = r.status === "ranked" || r.status === "not_found";
   const tone = r.change !== null && r.change > 0 ? "text-teal-300" : r.change !== null && r.change < 0 ? "text-rose-300" : "text-white/45";
   return (
     <>
@@ -151,15 +154,23 @@ function PhraseRow({ r, productId, token, onRemove, onFollow, note, fsn }: {
         </td>
         <td className={`${TD} tabular-nums ${tone}`}>{changeCell(r)}</td>
         {IN && <td className={`${TD} tabular-nums ${r.flipkart?.rank == null ? "text-white/45" : "text-white"}`}>{flipkartCell(r.flipkart, !!fsn)}</td>}
+        {website && (
+          <td className={`${TD} tabular-nums ${r.google?.rank == null ? "text-white/45" : "text-white"}`}>
+            {googleCell(r.google)}
+            {r.google?.rank != null && r.google.position != null && r.google.position !== r.google.rank && (
+              <span className="block text-[10px] text-white/40">#{r.google.position} on the page</span>
+            )}
+          </td>
+        )}
         <td className={`${TD} tabular-nums`}>{r.monthly_searches == null ? "—" : count(r.monthly_searches)}</td>
         <td className={`${TD} text-[11px] text-white/60`}>
           {(r.competitors ?? []).length === 0 ? "—" : (r.competitors ?? []).map((c) => <span key={c.asin} className="block tabular-nums">{competitorLine(c, r.depth)}</span>)}
         </td>
         <td className={`${TD} text-white/45`}>{r.captured_on ?? "—"}</td>
         <td className={`${TD} whitespace-nowrap text-right`}>
-          {(r.status === "ranked" || r.status === "not_found") && (
+          {(amazonRead || (website && r.google)) && (
             <button type="button" onClick={toggle} className="inline-flex items-center gap-1 text-[11px] text-teal-300 hover:underline" aria-expanded={open}>
-              <LineChart className="h-3 w-3" /> {r.rank !== null && r.rank <= PAGE1 ? "History" : "Why not page 1?"}
+              <LineChart className="h-3 w-3" /> {!amazonRead ? "Google" : r.rank !== null && r.rank <= PAGE1 ? "History" : "Why not page 1?"}
             </button>
           )}
           {r.tracked_id !== null && (
@@ -171,9 +182,10 @@ function PhraseRow({ r, productId, token, onRemove, onFollow, note, fsn }: {
       </tr>
       {open && (
         <tr>
-          <td colSpan={IN ? 8 : 7} className="space-y-2 px-3 pb-3">
-            {points === null ? <Loader2 className="h-4 w-4 animate-spin text-white/40" /> : <HistoryChart points={points} changes={changes} />}
-            {points !== null && <Page1Panel token={token} productId={productId} phrase={r.phrase} points={points} changes={changes} onChanged={loadChanges} />}
+          <td colSpan={7 + (IN ? 1 : 0) + (website ? 1 : 0)} className="space-y-2 px-3 pb-3">
+            {amazonRead && (points === null ? <Loader2 className="h-4 w-4 animate-spin text-white/40" /> : <HistoryChart points={points} changes={changes} />)}
+            {website && r.google && <GoogleTopList token={token} phrase={r.phrase} />}
+            {points !== null && amazonRead && <Page1Panel token={token} productId={productId} phrase={r.phrase} points={points} changes={changes} onChanged={loadChanges} />}
             {(r.above ?? []).length > 0 && (
               <div className="text-[11px] text-white/55">
                 <p className="text-white/45">{r.rank === null ? "Top listings for this phrase" : "Ranking above you"}:</p>
@@ -351,6 +363,7 @@ export function RankTracker({ token }: { token: string }) {
           <Download className="h-3.5 w-3.5" /> Export CSV
         </button>
       </div>
+      <WebsiteSetting token={token} website={data.website ?? null} googleOn={data.google_on ?? false} onSaved={load} />
       <Changes events={events} />
       {data.products.map((p) => (
         <GlassCard key={p.product_id} className="p-0">
@@ -367,12 +380,12 @@ export function RankTracker({ token }: { token: string }) {
           <Rising items={data.rising?.[p.product_id] ?? []} onTrack={(phrase) => trackRising(p.product_id, phrase)} />
           <div className="mt-3 overflow-x-auto">
             <table className="w-full min-w-[760px]">
-              <thead><tr><th className={TH}>Phrase</th><th className={TH}>Rank</th><th className={TH}>Week</th>{IN && <th className={TH}>Flipkart</th>}<th className={TH}>Searches / month</th><th className={TH}>Competitors</th><th className={TH}>Read</th><th className={TH} /></tr></thead>
+              <thead><tr><th className={TH}>Phrase</th><th className={TH}>Rank</th><th className={TH}>Week</th>{IN && <th className={TH}>Flipkart</th>}{data.website && <th className={TH}>Google</th>}<th className={TH}>Searches / month</th><th className={TH}>Competitors</th><th className={TH}>Read</th><th className={TH} /></tr></thead>
               <tbody>
                 {p.phrases.map((r) => (
                   <PhraseRow key={r.phrase} r={r} productId={p.product_id} token={token} onRemove={() => r.tracked_id && remove(r.tracked_id)}
                              onFollow={(asin) => follow(p.product_id, asin)} note={noteFor(r, data.new_phrases_on ?? false)}
-                             fsn={p.flipkart_fsn ?? null} />
+                             fsn={p.flipkart_fsn ?? null} website={data.website ?? null} />
                 ))}
               </tbody>
             </table>

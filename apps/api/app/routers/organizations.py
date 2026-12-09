@@ -13,6 +13,7 @@ from app.auth.dependencies import CLIENT_ADMIN_ONLY, CurrentUser, get_current_us
 from app.db import get_db
 from app.market_ideas import INDUSTRIES
 from app.market_watchlist import sync_watchlist
+from app.google_ranks import normalize_domain
 from app.models import Organization
 
 router = APIRouter(prefix="/organizations", tags=["organizations"])
@@ -25,6 +26,7 @@ class OrganizationResponse(BaseModel):
     industries: list[str]
     primary_market: str | None
     price_position: str | None
+    website_domain: str | None = None
     status: str
 
     class Config:
@@ -38,6 +40,18 @@ class OrganizationUpdateRequest(BaseModel):
     industries: list[str] | None = Field(None, max_length=len(INDUSTRIES) + 1)
     primary_market: str | None = None
     price_position: str | None = None
+    # The client's own website for the Google rank tracker: a domain (example.com); a link is cut to its domain, blank clears it.
+    website_domain: str | None = Field(None, max_length=300)
+
+    @field_validator("website_domain")
+    @classmethod
+    def _domain(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        domain = normalize_domain(value)
+        if domain is None:
+            raise ValueError("Enter your website's domain, like example.com")
+        return domain
 
     @field_validator("industries")
     @classmethod

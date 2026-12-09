@@ -27,6 +27,9 @@ from app.db import (
     insert_amazon_related,
     insert_amazon_sponsored,
     rank_phrases,
+    google_phrases,
+    google_serp_dates,
+    insert_google_serps,
     insert_bestseller_snapshots,
     insert_news_articles,
     insert_raw_signals,
@@ -374,6 +377,38 @@ async def _run_amazon_snapshots() -> dict:
         "failed": result.failed[:10], "cost_usd": round(result.cost_usd, 4),
     }
     logger.info("amazon_snapshots: %s", summary)
+    return summary
+
+
+@celery_app.task(name="app.tasks.run_google_ranks")
+def run_google_ranks() -> dict:
+    return asyncio.run(track_run("collect_google_ranks", _run_google_ranks()))
+
+
+async def _run_google_ranks() -> dict:
+    """Google's organic results for the phrases of the clients that gave their website (app/connectors/google_serp.py), one read per phrase
+    about every `google_rank_refresh_days` days. Paid, so the Admin switch `google_rank_tracker` is seeded OFF; it and the daily Redis budget
+    are its stops."""
+    if not settings.dataforseo_connector_enabled or not settings.dataforseo_login or not settings.dataforseo_password:
+        return {"skipped_disabled": True, "reason": "DataForSEO is not configured"}
+    if not await switch_is_on("google_rank_tracker"):
+        return {"skipped_disabled": True, "reason": SWITCHED_OFF_IN_ADMIN_REASON}
+    from app.connectors.google_serp import GoogleSerpConnector
+
+    phrases = await google_phrases()
+    if not phrases:
+        return {"phrases": 0}
+    today = datetime.now(timezone.utc).date()
+    last = await google_serp_dates(phrases)
+    due = [p for p in phrases if p not in last or (today - last[p]).days >= settings.google_rank_refresh_days][: settings.google_rank_max_phrases_per_run]
+    if not due:
+        return {"phrases": len(phrases), "due": 0}
+    if not await try_reserve("dataforseo_google_rank", settings.google_rank_daily_budget, period="day", cost=len(due)):
+        return {"skipped_disabled": True, "reason": "the daily Google search budget is used up"}
+    result = await GoogleSerpConnector().fetch_for(due, today)
+    summary = {"phrases": len(phrases), "due": len(due), "inserted": await insert_google_serps(result.rows), "failed": result.failed[:10],
+               "cost_usd": round(result.cost_usd, 4)}
+    logger.info("google_ranks: %s", summary)
     return summary
 
 

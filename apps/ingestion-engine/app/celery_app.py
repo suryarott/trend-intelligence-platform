@@ -50,6 +50,7 @@ celery_app.conf.beat_schedule = {
     # Amazon snapshots (app/connectors/amazon_products.py): daily at 05:00 UTC, only phrases whose last snapshot is 6 days old.
     # Off unless AMAZON_SNAPSHOTS_ENABLED; Admin -> Sources has a switch.
     "run-amazon-snapshots": {"task": "app.tasks.run_amazon_snapshots", "schedule": crontab(minute=0, hour=5)},
+    "run-google-ranks": {"task": "app.tasks.run_google_ranks", "schedule": crontab(minute=0, hour=6)},  # paid: switch seeded OFF
     # Amazon reviews (app/connectors/amazon_reviews.py): daily at 05:30 UTC, after the snapshots, only phrases not read in the last 30 days.
     # The Admin switch `amazon_reviews` is seeded OFF (migration 0064), so this does nothing until an admin turns it on.
     "run-amazon-reviews": {"task": "app.tasks.run_amazon_reviews", "schedule": crontab(minute=30, hour=5)},

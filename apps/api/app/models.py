@@ -125,6 +125,7 @@ class Organization(Base):
     industries: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False, server_default="{}")
     primary_market: Mapped[str | None] = mapped_column(String, nullable=True)
     price_position: Mapped[str | None] = mapped_column(String, nullable=True)
+    website_domain: Mapped[str | None] = mapped_column(String(253), nullable=True)  # migration 0115: the Google rank tracker's own site
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
     # The market competitor prices are read in (migration 0052); prices are never converted between currencies.
     country: Mapped[str] = mapped_column(String, nullable=False, server_default="US")
@@ -1694,6 +1695,31 @@ class CollectorRankPhrase(Base):
     updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
 
+class CollectorGooglePhrase(Base):
+    """Migration 0115 — the phrases of the clients that set their website, published by app/tasks/client_keywords.py for the Google rank
+    collector (while the `google_rank_tracker` switch is on). Platform-wide, phrase only: no organisation id, no website."""
+
+    __tablename__ = "collector_google_phrases"
+
+    phrase: Mapped[str] = mapped_column(String(100), primary_key=True)
+    rank: Mapped[int] = mapped_column(Integer, nullable=False)  # lower is read first
+    updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class GoogleSerpSnapshot(Base):
+    """Migration 0115 — Google's organic results for a phrase on a day, from the ingestion engine (connectors/google_serp.py). Market data,
+    platform-wide, no RLS: read only for a client's own or tracked phrases (app/google_ranks.py)."""
+
+    __tablename__ = "google_serp_snapshots"
+
+    captured_on: Mapped[date] = mapped_column(Date, primary_key=True)
+    phrase: Mapped[str] = mapped_column(String, primary_key=True)
+    depth: Mapped[int] = mapped_column(Integer, nullable=False)
+    results: Mapped[list] = mapped_column(JSONB, nullable=False)  # [{rank, position, domain, url, title}] organic, in order
+    features: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False, server_default="{}")
+    captured_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
 class AmazonRelatedSearch(Base):
     """Migration 0099 — Amazon's own "related searches" on a search the ingestion engine bought: suggestions for the rank tracker.
     Market data, platform-wide, no RLS."""
@@ -2385,7 +2411,7 @@ class RankEvent(Base):
     once through the client's alert rules and shown in the app. Tenant-scoped (RLS)."""
 
     __tablename__ = "rank_events"
-    __table_args__ = (UniqueConstraint("product_id", "phrase", "captured_on", "kind", name="uq_rank_events_capture"),)
+    __table_args__ = (UniqueConstraint("product_id", "phrase", "captured_on", "kind", "surface", name="uq_rank_events_capture"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
@@ -2397,6 +2423,7 @@ class RankEvent(Base):
     rank_before: Mapped[int | None] = mapped_column(Integer, nullable=True)
     before_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     depth: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    surface: Mapped[str] = mapped_column(String(10), nullable=False, server_default="amazon")  # amazon | google (migration 0115)
     notified_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     notify_status: Mapped[str | None] = mapped_column(String(10), nullable=True)  # sent | failed | skipped
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
