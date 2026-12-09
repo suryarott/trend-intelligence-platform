@@ -97,3 +97,37 @@ async def test_an_alert_email_says_what_happened_links_to_it_and_names_the_rule(
     opportunity_rule = types.SimpleNamespace(**{**vars(price_rule), "rule_json": {"metric": "opportunity"}})
     await alert_task._attempt_channel_delivery(None, opportunity_rule, "x" * 200, "/opportunities/42")
     assert 'href="https://app.example.test/opportunities/42"' in sent[-1][2] and len(sent[-1][1]) == len("Nexsys alert: ") + 110
+
+
+async def test_a_slack_rule_needs_a_slack_address_and_never_shows_it_whole(editor, asgi_app, admin_conn):
+    org, headers = editor
+    secret = "https://hooks.slack.com/services/T000/B000/abcdefSECRET"
+    await admin_conn.execute(
+        "INSERT INTO alert_rules (organization_id, name, rule_json, channel, webhook_url) VALUES ($1, 's', '{}'::jsonb, 'slack', $2)", org, secret)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        refused = await client.post("/alerts", json=rule(PUBLIC, channel="slack"), headers=headers)
+        assert refused.status_code == 422 and "hooks.slack.com" in refused.json()["detail"]
+        assert (await client.post("/alerts", json=rule(None, channel="slack"), headers=headers)).status_code == 422
+        (listed,) = [r for r in (await client.get("/alerts", headers=headers)).json() if r["channel"] == "slack"]
+    assert listed["webhook_url"] == "hooks.slack.com/…CRET"
+
+
+async def test_a_slack_alert_is_sent_as_slack_text_with_a_link(monkeypatch):
+    posted = []
+
+    async def send(url, text):
+        posted.append((url, text))
+
+    monkeypatch.setattr(alert_task, "send_slack", send)
+    monkeypatch.setattr(settings, "web_app_url", "https://app.example.test")
+    slack_rule = types.SimpleNamespace(channel="slack", webhook_url="https://hooks.slack.com/services/x", organization_id=uuid.uuid4(),
+                                       name="r", rule_json={"metric": "rank_event"})
+    assert (await alert_task._attempt_channel_delivery(None, slack_rule, "Mug <rank 3> & up"))[0] == "sent"
+    assert posted == [("https://hooks.slack.com/services/x", "*Nexsys alert:* Mug &lt;rank 3&gt; &amp; up\n<https://app.example.test/rank-tracker|Open in Nexsys>")]
+
+    async def refuse(url, text):
+        raise alert_task.SlackDeliveryError("Slack 404: no_service")
+
+    monkeypatch.setattr(alert_task, "send_slack", refuse)
+    status, note = await alert_task._attempt_channel_delivery(None, slack_rule, "x")
+    assert status == "failed" and "no_service" in note
