@@ -56,7 +56,7 @@ def test_searches_go_to_the_standard_queue_in_the_markets_country_and_failures_d
                 {"id": "t1", "status_code": 20100, "cost": 0.0018}, {"status_code": 40501, "status_message": "Invalid Field", "cost": 0},
                 {"id": "t3", "status_code": 20100, "cost": 0.0018},
             ]})
-        if request.url.path.endswith("/task_get/regular/t1"):
+        if request.url.path.endswith("/task_get/advanced/t1"):
             return httpx.Response(200, json={"tasks": [{"status_code": 20000, "result": [{"items": [organic(1, "example.com")]}]}]})
         return httpx.Response(200, json={"tasks": [{"status_code": 40602, "status_message": "In queue"}]})
 

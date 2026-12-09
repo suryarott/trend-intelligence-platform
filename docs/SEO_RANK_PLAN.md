@@ -93,7 +93,7 @@ Where the client's **website** ranks in Google's organic results for its phrases
 India). It sits next to its Amazon and Flipkart ranks, with history, changes and alerts, plus which domains hold the top 10.
 
 ### B2. Data source: DataForSEO SERP API (licensed; we never scrape Google ourselves)
-- **Call:** `POST /v3/serp/google/organic/task_post` on the standard queue, then `task_get/regular/{id}`. This is the same task pattern as
+- **Call:** `POST /v3/serp/google/organic/task_post` on the standard queue, then `task_get/advanced/{id}` (the full page; the 2026-12-09 probe showed the regular format has no page blocks). This is the same task pattern as
   `connectors/amazon_products.py`, with the same login and the raw archive to S3. `location_code` and `language_code` are taken from `MARKET`.
 - **Price** ([DataForSEO pricing](https://dataforseo.com/pricing/google-serp/google-organic-serp-api), read 2026-12-09): $0.0006 per 10
   results on the standard queue. Extra depth bills per 10 more results, so **depth 30 ≈ $0.0018** and **depth 100 ≈ $0.006** per phrase.
@@ -229,3 +229,10 @@ Shared phrases are read once per market, so the real cost is lower. Proposal: de
 - **Before switching on:**
   - Run the phase 0 probe: about 20 phrases at depth 10/30/100, about $0.10, to confirm the real charge and the turnaround.
   - Then turn on `google_rank_tracker` in Admin → Sources.
+
+## 9. Phase 0 probe (2026-12-09, US)
+- **What ran:** 10 client phrases × depth 10/30/100, standard queue, desktop, United States. 30 searches, about $0.07.
+- **Charges:** depth 10 cost $0.0006 and depth 30 cost **$0.0018**, matching the plan. Depth 100 cost $0.0042–$0.006: DataForSEO charges per 10 results actually returned (about 76 organic came back).
+- **Turnaround:** about 2½ minutes on the standard queue.
+- **Where organic result 1 sat:** places 2–5 on the page, below ads.
+- **Fix:** the regular results format has no page blocks (AI overview, People also ask …), so the connector now reads `task_get/advanced`. The charge is made when the search is posted, so the format does not change it.
