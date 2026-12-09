@@ -68,6 +68,24 @@ collector_rank_phrases = Table(
     Column("rank", Integer, nullable=False),
 )
 # INSERT-only (migration 0099) — Amazon's related searches on each Amazon search (connectors/amazon_products.parse_related).
+# Read-only (migration 0115) — the phrases of the clients that gave their website, for the Google rank tracker, published by the API
+# (app/tasks/client_keywords.py). Phrase only, never an organisation or a website.
+collector_google_phrases = Table(
+    "collector_google_phrases",
+    metadata,
+    Column("phrase", String, primary_key=True),
+    Column("rank", Integer, nullable=False),
+)
+# INSERT-only (migration 0115) — Google's organic results for a phrase on a day (connectors/google_serp.parse_serp). Market data, no RLS.
+google_serp_snapshots = Table(
+    "google_serp_snapshots",
+    metadata,
+    Column("captured_on", Date, primary_key=True),
+    Column("phrase", String, primary_key=True),
+    Column("depth", Integer, nullable=False),
+    Column("results", JSONB, nullable=False),
+    Column("features", ARRAY(String), nullable=False),
+)
 amazon_related_searches = Table(
     "amazon_related_searches",
     metadata,
@@ -555,6 +573,27 @@ async def rank_phrases() -> list[str]:
     """The phrases clients track in the rank tracker beyond their own products, oldest tracking first (lowest rank)."""
     async with session() as db:
         return list((await db.execute(select(collector_rank_phrases.c.phrase).order_by(collector_rank_phrases.c.rank))).scalars().all())
+
+
+async def google_phrases() -> list[str]:
+    """The phrases of the clients that gave their website, in the API's order (round-robin across clients)."""
+    async with session() as db:
+        return list((await db.execute(select(collector_google_phrases.c.phrase).order_by(collector_google_phrases.c.rank))).scalars().all())
+
+
+async def google_serp_dates(phrases: list[str]) -> dict[str, date]:
+    """{phrase: date of its newest Google read} for the phrases that have one."""
+    if not phrases:
+        return {}
+    async with session() as db:
+        rows = await db.execute(select(google_serp_snapshots.c.phrase, func.max(google_serp_snapshots.c.captured_on))
+                                .where(google_serp_snapshots.c.phrase.in_(phrases)).group_by(google_serp_snapshots.c.phrase))
+        return {phrase: day for phrase, day in rows}
+
+
+async def insert_google_serps(rows: list[dict]) -> int:
+    """rows from connectors/google_serp.parse_serp. Idempotent per (day, phrase)."""
+    return await _insert_snapshot_rows(google_serp_snapshots, rows, ["captured_on", "phrase"])
 
 
 async def insert_amazon_related(rows: list[dict]) -> int:

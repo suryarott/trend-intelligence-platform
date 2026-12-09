@@ -26,9 +26,10 @@ from datetime import date, timedelta
 from pydantic import BaseModel
 from sqlalchemy import func, select
 
-from app import flipkart
+from app import flipkart, google_ranks
 from app.config import settings
 from app.flipkart import FlipkartRank
+from app.google_ranks import GoogleRank
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.models import AmazonListingSnapshot, AmazonSponsoredSnapshot, KeywordSearchVolume, Product, TrackedCompetitor, TrackedKeyword
@@ -185,6 +186,7 @@ class TrackedRank(BaseModel):
     competitors: list[CompetitorRank] = []
     above: list[Listing] = []  # the listings ranking above the client's own (the top ones when it is not found), to pick competitors from
     flipkart: FlipkartRank | None = None  # India: the client's Flipkart listing under the same phrase (app/flipkart.py)
+    google: GoogleRank | None = None  # the client's website in Google's results for the phrase (app/google_ranks.py), when it set one
 
 
 class ProductRanks(BaseModel):
@@ -213,9 +215,9 @@ def typical_gap(depths: dict[str, dict[date, int]], default: int = WEEK_GAP_DAYS
     return max(set(gaps), key=gaps.count) if gaps else default
 
 
-async def tracker(db, today: date | None = None) -> tuple[list[ProductRanks], set[str], int]:
+async def tracker(db, today: date | None = None, website: str | None = None) -> tuple[list[ProductRanks], set[str], int]:
     """Every catalogue product with its tracked phrases ranked, the phrases that can be tracked for free, and how many days apart
-    phrases are read."""
+    phrases are read. With the client's `website`, each phrase also gets its Google place."""
     today = today or date.today()
     products = (await db.execute(select(Product).where(Product.status == "active").order_by(Product.name))).scalars().all()
     readable = await readable_phrases(db)
@@ -240,6 +242,7 @@ async def tracker(db, today: date | None = None) -> tuple[list[ProductRanks], se
     newest = {ph: max(d) for ph, d in depths.items() if d}
     on_flipkart = settings.market == "IN" and any(p.flipkart_fsn for p in products)
     fk = await flipkart.readings(db, to_read, since, since_by_phrase) if on_flipkart else {}
+    google = await google_ranks.readings(db, to_read, since, since_by_phrase) if website else {}
     ads: dict[str, dict[str, int]] = defaultdict(dict)  # phrase -> {asin: sponsored page place} on the phrase's newest capture
     tops: dict[str, list[Listing]] = defaultdict(list)  # phrase -> the top listings of its newest capture
     if newest:
@@ -262,7 +265,8 @@ async def tracker(db, today: date | None = None) -> tuple[list[ProductRanks], se
         rows = []
         for tracked_id, phrase, tag in wanted[str(p.id)]:
             base = {"tracked_id": tracked_id, "phrase": phrase, "tag": tag, "monthly_searches": volumes.get(phrase),
-                    "flipkart": flipkart.rank_of(fk.get(phrase), p.flipkart_fsn, WEEK_GAP_DAYS) if p.flipkart_fsn else None}
+                    "flipkart": flipkart.rank_of(fk.get(phrase), p.flipkart_fsn, WEEK_GAP_DAYS) if p.flipkart_fsn else None,
+                    "google": google_ranks.google_rank(google.get(phrase), website, WEEK_GAP_DAYS) if website else None}
             if not asin:
                 rows.append(TrackedRank(**base, status="no_asin"))
             elif not depths.get(phrase):  # a new phrase not read yet (or its switch is off)
@@ -291,9 +295,10 @@ async def tracker(db, today: date | None = None) -> tuple[list[ProductRanks], se
     return out, readable, typical_gap(depths)
 
 
-def event_kinds(r: TrackedRank) -> list[str]:
+def event_kinds(r: TrackedRank | GoogleRank, page1: int | None = PAGE1) -> list[str]:
     """The rank events one tracked phrase's newest reading raises against the one about a week before. A move, or crossing into or out of
-    the top 10, needs two readings of the same kind (`change` is set only then); dropping out of or coming back into the results does not."""
+    the top 10, needs two readings of the same kind (`change` is set only then); dropping out of or coming back into the results does not.
+    `page1`: where page 1 ends below the top 10 (Amazon); None for Google, whose page 1 is the top 10."""
     if r.status not in ("ranked", "not_found") or r.before_on is None:
         return []
     kinds = []
@@ -304,7 +309,7 @@ def event_kinds(r: TrackedRank) -> list[str]:
             kinds.append("moved_down")
         if r.rank <= TOP < r.rank_before:
             kinds.append("entered_top10")
-        elif r.rank <= PAGE1 < r.rank_before:
+        elif page1 is not None and r.rank <= page1 < r.rank_before:
             kinds.append("entered_page1")
         elif r.rank_before <= TOP < r.rank:
             kinds.append("left_top10")

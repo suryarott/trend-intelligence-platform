@@ -18,14 +18,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import CLIENT_EDITOR_ROLES, CurrentUser, get_current_user, require_role
 from app.config import settings
 from app.db import get_db
-from app.models import AmazonRelatedSearch, KeywordDynamic, ListingChange, Product, RankEvent, TrackedCompetitor, TrackedKeyword
+from app.models import AmazonRelatedSearch, KeywordDynamic, ListingChange, Organization, Product, RankEvent, TrackedCompetitor, TrackedKeyword
 from app.market_trend import search_keyword
 from app.routers.keywords import SURGE_MIN_VOLUME, SURGE_PCT
-from app.switches import RANK_NEW_PHRASES, is_on
+from app.switches import GOOGLE_RANKS, RANK_NEW_PHRASES, is_on
 from app.flipkart import PhraseVelocity, phrase_velocity
 from app.rank_tracking import ASIN, WINDOW_DAYS, ProductRanks, RankPoint, asin_of, clean_phrase, history, readable_phrases, tracked_since, tracker
 from app.tasks.rank_events import headline
-from app import page1
+from app import google_ranks, page1
+from app.google_ranks import GoogleTop
 from app.page1 import Page1Report
 
 router = APIRouter(prefix="/rank-tracker", tags=["rank-tracker"])
@@ -52,6 +53,8 @@ class TrackerOut(BaseModel):
     cap: int
     refresh_days: int
     as_of: date | None  # the newest capture shown
+    website: str | None = None  # the client's own site, for the Google column (Organization.website_domain)
+    google_on: bool = False  # the paid Google read is switched on in Admin
 
 
 class TrackIn(BaseModel):
@@ -78,6 +81,7 @@ class EventOut(BaseModel):
     product_id: str
     phrase: str
     kind: str
+    surface: str = "amazon"  # amazon | google
     captured_on: date
     headline: str
     notify_status: str | None
@@ -92,12 +96,18 @@ class TrackedOut(BaseModel):
 
 @router.get("", response_model=TrackerOut)
 async def get_tracker(current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> TrackerOut:
-    products, readable, gap = await tracker(db)
+    website = await _website(db, current_user)
+    products, readable, gap = await tracker(db, website=website)
     tracked = await db.scalar(select(func.count()).select_from(TrackedKeyword)) or 0
     days = [r.captured_on for p in products for r in p.phrases if r.captured_on]
     return TrackerOut(products=products, available_phrases=sorted(readable), tracked=tracked, cap=settings.tracked_keywords_per_org,
                       refresh_days=gap, as_of=max(days, default=None), rising=await rising_phrases(db, products),
-                      new_phrases_on=await is_on(db, RANK_NEW_PHRASES))
+                      new_phrases_on=await is_on(db, RANK_NEW_PHRASES), website=website, google_on=await is_on(db, GOOGLE_RANKS))
+
+
+async def _website(db, current_user: CurrentUser) -> str | None:
+    org = await db.get(Organization, current_user.organization_id)
+    return org.website_domain if org else None
 
 
 async def rising_phrases(db, products: list[ProductRanks]) -> dict[str, list[RisingPhrase]]:
@@ -147,6 +157,21 @@ async def get_history(
     if product is None:
         raise HTTPException(status_code=404, detail="Product not found")
     return await history(db, product, clean_phrase(phrase))
+
+
+@router.get("/google", response_model=GoogleTop)
+async def get_google_top(
+    phrase: str = Query(min_length=1, max_length=100),
+    current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+) -> GoogleTop:
+    """Who ranks on Google's page 1 for one of the client's phrases, its own site marked (app/google_ranks.py). Read only for a phrase the
+    client owns or tracks, and for a tracked phrase only from reads after it started tracking it."""
+    phrase = clean_phrase(phrase)
+    readable = await readable_phrases(db)
+    after = (await tracked_since(db, readable)).get(phrase)
+    if phrase not in readable and after is None:
+        return GoogleTop(phrase=phrase, captured_on=None, depth=None, features=[], results=[], mine=None)
+    return await google_ranks.top(db, phrase, await _website(db, current_user), after)
 
 
 @router.get("/page1", response_model=Page1Report)
@@ -319,14 +344,15 @@ async def events(current_user: CurrentUser = Depends(get_current_user), db: Asyn
     rows = (await db.execute(select(RankEvent, Product.name).join(Product, Product.id == RankEvent.product_id)
                              .where(RankEvent.captured_on >= date.today() - timedelta(days=EVENTS_DAYS))
                              .order_by(RankEvent.captured_on.desc(), RankEvent.created_at.desc()).limit(100))).all()
-    return [EventOut(id=str(e.id), product_id=str(e.product_id), phrase=e.phrase, kind=e.kind, captured_on=e.captured_on,
-                     headline=headline(name, e), notify_status=e.notify_status) for e, name in rows]
+    website = await _website(db, current_user)
+    return [EventOut(id=str(e.id), product_id=str(e.product_id), phrase=e.phrase, kind=e.kind, surface=e.surface, captured_on=e.captured_on,
+                     headline=headline(name, e, website), notify_status=e.notify_status) for e, name in rows]
 
 
 @router.get("/export.csv")
 async def export_csv(current_user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> Response:
     """Every tracked phrase's current reading, then each phrase's history, for the client's own listings and its competitors."""
-    products, _, _ = await tracker(db)
+    products, _, _ = await tracker(db, website=await _website(db, current_user))
     out = io.StringIO()
     w = csv.writer(out)
     w.writerow(["product", "listing", "asin", "phrase", "tag", "captured_on", "organic_rank", "not_in_top", "sponsored_rank", "change_week",
@@ -345,6 +371,10 @@ async def export_csv(current_user: CurrentUser = Depends(get_current_user), db: 
                 w.writerow([p.product, "yours on Flipkart", p.flipkart_fsn, r.phrase, r.tag or "", f.captured_on, f.rank or "",
                             f.depth if f.rank is None else "", "", f.change if f.change is not None else "", r.monthly_searches or "",
                             "flipkart_ranked" if f.rank is not None else "flipkart_not_found"])
+            if (g := r.google) is not None:  # the client's website on Google under the same phrase, its link in the id column
+                w.writerow([p.product, "your website on Google", g.url or "", r.phrase, r.tag or "", g.captured_on, g.rank or "",
+                            g.depth if g.rank is None else "", "", g.change if g.change is not None else "", r.monthly_searches or "",
+                            "google_ranked" if g.rank is not None else "google_not_found"])
             if r.status in ("ranked", "not_found") and product is not None:
                 for pt in await history(db, product, r.phrase):
                     if pt.captured_on != r.captured_on:

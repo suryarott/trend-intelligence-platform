@@ -27,7 +27,7 @@ from app.market_discovery import DISCOVERY_SOURCE
 from app.market_trend import search_keyword
 from app.market_watchlist import WATCH_STATUS
 from app.org_status import active_organization_ids
-from app.models import CollectorIndustry, CollectorRankPhrase, CollectorSeedKeyword, Organization, Product, TrackedKeyword
+from app.models import CollectorGooglePhrase, CollectorIndustry, CollectorRankPhrase, CollectorSeedKeyword, Organization, Product, TrackedKeyword
 from app.worker import celery_app
 
 MAX_KEYWORD_LENGTH = 100  # longer than any real search phrase: a description pasted into a name
@@ -82,8 +82,35 @@ async def publish_client_seed_keywords() -> dict:
             await db.execute(pg_insert(CollectorIndustry).values(industry=industry).on_conflict_do_nothing())
         await db.commit()
     rank_published = await publish_rank_phrases(org_ids, set(keywords))
+    google_published = await publish_google_phrases(org_ids)
     return {"organizations": len(org_ids), "keywords_published": len(keywords), "own_products": sum(1 for k in keywords if k in own_published),
-            "industries_published": len(industries), "rank_phrases_published": rank_published}
+            "industries_published": len(industries), "rank_phrases_published": rank_published, "google_phrases_published": google_published}
+
+
+async def publish_google_phrases(org_ids) -> int:
+    """The phrases of the clients that set their website (Organization.website_domain): their own active products' phrases, then the
+    phrases they track, round-robin across clients, into collector_google_phrases for the Google rank collector (docs/SEO_RANK_PLAN.md,
+    part B). Phrase only: no organisation and no website leaves this task. Read only while the `google_rank_tracker` switch is on."""
+    lists: list[list[str]] = []
+    for org_id in org_ids:
+        async with fresh_worker_session() as db:
+            await set_tenant(db, org_id)
+            org = await db.get(Organization, org_id)
+            if org is None or not org.website_domain:
+                continue
+            products = (await db.execute(select(Product).where(Product.status == "active").order_by(Product.created_at)
+                                         .limit(settings.client_seed_keywords_per_org))).scalars().all()
+            tracked = (await db.execute(select(TrackedKeyword.phrase).order_by(TrackedKeyword.created_at))).scalars().all()
+        own = [k for p in products if (k := search_keyword(p)) and len(k) <= MAX_KEYWORD_LENGTH]
+        lists.append(list(dict.fromkeys(own + list(tracked))))
+    phrases = list(dict.fromkeys(_round_robin(lists)))[: settings.google_rank_phrases_total]
+    async with fresh_worker_session() as db:
+        await db.execute(delete(CollectorGooglePhrase).where(CollectorGooglePhrase.phrase.not_in(phrases)))
+        for position, phrase in enumerate(phrases):
+            stmt = pg_insert(CollectorGooglePhrase).values(phrase=phrase, rank=position)
+            await db.execute(stmt.on_conflict_do_update(index_elements=["phrase"], set_={"rank": position}))
+        await db.commit()
+    return len(phrases)
 
 
 async def publish_rank_phrases(org_ids, seeds: set[str]) -> int:

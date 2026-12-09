@@ -193,3 +193,39 @@ Shared phrases are read once per market, so the real cost is lower. Proposal: de
   - a Flipkart (India) page-1 comparison (decision 6);
   - automatic detection of title changes from Shopify;
   - checking the score's weights against real moves. That needs some marked changes first.
+
+## 8. Part B as built (2026-12-09, not deployed)
+- **Defaults used** (the plan's recommendations, since decisions 2–5 were not answered separately):
+  - Google pages 1–3 (depth 30), read weekly;
+  - the Admin switch `google_rank_tracker` seeded **OFF**;
+  - no competitor domains yet;
+  - every plan that has the rank tracker gets the Google column.
+- **Ingestion engine:**
+  - `connectors/google_serp.py` uses the DataForSEO SERP API on the standard queue (priority 1), in the market's country, desktop. It polls for up to 10 minutes; a phrase still queued is read again the next day.
+  - The task `run_google_ranks` runs daily at 06:00 UTC and reads only phrases whose last read is 7 days old.
+  - **Limits:** 200 phrases a run and 300 a day (Redis key `dataforseo_google_rank`). Each run records its real cost.
+- **Migration 0115:**
+  - `organizations.website_domain`;
+  - the `collector_google_phrases` table (phrase only);
+  - the `google_serp_snapshots` table (platform-wide, no row-level security);
+  - `rank_events.surface` (`amazon` | `google`), now part of the unique key;
+  - the switch, seeded OFF.
+- **API:**
+  - `app/google_ranks.py` handles domain matching (a subdomain counts, a lookalike does not), the place, the page position and the week's change.
+  - **Privacy:** the same rules as the Amazon tracker.
+  - **Tracker and export:** each phrase gets `google`, and the CSV export gets a Google row.
+  - **Who ranks:** `GET /rank-tracker/google` returns Google's page 1 with the client's site marked.
+  - **Website setting:** set by a client admin through `PATCH /organizations/me` with `website_domain`. A link is cut to its domain, and a blank value clears it.
+  - **Publishing:** `publish_google_phrases` publishes the own and tracked phrases of website clients only, round-robin across clients, at most 500.
+- **Events:**
+  - The same rules as Amazon. Google's page 1 is its top 10, so there is no `entered_page1`.
+  - There is one Google event per phrase even when several products share it.
+  - The headline names the website ("example.com moved up 9 places under … on Google").
+  - The existing rank alert rule sends them.
+- **Web:**
+  - A "Your website" line on the Rank tracker.
+  - A Google column with the place, the move and the place on the page.
+  - "Who ranks on Google" in each row: page 1, the client's site marked, and what else is on the page (AI overview, People also ask …).
+- **Before switching on:**
+  - Run the phase 0 probe: about 20 phrases at depth 10/30/100, about $0.10, to confirm the real charge and the turnaround.
+  - Then turn on `google_rank_tracker` in Admin → Sources.
