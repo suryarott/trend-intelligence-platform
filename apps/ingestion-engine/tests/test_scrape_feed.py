@@ -533,3 +533,36 @@ def test_site_best_seller_lists_land_as_bestseller_snapshots_keyed_by_department
     written.clear()
     asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES) - {"scrape_site_bestsellers"}))
     assert written == []
+
+
+def test_amazons_related_searches_from_the_feed_fill_the_table_dataforseo_fills(tmp_path, monkeypatch):
+    """Feed v11 `related_searches` (Amazon's own, on a keyword's first record) land in amazon_related_searches the way DataForSEO's do:
+    lower case, once each, never the phrase itself. India's stopped on 2026-11-22 because the scraper's daily read makes the paid read
+    skip every phrase. Another site's record is ignored, and the admin's off-switch stops them too."""
+    write_day(tmp_path, "search", [
+        amazon_rec("B0GYCT961V", "Ghar Soaps De-Tan Face Wash", 2, 2, 2, related_searches=["Face Wash Men", "face wash", "Body  Wash"]),
+        amazon_rec("B096PJMGPL", "Minimalist Face Wash", 5, 3, None),
+        {**amazon_rec("5257371669", "Walmart result", 1, 1, None, related_searches=["walmart"]), "entity_id": "walmart.com:5257371669"}])
+    monkeypatch.setattr(settings, "scrape_feed_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "scrape_feed_lookback_days", 1)
+    monkeypatch.setattr(settings, "scrape_feed_sources", "search")
+    monkeypatch.setattr(settings, "market", "IN")
+    written = []
+
+    async def insert(rows):
+        written.extend(rows)
+        return len(rows)
+
+    async def nothing(rows):
+        return 0
+    monkeypatch.setattr(db, "insert_amazon_related", insert)
+    for name in ("insert_amazon_snapshots", "insert_amazon_sponsored", "insert_marketplace_listings"):
+        monkeypatch.setattr(db, name, nothing)
+
+    summary = asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES)))
+    assert summary["amazon_related"] == 2
+    assert written == [{"captured_on": date(2026, 11, 2), "phrase": "face wash", "related": "face wash men", "position": 0},
+                       {"captured_on": date(2026, 11, 2), "phrase": "face wash", "related": "body wash", "position": 1}]
+    written.clear()
+    asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES) - {"scrape_search"}))
+    assert written == []
