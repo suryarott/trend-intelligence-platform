@@ -13,8 +13,8 @@ def vec(x: float, y: float) -> str:
 async def test_a_borderline_pair_is_queued_once_and_a_decided_one_never_again(admin_conn, make_trend):
     # cosine 0.8: above the review bar (0.75), below auto-merge (0.90). Unclassified pairs queue too, so give both a type.
     tag = uuid.uuid4().hex[:8]
-    a = await make_trend(f"{tag} cold brew", status="validated", trend_type="product", category=["food"])
-    b = await make_trend(f"{tag} iced coffee", status="validated", trend_type="product", category=["food"])
+    a = await make_trend(f"{tag} cold brew", status="validated", trend_type=["product"], category=["food"])
+    b = await make_trend(f"{tag} iced coffee", status="validated", trend_type=["product"], category=["food"])
     await admin_conn.execute("UPDATE trends SET centroid_embedding = $1::vector WHERE id = $2", vec(1.0, 0.0), a)
     await admin_conn.execute("UPDATE trends SET centroid_embedding = $1::vector WHERE id = $2", vec(0.8, 0.6), b)
     pair = "SELECT status FROM trend_merge_queue WHERE (trend_id, candidate_trend_id) IN (($1, $2), ($2, $1))"
