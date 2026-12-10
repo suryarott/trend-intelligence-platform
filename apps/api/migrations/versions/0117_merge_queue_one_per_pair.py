@@ -3,7 +3,7 @@ production held 376,322 rows for 925 pairs in the US and 491,271 for 836 in Indi
 review queue returned all of them. Keep each pair's decided row (approved/rejected) or else its oldest pending one, then make the
 pair unique in either order: dedup_trends now skips a pair already queued.
 
-Revision ID: 0117_trend_merge_queue_one_per_pair
+Revision ID: 0117_merge_queue_one_per_pair
 Revises: 0116_site_bestsellers_source
 Create Date: 2026-12-10
 """
@@ -12,7 +12,7 @@ from typing import Sequence, Union
 
 from alembic import op
 
-revision: str = "0117_trend_merge_queue_one_per_pair"
+revision: str = "0117_merge_queue_one_per_pair"
 down_revision: Union[str, None] = "0116_site_bestsellers_source"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
