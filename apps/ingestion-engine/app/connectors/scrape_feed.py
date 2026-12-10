@@ -10,6 +10,7 @@ decision 2026-11-02, the scraper's UPSCALE_PLAN.md D4):
   keyword search results (`search`)         -> marketplace_listing_snapshots (page_type search, marketplace = the site's name,
                                                query = the keyword); their price drops and stock-outs come in the signals file
   Amazon search results (feed v5)           -> also amazon_listing_snapshots (organic ones) and amazon_sponsored_snapshots (ads),
+                                               and from v11 amazon_related_searches (Amazon's related searches),
                                                the tables DataForSEO's Amazon search fills (connectors/amazon_products.py), with
                                                phrase = the keyword: run_amazon_snapshots then skips a phrase the scraper read
                                                in the last amazon_refresh_days
@@ -43,7 +44,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from app.config import settings
-from app.connectors.amazon_products import ASIN, deal_labels, image_link
+from app.connectors.amazon_products import ASIN, deal_labels, image_link, parse_related
 
 logger = logging.getLogger(__name__)
 
@@ -249,6 +250,16 @@ def amazon_listing_row(rec: dict) -> dict | None:
             "image_url": image_link(a.get("image_url"))}
 
 
+def amazon_related_rows(rec: dict) -> list[dict]:
+    """Amazon's own related searches on a keyword (feed v11 attribute `related_searches`, on its first record) as amazon_related_searches
+    rows, through connectors/amazon_products.parse_related so they read like DataForSEO's; [] for another site or a record without them."""
+    related = (rec.get("attributes") or {}).get("related_searches")
+    if _amazon_asin(rec) is None or not related:
+        return []
+    return parse_related((rec["query"] or "").partition(":")[2], date.fromisoformat(rec["observed_at"][:10]),
+                         [{"type": "related_searches", "items": [{"title": t} for t in related]}])
+
+
 def amazon_sponsored_row(rec: dict) -> dict | None:
     """An Amazon search result shown as an ad (feed v5 `sponsored_page_rank`) as an amazon_sponsored_snapshots row, the shape of
     connectors/amazon_products.parse_sponsored; None when it was not advertised."""
@@ -360,6 +371,7 @@ async def collect(today: date, enabled_sources: set[str], stores_on: bool = True
     `enabled_sources`: the staged source names an admin has on (Admin -> Sources). `stores_on`: the Admin switch `firecrawl`
     (competitor stores). summary["stores"] holds each store day's outcome by day, which Admin -> Stores reads for credits."""
     from app.db import (
+        insert_amazon_related,
         insert_amazon_snapshots,
         insert_amazon_sponsored,
         insert_bestseller_products,
@@ -368,7 +380,7 @@ async def collect(today: date, enabled_sources: set[str], stores_on: bool = True
         insert_raw_signals,
     )
 
-    summary = {"days": {}, "staged": 0, "snapshots": 0, "amazon_listings": 0, "amazon_sponsored": 0, "bestseller_products": 0,
+    summary = {"days": {}, "staged": 0, "snapshots": 0, "amazon_listings": 0, "amazon_sponsored": 0, "amazon_related": 0, "bestseller_products": 0,
                "meta_ad_counts": 0, "skipped_rows": 0, "other_market": 0, "stores": {}}
     for source in [s.strip() for s in settings.scrape_feed_sources.split(",") if s.strip()]:
         if source == STORES and not stores_on:
@@ -379,7 +391,7 @@ async def collect(today: date, enabled_sources: set[str], stores_on: bool = True
             summary["days"][f"{source}/{day}"] = status
             if status != "ok":
                 continue
-            staged, snapshots, amazon_listings, amazon_sponsored = [], [], [], []
+            staged, snapshots, amazon_listings, amazon_sponsored, amazon_related = [], [], [], [], []
             mine = [r for r in records if market_of(r) == settings.market]  # the other market's server reads the rest
             summary["other_market"] += len(records) - len(mine)
             if source == STORES:
@@ -412,13 +424,15 @@ async def collect(today: date, enabled_sources: set[str], stores_on: bool = True
                     if source == SEARCH:
                         amazon_listings += [r for r in [amazon_listing_row(rec)] if r]
                         amazon_sponsored += [r for r in [amazon_sponsored_row(rec)] if r]
+                        amazon_related += amazon_related_rows(rec)
             staged = [r for r in staged if r["source"] in enabled_sources]  # an admin's off-switch, per staged source
             if staged_source(source) not in enabled_sources:
-                snapshots, amazon_listings, amazon_sponsored = [], [], []
+                snapshots, amazon_listings, amazon_sponsored, amazon_related = [], [], [], []
             summary["staged"] += await insert_raw_signals(staged)
             summary["snapshots"] += await insert_marketplace_listings(snapshots)
             summary["amazon_listings"] += await insert_amazon_snapshots(amazon_listings)
             summary["amazon_sponsored"] += await insert_amazon_sponsored(amazon_sponsored)
+            summary["amazon_related"] += await insert_amazon_related(amazon_related)
     return summary
 
 
