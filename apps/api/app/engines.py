@@ -1,7 +1,7 @@
 """Asking the two engines to do something now, and waiting for the answer.
 
-The ingestion engine (Redis database 1) and the forecasting engine (database 2) are separate Celery apps with their own
-workers; this app is database 0. A task is sent to an engine by name with its arguments and the answer is read back from
+The ingestion engine (Redis database 1, India 4) and the forecasting engine (2, India 5) are separate Celery apps with their own
+workers; this app is database 0 (India 3). A task is sent to an engine by name with its arguments and the answer is read back from
 the engine's result backend. Used by the analysis that runs when a client uploads products (app/pipeline.py).
 
 Nothing here knows what the tasks do: `call_engine("ingestion", "app.tasks.collect_for_keywords", {...})`. Tests replace
@@ -18,7 +18,7 @@ from celery.exceptions import TimeoutError as CeleryTimeout
 
 from app.config import settings
 
-DB_INDEX = {"ingestion": 1, "forecasting": 2}
+DB_INDEX = {"ingestion": 1, "forecasting": 2}  # offsets from the API's own Redis database
 
 _apps: dict[str, Celery] = {}
 
@@ -32,8 +32,12 @@ class EngineTimeout(EngineError):
 
 
 def _broker_url(engine: str) -> str:
+    """The engine's Redis database: the API's own plus the engine's offset (US 0 -> 1, 2; India 3 -> 4, 5, infra/docker-compose.india.yml).
+    A fixed 1 and 2 once sent India's calls to the US engines, which read and wrote the US database."""
     base = settings.redis_url
-    return re.sub(r"/\d+$", f"/{DB_INDEX[engine]}", base) if re.search(r"/\d+$", base) else f"{base.rstrip('/')}/{DB_INDEX[engine]}"
+    found = re.search(r"/(\d+)$", base)
+    own = int(found.group(1)) if found else 0
+    return f"{base[:found.start()] if found else base.rstrip('/')}/{own + DB_INDEX[engine]}"
 
 
 def engine_app(engine: str) -> Celery:
