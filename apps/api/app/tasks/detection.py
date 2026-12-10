@@ -402,6 +402,8 @@ async def _dedup_trends() -> dict:
             .all()
         )
 
+        # One queue row per pair, ever (migration 0117's unique index): a pending pair waits for an admin, a decided one stays decided.
+        queued_pairs = {frozenset(p) for p in (await db.execute(select(TrendMergeQueue.trend_id, TrendMergeQueue.candidate_trend_id))).all()}
         auto_merged, queued = 0, 0
         for i, trend_a in enumerate(trends):
             if trend_a.status == "merged":
@@ -428,7 +430,8 @@ async def _dedup_trends() -> dict:
                     )
                     await _merge_trends(db, survivor=survivor, absorbed=absorbed)
                     auto_merged += 1
-                else:
+                elif frozenset((trend_a.id, trend_b.id)) not in queued_pairs:
+                    queued_pairs.add(frozenset((trend_a.id, trend_b.id)))
                     if not both_classified:
                         reason = "awaiting_classification"
                     elif meets_similarity_bar:
