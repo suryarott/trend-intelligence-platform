@@ -1,14 +1,18 @@
-"""Ask (docs/RAG_PLAN.md). Phase 2: GET /ask/search, the knowledge index searched by meaning and words (app/ask_search.py), with
-a link to each source. No model call; the query is embedded locally."""
+"""Ask (docs/RAG_PLAN.md).
+
+GET /ask/search: the knowledge index searched by meaning and words (app/ask_search.py), with a link to each source. No model call.
+POST /ask: a short answer whose every sentence cites those sources (app/ask_answer.py). At most one model call, within a daily cap
+per organisation."""
 
 import asyncio
 import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ask_answer import ask
 from app.ask_search import search
 from app.auth.dependencies import CurrentUser, get_current_user
 from app.db import get_db
@@ -44,3 +48,46 @@ async def ask_search(
     embedder = await asyncio.to_thread(get_embedding_client)  # the first call loads the model (1-7 s): off the event loop
     rows = await search(db, query, await embedder.embed_query(query), limit)
     return [SearchResult(**row._mapping) for row in rows]
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=3, max_length=300)
+
+
+class AskSource(BaseModel):
+    number: int  # what the answer's sentences cite
+    id: uuid.UUID
+    source_type: str
+    title: str
+    snippet: str
+    url: str | None
+    published_at: datetime | None
+    similarity: float
+
+
+class AskSentence(BaseModel):
+    text: str
+    sources: list[int]
+
+
+class AskResponse(BaseModel):
+    status: str  # answered | no_answer | not_enough_data | limit_reached | unavailable
+    answer: list[AskSentence]  # empty unless answered
+    sources: list[AskSource]
+    asks_left: int  # answers left for the organisation today
+
+
+@router.post("", response_model=AskResponse)
+@limiter.limit("10/minute")
+async def ask_question(
+    request: Request,
+    payload: AskRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> AskResponse:
+    question = " ".join(payload.question.split())
+    if len(question) < 3:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Type at least 3 characters")
+    result = await ask(db, question, current_user.organization_id, current_user.user_id)
+    await db.commit()
+    return AskResponse.model_validate(result, from_attributes=True)
