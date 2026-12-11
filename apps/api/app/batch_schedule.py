@@ -29,6 +29,7 @@ SCHEDULE: dict[str, Cadence] = {
     "classify_trends": Cadence("every 30 minutes", 2),
     "dedup_trends": Cadence("every 30 minutes", 2),
     "source_health_check": Cadence("every 10 minutes", 1),
+    "index_knowledge": Cadence("every 30 minutes", 2),  # Ask's knowledge index (app/tasks/knowledge.py)
     "check_batch_jobs": Cadence("every 10 minutes", 1),
     "publish_client_seed_keywords": Cadence("every hour", 3),
     "classify_news": Cadence("every hour", 3),

@@ -55,6 +55,11 @@ def _name_the_llm_job(task=None, **_kwargs) -> None:
 # substitute for a real dependency-aware scheduler if this becomes a
 # problem at higher signal volume.
 celery_app.conf.beat_schedule = {
+    # Ask's knowledge index (app/tasks/knowledge.py): re-embeds only cards whose subject changed, so cheap every 30 minutes.
+    "index-knowledge": {
+        "task": "app.tasks.knowledge.index_knowledge_task",
+        "schedule": crontab(minute="25,55"),
+    },
     "run-ingestion-pipeline": {
         "task": "app.tasks.detection.run_ingestion_pipeline",
         "schedule": 1800.0,  # 30 min
@@ -302,3 +307,4 @@ from app.tasks import phrase_virality  # noqa: E402,F401 — registers compute_p
 from app.tasks import market_readings  # noqa: E402,F401 — registers compute_market_readings_task
 from app.tasks import stock_checks  # noqa: E402,F401 — registers plan_stock_checks_task / poll_stock_checks_task
 from app.tasks import market_phrases  # noqa: E402,F401 — registers name_chart_products_task
+from app.tasks import knowledge  # noqa: E402,F401 — registers index_knowledge_task (Ask's knowledge index)
