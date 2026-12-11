@@ -117,10 +117,13 @@ async def test_one_client_never_sees_another_clients_products(admin_conn, make_o
                 seen = {(r[0], r[1]) for r in (await db.execute(text("SELECT source_type, source_id FROM knowledge_chunks"))).all()}
                 assert ("product", str(product_b)) in seen and ("trend", str(trend_id)) in seen
                 assert ("product", str(product_a)) not in seen
-                with pytest.raises(Exception, match="row-level security"):
-                    await db.execute(text(
-                        "INSERT INTO knowledge_chunks (source_type, source_id, organization_id, title, body, embed_hash, embedding) "
-                        "VALUES ('product', 'x', :org, 't', 'b', 'h', :vec)"), {"org": org_a, "vec": str([0.0] * 384)})
+        async with async_sessionmaker(engine)() as db:
+            await set_tenant(db, str(org_b))
+            with pytest.raises(Exception, match="row-level security"):
+                await db.execute(text(
+                    "INSERT INTO knowledge_chunks (source_type, source_id, organization_id, title, body, embed_hash, embedding) "
+                    "VALUES ('product', 'x', :org, 't', 'b', 'h', CAST(:vec AS vector))"), {"org": org_a, "vec": str([0.0] * 384)})
+            await db.rollback()
     finally:
         await engine.dispose()
 

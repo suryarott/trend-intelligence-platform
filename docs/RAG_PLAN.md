@@ -39,11 +39,22 @@ Live data sizes (12-10, read-only):
 | `products` (client catalogues) | 57 in 4 orgs | 79 in 3 orgs | yes |
 | `opportunities` | 102 | 111 | no |
 | `research_reports` | 23 | 21 | no |
-| `amazon_bestseller_snapshots` | 780 | **0** (the amazon.in BSR fix is in progress) | no |
+| Best-seller lists, latest day (`marketplace_listing_snapshots`) | 25 lists, 695 rows | 21 lists, 559 rows | no |
 
 Host: 7.8 GB of RAM with about 800 MB free and 2 vCPUs. The API containers use about 420 MB each, and the workers, which
 already load the embedder, use about 1.2 GB each. **A local generation model (Ollama) won't fit**, so answers have to come
 from the hosted model.
+
+## Phase 0 results (measured 2026-12-10, read-only, both markets)
+
+| Check | US | India | What it decides |
+|---|---|---|---|
+| pgvector | 0.8.2 (Postgres 16.15) | 0.8.2 | HNSW works; 0.8's iterative scans keep filtered (RLS) searches full |
+| API process memory | 405 MB already (it imports torch through `app.llm`) | same | Loading the embedder adds only the model itself |
+| Embedder added to the API | +115 MB after the first query | +104 MB | Under the 150 MB line: embed queries in the API (decision 7) |
+| Query embedding time | p50 163 ms, p95 177 ms (first query 440 ms) | p50 125 ms, p95 285 ms | Fine inside a 6 s answer; warm the model at startup |
+| Host memory free | 618–713 MB | same host | Two API containers holding the model use about 220 MB of it: watch it in phase 2 |
+| Latest best-seller lists | Amazon 23 lists (668 rows), Target, Best Buy | Amazon 19 lists (529 rows), Flipkart, Snapdeal | India has best sellers again (12-10), from `marketplace_listing_snapshots`, not the old Apify table |
 
 ## Design decisions
 
@@ -126,8 +137,8 @@ from the hosted model.
   existing 2,000 limit, about 1,500 input tokens each. Surya should confirm that extra Gemini use is acceptable before
   phase 3 ships.
 - **No Apify or DataForSEO calls**, and no new scraping. The index only reads tables we already fill.
-- **Both markets from day one.** India's Amazon best-seller cards stay empty until the amazon.in BSR fix lands. India answers
-  lean on news (1,307 articles in the last 30 days), trends and marketplace data meanwhile; the plan should say so, not hide it.
+- **Both markets from day one.** India has best-seller lists from Amazon, Flipkart and Snapdeal (12-10), plus 1,307 news articles
+  from the last 30 days.
 - **Deploying** phases 1–4 is a merge to main (GitHub Actions `Deploy`). The migrations run on deploy and the beat schedule
   picks up `index_knowledge`. No manual SSM step is expected; if one is, it goes to Surya as a list of steps.
 
