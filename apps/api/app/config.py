@@ -222,6 +222,8 @@ class Settings(BaseSettings):
     # same search by the same org inside the cache window is read back free;
     # 20 new reports a day caps one org at ~$0.22/day.
     research_reports_per_org_per_day: int = 20
+    # Ask (POST /ask, app/ask_answer.py): questions an organisation may have answered by the model a day; refused ones don't count.
+    ask_per_org_per_day: int = 30
     research_cache_hours: int = 24
     # Competitor pricing (docs/COMPETITOR_PRICING_PLAN.md): a Google Shopping search per
     # tracked product's phrase, $0.002 each, shared between clients that track the same phrase.

@@ -33,7 +33,7 @@ _SEARCH = text(
             WHERE c.tsv @@ q.query ORDER BY score DESC LIMIT :pool
         ) matching
     )
-    SELECT c.id, c.source_type, c.source_id, c.title, left(c.body, :snippet) AS snippet, c.url, c.published_at,
+    SELECT c.id, c.source_type, c.source_id, c.title, c.body, left(c.body, :snippet) AS snippet, c.url, c.published_at,
            coalesce(1.0 / (:k + m.rank), 0) + coalesce(1.0 / (:k + w.rank), 0) AS score,
            1 - coalesce(m.distance, c.embedding <=> CAST(:vector AS vector)) AS similarity
     FROM knowledge_chunks c LEFT JOIN meaning m ON m.id = c.id LEFT JOIN words w ON w.id = c.id
@@ -46,7 +46,7 @@ _SEARCH = text(
 
 async def search(db: AsyncSession, query: str, vector: list[float], limit: int = 8):
     """The `limit` best cards for `query` (whose embed_query vector is `vector`), best first, as rows: id, source_type, source_id,
-    title, snippet, url, published_at, score, similarity (cosine, 0..1)."""
+    title, body, snippet, url, published_at, score, similarity (cosine, 0..1)."""
     # pgvector 0.8: keep scanning the HNSW graph past rows RLS hides, so the meaning list still fills up to POOL.
     await db.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
     params = {"vector": str(vector), "query": query, "pool": POOL, "k": RRF_K, "snippet": SNIPPET_CHARS, "limit": limit}
