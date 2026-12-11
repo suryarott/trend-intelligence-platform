@@ -98,6 +98,14 @@ from the hosted model.
 **Known ceiling:** every topic word must appear in some card, so a question with extra topic words the data never uses is
 refused. ask_logs will show how often; loosen the check to "most words" if it shows up there.
 
+## Phase 4 (2026-12-11): the Ask page
+
+- **Placement:** Surya chose the main menu. Ask is the first item under Market, at `/ask`.
+- **The page:** a question box, then the answer with each sentence's sources as numbered links. App pages open in the app, news opens in a new tab, and best-seller lists show as text.
+- **When there's no answer:** the not-enough-data, no-answer, used-up and unavailable states each say so in one line and list the sources.
+- **Feedback:** thumbs up or down, plus how many answers are left today. `POST /ask/{id}/feedback` stores the rating in `ask_logs.helpful` (migration 0120). Rating another organisation's answer returns 404.
+- **Not checked by eye before merge:** Vercel previews need a Vercel login and the page needs an app sign-in. The component tests cover every state.
+
 ## Design decisions
 
 1. **One `knowledge_chunks` table in the existing Postgres. No new service and no vector database.**

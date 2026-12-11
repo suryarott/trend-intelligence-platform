@@ -2463,4 +2463,5 @@ class AskLog(Base):
     answer: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")  # [{"text": ..., "sources": [1, 2]}]
     source_ids: Mapped[list[uuid.UUID]] = mapped_column(ARRAY(UUID(as_uuid=True)), nullable=False, server_default="{}")
     latency_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    helpful: Mapped[bool | None] = mapped_column(Boolean, nullable=True)  # the client's thumbs up/down (migration 0120)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())

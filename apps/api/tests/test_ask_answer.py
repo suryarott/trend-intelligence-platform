@@ -173,3 +173,24 @@ async def test_the_endpoint_answers_a_signed_in_client(admin_conn, make_org, fak
     assert body["asks_left"] == settings.ask_per_org_per_day - 1
     assert anonymous.status_code in (401, 403)
     assert await admin_conn.fetchval("SELECT user_id FROM ask_logs WHERE organization_id = $1", org) == uid
+
+
+async def test_a_client_rates_their_own_answer_and_no_one_elses(admin_conn, make_org, fake, asgi_app):
+    fake(FakeLLM([("Protein powder is rising.", [1])]))
+    org, other = await make_org(), await make_org()
+    await chunk(admin_conn, "Protein Powder Supplements", "Whey and plant protein", unit(0))
+    tokens = {}
+    for o in (org, other):
+        uid = await admin_conn.fetchval(
+            "INSERT INTO users (organization_id, role_id, email) VALUES ($1, (SELECT id FROM roles WHERE name = 'client_admin'), $2) RETURNING id",
+            o, f"{uuid.uuid4().hex[:8]}@test.invalid")
+        tokens[o] = {"Authorization": f"Bearer {issue_app_token(uid, o, 'client_admin')}"}
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://test") as client:
+        ask_id = (await client.post("/ask", json={"question": "protein powder"}, headers=tokens[org])).json()["id"]
+        theirs = await client.post(f"/ask/{ask_id}/feedback", json={"helpful": True}, headers=tokens[other])
+        mine = await client.post(f"/ask/{ask_id}/feedback", json={"helpful": False}, headers=tokens[org])
+        unknown = await client.post(f"/ask/{uuid.uuid4()}/feedback", json={"helpful": True}, headers=tokens[org])
+
+    assert theirs.status_code == 404 and unknown.status_code == 404 and mine.status_code == 204
+    assert await admin_conn.fetchval("SELECT helpful FROM ask_logs WHERE id = $1", uuid.UUID(ask_id)) is False

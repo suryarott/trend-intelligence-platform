@@ -9,6 +9,7 @@ import {
   GitMerge,
   LineChart,
   Lightbulb,
+  MessageSquare,
   Package,
   Settings,
   ShoppingCart,
@@ -67,6 +68,7 @@ export const CLIENT_NAVIGATION: NavGroup[] = [
   {
     label: "Market",
     items: [
+      { name: "Ask", href: "/ask", icon: MessageSquare }, // questions answered from our own data, with sources (Surya, 2026-12-11)
       { name: "Search", href: "/trends", icon: Compass, tabs: [
         { name: "Trends & keywords", href: "/trends" },
         { name: "Rank Tracker", href: "/rank-tracker" },

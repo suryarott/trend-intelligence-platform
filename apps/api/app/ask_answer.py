@@ -64,6 +64,7 @@ class Sentence:
 
 @dataclass(frozen=True)
 class AskResult:
+    id: uuid.UUID  # the ask_logs row, for the client's feedback
     status: str  # answered | no_answer | not_enough_data | limit_reached | unavailable
     answer: list[Sentence]
     sources: list[Source]
@@ -129,9 +130,10 @@ async def ask(db: AsyncSession, question: str, organization_id: uuid.UUID, user_
             logger.warning("Ask: the model failed (%s)", exc)
             status = "unavailable"
     sources = [Source(n, c.id, c.source_type, c.title, c.snippet, c.url, c.published_at, c.similarity) for n, c in enumerate(shown, 1)]
-    db.add(AskLog(organization_id=organization_id, user_id=user_id, question=question, status=status,
-                  answer=[{"text": s.text, "sources": s.sources} for s in answer], source_ids=[s.id for s in sources],
-                  latency_ms=int((time.monotonic() - started) * 1000)))
+    log = AskLog(organization_id=organization_id, user_id=user_id, question=question, status=status,
+                 answer=[{"text": s.text, "sources": s.sources} for s in answer], source_ids=[s.id for s in sources],
+                 latency_ms=int((time.monotonic() - started) * 1000))
+    db.add(log)
     await db.flush()
     asks_left = max(settings.ask_per_org_per_day - used - (status in MODEL_STATUSES), 0)
-    return AskResult(status, answer, sources, asks_left)
+    return AskResult(log.id, status, answer, sources, asks_left)

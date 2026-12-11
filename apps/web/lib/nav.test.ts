@@ -7,6 +7,7 @@ describe("the highlighted menu item", () => {
     expect(activeHref("/trends/abc-123", CLIENT_NAVIGATION)).toBe("/trends"); // a trend's own page
     expect(activeHref("/opportunities/42", CLIENT_NAVIGATION)).toBe("/opportunities");
     expect(activeHref("/", CLIENT_NAVIGATION)).toBe("/");
+    expect(activeHref("/ask", CLIENT_NAVIGATION)).toBe("/ask");
     expect(activeHref("/admin/creators", ADMIN_NAVIGATION)).toBe("/admin/creators");
     expect(activeHref("/admin", ADMIN_NAVIGATION)).toBe("/admin");
   });
@@ -28,14 +29,15 @@ describe("the highlighted menu item", () => {
 });
 
 describe("the menu", () => {
-  it("has at most 10 entries in 4 groups, lists no page twice and still reaches every page it used to", () => {
+  // 11 since 2026-12-11: Surya put Ask in the main menu (docs/RAG_PLAN.md, phase 4).
+  it("has at most 11 entries in 4 groups, lists no page twice and still reaches every page it used to", () => {
     const entries = CLIENT_NAVIGATION.flatMap((g) => g.items);
     expect(CLIENT_NAVIGATION.map((g) => g.label)).toEqual(["This week", "Market", "Your business", "More"]);
-    expect(entries.length).toBeLessThanOrEqual(10);
+    expect(entries.length).toBeLessThanOrEqual(11);
     const hrefs = entries.flatMap((i) => (i.tabs ?? []).map((t) => t.href).concat(i.tabs ? [] : [i.href]));
     expect(new Set(hrefs).size).toBe(hrefs.length);
     const reachable = new Set(entries.flatMap((i) => [i.href, ...(i.tabs ?? []).map((t) => t.href)]));
-    for (const href of ["/", "/trends", "/trends/relevant", "/research", "/discover", "/news", "/catalog", "/sales", "/pricing", "/deals",
+    for (const href of ["/", "/ask", "/trends", "/trends/relevant", "/research", "/discover", "/news", "/catalog", "/sales", "/pricing", "/deals",
       "/opportunities", "/buy-list", "/alerts", "/reports", "/team", "/rank-tracker", "/results"]) {
       expect(reachable.has(href)).toBe(true);
     }
