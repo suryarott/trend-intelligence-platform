@@ -1302,6 +1302,37 @@ export function listNews(token: string) {
   return request<NewsArticle[]>("/news", { token });
 }
 
+// --- Ask (questions answered from the platform's own data; apps/api/app/routers/ask.py, docs/RAG_PLAN.md) ---
+
+export type AskStatus = "answered" | "no_answer" | "not_enough_data" | "limit_reached" | "unavailable";
+
+export interface AskSource {
+  number: number; // what the answer's sentences cite
+  id: string;
+  source_type: "trend" | "news" | "bestseller" | "product";
+  title: string;
+  snippet: string;
+  url: string | null; // an app path (/trends/..., /products/...) or a news article's own address; none for a best-seller list
+  published_at: string | null;
+  similarity: number;
+}
+
+export interface AskResponse {
+  id: string;
+  status: AskStatus;
+  answer: { text: string; sources: number[] }[]; // empty unless answered
+  sources: AskSource[];
+  asks_left: number; // answers left for the organization today
+}
+
+export function askQuestion(token: string, question: string) {
+  return request<AskResponse>("/ask", { token, json: { question } });
+}
+
+export function sendAskFeedback(token: string, askId: string, helpful: boolean) {
+  return request<void>(`/ask/${askId}/feedback`, { token, json: { helpful } });
+}
+
 // --- discovery (searches rising next to the client's phrases; apps/api/app/routers/discovery.py) ---
 
 export interface RisingSearch {
