@@ -2,6 +2,7 @@
 question; every sentence kept cites a source the server supplied; a daily cap per organisation; each question logged."""
 
 import uuid
+from dataclasses import dataclass
 
 import httpx
 import pytest
@@ -78,6 +79,33 @@ def test_the_topic_words_leave_out_question_and_buying_words():
     assert ask_answer.content_words("What is rising in pet supplies this month?") == ["pet", "supplies"]
     assert ask_answer.content_words("sasta earbuds under 999") == ["earbuds"]
     assert ask_answer.content_words("Kurta for Diwali") == ["kurta", "diwali"]
+
+
+def test_everyday_and_hinglish_words_are_not_topic_words():
+    # From the 12-11 eval (eval/ask_golden_*.json): these stopped questions the index could answer.
+    assert ask_answer.content_words("what did lululemon announce") == ["lululemon"]
+    assert ask_answer.content_words("should I stock more cricket bats") == ["cricket", "bats"]
+    assert ask_answer.content_words("demand for my cushion covers") == ["cushion", "covers"]
+    assert ask_answer.content_words("achha anti dandruff shampoo") == ["anti", "dandruff", "shampoo"]
+    assert ask_answer.content_words("ladkon ke liye kurta") == ["ladkon", "kurta"]
+
+
+@dataclass
+class Card:
+    title: str
+    body: str = ""
+
+
+def test_a_hinglish_topic_word_matches_the_english_card():
+    assert ask_answer.grounded(["ladkon", "kurta"], [Card("Men's Kurta Fashion")])
+    assert ask_answer.grounded(["shaadi", "lehenga"], [Card("Lehenga Choli", "Bridal and festive wear")])
+
+
+def test_words_spread_over_unrelated_cards_do_not_count():
+    scattered = [Card("Walmart enlists Sam's Club"), Card("Matching Jogger Sets"), Card("Golf course retail news")]
+    assert ask_answer.grounded(["golf", "club", "sets"], scattered) == []
+    assert ask_answer.grounded(["golf", "club", "sets"], [*scattered, Card("Golf Club Sets for Beginners")])
+    assert ask_answer.grounded(["kurta", "diwali"], [Card("Festive Kurta Sets"), Card("DIY Diwali Decor")])  # half is enough
 
 
 async def test_no_model_call_when_the_index_lacks_a_topic_word(admin_conn, make_org, fake):
