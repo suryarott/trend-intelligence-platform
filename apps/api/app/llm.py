@@ -1322,12 +1322,14 @@ class LocalEmbeddingClient(EmbeddingClient):
         self._model = SentenceTransformer(self._MODEL_NAME)
 
     async def embed_document(self, text: str) -> list[float]:
-        return self._model.encode(text, normalize_embeddings=True).tolist()
+        return await asyncio.to_thread(self._encode, text)
 
     async def embed_query(self, text: str) -> list[float]:
-        return self._model.encode(
-            _BGE_QUERY_PREFIX + text, normalize_embeddings=True
-        ).tolist()
+        return await asyncio.to_thread(self._encode, _BGE_QUERY_PREFIX + text)
+
+    def _encode(self, text: str) -> list[float]:
+        """Runs in a thread: ~150 ms of CPU, which would otherwise stall every other request on the API's event loop (Ask)."""
+        return self._model.encode(text, normalize_embeddings=True).tolist()
 
 
 _client: LLMClient | None = None

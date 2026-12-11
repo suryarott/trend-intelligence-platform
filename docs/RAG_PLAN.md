@@ -56,6 +56,25 @@ from the hosted model.
 | Host memory free | 618–713 MB | same host | Two API containers holding the model use about 220 MB of it: watch it in phase 2 |
 | Latest best-seller lists | Amazon 23 lists (668 rows), Target, Best Buy | Amazon 19 lists (529 rows), Flipkart, Snapdeal | India has best sellers again (12-10), from `marketplace_listing_snapshots`, not the old Apify table |
 
+## Phase 2 probe (2026-12-11, live index, read-only, real queries)
+
+| Market | Query | Top results (similarity) | Verdict |
+|---|---|---|---|
+| IN | sasta earbuds | Wireless Earbuds trend (0.65), Consumer Electronics best sellers (0.63) | Good |
+| IN | kurta for diwali | Affordable Festive Kurta Set Hauls (0.70), Men's Kurta Fashion (0.62) | Good |
+| IN | protein powder | Protein Powder Supplements (0.74), Health & Nutrition best sellers (0.62) | Good |
+| IN | skincare sunscreen | Men's Lightweight Facial Sunscreen (0.72), Skincare Routines (0.67) | Good |
+| US | what is rising in pet supplies | Target pet best sellers (0.65), Petsense and Petco news, Cat Trees trend | Good |
+| US | stanley cup | "World Cup" fashion news (0.63), Insulated Tumblers trend (0.55) | Noisy: "cup" alone matches |
+| US | air fryer accessories | Automotive best sellers (0.68), Hair Accessories (0.64) | Wrong: no air fryer data; "accessories" alone matches |
+| US | matcha | Unrelated beauty news (0.56–0.57) | Wrong: no matcha data |
+
+**What this changes for phase 3:**
+- Wrong hits score 0.56–0.68 and right ones 0.62–0.74, so a similarity cutoff alone can't tell them apart.
+- The "not enough data" check needs a second test: the query's content words must appear in the card. A partial match on one
+  common word ("cup", "accessories") must not count.
+- These 8 queries are the first rows of the golden set.
+
 ## Design decisions
 
 1. **One `knowledge_chunks` table in the existing Postgres. No new service and no vector database.**

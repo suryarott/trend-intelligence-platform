@@ -43,6 +43,7 @@ from app.routers import (
     product_momentum,
     products,
     market_discovery,
+    ask,
     rank_tracker,
     team,
     billing,
@@ -114,6 +115,7 @@ app.include_router(admin_monitoring.audit_router)
 app.include_router(integrations_shopify.router)
 app.include_router(team.router)
 app.include_router(billing.router)
+app.include_router(ask.router)
 
 
 @app.get("/health")
