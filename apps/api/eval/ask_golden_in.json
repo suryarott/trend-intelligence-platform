@@ -1,0 +1,275 @@
+[
+ {
+  "q": "kurta sets for the festive season",
+  "kind": "market",
+  "expect": [
+   "Festive Kurta"
+  ]
+ },
+ {
+  "q": "are kolhapuri chappals trending",
+  "kind": "market",
+  "expect": [
+   "Kolhapuri"
+  ]
+ },
+ {
+  "q": "bridal juttis",
+  "kind": "market",
+  "expect": [
+   "Bridal Juttis"
+  ]
+ },
+ {
+  "q": "saree trends for diwali",
+  "kind": "market",
+  "expect": [
+   "Saree"
+  ]
+ },
+ {
+  "q": "lehenga choli demand",
+  "kind": "market",
+  "expect": [
+   "Lehenga Choli"
+  ]
+ },
+ {
+  "q": "anti dandruff shampoo",
+  "kind": "market",
+  "expect": [
+   "Anti-Dandruff"
+  ]
+ },
+ {
+  "q": "baby wipes deals",
+  "kind": "market",
+  "expect": [
+   "Baby Wipes"
+  ]
+ },
+ {
+  "q": "noise pulse smartwatch",
+  "kind": "market",
+  "expect": [
+   "Noise Pulse"
+  ]
+ },
+ {
+  "q": "mangalsutra designs",
+  "kind": "market",
+  "expect": [
+   "Mangalsutra"
+  ]
+ },
+ {
+  "q": "jhumka earrings",
+  "kind": "market",
+  "expect": [
+   "Jhumka"
+  ]
+ },
+ {
+  "q": "diya sets for diwali",
+  "kind": "market",
+  "expect": [
+   "Diya Sets"
+  ]
+ },
+ {
+  "q": "pressure cooker price drop",
+  "kind": "market",
+  "expect": [
+   "Pressure Cooker"
+  ]
+ },
+ {
+  "q": "sunscreen for men",
+  "kind": "market",
+  "expect": [
+   "Facial Sunscreen"
+  ]
+ },
+ {
+  "q": "co-ord sets for women",
+  "kind": "market",
+  "expect": [
+   "Co-Ord Sets"
+  ]
+ },
+ {
+  "q": "cloth diapers",
+  "kind": "market",
+  "expect": [
+   "Cloth Diapers"
+  ]
+ },
+ {
+  "q": "best selling toys on flipkart",
+  "kind": "market",
+  "expect": [
+   "Flipkart best sellers: toys"
+  ]
+ },
+ {
+  "q": "snapdeal best sellers",
+  "kind": "market",
+  "expect": [
+   "Snapdeal best sellers"
+  ]
+ },
+ {
+  "q": "amazon beauty best sellers",
+  "kind": "market",
+  "expect": [
+   "Amazon best sellers: Beauty"
+  ]
+ },
+ {
+  "q": "navi ipo",
+  "kind": "market",
+  "expect": [
+   "Navi"
+  ]
+ },
+ {
+  "q": "atomberg ipo",
+  "kind": "market",
+  "expect": [
+   "Atomberg"
+  ]
+ },
+ {
+  "q": "electric scooter sales",
+  "kind": "market",
+  "expect": [
+   "Ola Electric"
+  ]
+ },
+ {
+  "q": "sasta earbuds",
+  "kind": "hinglish",
+  "expect": [
+   "Wireless Earbuds",
+   "best sellers: Consumer Electronics"
+  ]
+ },
+ {
+  "q": "shaadi ke liye lehenga",
+  "kind": "hinglish",
+  "expect": [
+   "Lehenga"
+  ]
+ },
+ {
+  "q": "diwali ke liye diya",
+  "kind": "hinglish",
+  "expect": [
+   "Diya"
+  ]
+ },
+ {
+  "q": "achha anti dandruff shampoo",
+  "kind": "hinglish",
+  "expect": [
+   "Dandruff"
+  ]
+ },
+ {
+  "q": "ladkon ke liye kurta",
+  "kind": "hinglish",
+  "expect": [
+   "Kurta"
+  ]
+ },
+ {
+  "q": "how is my toran doing",
+  "kind": "catalogue",
+  "org": "1e067bf0",
+  "expect": [
+   "Toran"
+  ]
+ },
+ {
+  "q": "demand for my cushion covers",
+  "kind": "catalogue",
+  "org": "1e067bf0",
+  "expect": [
+   "Cushion Covers"
+  ]
+ },
+ {
+  "q": "my urli bowl",
+  "kind": "catalogue",
+  "org": "1e067bf0",
+  "expect": [
+   "Urli"
+  ]
+ },
+ {
+  "q": "are my linen shirts trending",
+  "kind": "catalogue",
+  "org": "57dd9f48",
+  "expect": [
+   "Linen Shirt"
+  ]
+ },
+ {
+  "q": "my baby onesies",
+  "kind": "catalogue",
+  "org": "57dd9f48",
+  "expect": [
+   "Onesie"
+  ]
+ },
+ {
+  "q": "air fryer accessories",
+  "kind": "none",
+  "expect": []
+ },
+ {
+  "q": "cricket helmet demand",
+  "kind": "none",
+  "expect": []
+ },
+ {
+  "q": "matcha whisk",
+  "kind": "none",
+  "expect": []
+ },
+ {
+  "q": "wedding gown trends",
+  "kind": "none",
+  "expect": []
+ },
+ {
+  "q": "fishing rods",
+  "kind": "none",
+  "expect": []
+ },
+ {
+  "q": "golf club sets",
+  "kind": "none",
+  "expect": []
+ },
+ {
+  "q": "aquarium filters",
+  "kind": "none",
+  "expect": []
+ },
+ {
+  "q": "snowboard bindings",
+  "kind": "none",
+  "expect": []
+ },
+ {
+  "q": "hot tub covers",
+  "kind": "none",
+  "expect": []
+ },
+ {
+  "q": "ski goggles",
+  "kind": "none",
+  "expect": []
+ }
+]

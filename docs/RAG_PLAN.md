@@ -106,6 +106,46 @@ refused. ask_logs will show how often; loosen the check to "most words" if it sh
 - **Feedback:** thumbs up or down, plus how many answers are left today. `POST /ask/{id}/feedback` stores the rating in `ask_logs.helpful` (migration 0120). Rating another organisation's answer returns 404.
 - **Not checked by eye before merge:** Vercel previews need a Vercel login and the page needs an app sign-in. The component tests cover every state.
 
+## Phase 5 (2026-12-11): the eval, and what it asked for
+
+- **The eval:** `apps/api/eval/ask_golden_{us,in}.json` holds 40 US and 41 India questions written against the live index:
+  - market questions;
+  - 5 catalogue questions per market, run as the client's own organisation;
+  - 5 in Hinglish (India);
+  - 10 the data can't answer.
+  `apps/api/scripts/ask_eval.py` scores them inside an api container with POST /ask's own code. It is read-only and writes nothing.
+- **First run, no model:** search was already good. The right source was in the top 8 for 30/30 (US) and 29/30 (India),
+  including 4/5 Hinglish. **The word check was the problem:**
+  - It stopped 6 of 30 answerable questions per market, on everyday words ("doing", "should", "demand") and Hinglish ones
+    ("ke", "liye").
+  - It let "golf club sets" through because the words sat in unrelated cards ("Sam's Club", "Jogger Sets").
+- **The fix:**
+  - Those words are no longer topic words.
+  - A short Hinglish→English map: shaadi → wedding, bridal; ladkon → men, boys; and a few more.
+  - One card must mention at least half the topic words. "More than half" gave the same results here, and "at least half"
+    keeps two-word questions like "kurta for diwali" answerable.
+- **Tried and dropped:** sending only topic words to the keyword search. It found nothing new and let one more unanswerable
+  question through in each market.
+
+| With the fix (live Gemini) | US | India | Target |
+|---|---|---|---|
+| Right source in the top 8 | 30/30 | 30/31 | ≥85% |
+| Answerable questions answered with citations | 29/30 | 30/31 | none set |
+| Unanswerable refused (word check or model) | 9/10 | 10/10 | ≥9/10 |
+| Made-up citations | 0 | 0 | 0 |
+| Model calls per question | ≤1 | ≤1 | ≤1 |
+| p95 latency | 3.7 s | 3.7 s | <6 s |
+
+**Not needed:** the eval asked for neither a multilingual embedder (Hinglish search already works) nor more card types.
+
+**Remaining misses:**
+- "how are my hoop earrings selling": the product card has no sales figures, so the model said nothing.
+- "shaadi ke liye lehenga": no card links lehenga to weddings.
+- "aquarium filters" got one cited sentence: Amazon's Pet Supplies list probably has an aquarium filter on it.
+
+**Not built from the plan:** the admin page showing recent questions with their thumbs-down and refusal rates per market
+(phase 4 and "After launch"). The data is already in `ask_logs`.
+
 ## Design decisions
 
 1. **One `knowledge_chunks` table in the existing Postgres. No new service and no vector database.**

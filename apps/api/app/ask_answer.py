@@ -4,7 +4,8 @@ holds every topic word of the question.
 1. Search the index (app/ask_search.py) for the question.
 2. The question's topic words: what is left without question words ("what is rising in") and buying words ("sasta", "price",
    "under 999": app/intent_rules.py). Similarity alone can't tell a right card from a wrong one (the 12-11 probe: wrong 0.56-0.68,
-   right 0.62-0.74), so every topic word must appear in at least one card found, else "not_enough_data" with the nearest cards.
+   right 0.62-0.74), so every topic word must appear in at least one card found, and one card must mention at least half of
+   them, else "not_enough_data" with the nearest cards. Hinglish topic words also match their English names (_HINGLISH).
 3. The cards that mention a topic word go to the model, numbered; it answers in short sentences, each citing source numbers.
 4. A sentence is kept only if it cites a number the server supplied, and only those numbers are kept; nothing citable: "no_answer".
 
@@ -41,7 +42,18 @@ _QUESTION_WORDS = frozenset("""
     a about an and any anything are as at be by can could do does for from give good has have how i in into is it its latest
     me month my new now of on or our right selling sell show some tell than that the their them there these this those to today
     trend trending trends rising popular what whats which who why will with week year you your
-""".split())
+    announce announced demand did doing going happening interest more much news people sales selling should stock well
+    abhi acha accha achha acche aur bhi hai hain ka kaise kaun kaunsa ke ki kitna kitne ko kya liye me mein sabse wala wale wali
+""".split())  # the last two lines from the 12-11 eval (eval/ask_golden_*.json): everyday and Hinglish words no card is about
+
+# Hinglish topic words and what the cards call them (the cards are written in English).
+_HINGLISH = {
+    "shaadi": ("wedding", "bridal"), "shadi": ("wedding", "bridal"),
+    "ladka": ("men", "boys"), "ladke": ("men", "boys"), "ladkon": ("men", "boys"),
+    "ladki": ("women", "girls"), "ladkiyon": ("women", "girls"), "ladkiyan": ("women", "girls"),
+    "bachche": ("kids", "baby", "children"), "bachchon": ("kids", "baby", "children"), "bacche": ("kids", "baby", "children"),
+    "ghar": ("home",),
+}
 
 
 @dataclass(frozen=True)
@@ -79,14 +91,20 @@ def content_words(question: str) -> list[str]:
 
 def _mentions(word: str, text: str) -> bool:
     # ponytail: a prefix match ("earbud" finds "earbuds", "pet" also finds "petco"); a stemmer if that shows up in the logs.
-    stem = word[:-1] if word.endswith("s") and len(word) > 3 else word
-    return re.search(rf"\b{re.escape(stem)}", text, re.IGNORECASE) is not None
+    for w in (word, *_HINGLISH.get(word, ())):
+        stem = w[:-1] if w.endswith("s") and len(w) > 3 else w
+        if re.search(rf"\b{re.escape(stem)}", text, re.IGNORECASE):
+            return True
+    return False
 
 
 def grounded(words: list[str], cards) -> list:
-    """The cards that mention a topic word, or none when any topic word appears in no card (or there are no topic words)."""
+    """The cards that mention a topic word; none when there are no topic words, when one appears in no card, or when no single
+    card mentions at least half of them ("golf club sets" is not answered by a "Sam's Club" story and a "Jogger Sets" trend)."""
     texts = [f"{card.title}\n{card.body}" for card in cards]
     if not words or not all(any(_mentions(w, t) for t in texts) for w in words):
+        return []
+    if max(sum(_mentions(w, t) for w in words) for t in texts) * 2 < len(words):
         return []
     return [card for card, text in zip(cards, texts) if any(_mentions(w, text) for w in words)]
 

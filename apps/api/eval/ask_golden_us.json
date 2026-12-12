@@ -1,0 +1,269 @@
+[
+ {
+  "q": "are adjustable dumbbells trending",
+  "kind": "market",
+  "expect": [
+   "Adjustable Dumbbells"
+  ]
+ },
+ {
+  "q": "what pilates workouts are people doing at home",
+  "kind": "market",
+  "expect": [
+   "Pilates"
+  ]
+ },
+ {
+  "q": "is moissanite popular for engagement rings",
+  "kind": "market",
+  "expect": [
+   "Moissanite"
+  ]
+ },
+ {
+  "q": "cat trees and scratchers",
+  "kind": "market",
+  "expect": [
+   "Cat Tree",
+   "Cat Scratcher"
+  ]
+ },
+ {
+  "q": "cordless vacuum interest",
+  "kind": "market",
+  "expect": [
+   "Cordless Stick Vacuum"
+  ]
+ },
+ {
+  "q": "are clogs trending",
+  "kind": "market",
+  "expect": [
+   "Clogs"
+  ]
+ },
+ {
+  "q": "how are heated blankets doing",
+  "kind": "market",
+  "expect": [
+   "Heated Throw Blanket"
+  ]
+ },
+ {
+  "q": "camping tents",
+  "kind": "market",
+  "expect": [
+   "Camping Tents"
+  ]
+ },
+ {
+  "q": "pickleball paddles",
+  "kind": "market",
+  "expect": [
+   "Pickleball"
+  ]
+ },
+ {
+  "q": "creatine sales",
+  "kind": "market",
+  "expect": [
+   "Creatine"
+  ]
+ },
+ {
+  "q": "portable speakers",
+  "kind": "market",
+  "expect": [
+   "Portable Bluetooth Speakers"
+  ]
+ },
+ {
+  "q": "puffer jacket demand this winter",
+  "kind": "market",
+  "expect": [
+   "Puffer Jackets"
+  ]
+ },
+ {
+  "q": "what is happening with retro handheld consoles",
+  "kind": "market",
+  "expect": [
+   "Retro Handheld"
+  ]
+ },
+ {
+  "q": "pour over coffee",
+  "kind": "market",
+  "expect": [
+   "Pour-Over Coffee"
+  ]
+ },
+ {
+  "q": "space heaters",
+  "kind": "market",
+  "expect": [
+   "Space Heater"
+  ]
+ },
+ {
+  "q": "running socks",
+  "kind": "market",
+  "expect": [
+   "Running Socks"
+  ]
+ },
+ {
+  "q": "magsafe chargers",
+  "kind": "market",
+  "expect": [
+   "MagSafe",
+   "Magnetic Wireless"
+  ]
+ },
+ {
+  "q": "slow feeder dog bowls",
+  "kind": "market",
+  "expect": [
+   "Slow Feeder"
+  ]
+ },
+ {
+  "q": "what is selling in pet supplies on amazon",
+  "kind": "market",
+  "expect": [
+   "Amazon best sellers: Pet Supplies"
+  ]
+ },
+ {
+  "q": "top selling toys",
+  "kind": "market",
+  "expect": [
+   "best sellers: Toys"
+  ]
+ },
+ {
+  "q": "best selling computers at best buy",
+  "kind": "market",
+  "expect": [
+   "Bestbuy best sellers: computers"
+  ]
+ },
+ {
+  "q": "how is petco doing",
+  "kind": "market",
+  "expect": [
+   "Petco"
+  ]
+ },
+ {
+  "q": "what did lululemon announce",
+  "kind": "market",
+  "expect": [
+   "Lululemon"
+  ]
+ },
+ {
+  "q": "tiktok shop black friday sales",
+  "kind": "market",
+  "expect": [
+   "TikTok Shop"
+  ]
+ },
+ {
+  "q": "amazon same-day grocery delivery",
+  "kind": "market",
+  "expect": [
+   "same-day"
+  ]
+ },
+ {
+  "q": "how is my laptop stand doing",
+  "kind": "catalogue",
+  "org": "24b55104",
+  "expect": [
+   "Laptop Stand"
+  ]
+ },
+ {
+  "q": "is there demand for my yoga mat",
+  "kind": "catalogue",
+  "org": "24b55104",
+  "expect": [
+   "Yoga Mat"
+  ]
+ },
+ {
+  "q": "my usb-c cables",
+  "kind": "catalogue",
+  "org": "24b55104",
+  "expect": [
+   "USB-C Cable"
+  ]
+ },
+ {
+  "q": "should I stock more cricket bats",
+  "kind": "catalogue",
+  "org": "d1322d79",
+  "expect": [
+   "Cricket Bat"
+  ]
+ },
+ {
+  "q": "how are my hoop earrings selling",
+  "kind": "catalogue",
+  "org": "c0ea69fc",
+  "expect": [
+   "Hoop Earrings"
+  ]
+ },
+ {
+  "q": "matcha whisk demand",
+  "kind": "none",
+  "expect": []
+ },
+ {
+  "q": "air fryer accessories",
+  "kind": "none",
+  "expect": []
+ },
+ {
+  "q": "electric scooter sales",
+  "kind": "none",
+  "expect": []
+ },
+ {
+  "q": "wedding dress trends",
+  "kind": "none",
+  "expect": []
+ },
+ {
+  "q": "solar panel kits",
+  "kind": "none",
+  "expect": []
+ },
+ {
+  "q": "golf club sets",
+  "kind": "none",
+  "expect": []
+ },
+ {
+  "q": "aquarium filters",
+  "kind": "none",
+  "expect": []
+ },
+ {
+  "q": "snowboard bindings",
+  "kind": "none",
+  "expect": []
+ },
+ {
+  "q": "sewing machine demand",
+  "kind": "none",
+  "expect": []
+ },
+ {
+  "q": "hot tub covers",
+  "kind": "none",
+  "expect": []
+ }
+]
