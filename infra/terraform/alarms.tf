@@ -5,9 +5,7 @@
 # confirmation mail to that address once, and nothing arrives until you click it. With the
 # variable empty the alarms still exist (visible in the console) but notify no one.
 #
-# Not covered here, because CloudWatch cannot see inside the server without its agent: disk space
-# and memory of the EC2 box. The compose file caps container logs and deploy.sh removes old images
-# so the disk does not fill; an agent-based alarm is the next step if that proves not to be enough.
+# Memory and disk space of the EC2 box need CloudWatch's agent: see agent.tf.
 
 variable "alarm_email" {
   description = "Email address that receives alarm notifications. Empty = alarms exist but notify no one."
