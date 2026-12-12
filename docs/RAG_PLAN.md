@@ -143,8 +143,9 @@ refused. ask_logs will show how often; loosen the check to "most words" if it sh
 - "shaadi ke liye lehenga": no card links lehenga to weddings.
 - "aquarium filters" got one cited sentence: Amazon's Pet Supplies list probably has an aquarium filter on it.
 
-**Not built from the plan:** the admin page showing recent questions with their thumbs-down and refusal rates per market
-(phase 4 and "After launch"). The data is already in `ask_logs`.
+**Admin page (12-12):** `/admin/ask` in the admin menu, backed by `GET /admin/ask?days=`. It shows questions by status,
+the refusal rate (not enough data + no answer), the thumbs-down rate of rated answers, p95 latency, and the 50 newest
+questions with client, result, rating and answer. Each market's admin console shows that market.
 
 ## Design decisions
 
