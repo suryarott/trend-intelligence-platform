@@ -49,6 +49,19 @@ resource "aws_s3_bucket_lifecycle_configuration" "raw" {
     }
   }
 
+  # The product scraper's nightly SQLite backup (scrape/_backup/dt=<day>/scraper.db.gz, about 60 MB each): keep 30 days.
+  # Restore checked 2026-12-12 (integrity ok, 482,112 readings).
+  rule {
+    id     = "expire-scraper-backups"
+    status = "Enabled"
+    filter {
+      prefix = "scrape/_backup/"
+    }
+    expiration {
+      days = 30
+    }
+  }
+
   rule {
     id     = "expire-old-versions"
     status = "Enabled"
