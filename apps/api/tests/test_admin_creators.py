@@ -114,3 +114,26 @@ def test_the_india_youtube_list_loads_every_channel_as_a_valid_handle():
     assert len(rows) == 26 and len(set(handles)) == 26
     assert all(r["platform"] == "YouTube" and r["profile_url"] == f"https://www.youtube.com/@{r['handle']}" for r in rows)
     assert rows[0]["selling_signals"] == ["wholesale / reseller channel", "Kurtis and ethnic wear"]
+
+
+SELLING_LISTS = ["selling_creators_us_youtube.json", "selling_creators_in_youtube.json",
+                 "selling_creators_us_instagram.json", "selling_creators_in_instagram.json"]
+
+
+@pytest.mark.parametrize("name", SELLING_LISTS)
+def test_each_selling_creator_list_loads_with_its_own_evidence(name):
+    """The selling-creator lists (2026-12-12): valid handles, no repeats, and each creator's stored signals are the evidence found on its
+    own profile, not the wholesale label of the 2026-10 India list."""
+    import json
+    from pathlib import Path
+
+    from scripts.seed_creators import load
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / name
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    rows = load(path)
+    handles = [r["handle"] for r in rows]
+    assert 1 <= len(rows) <= 50 and len(set(handles)) == len(rows)
+    for row, creator in zip(rows, doc["creators"]):
+        assert row["platform"] == doc["platform"] and row["selling_signals"] == creator["signals"] and creator["signals"]
+        assert row["followers"] == creator["followers"]

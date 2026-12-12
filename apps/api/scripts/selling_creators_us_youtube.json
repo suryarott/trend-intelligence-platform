@@ -1,0 +1,462 @@
+{
+ "_about": "US YouTube creators who sell, 2026-12-12 (owner asked for the top 50 e-commerce creators that sell). Candidates from Feedspot's Amazon / Indian creator directories, YouTube search for shopping queries, scraper PR #32's panel and the creators already tracked; each kept only with selling evidence on its own channel (About page links, or its newest video's description) and at least 10,000 subscribers, ranked by subscribers. Loaded as approved by scripts/seed_creators.py.",
+ "platform": "YouTube",
+ "creators": [
+  {
+   "handle": "@tati",
+   "name": "Tati",
+   "followers": 7830000,
+   "signals": [
+    "affiliate (newest video 9jDhUNh9BbE)",
+    "commission (newest video 9jDhUNh9BbE)"
+   ]
+  },
+  {
+   "handle": "@carlibel55",
+   "name": "Carli Bybel",
+   "followers": 6070000,
+   "signals": [
+    "use code (newest video Aq0jBKp2B90)"
+   ]
+  },
+  {
+   "handle": "@christendominique",
+   "name": "Christen Dominique",
+   "followers": 5430000,
+   "signals": [
+    "shopmy.us (newest video SwO0a2Q-FT0)"
+   ]
+  },
+  {
+   "handle": "@jaclynhill1",
+   "name": "Jaclyn Hill",
+   "followers": 5360000,
+   "signals": [
+    "affiliate (newest video k23SciymDXE)",
+    "shopmy.us (newest video k23SciymDXE)"
+   ]
+  },
+  {
+   "handle": "@patrickstarrr",
+   "name": "PatrickStarrr",
+   "followers": 4770000,
+   "signals": [
+    "amazon.com/shop/patrickstarrr (newest video omTp-rcKsto)",
+    "coupon code (newest video omTp-rcKsto)",
+    "use code (newest video omTp-rcKsto)"
+   ]
+  },
+  {
+   "handle": "@laura88lee",
+   "name": "Laura Lee",
+   "followers": 4580000,
+   "signals": [
+    "commission (newest video sydGSIIKz4A)",
+    "geni.us/amazon (newest video sydGSIIKz4A)",
+    "geni.us/link (newest video sydGSIIKz4A)",
+    "my amazon (newest video sydGSIIKz4A)",
+    "shop my (newest video sydGSIIKz4A)"
+   ]
+  },
+  {
+   "handle": "@kathleenlights",
+   "name": "KathleenLights",
+   "followers": 4110000,
+   "signals": [
+    "affiliate (newest video cVdqGWEQ-Mo)",
+    "amazon storefront (newest video cVdqGWEQ-Mo)",
+    "amazon.com/shop/kathleenlights (newest video cVdqGWEQ-Mo)",
+    "coupon code (newest video cVdqGWEQ-Mo)",
+    "shop my (newest video cVdqGWEQ-Mo)"
+   ]
+  },
+  {
+   "handle": "@nicoleguerriero",
+   "name": "Nicole Guerriero",
+   "followers": 2660000,
+   "signals": [
+    "use my code (newest video BYpD0nPIB0Q)"
+   ]
+  },
+  {
+   "handle": "@kaelimaee",
+   "name": "kaeli mae",
+   "followers": 2250000,
+   "signals": [
+    "amazon.com/shop/kaelimcewen (channel About page)",
+    "shopltk.com (channel About page)"
+   ]
+  },
+  {
+   "handle": "@justicebuys1",
+   "name": "Justice Buys",
+   "followers": 2210000,
+   "signals": [
+    "products are linked (channel About page)"
+   ]
+  },
+  {
+   "handle": "@summermckeen",
+   "name": "Summer Mckeen",
+   "followers": 2029999,
+   "signals": [
+    "amazon.com/shop/summermckeen (channel About page)"
+   ]
+  },
+  {
+   "handle": "@dominiquesachsetv",
+   "name": "Dominique Sachse",
+   "followers": 1890000,
+   "signals": [
+    "shopltk.com (channel About page)"
+   ]
+  },
+  {
+   "handle": "@kristenmcgowan",
+   "name": "Kristen McGowan",
+   "followers": 1870000,
+   "signals": [
+    "affiliate (newest video MlRNSjXWnsU)",
+    "amazon storefront (newest video MlRNSjXWnsU)",
+    "commission (newest video MlRNSjXWnsU)",
+    "geni.us/amazon (newest video MlRNSjXWnsU)",
+    "shop my (newest video MlRNSjXWnsU)"
+   ]
+  },
+  {
+   "handle": "@sheawhitney",
+   "name": "Shea Whitney",
+   "followers": 1760000,
+   "signals": [
+    "amazon.com/shop/sheawhitney (channel About page)",
+    "my amazon (channel About page)"
+   ]
+  },
+  {
+   "handle": "@rebeccarobeson1",
+   "name": "Rebecca Robeson",
+   "followers": 1460000,
+   "signals": [
+    "amzn.to/3c4kkpb (channel About page)"
+   ]
+  },
+  {
+   "handle": "@kellieatkinson",
+   "name": "Kellie Atkinson",
+   "followers": 1340000,
+   "signals": [
+    "amzlink.to (channel About page)"
+   ]
+  },
+  {
+   "handle": "@thatpracticalmom",
+   "name": "That Practical Mom",
+   "followers": 1340000,
+   "signals": [
+    "affiliate (newest video lBYH_00CnCo)",
+    "commission (newest video lBYH_00CnCo)"
+   ]
+  },
+  {
+   "handle": "@edithxgalvez",
+   "name": "Edith Galvez",
+   "followers": 1140000,
+   "signals": [
+    "amazon.com/shop/influencer-36173d3d (channel About page)"
+   ]
+  },
+  {
+   "handle": "@techjoint",
+   "name": "TechJoint",
+   "followers": 1080000,
+   "signals": [
+    "affiliate (channel About page)"
+   ]
+  },
+  {
+   "handle": "@emilynoel83",
+   "name": "Emily Noel",
+   "followers": 979000,
+   "signals": [
+    "shopltk.com (channel About page)"
+   ]
+  },
+  {
+   "handle": "@lgqueenhomedecor",
+   "name": "LGQUEEN Home Decor",
+   "followers": 854000,
+   "signals": [
+    "amazon.com/shop/lgqueenhomedecor (channel About page)"
+   ]
+  },
+  {
+   "handle": "@misssperu",
+   "name": "Fiorella Zelaya",
+   "followers": 815000,
+   "signals": [
+    "use my code (newest video UQjDZdsSscc)"
+   ]
+  },
+  {
+   "handle": "@nick_lewis",
+   "name": "Nick Lewis",
+   "followers": 810000,
+   "signals": [
+    "affiliate (newest video 7CsWbSQ5jlU)",
+    "amazon.com/shop/nicklewis (newest video 7CsWbSQ5jlU)",
+    "amzn.to/3bdwkfz (newest video 7CsWbSQ5jlU)",
+    "amzn.to/3wzebnk (newest video 7CsWbSQ5jlU)",
+    "amzn.to/42ojmox (newest video 7CsWbSQ5jlU)"
+   ]
+  },
+  {
+   "handle": "@chiconthecheap",
+   "name": "ChicOnTheCheap",
+   "followers": 728000,
+   "signals": [
+    "amzlink.to (channel About page)",
+    "shopltk.com (channel About page)"
+   ]
+  },
+  {
+   "handle": "@itsjessicabraun",
+   "name": "Jessica Braun",
+   "followers": 671000,
+   "signals": [
+    "amzlink.to (channel About page)",
+    "shopltk.com (channel About page)"
+   ]
+  },
+  {
+   "handle": "@stevedoes",
+   "name": "Steve DOES",
+   "followers": 628000,
+   "signals": [
+    "amazon.com/shop/stevedoes (channel About page)"
+   ]
+  },
+  {
+   "handle": "@stuffyouactuallyneed826",
+   "name": "Stuff You Actually Need",
+   "followers": 620000,
+   "signals": [
+    "affiliate (channel About page)"
+   ]
+  },
+  {
+   "handle": "@beautythebeastons",
+   "name": "Beauty & The Beastons",
+   "followers": 619000,
+   "signals": [
+    "amzlink.to (channel About page)",
+    "shopltk.com (channel About page)"
+   ]
+  },
+  {
+   "handle": "@makeupbynikkilarose",
+   "name": "Makeup By Nikki La Rose",
+   "followers": 602000,
+   "signals": [
+    "shopltk.com (channel About page)"
+   ]
+  },
+  {
+   "handle": "@msgoldgirl",
+   "name": "Marnie Goldberg",
+   "followers": 511000,
+   "signals": [
+    "amzlink.to (channel About page)",
+    "liketoknow.it (channel About page)"
+   ]
+  },
+  {
+   "handle": "@naomiboyer",
+   "name": "Naomi Boyer",
+   "followers": 498000,
+   "signals": [
+    "shopltk.com (channel About page)",
+    "shopmy.us (channel About page)"
+   ]
+  },
+  {
+   "handle": "@brookesbuys",
+   "name": "Brooke’s Buys",
+   "followers": 489000,
+   "signals": [
+    "shopltk.com (channel About page)"
+   ]
+  },
+  {
+   "handle": "@kivabrent",
+   "name": "Kiva Brent",
+   "followers": 465000,
+   "signals": [
+    "urlgeni.us/amzn (channel About page)"
+   ]
+  },
+  {
+   "handle": "@thiscrazylife",
+   "name": "This Crazy Life",
+   "followers": 462000,
+   "signals": [
+    "amazon.com/shop/thiscrazylife (channel About page)",
+    "liketoknow.it (channel About page)"
+   ]
+  },
+  {
+   "handle": "@simplyalexandra",
+   "name": "Alexandra Beuter",
+   "followers": 383000,
+   "signals": [
+    "geni.us/amazon (channel About page)",
+    "geni.us/facebook (channel About page)",
+    "geni.us/instagram (channel About page)",
+    "geni.us/pinterest (channel About page)",
+    "geni.us/walmart (channel About page)"
+   ]
+  },
+  {
+   "handle": "@tilvacuumdouspart",
+   "name": "Til Vacuum Do Us Part",
+   "followers": 380000,
+   "signals": [
+    "geni.us/amazon (channel About page)",
+    "geni.us/facebook (channel About page)",
+    "geni.us/instagram (channel About page)",
+    "geni.us/pinterest (channel About page)",
+    "shopmy.us (channel About page)"
+   ]
+  },
+  {
+   "handle": "@mommafromscratch",
+   "name": "Momma From Scratch",
+   "followers": 375000,
+   "signals": [
+    "geni.us/amazon (channel About page)",
+    "shopltk.com (channel About page)"
+   ]
+  },
+  {
+   "handle": "@karenbritchick",
+   "name": "KarenBritChick",
+   "followers": 361000,
+   "signals": [
+    "amazon.com/shop/karenbritchick (newest video N2ALIBv3Yuo)",
+    "my amazon (newest video N2ALIBv3Yuo)",
+    "shopmy.us (newest video N2ALIBv3Yuo)"
+   ]
+  },
+  {
+   "handle": "@prudentreviews",
+   "name": "Prudent Reviews",
+   "followers": 335000,
+   "signals": [
+    "amazon.com/shop/prudentreviews (channel About page)"
+   ]
+  },
+  {
+   "handle": "@stephaniemarie",
+   "name": "Stephanie Marie",
+   "followers": 280000,
+   "signals": [
+    "amazon.com/shop/stephb11 (channel About page)",
+    "my amazon (channel About page)",
+    "storefront (channel About page)"
+   ]
+  },
+  {
+   "handle": "@athomewithquita",
+   "name": "AtHomeWithQuita",
+   "followers": 248000,
+   "signals": [
+    "amazon.com/shop/athomewithquita (channel About page)",
+    "shopltk.com (channel About page)"
+   ]
+  },
+  {
+   "handle": "@benitalarsson",
+   "name": "Benita Larsson",
+   "followers": 239000,
+   "signals": [
+    "amazon.com/shop/benitalarsson (channel About page)"
+   ]
+  },
+  {
+   "handle": "@stephanieroseclark",
+   "name": "Stephanie Rose",
+   "followers": 187000,
+   "signals": [
+    "affiliate (newest video 3xST_YsZgY8)",
+    "amazon.com/shop/stephanierose (newest video 3xST_YsZgY8)",
+    "commission (newest video 3xST_YsZgY8)",
+    "liketoknow.it (newest video 3xST_YsZgY8)",
+    "shopltk.com (newest video 3xST_YsZgY8)"
+   ]
+  },
+  {
+   "handle": "@madisonpayne",
+   "name": "Madison Payne",
+   "followers": 179000,
+   "signals": [
+    "shopltk.com (channel About page)"
+   ]
+  },
+  {
+   "handle": "@mrsmelissam",
+   "name": "MrsMelissaM",
+   "followers": 170000,
+   "signals": [
+    "amazon.com/shop/mrsmelissambeauty (channel About page)"
+   ]
+  },
+  {
+   "handle": "@danaberez",
+   "name": "Dana Berez",
+   "followers": 169000,
+   "signals": [
+    "shopltk.com (channel About page)"
+   ]
+  },
+  {
+   "handle": "@lacelashes",
+   "name": "Lace & Lashes",
+   "followers": 161000,
+   "signals": [
+    "shopltk.com (channel About page)"
+   ]
+  },
+  {
+   "handle": "@billiexnewland",
+   "name": "Billie Newland",
+   "followers": 154000,
+   "signals": [
+    "amazon storefront (channel About page)",
+    "amazon.com/shop/billienewland (channel About page)",
+    "shopltk.com (channel About page)"
+   ]
+  },
+  {
+   "handle": "@luxmommy",
+   "name": "LuxMommy",
+   "followers": 147000,
+   "signals": [
+    "affiliate (newest video jqmObk-UKOM)",
+    "amazon storefront (newest video jqmObk-UKOM)",
+    "amzn.to/3tcko0l (newest video jqmObk-UKOM)",
+    "commission (newest video jqmObk-UKOM)"
+   ]
+  },
+  {
+   "handle": "@kirasfashionfinds",
+   "name": "Kira Abboud",
+   "followers": 138000,
+   "signals": [
+    "amazon storefront (channel About page)",
+    "amazon.com/shop/kirasfashionfinds (channel About page)",
+    "geni.us/amazon (channel About page)",
+    "shop my (channel About page)",
+    "shopltk.com (channel About page)"
+   ]
+  }
+ ]
+}
