@@ -9,6 +9,7 @@ describe("the highlighted menu item", () => {
     expect(activeHref("/", CLIENT_NAVIGATION)).toBe("/");
     expect(activeHref("/ask", CLIENT_NAVIGATION)).toBe("/ask");
     expect(activeHref("/admin/creators", ADMIN_NAVIGATION)).toBe("/admin/creators");
+    expect(activeHref("/admin/ask", ADMIN_NAVIGATION)).toBe("/admin/ask");
     expect(activeHref("/admin", ADMIN_NAVIGATION)).toBe("/admin");
   });
 
