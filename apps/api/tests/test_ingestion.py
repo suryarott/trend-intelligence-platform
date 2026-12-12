@@ -41,6 +41,9 @@ class _FakeEmbedder:
 def fake_embedder(monkeypatch):
     embedder = _FakeEmbedder(uuid.uuid4().int)
     monkeypatch.setattr(common, "get_embedding_client", lambda: embedder)
+    # langdetect is unseeded and the random tag in each text sometimes reads as Afrikaans: one signal left unembedded drops the
+    # cluster under trend_min_signals (CI run 48870764768). These tests are about clustering and naming, not the language filter.
+    monkeypatch.setattr(common.langdetect, "detect", lambda text: "en")
     return embedder
 
 
