@@ -15,6 +15,7 @@ import asyncio
 import uuid
 
 import langdetect
+from langdetect import DetectorFactory
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +24,10 @@ from app.llm import get_embedding_client, get_llm_client
 from app.models import RawSignal, TrendSource
 from app.query_relevance import is_unrelated, parse_rising_query
 from app.signal_text import topic_text
+
+# langdetect samples at random unless seeded, so a borderline post could be English on one run and dropped on the next
+# (PR #109: one sentence came back Afrikaans on 39 of 50 calls). Seeded, the same text always gets the same answer.
+DetectorFactory.seed = 0
 
 _MIN_TEXT_LENGTH = 12
 _JUDGE_CONCURRENCY = 4  # model calls in flight at once, as in the catalog import
