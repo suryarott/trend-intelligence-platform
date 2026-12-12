@@ -1333,6 +1333,37 @@ export function sendAskFeedback(token: string, askId: string, helpful: boolean) 
   return request<void>(`/ask/${askId}/feedback`, { token, json: { helpful } });
 }
 
+export interface AdminAskQuestion {
+  created_at: string;
+  organization_name: string;
+  question: string;
+  status: AskStatus;
+  helpful: boolean | null; // the client's thumbs up/down; null when not rated
+  latency_ms: number;
+  answer: string | null; // the cited sentences joined
+}
+
+export interface AdminAskReport {
+  window_days: number;
+  questions: number;
+  answered: number;
+  not_enough_data: number;
+  no_answer: number;
+  limit_reached: number;
+  unavailable: number;
+  refusal_rate: number | null; // (not_enough_data + no_answer) / questions
+  rated: number;
+  thumbs_down: number;
+  thumbs_down_rate: number | null;
+  p95_latency_ms: number | null;
+  recent: AdminAskQuestion[]; // newest first, at most 50
+}
+
+/** Platform admins: Ask questions, refusals and ratings across this market's clients (apps/api/app/routers/admin_ask.py). */
+export function getAdminAsk(token: string, days: number) {
+  return request<AdminAskReport>(`/admin/ask${query({ days })}`, { token });
+}
+
 // --- discovery (searches rising next to the client's phrases; apps/api/app/routers/discovery.py) ---
 
 export interface RisingSearch {

@@ -123,6 +123,7 @@ export const ADMIN_NAVIGATION: NavGroup[] = [
       { name: "Scoring & Forecast Rules", href: "/admin/scoring-rules", icon: Sliders },
       { name: "Data Sufficiency", href: "/admin/data-sufficiency", icon: LineChart },
       { name: "Pilot Metrics", href: "/admin/pilot-metrics", icon: Target },
+      { name: "Ask questions", href: "/admin/ask", icon: MessageSquare },
       { name: "Telemetry & Jobs", href: "/admin/monitoring", icon: Activity },
     ],
   },

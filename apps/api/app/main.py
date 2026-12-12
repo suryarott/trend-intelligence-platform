@@ -18,6 +18,7 @@ from app.routers import (
     admin_monitoring,
     admin_organizations,
     admin_outcomes,
+    admin_ask,
     admin_pilot_metrics,
     admin_scoring_rules,
     admin_sources,
@@ -109,6 +110,7 @@ app.include_router(admin_scoring_rules.router)
 app.include_router(admin_forecast_rules.router)
 app.include_router(admin_data_sufficiency.router)
 app.include_router(admin_pilot_metrics.router)
+app.include_router(admin_ask.router)
 app.include_router(admin_outcomes.router)
 app.include_router(admin_monitoring.router)
 app.include_router(admin_monitoring.audit_router)
