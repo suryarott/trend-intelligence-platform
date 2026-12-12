@@ -1,0 +1,429 @@
+{
+ "_about": "IN YouTube creators who sell, 2026-12-12 (owner asked for the top 50 e-commerce creators that sell). Candidates from Feedspot's Amazon / Indian creator directories, YouTube search for shopping queries, scraper PR #32's panel and the creators already tracked; each kept only with selling evidence on its own channel (About page links, or its newest video's description) and at least 10,000 subscribers, ranked by subscribers. Loaded as approved by scripts/seed_creators.py.",
+ "platform": "YouTube",
+ "creators": [
+  {
+   "handle": "@simpleghartelugu",
+   "name": "SimpleGhar Telugu",
+   "followers": 7300000,
+   "signals": [
+    "affiliate (channel About page)"
+   ]
+  },
+  {
+   "handle": "@vmone",
+   "name": "Vineet Malhotra",
+   "followers": 3700000,
+   "signals": [
+    "affiliate (channel About page)",
+    "commission (channel About page)",
+    "links to all (channel About page)"
+   ]
+  },
+  {
+   "handle": "@techwiser",
+   "name": "TechWiser",
+   "followers": 2600000,
+   "signals": [
+    "affiliate (channel About page)",
+    "commission (channel About page)"
+   ]
+  },
+  {
+   "handle": "@simplifyyourspace",
+   "name": "Simplify Your Space",
+   "followers": 2110000,
+   "signals": [
+    "amazon.in/shop/simplifyyourspace (channel About page)"
+   ]
+  },
+  {
+   "handle": "@queenbeeparadisetamil",
+   "name": "Queen Bee Paradise Tamil",
+   "followers": 1310000,
+   "signals": [
+    "affiliate (channel About page)",
+    "amazon.in/shop/queenbeeparadisetamil (channel About page)"
+   ]
+  },
+  {
+   "handle": "@techguideoff",
+   "name": "Tech Guide",
+   "followers": 1020000,
+   "signals": [
+    "amzn.to/3w9tfjd (channel About page)"
+   ]
+  },
+  {
+   "handle": "@gadgetstouse",
+   "name": "GadgetsToUse",
+   "followers": 979000,
+   "signals": [
+    "amazon.in/shop/abhishek (channel About page)"
+   ]
+  },
+  {
+   "handle": "@fivefeetfiveblog",
+   "name": "Sneha Sen Indian Beauty Blogger",
+   "followers": 952000,
+   "signals": [
+    "amazon.in/shop/snehasenindianbeautyblogger (channel About page)"
+   ]
+  },
+  {
+   "handle": "@priyankaghoshofficial",
+   "name": "Priyanka Ghosh",
+   "followers": 578000,
+   "signals": [
+    "amazon.in/shop/priyankaghosh (channel About page)"
+   ]
+  },
+  {
+   "handle": "@dreamsimpleanu",
+   "name": "Dream Simple",
+   "followers": 533000,
+   "signals": [
+    "amzn.to/4ve1jeh (channel About page)",
+    "geni.us/https (channel About page)"
+   ]
+  },
+  {
+   "handle": "@gomyang",
+   "name": "Gom Yang",
+   "followers": 419000,
+   "signals": [
+    "wishlink.com/gomyang (channel About page)"
+   ]
+  },
+  {
+   "handle": "@tanyaharchani",
+   "name": "Tanya Harchani ",
+   "followers": 405000,
+   "signals": [
+    "wishlink.com/tanyaharchani (channel About page)"
+   ]
+  },
+  {
+   "handle": "@lakshaythakurrr",
+   "name": "LakshayThakurrr",
+   "followers": 400000,
+   "signals": [
+    "wishlink.com/lakshaythakur (channel About page)"
+   ]
+  },
+  {
+   "handle": "@thehopestory24",
+   "name": "TheHopeStory",
+   "followers": 350000,
+   "signals": [
+    "amazon.in/shop/thehopestory (channel About page)"
+   ]
+  },
+  {
+   "handle": "@homenmuchmore",
+   "name": "Home 'n' Much More",
+   "followers": 346000,
+   "signals": [
+    "amzn.to/3sfpoxb (channel About page)"
+   ]
+  },
+  {
+   "handle": "@nehalovesfashion",
+   "name": "NehaLovesFashion ",
+   "followers": 335000,
+   "signals": [
+    "wishlink.com/nehalovesfashion (channel About page)"
+   ]
+  },
+  {
+   "handle": "@newgadgetsuse",
+   "name": "New Gadgets Use",
+   "followers": 307000,
+   "signals": [
+    "amzn.to/3isw1er (channel About page)",
+    "amzn.to/3uk9mip (channel About page)",
+    "amzn.to/40sulmo (channel About page)",
+    "amzn.to/44cwluj (channel About page)",
+    "amzn.to/4khq2ex (channel About page)"
+   ]
+  },
+  {
+   "handle": "@mitravaishali",
+   "name": "Vaishali Mitra Ka Fashion Dose",
+   "followers": 302000,
+   "signals": [
+    "amazon.in/shop/vaishalimitrakafashiondose (channel About page)",
+    "my amazon (channel About page)",
+    "wishlink.com/mitravaishali (channel About page)"
+   ]
+  },
+  {
+   "handle": "@talkingmom",
+   "name": "Talking Mom",
+   "followers": 275000,
+   "signals": [
+    "amazon.in/shop/talkingmom (channel About page)",
+    "my amazon (channel About page)",
+    "storefront (channel About page)"
+   ]
+  },
+  {
+   "handle": "@officialzahidakhtar",
+   "name": "Zahid Akhtar",
+   "followers": 247000,
+   "signals": [
+    "wishlink.com/officialzahidakhtar (channel About page)"
+   ]
+  },
+  {
+   "handle": "@gitahomechannel377",
+   "name": "Gita Home Channel",
+   "followers": 243000,
+   "signals": [
+    "affiliate (channel About page)",
+    "commission (channel About page)"
+   ]
+  },
+  {
+   "handle": "@homecorner9169",
+   "name": "Home Corner",
+   "followers": 227000,
+   "signals": [
+    "amazon.in/shop/homecorner (channel About page)"
+   ]
+  },
+  {
+   "handle": "@houseofkalakriti",
+   "name": "House of Kalakriti",
+   "followers": 227000,
+   "signals": [
+    "amazon.in/shop/houseofkalakriti (channel About page)",
+    "wishlink.com/shrutibhatnagar4463 (channel About page)"
+   ]
+  },
+  {
+   "handle": "@krishnendhu_unnikrishnan",
+   "name": "Krishnendhu Unnikrishnan",
+   "followers": 213000,
+   "signals": [
+    "wishlink.com/unnikrishnendhu (channel About page)"
+   ]
+  },
+  {
+   "handle": "@ahousetomyhome",
+   "name": "Ahouse to Myhome",
+   "followers": 162000,
+   "signals": [
+    "amazon.in/shop/ahouse_to_myhome (channel About page)"
+   ]
+  },
+  {
+   "handle": "@decorhaulstories",
+   "name": "Decor&Haul Stories",
+   "followers": 153000,
+   "signals": [
+    "amazon.in/shop/decorhaulstories (channel About page)"
+   ]
+  },
+  {
+   "handle": "@amillionbuckstyle",
+   "name": "Manmeet Bhatia",
+   "followers": 143000,
+   "signals": [
+    "wishlink.com/manmeetbhatia (channel About page)"
+   ]
+  },
+  {
+   "handle": "@stitchingmallhindi",
+   "name": "Stitching Mall : Hindi",
+   "followers": 138000,
+   "signals": [
+    "amazon.in/shop/dimpleanand (channel About page)",
+    "amzn.to/3qwsb5e (channel About page)"
+   ]
+  },
+  {
+   "handle": "@anjanarawat",
+   "name": "Anjana Rawat",
+   "followers": 104000,
+   "signals": [
+    "wishlink.com/anjanarawat (channel About page)"
+   ]
+  },
+  {
+   "handle": "@priyanegi05",
+   "name": "Priya Negi",
+   "followers": 97600,
+   "signals": [
+    "wishlink.com/priyanegi (channel About page)"
+   ]
+  },
+  {
+   "handle": "@ana_tamang_",
+   "name": "Ana Tamang",
+   "followers": 95100,
+   "signals": [
+    "shop my (channel About page)",
+    "wishlink.com/anatamang (channel About page)"
+   ]
+  },
+  {
+   "handle": "@bhavyaharora",
+   "name": "Bhavya Arora",
+   "followers": 87700,
+   "signals": [
+    "amazon.in/shop/bhavyakamainaccount (channel About page)",
+    "wishlink.com/bhavyakamainaccount (channel About page)"
+   ]
+  },
+  {
+   "handle": "@beautybybhavs",
+   "name": "Beauty by Bhavs",
+   "followers": 87000,
+   "signals": [
+    "wishlink.com/beautybybhavs (channel About page)"
+   ]
+  },
+  {
+   "handle": "@dimpalsingh",
+   "name": "Dimpal Singh ",
+   "followers": 81200,
+   "signals": [
+    "wishlink.com/dimpalsingh3 (channel About page)"
+   ]
+  },
+  {
+   "handle": "@techrx360",
+   "name": "TechRx 360",
+   "followers": 75300,
+   "signals": [
+    "affiliate (channel About page)",
+    "commission (channel About page)"
+   ]
+  },
+  {
+   "handle": "@binside",
+   "name": "B Inside",
+   "followers": 74700,
+   "signals": [
+    "amzn.to/3lswxut (channel About page)",
+    "geni.us/https (channel About page)"
+   ]
+  },
+  {
+   "handle": "@chandreshsagar9",
+   "name": "Chandresh Sagar",
+   "followers": 70600,
+   "signals": [
+    "affiliate (channel About page)"
+   ]
+  },
+  {
+   "handle": "@monamisaikia-ytchannel",
+   "name": "Monami Saikia",
+   "followers": 65200,
+   "signals": [
+    "amazon.in/shop/monamisaikia (channel About page)"
+   ]
+  },
+  {
+   "handle": "@merlin_925",
+   "name": "Merlin's World",
+   "followers": 62800,
+   "signals": [
+    "amzn.to/4bdklwf (channel About page)",
+    "wishlink.com/merlin (channel About page)"
+   ]
+  },
+  {
+   "handle": "@skilldom.indiayt",
+   "name": "Meenal Lifestyle Diaries",
+   "followers": 62300,
+   "signals": [
+    "wishlink.com/skilldom.india (channel About page)"
+   ]
+  },
+  {
+   "handle": "@swatiraii",
+   "name": "Swati Rai",
+   "followers": 52700,
+   "signals": [
+    "amazon.in/shop/redresseddiy (channel About page)",
+    "wishlink.com/redresseddiy (channel About page)"
+   ]
+  },
+  {
+   "handle": "@vsctimes",
+   "name": "Chaitanya Reviews",
+   "followers": 50000,
+   "signals": [
+    "affiliate (channel About page)"
+   ]
+  },
+  {
+   "handle": "@sabbysingh388",
+   "name": "Bhuvi_n_mom",
+   "followers": 47200,
+   "signals": [
+    "wishlink.com/allaboutbhuvii (channel About page)"
+   ]
+  },
+  {
+   "handle": "@rollinwithsush",
+   "name": "Mysa_thehomevibes ",
+   "followers": 45900,
+   "signals": [
+    "amazon.in/shop/mysa_thehomedecor (channel About page)"
+   ]
+  },
+  {
+   "handle": "@theerthapremraj",
+   "name": "Theerthapremraj",
+   "followers": 44200,
+   "signals": [
+    "wishlink.com/theerthapremraj292 (channel About page)"
+   ]
+  },
+  {
+   "handle": "@stylingwithneha",
+   "name": "Styling with neha",
+   "followers": 43000,
+   "signals": [
+    "wishlink.com/nehayadav (channel About page)"
+   ]
+  },
+  {
+   "handle": "@rheakarki",
+   "name": "Rhea Karki",
+   "followers": 42600,
+   "signals": [
+    "affiliate (channel About page)"
+   ]
+  },
+  {
+   "handle": "@deeptilakhwani",
+   "name": "Deepti Lakhwani",
+   "followers": 39100,
+   "signals": [
+    "amazon.in/shop/makeuplooksbydeepti (channel About page)",
+    "wishlink.com/deeptilakhwani (channel About page)"
+   ]
+  },
+  {
+   "handle": "@nehasingh1092",
+   "name": "Neha Singh",
+   "followers": 37800,
+   "signals": [
+    "wishlink.com/nehasingh (channel About page)"
+   ]
+  },
+  {
+   "handle": "@shadesofshreya",
+   "name": "Shades Of Shreya",
+   "followers": 36600,
+   "signals": [
+    "wishlink.com/shadesofshreya (channel About page)"
+   ]
+  }
+ ]
+}

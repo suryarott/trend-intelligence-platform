@@ -28,8 +28,10 @@ def load(path: Path) -> list[dict]:
         handle = parse_handle(platform, c["handle"])
         if handle is None:
             raise ValueError(f"not a {platform} handle: {c['handle']!r}")
+        # A list may name each creator's own selling evidence (the 2026-12 selling-creator lists); the 2026-10 India list is wholesale channels.
+        signals = c.get("signals") or (["wholesale / reseller channel", c["category"]] if c.get("category") else ["wholesale / reseller channel"])
         rows.append({"platform": platform, "handle": handle, "name": c["name"].strip() or handle, "profile_url": _PROFILE_URL[platform].format(handle),
-                     "selling_signals": ["wholesale / reseller channel", c["category"]] if c.get("category") else ["wholesale / reseller channel"]})
+                     "selling_signals": signals, "followers": c.get("followers")})
     return rows
 
 

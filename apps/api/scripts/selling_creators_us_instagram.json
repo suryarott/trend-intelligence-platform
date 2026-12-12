@@ -1,0 +1,457 @@
+{
+ "_about": "US Instagram accounts of creators who sell, 2026-12-12: each is the Instagram account a selling YouTube creator (selling_creators_us_youtube.json evidence) names on its channel, or the same name confirmed on the profile; read through Apify's instagram-profile-scraper (public, at least 10,000 followers), ranked by followers. Loaded as approved by scripts/seed_creators.py.",
+ "platform": "Instagram",
+ "creators": [
+  {
+   "handle": "jaclynhill",
+   "name": "JACLYN TORREY💍",
+   "followers": 8160408,
+   "signals": [
+    "sells on YouTube @jaclynhill1: affiliate, shopmy.us"
+   ]
+  },
+  {
+   "handle": "carlibel",
+   "name": "CARLI BYBEL",
+   "followers": 4503267,
+   "signals": [
+    "sells on YouTube @carlibel55: use code"
+   ]
+  },
+  {
+   "handle": "patrickstarrr",
+   "name": "patrickstarrr",
+   "followers": 4118934,
+   "signals": [
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @patrickstarrr: amazon.com/shop/patrickstarrr, coupon code, use code"
+   ]
+  },
+  {
+   "handle": "misssperu",
+   "name": "𝓕𝓲𝓸𝓻𝓮𝓵𝓵𝓪",
+   "followers": 2470460,
+   "signals": [
+    "sells on YouTube @misssperu: use my code"
+   ]
+  },
+  {
+   "handle": "glamlifeguru",
+   "name": "Tati Westbrook",
+   "followers": 2073009,
+   "signals": [
+    "sells on YouTube @tati: affiliate, commission"
+   ]
+  },
+  {
+   "handle": "kathleenlights",
+   "name": "kathleenlights",
+   "followers": 1971337,
+   "signals": [
+    "sells on YouTube @kathleenlights: affiliate, amazon storefront, amazon.com/shop/kathleenlights"
+   ]
+  },
+  {
+   "handle": "larlarlee",
+   "name": "Laura Lee",
+   "followers": 1779489,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "sells on YouTube @laura88lee: commission, geni.us/amazon, geni.us/link"
+   ]
+  },
+  {
+   "handle": "nicoleguerriero",
+   "name": "Nicole Guerriero",
+   "followers": 1619701,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @nicoleguerriero: use my code"
+   ]
+  },
+  {
+   "handle": "summermckeen",
+   "name": "summermckeen",
+   "followers": 1538802,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @summermckeen: amazon.com/shop/summermckeen"
+   ]
+  },
+  {
+   "handle": "kirasfashionfinds",
+   "name": "Shakirah A Abboud",
+   "followers": 1401016,
+   "signals": [
+    "sells on YouTube @kirasfashionfinds: amazon storefront, amazon.com/shop/kirasfashionfinds, geni.us/amazon"
+   ]
+  },
+  {
+   "handle": "justice_buys",
+   "name": "Justice Buys",
+   "followers": 1192417,
+   "signals": [
+    "sells on YouTube @justicebuys1: products are linked"
+   ]
+  },
+  {
+   "handle": "kaelimaeee",
+   "name": "kaeli mae ragains",
+   "followers": 1148547,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @kaelimaee: amazon.com/shop/kaelimcewen, shopltk.com"
+   ]
+  },
+  {
+   "handle": "leeannebenjamin",
+   "name": "Lee Anne Benjamin",
+   "followers": 936660,
+   "signals": [
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @leebenjamin: affiliate, commission"
+   ]
+  },
+  {
+   "handle": "brookes_buys",
+   "name": "Brooke JuLyn",
+   "followers": 891298,
+   "signals": [
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @brookesbuys: shopltk.com"
+   ]
+  },
+  {
+   "handle": "nardosedaily",
+   "name": "Nardosedaily",
+   "followers": 715574,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "sells on YouTube @nardosedaily: amazon.com/shop/nardosedaily, shopltk.com"
+   ]
+  },
+  {
+   "handle": "kiva.brent",
+   "name": "Kiva Brent | Livable, Luxury Interior St",
+   "followers": 540548,
+   "signals": [
+    "shopping words in bio (Instagram profile)",
+    "sells on YouTube @kivabrent: urlgeni.us/amzn"
+   ]
+  },
+  {
+   "handle": "naomiboyer",
+   "name": "Naomi Boyer",
+   "followers": 391293,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "sells on YouTube @naomiboyer: shopltk.com, shopmy.us"
+   ]
+  },
+  {
+   "handle": "byalainanicole",
+   "name": "Alaina kirsch | Affordable Lifestyle",
+   "followers": 374208,
+   "signals": [
+    "shopping words in bio (Instagram profile)",
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @alainanicole: amzlink.to, shopltk.com"
+   ]
+  },
+  {
+   "handle": "makeupbynikkilarose",
+   "name": "NIKKI LA ROSE-BONALDI",
+   "followers": 368935,
+   "signals": [
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @makeupbynikkilarose: shopltk.com"
+   ]
+  },
+  {
+   "handle": "hannah_naylor_",
+   "name": "Hannah Naylor",
+   "followers": 336251,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "sells on YouTube @hannah_naylor_: amazon.com/shop/mom_with_muscle, shopltk.com"
+   ]
+  },
+  {
+   "handle": "allisonhoeller",
+   "name": "Allison Hoeller",
+   "followers": 297998,
+   "signals": [
+    "shopping words in bio (Instagram profile)",
+    "sells on YouTube @allisonhoeller: amazon storefront, amazon.com/shop/allisonhoeller"
+   ]
+  },
+  {
+   "handle": "karenbritchick",
+   "name": "KarenBritChick",
+   "followers": 288144,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "sells on YouTube @karenbritchick: amazon.com/shop/karenbritchick, my amazon, shopmy.us"
+   ]
+  },
+  {
+   "handle": "details.by.tati",
+   "name": "DETAILS By TATI",
+   "followers": 286450,
+   "signals": [
+    "sells on YouTube @tati: affiliate, commission"
+   ]
+  },
+  {
+   "handle": "itsemilyleah",
+   "name": "Emily Leah",
+   "followers": 271087,
+   "signals": [
+    "shopping words in bio (Instagram profile)",
+    "sells on YouTube @itsemilyleah: amazon finds, amzlink.to, shopltk.com"
+   ]
+  },
+  {
+   "handle": "shea.whitney",
+   "name": "SHEA WHITNEY",
+   "followers": 264612,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "shopping words in bio (Instagram profile)",
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @sheawhitney: amazon.com/shop/sheawhitney, my amazon"
+   ]
+  },
+  {
+   "handle": "t.beaston",
+   "name": "Tiffani Rose Beaston",
+   "followers": 233694,
+   "signals": [
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @beautythebeastons: amzlink.to, shopltk.com"
+   ]
+  },
+  {
+   "handle": "emilynoel83",
+   "name": "EmilyNoel83💄",
+   "followers": 232053,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "sells on YouTube @emilynoel83: shopltk.com"
+   ]
+  },
+  {
+   "handle": "rebeccarobeson",
+   "name": "Rebecca Robeson",
+   "followers": 226344,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "sells on YouTube @rebeccarobeson1: amzn.to/3c4kkpb"
+   ]
+  },
+  {
+   "handle": "madisonpayne",
+   "name": "Madison Payne",
+   "followers": 224107,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "sells on YouTube @madisonpayne: shopltk.com"
+   ]
+  },
+  {
+   "handle": "kristenmcgowan",
+   "name": "Kristen McGowan",
+   "followers": 220777,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "sells on YouTube @kristenmcgowan: affiliate, amazon storefront, commission"
+   ]
+  },
+  {
+   "handle": "_withsarah",
+   "name": "SARAH LAPIERRE",
+   "followers": 187722,
+   "signals": [
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @_withsarah: shopltk.com, urlgeni.us/amzn"
+   ]
+  },
+  {
+   "handle": "thesommerhome",
+   "name": "Kaari Sommer",
+   "followers": 185891,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "shopping words in bio (Instagram profile)",
+    "sells on YouTube @thesommerhome: geni.us/aajgnn, geni.us/christmastree, shop my"
+   ]
+  },
+  {
+   "handle": "lauraraeover50",
+   "name": "Laura Rae",
+   "followers": 175822,
+   "signals": [
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @lauraraebeauty: affiliate, amzlink.to, commission"
+   ]
+  },
+  {
+   "handle": "kelsiekristine",
+   "name": "Kelsie Kristine Corbett▫️ Midsize Style ",
+   "followers": 152707,
+   "signals": [
+    "shopping words in bio (Instagram profile)",
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @kelsiekristine: affiliate, commission, discount code"
+   ]
+  },
+  {
+   "handle": "nataliecamilay",
+   "name": "Natalie Camila",
+   "followers": 146162,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "shopping words in bio (Instagram profile)",
+    "sells on YouTube @nataliecamila: shopltk.com, storefront, urlgeni.us/amzn"
+   ]
+  },
+  {
+   "handle": "kallie_branciforte",
+   "name": "Kallie | That Practical Mom",
+   "followers": 144350,
+   "signals": [
+    "sells on YouTube @thatpracticalmom: affiliate, commission"
+   ]
+  },
+  {
+   "handle": "danaberez",
+   "name": "Dana Berez | NYC & Miami",
+   "followers": 140348,
+   "signals": [
+    "sells on YouTube @danaberez: shopltk.com"
+   ]
+  },
+  {
+   "handle": "angelgrace2",
+   "name": "Angel Jackson",
+   "followers": 134955,
+   "signals": [
+    "shopping words in bio (Instagram profile)",
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @angelgrace2: amazon shop, amazon.com/shop/angelgrace2"
+   ]
+  },
+  {
+   "handle": "laceandlashesblog",
+   "name": "Carin | Lace & Lashes 🌸",
+   "followers": 133677,
+   "signals": [
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @lacelashes: shopltk.com"
+   ]
+  },
+  {
+   "handle": "itsjessicabraun",
+   "name": "Jessica Braun",
+   "followers": 133617,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @itsjessicabraun: amzlink.to, shopltk.com"
+   ]
+  },
+  {
+   "handle": "mollynicolehome",
+   "name": "Molly | Home Decor & DIY",
+   "followers": 107131,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "shopping words in bio (Instagram profile)",
+    "sells on YouTube @mollynicolehome: affiliate, discount code, shopltk.com"
+   ]
+  },
+  {
+   "handle": "marileighjo",
+   "name": "Marissa Leigh",
+   "followers": 105051,
+   "signals": [
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @marissaleigh: amazon.com/shop/marileighjo"
+   ]
+  },
+  {
+   "handle": "parke.avenue",
+   "name": "Ashley Parke - Fashion Inspo",
+   "followers": 99414,
+   "signals": [
+    "sells on YouTube @parkeavenue: shop my"
+   ]
+  },
+  {
+   "handle": "thiscrazylifevlog",
+   "name": "Amanda Paige | Home • Lifestyle • Cleani",
+   "followers": 87840,
+   "signals": [
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @thiscrazylife: amazon.com/shop/thiscrazylife, liketoknow.it"
+   ]
+  },
+  {
+   "handle": "msgoldgirl",
+   "name": "Marnie Goldberg",
+   "followers": 80990,
+   "signals": [
+    "sells on YouTube @msgoldgirl: amzlink.to, liketoknow.it"
+   ]
+  },
+  {
+   "handle": "thechiconthecheap",
+   "name": "Sara Jane (ChicOnTheCheap)",
+   "followers": 80902,
+   "signals": [
+    "shopping words in bio (Instagram profile)",
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @chiconthecheap: amzlink.to, shopltk.com"
+   ]
+  },
+  {
+   "handle": "moriahcrobinson",
+   "name": "Moriah Robinson",
+   "followers": 79538,
+   "signals": [
+    "shopping words in bio (Instagram profile)",
+    "sells on YouTube @moriahcrobinson: shopmy.us, urlgeni.us/amzn"
+   ]
+  },
+  {
+   "handle": "athomewithquita",
+   "name": "Marquita Cummings",
+   "followers": 72815,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "sells on YouTube @athomewithquita: amazon.com/shop/athomewithquita, shopltk.com"
+   ]
+  },
+  {
+   "handle": "mommafromscratch",
+   "name": "EMILY • Decorating \\ DIY",
+   "followers": 71607,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "shopping words in bio (Instagram profile)",
+    "sells on YouTube @mommafromscratch: geni.us/amazon, shopltk.com"
+   ]
+  },
+  {
+   "handle": "billiexnewland",
+   "name": "Billie Newland",
+   "followers": 65578,
+   "signals": [
+    "sells on YouTube @billiexnewland: amazon storefront, amazon.com/shop/billienewland, shopltk.com"
+   ]
+  }
+ ]
+}

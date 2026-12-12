@@ -1,0 +1,317 @@
+{
+ "_about": "IN Instagram accounts of creators who sell, 2026-12-12: each is the Instagram account a selling YouTube creator (selling_creators_in_youtube.json evidence) names on its channel, or the same name confirmed on the profile; read through Apify's instagram-profile-scraper (public, at least 10,000 followers), ranked by followers. Loaded as approved by scripts/seed_creators.py.",
+ "platform": "Instagram",
+ "creators": [
+  {
+   "handle": "techwiser",
+   "name": "TechWiser",
+   "followers": 1151547,
+   "signals": [
+    "sells on YouTube @techwiser: affiliate, commission"
+   ]
+  },
+  {
+   "handle": "simpleghartelugu",
+   "name": "SimpleGhar Telugu",
+   "followers": 868461,
+   "signals": [
+    "sells on YouTube @simpleghartelugu: affiliate"
+   ]
+  },
+  {
+   "handle": "simplifyyourspace",
+   "name": "Ashu Khatter",
+   "followers": 467880,
+   "signals": [
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @simplifyyourspace: amazon.in/shop/simplifyyourspace"
+   ]
+  },
+  {
+   "handle": "fivefeetfiveblog",
+   "name": "Sneha Sen",
+   "followers": 396658,
+   "signals": [
+    "sells on YouTube @fivefeetfiveblog: amazon.in/shop/snehasenindianbeautyblogger"
+   ]
+  },
+  {
+   "handle": "ahouse_to_myhome",
+   "name": "Hitanjali Padhi (Lina)🧿",
+   "followers": 257188,
+   "signals": [
+    "sells on YouTube @ahousetomyhome: amazon.in/shop/ahouse_to_myhome"
+   ]
+  },
+  {
+   "handle": "mysa_thehomedecor",
+   "name": "Sushmita Patra  🪬",
+   "followers": 243543,
+   "signals": [
+    "sells on YouTube @rollinwithsush: amazon.in/shop/mysa_thehomedecor"
+   ]
+  },
+  {
+   "handle": "lakshay_thakur",
+   "name": "Lakshay Thakurrr | Indian men’s fashion",
+   "followers": 230809,
+   "signals": [
+    "sells on YouTube @lakshaythakurrr: wishlink.com/lakshaythakur"
+   ]
+  },
+  {
+   "handle": "vaishalimitra.official",
+   "name": "Vaishali Mitra",
+   "followers": 213667,
+   "signals": [
+    "shopping words in bio (Instagram profile)",
+    "sells on YouTube @mitravaishali: amazon.in/shop/vaishalimitrakafashiondose, my amazon, wishlink.com/mitravaishali"
+   ]
+  },
+  {
+   "handle": "krishnendhu_unnikrishnan_",
+   "name": "𝐊𝐫𝐢𝐬𝐡𝐧𝐞𝐧𝐝𝐡𝐮 𝐔𝐧𝐧𝐢𝐤𝐫𝐢𝐬𝐡𝐧𝐚𝐧",
+   "followers": 195802,
+   "signals": [
+    "sells on YouTube @krishnendhu_unnikrishnan: wishlink.com/unnikrishnendhu"
+   ]
+  },
+  {
+   "handle": "bhavyakamainaccount",
+   "name": "Bhavya Arora",
+   "followers": 195358,
+   "signals": [
+    "shopping words in bio (Instagram profile)",
+    "sells on YouTube @bhavyaharora: amazon.in/shop/bhavyakamainaccount, wishlink.com/bhavyakamainaccount"
+   ]
+  },
+  {
+   "handle": "dahiyaanu",
+   "name": "Anu Dahiya",
+   "followers": 170881,
+   "signals": [
+    "shopping words in bio (Instagram profile)",
+    "storefront or affiliate link (Instagram profile)",
+    "sells on YouTube @dreamsimpleanu: amzn.to/4ve1jeh, geni.us/https"
+   ]
+  },
+  {
+   "handle": "techhelpindia",
+   "name": "Kamran Ahamad",
+   "followers": 168488,
+   "signals": [
+    "sells on YouTube @techhelpindiaofficial: r.buyhatke.com"
+   ]
+  },
+  {
+   "handle": "queenbeeparadise.official",
+   "name": "Queen Bee Paradise",
+   "followers": 167861,
+   "signals": [
+    "sells on YouTube @queenbeeparadisetamil: affiliate, amazon.in/shop/queenbeeparadisetamil"
+   ]
+  },
+  {
+   "handle": "tanyaharchani",
+   "name": "Tanya Harchani | YouTuber",
+   "followers": 143940,
+   "signals": [
+    "sells on YouTube @tanyaharchani: wishlink.com/tanyaharchani"
+   ]
+  },
+  {
+   "handle": "thehopestoryofficial",
+   "name": "Vinnie | Fashion Educator | Stylist",
+   "followers": 137627,
+   "signals": [
+    "sells on YouTube @thehopestory24: amazon.in/shop/thehopestory"
+   ]
+  },
+  {
+   "handle": "merlin_925",
+   "name": "Anju Antony",
+   "followers": 129464,
+   "signals": [
+    "sells on YouTube @merlin_925: amzn.to/4bdklwf, wishlink.com/merlin"
+   ]
+  },
+  {
+   "handle": "thezahidakhtar",
+   "name": "Er. ZAHID SHAGUFTA AKHTAR 🐯 Delhi Youtub",
+   "followers": 127137,
+   "signals": [
+    "sells on YouTube @officialzahidakhtar: wishlink.com/officialzahidakhtar"
+   ]
+  },
+  {
+   "handle": "swatiraiii",
+   "name": "Swati Rai | Beauty, lifestyle & UGC",
+   "followers": 122660,
+   "signals": [
+    "sells on YouTube @swatiraii: amazon.in/shop/redresseddiy, wishlink.com/redresseddiy"
+   ]
+  },
+  {
+   "handle": "manmeetbhatia",
+   "name": "Manmeet Bhatia",
+   "followers": 116040,
+   "signals": [
+    "sells on YouTube @amillionbuckstyle: wishlink.com/manmeetbhatia"
+   ]
+  },
+  {
+   "handle": "gom_yang",
+   "name": "gom_yang",
+   "followers": 112697,
+   "signals": [
+    "sells on YouTube @gomyang: wishlink.com/gomyang"
+   ]
+  },
+  {
+   "handle": "decorhaulstories",
+   "name": "Decor&Haul Stories (Ankita Jain)",
+   "followers": 97644,
+   "signals": [
+    "sells on YouTube @decorhaulstories: amazon.in/shop/decorhaulstories"
+   ]
+  },
+  {
+   "handle": "vm__one",
+   "name": "Vineet Malhotra",
+   "followers": 92077,
+   "signals": [
+    "sells on YouTube @vmone: affiliate, commission, links to all"
+   ]
+  },
+  {
+   "handle": "skilldom.india",
+   "name": "Meenal- Home Decor & Lifestyle ❣️🧿",
+   "followers": 88832,
+   "signals": [
+    "sells on YouTube @skilldom.indiayt: wishlink.com/skilldom.india"
+   ]
+  },
+  {
+   "handle": "ana_tamang_",
+   "name": "Anamika Tamang",
+   "followers": 85815,
+   "signals": [
+    "sells on YouTube @ana_tamang_: shop my, wishlink.com/anatamang"
+   ]
+  },
+  {
+   "handle": "shivani_sky_",
+   "name": "Shivani Yadav",
+   "followers": 74724,
+   "signals": [
+    "sells on YouTube @shivaniysky: amazon.in/shop/shivani_sky_"
+   ]
+  },
+  {
+   "handle": "talkingmom",
+   "name": "Swati | Homemaking 🏡& Self love ♥️✨",
+   "followers": 72970,
+   "signals": [
+    "sells on YouTube @talkingmom: amazon.in/shop/talkingmom, my amazon, storefront"
+   ]
+  },
+  {
+   "handle": "priya.negi05",
+   "name": "Priya Negi",
+   "followers": 68133,
+   "signals": [
+    "sells on YouTube @priyanegi05: wishlink.com/priyanegi"
+   ]
+  },
+  {
+   "handle": "mahibakshiofficial",
+   "name": "Mahi Bakshi",
+   "followers": 67688,
+   "signals": [
+    "sells on YouTube @mahibakshiofficial: amazon.in/shop/mahi.bakshi, wishlink.com/mahibakshi"
+   ]
+  },
+  {
+   "handle": "theertha_premraj_",
+   "name": "Theertha Premraj",
+   "followers": 57672,
+   "signals": [
+    "sells on YouTube @theerthapremraj: wishlink.com/theerthapremraj292"
+   ]
+  },
+  {
+   "handle": "gadgetstouse",
+   "name": "Gadgets To Use",
+   "followers": 49285,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "sells on YouTube @gadgetstouse: amazon.in/shop/abhishek"
+   ]
+  },
+  {
+   "handle": "beautybybhavs",
+   "name": "Bhavana🎀",
+   "followers": 45294,
+   "signals": [
+    "link-in-bio page (Instagram profile)",
+    "sells on YouTube @beautybybhavs: wishlink.com/beautybybhavs"
+   ]
+  },
+  {
+   "handle": "homenmuchmore",
+   "name": "Priyanka | Home 'n' Much More 💖",
+   "followers": 41025,
+   "signals": [
+    "sells on YouTube @homenmuchmore: amzn.to/3sfpoxb"
+   ]
+  },
+  {
+   "handle": "shruti.bhatnagar.14",
+   "name": "🏡House Of Kalakriti",
+   "followers": 31992,
+   "signals": [
+    "sells on YouTube @houseofkalakriti: amazon.in/shop/houseofkalakriti, wishlink.com/shrutibhatnagar4463"
+   ]
+  },
+  {
+   "handle": "priyankaghosh_official",
+   "name": "Priyanka Ghosh | Skincare Makeup & Hairc",
+   "followers": 26003,
+   "signals": [
+    "sells on YouTube @priyankaghoshofficial: amazon.in/shop/priyankaghosh"
+   ]
+  },
+  {
+   "handle": "deeptilakh05",
+   "name": "Deepti Lakhwani",
+   "followers": 22934,
+   "signals": [
+    "sells on YouTube @deeptilakhwani: amazon.in/shop/makeuplooksbydeepti, wishlink.com/deeptilakhwani"
+   ]
+  },
+  {
+   "handle": "saritashuklaa25",
+   "name": "Sarita",
+   "followers": 18560,
+   "signals": [
+    "sells on YouTube @saritashuklaa: amazon.in/shop/supersarita, my amazon"
+   ]
+  },
+  {
+   "handle": "lifewithmonami",
+   "name": "Monami Saikia Borah",
+   "followers": 18365,
+   "signals": [
+    "sells on YouTube @monamisaikia-ytchannel: amazon.in/shop/monamisaikia"
+   ]
+  },
+  {
+   "handle": "anjanarawatinsta",
+   "name": "Anjana Rawat",
+   "followers": 15062,
+   "signals": [
+    "sells on YouTube @anjanarawat: wishlink.com/anjanarawat"
+   ]
+  }
+ ]
+}
