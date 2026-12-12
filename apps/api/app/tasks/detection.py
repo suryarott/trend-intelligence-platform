@@ -98,6 +98,44 @@ def _mean_embedding(vectors: list) -> list[float]:
     return (mean / norm).tolist() if norm > 0 else mean.tolist()
 
 
+def _unit_rows(matrix: np.ndarray) -> np.ndarray:
+    """Each row scaled to length 1, so a dot product is the cosine; a zero row stays zero and so matches nothing (as _cosine)."""
+    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    return np.divide(matrix, norms, out=np.zeros_like(matrix), where=norms > 0)
+
+
+def _matrix(vectors: list) -> np.ndarray:
+    return np.asarray([np.asarray(v, dtype=np.float64) for v in vectors]).reshape(len(vectors), -1)
+
+
+def _nearest_trend(signals: list, centroids: list, threshold: float) -> list[int | None]:
+    """Per signal, the index of its most similar centroid (the first one on a tie) when that clears `threshold`, else None."""
+    if not signals or not centroids:
+        return [None] * len(signals)
+    sims = _unit_rows(_matrix(signals)) @ _unit_rows(_matrix(centroids)).T
+    best = sims.argmax(axis=1)
+    return [int(b) if sims[i, b] >= threshold else None for i, b in enumerate(best)]
+
+
+def _greedy_clusters(signals: list, threshold: float) -> list[list[int]]:
+    """First fit: each signal joins the first cluster whose centroid (its members' mean, normalised) it matches, else starts
+    one. Clusters keep a running sum, so a centroid is updated in place instead of rebuilt from all its members per comparison."""
+    if not signals:
+        return []
+    raw = _matrix(signals)
+    unit = _unit_rows(raw)
+    sums, centres, members = np.zeros_like(raw), np.zeros_like(raw), []
+    for i in range(len(raw)):
+        hits = np.flatnonzero(centres[:len(members)] @ unit[i] >= threshold)
+        k = int(hits[0]) if hits.size else len(members)
+        if k == len(members):
+            members.append([])
+        members[k].append(i)
+        sums[k] += raw[i]
+        centres[k] = _unit_rows(sums[k:k + 1])[0]
+    return members
+
+
 # --- ingest --------------------------------------------------------------
 
 
@@ -183,18 +221,15 @@ async def _detect_trends() -> dict:
         assigned_to_existing = 0
         affected_trends: dict = {}  # trend.id -> Trend, for the recompute pass below
         remaining: list[RawSignal] = []
-        for signal in eligible:
-            best_trend, best_sim = None, -1.0
-            for trend in active_trends:
-                sim = _cosine(signal.embedding, trend.centroid_embedding)
-                if sim > best_sim:
-                    best_trend, best_sim = trend, sim
-            if best_trend is not None and best_sim >= settings.trend_cluster_similarity_threshold:
-                signal.trend_id = best_trend.id
-                affected_trends[best_trend.id] = best_trend
-                assigned_to_existing += 1
-            else:
+        threshold = settings.trend_cluster_similarity_threshold
+        nearest = _nearest_trend([s.embedding for s in eligible], [t.centroid_embedding for t in active_trends], threshold)
+        for signal, k in zip(eligible, nearest):
+            if k is None:
                 remaining.append(signal)
+                continue
+            signal.trend_id = active_trends[k].id
+            affected_trends[active_trends[k].id] = active_trends[k]
+            assigned_to_existing += 1
 
         if affected_trends:
             await db.flush()
@@ -202,17 +237,7 @@ async def _detect_trends() -> dict:
                 await _recompute_trend_stats(db, trend)
 
         # --- Phase B: greedily cluster whatever's left over ----------------
-        clusters: list[list[RawSignal]] = []
-        for signal in remaining:
-            placed = False
-            for cluster in clusters:
-                centroid = _mean_embedding([s.embedding for s in cluster])
-                if _cosine(signal.embedding, centroid) >= settings.trend_cluster_similarity_threshold:
-                    cluster.append(signal)
-                    placed = True
-                    break
-            if not placed:
-                clusters.append([signal])
+        clusters = [[remaining[i] for i in c] for c in _greedy_clusters([s.embedding for s in remaining], threshold)]
 
         # --- Phase C: promote clusters that clear MIN_SOURCES/MIN_SIGNALS --
         promoted = 0
