@@ -489,7 +489,16 @@ async def _dedup_trends() -> dict:
                 validated += 1
 
         await db.commit()
-        return {"auto_merged": auto_merged, "queued_for_review": queued, "validated": validated}
+    if auto_merged:  # merged trends are never rescored: their clients' cards would freeze on screen
+        await drop_merged_trends_from_clients()
+    return {"auto_merged": auto_merged, "queued_for_review": queued, "validated": validated}
+
+
+async def drop_merged_trends_from_clients() -> dict:
+    """After a merge commits: the absorbed trend's product mappings go and its active opportunities expire, for every client."""
+    from app.tasks.trend_cleanup import _drop_retired_trends_from_clients  # trend_cleanup imports this module
+
+    return await _drop_retired_trends_from_clients()
 
 
 async def _merge_trends(db, survivor: Trend, absorbed: Trend) -> None:
