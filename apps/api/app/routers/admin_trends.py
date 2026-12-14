@@ -20,7 +20,7 @@ from app.audit import write_audit_log
 from app.auth.dependencies import CurrentUser, require_role
 from app.db import get_db
 from app.models import Trend, TrendMergeQueue
-from app.tasks.detection import _merge_trends
+from app.tasks.detection import _merge_trends, drop_merged_trends_from_clients
 
 router = APIRouter(prefix="/admin/trends", tags=["admin"])
 _ADMIN_ROLES = ("super_admin", "platform_admin")
@@ -102,6 +102,7 @@ async def approve_merge(
         details={"survivor_id": str(survivor.id), "absorbed_id": str(absorbed.id), "similarity": item.similarity},
     )
     await db.commit()
+    await drop_merged_trends_from_clients()
 
     return ReviewQueueItemResponse(
         id=item.id,
