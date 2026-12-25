@@ -86,7 +86,7 @@ def test_a_complete_day_is_routed_by_kind(feed):
     summary = asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES)))
     assert summary["days"] == {f"amazon_charts/{DAY}": "ok", f"amazon_products/{DAY}": "not_complete", f"youtube_search/{DAY}": "ok",
                                f"pinterest_trends/{DAY}": "not_complete", f"search/{DAY}": "ok", f"meta_ads/{DAY}": "not_complete",
-                               f"site_bestsellers/{DAY}": "not_complete", f"signals/{DAY}": "ok",
+                               f"site_bestsellers/{DAY}": "not_complete", f"social_profiles/{DAY}": "not_complete", f"signals/{DAY}": "ok",
                                f"stores/{DAY}": "not_complete"}  # in the default sources: no store day was written here
     by_id = {r["external_id"]: r for r in staged}
     post = by_id["post:vid00000001"]  # a post is one mention, whatever day it is seen
@@ -566,3 +566,92 @@ def test_amazons_related_searches_from_the_feed_fill_the_table_dataforseo_fills(
     written.clear()
     asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES) - {"scrape_search"}))
     assert written == []
+
+
+def read_one_source(monkeypatch, tmp_path, source, inserts, market="US", off=()):
+    """collect() on one source's day with the named app.db inserts faked: (summary, {insert name: rows})."""
+    monkeypatch.setattr(settings, "scrape_feed_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "scrape_feed_lookback_days", 1)
+    monkeypatch.setattr(settings, "scrape_feed_sources", source)
+    monkeypatch.setattr(settings, "market", market)
+    written = {name: [] for name in inserts}
+
+    def fake(name):
+        async def insert(rows):
+            written[name].extend(rows)
+            return len(rows)
+        return insert
+    for name in inserts:
+        monkeypatch.setattr(db, name, fake(name))
+    return asyncio.run(sf.collect(date(2026, 11, 2), set(sf.STAGED_SOURCES) - set(off))), written
+
+
+SEARCH_INSERTS = ("insert_raw_signals", "insert_marketplace_listings", "insert_amazon_snapshots", "insert_amazon_sponsored", "insert_amazon_related")
+
+
+def test_aliexpress_and_alibaba_supplier_facts_are_kept_with_the_listing(tmp_path, monkeypatch):
+    """Feed v9: every supplier fact the scraper read stays on the listing's row; empty ones are left out; another site has none."""
+    alibaba = {**rec("search", "marketplace", "product", "alibaba.com:1600", "us:air fryer", "Air fryer 5L", rank=1, price=88.0, price_max=582.0,
+                     currency="USD", min_order=2, supplier_years=7, supplier_level=4, reorder_rate_pct=31, response_hours=3, store_reviews=None,
+                     organic_rank=1, sponsored_page_rank=2),
+               "attributes": {"seller": "Ningbo Appliance Co.", "supplier_country": "CN", "order_unit": "pieces", "verified_supplier": True,
+                              "tags": ["CE certified"], "delivery": None, "special_offers": []}}
+    aliexpress = {**rec("search", "marketplace", "product", "aliexpress.us:3256", "us:air fryer", "Mini fryer", rank=1, price=30.0, currency="USD",
+                        sold_count=5321, discount_pct=40), "attributes": {"choice": True, "free_shipping": False, "ship_from": "US"}}
+    walmart = {**rec("search", "marketplace", "product", "walmart.com:1", "us:air fryer", "Fryer", rank=1, price=5.0, currency="USD"), "attributes": {}}
+    write_day(tmp_path, "search", [alibaba, aliexpress, walmart])
+    _, written = read_one_source(monkeypatch, tmp_path, "search", SEARCH_INSERTS)
+    rows = {r["marketplace"]: r for r in written["insert_marketplace_listings"]}
+    assert rows["alibaba"]["seller"] == "Ningbo Appliance Co."
+    assert rows["alibaba"]["facts"] == {"price_max": 582.0, "min_order": 2, "supplier_years": 7, "supplier_level": 4, "reorder_rate_pct": 31,
+                                        "response_hours": 3, "organic_rank": 1, "sponsored_page_rank": 2, "supplier_country": "CN",
+                                        "order_unit": "pieces", "verified_supplier": True, "tags": ["CE certified"]}
+    assert rows["aliexpress"]["facts"] == {"sold_count": 5321, "discount_pct": 40, "choice": True, "free_shipping": False, "ship_from": "US"}
+    assert rows["walmart"]["facts"] is None and rows["walmart"]["seller"] is None
+
+
+def meta_ad_rec(ad_id, keyword="Air Fryer", market="us", advertiser="Brand A"):
+    return {**rec("meta_ads", "social", "ad", ad_id, f"{market}:{keyword}", "Buy now, 50% off", ad_variants=6), "schema_version": 8,
+            "market": market, "published_at": "2026-10-20T07:00:00+00:00",
+            "attributes": {"advertiser": advertiser, "advertiser_page_id": "p1", "landing_domain": "brand-a.com", "platforms": ["facebook", "instagram"]}}
+
+
+def test_metas_top_ads_fill_their_table_without_the_ads_text(tmp_path, monkeypatch):
+    write_day(tmp_path, "meta_ads", [meta_rec("Air Fryer", 87), meta_ad_rec("901"), meta_ad_rec("902", advertiser=None), meta_ad_rec("903", market="in")])
+    names = ("insert_meta_ad_counts", "insert_meta_top_ads", "insert_raw_signals")
+    summary, written = read_one_source(monkeypatch, tmp_path, "meta_ads", names)
+    assert (summary["meta_ad_counts"], summary["meta_top_ads"], summary["skipped_rows"], summary["other_market"]) == (1, 1, 1, 1)
+    assert written["insert_meta_top_ads"] == [{
+        "captured_on": date(2026, 11, 2), "country": "US", "phrase": "air fryer", "ad_id": "901", "page_id": "p1", "page_name": "Brand A",
+        "started_on": date(2026, 10, 20), "platforms": ["facebook", "instagram"], "ad_variants": 6, "landing_domain": "brand-a.com"}]
+    _, written = read_one_source(monkeypatch, tmp_path, "meta_ads", names, off=["scrape_meta_ads"])
+    assert not any(written.values())
+
+
+def test_social_accounts_and_their_posts_fill_their_tables_on_both_servers(tmp_path, monkeypatch):
+    """An account's page is the same everywhere and the scraper reads it once, for the first market it was added to: both servers keep it.
+    Its posts are the brand's own, not mentions, so none is staged for trend clustering."""
+    account = {**rec("social_profiles", "social", "account", "tiktok:@nike", "tiktok:@nike", "Nike (@nike): Just Do It", followers=9490297, following=12,
+                     likes=70000000, post_count=1500), "schema_version": 10, "market": "us",
+               "attributes": {"platform": "tiktok", "handle": "@nike", "verified": True, "account_category": "Sports", "bio_link": "https://nike.com"}}
+    post = {**rec("social_profiles", "social", "post", "youtube:abc", "youtube:@nike", "New shoe", views=78000), "schema_version": 10, "market": "us",
+            "attributes": {"platform": "youtube", "handle": "@nike"}}
+    write_day(tmp_path, "social_profiles", [account, post])
+    names = ("insert_social_accounts", "insert_social_posts", "insert_raw_signals")
+    for market in ("US", "IN"):
+        summary, written = read_one_source(monkeypatch, tmp_path, "social_profiles", names, market=market)
+        assert (summary["social_accounts"], summary["social_posts"], summary["other_market"], written["insert_raw_signals"]) == (1, 1, 0, [])
+        assert written["insert_social_accounts"] == [{
+            "captured_on": date(2026, 11, 2), "account": "tiktok:@nike", "platform": "tiktok", "handle": "@nike", "title": "Nike (@nike): Just Do It",
+            "url": "https://x.test/tiktok:@nike", "followers": 9490297, "following": 12, "likes": 70000000, "post_count": 1500, "verified": True,
+            "category": "Sports", "bio_link": "https://nike.com", "image_url": None}]
+        assert written["insert_social_posts"] == [{
+            "captured_on": date(2026, 11, 2), "post_id": "youtube:abc", "account": "youtube:@nike", "title": "New shoe", "url": "https://x.test/youtube:abc",
+            "views": 78000, "posted_on": date(2026, 10, 30)}]
+    _, written = read_one_source(monkeypatch, tmp_path, "social_profiles", names, off=["scrape_social_profiles"])
+    assert not any(written.values())
+
+
+def test_social_profiles_is_read_by_default():
+    from app.config import Settings
+    assert "social_profiles" in Settings.model_fields["scrape_feed_sources"].default.split(",")
