@@ -3045,3 +3045,53 @@ export interface PriceDataSpend {
 export function getPriceDataSpend(token: string) {
   return request<PriceDataSpend>("/admin/jobs/price-data", { token });
 }
+
+// --- supplier offers and followed social accounts (apps/api/app/supplier_offers.py) ---
+
+export interface SupplierOffer {
+  site: string;
+  title: string;
+  url: string;
+  image_url: string | null;
+  supplier: string | null;
+  price: number;
+  price_max: number | null;
+  currency: string;
+  rating: number | null;
+  min_order: number | null;
+  order_unit: string | null;
+  sold_count: number | null;
+  supplier_years: number | null;
+  supplier_country: string | null;
+  reorder_rate_pct: number | null;
+  verified_supplier: boolean | null;
+  read_on: string;
+}
+
+export interface SupplierOffersOut {
+  tracked: number;
+  phrases: { phrase: string; offers: SupplierOffer[] }[];
+}
+
+export interface BrandAccount {
+  account: string;
+  platform: string;
+  handle: string;
+  title: string;
+  url: string;
+  image_url: string | null;
+  verified: boolean | null;
+  followers: number | null;
+  followers_gained: number | null;
+  gained_since: string | null;
+  read_on: string;
+  posts: { title: string; url: string; views: number | null; posted_on: string | null }[];
+}
+
+export function getSupplierOffers(token: string) {
+  return request<SupplierOffersOut>("/supplier-offers", { token });
+}
+
+export function getBrandAccounts(token: string) {
+  return request<BrandAccount[]>("/social-accounts", { token });
+}
