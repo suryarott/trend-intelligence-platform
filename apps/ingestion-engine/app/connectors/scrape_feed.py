@@ -366,6 +366,19 @@ async def load_store_day(manifest: dict, records: list[dict], new_at_on: bool) -
     return out
 
 
+def stale_sources(days: dict[str, str], enabled_sources: set[str]) -> list[str]:
+    """The sources with no readable complete day in the whole window ("<source>/<day>" -> status), which the admins are alerted about
+    (apps/api app/batch_alerts.py). It never finishes, or S3 refuses the read: without ListBucket the two look the same (_read).
+    A source switched off in Admin -> Sources is left out. A window under 3 days says nothing: the newest days are often unfinished."""
+    if settings.scrape_feed_lookback_days < 3:
+        return []
+    by_source: dict[str, list[str]] = {}
+    for key, status in days.items():
+        by_source.setdefault(key.split("/", 1)[0], []).append(status)
+    return [s for s, statuses in by_source.items()
+            if "ok" not in statuses and (staged_source(s) not in STAGED_SOURCES or staged_source(s) in enabled_sources)]
+
+
 async def collect(today: date, enabled_sources: set[str], stores_on: bool = True) -> dict:
     """Read the last `scrape_feed_lookback_days` days of every configured feed source, oldest first, and stage what is new.
     `enabled_sources`: the staged source names an admin has on (Admin -> Sources). `stores_on`: the Admin switch `firecrawl`
@@ -433,6 +446,7 @@ async def collect(today: date, enabled_sources: set[str], stores_on: bool = True
             summary["amazon_listings"] += await insert_amazon_snapshots(amazon_listings)
             summary["amazon_sponsored"] += await insert_amazon_sponsored(amazon_sponsored)
             summary["amazon_related"] += await insert_amazon_related(amazon_related)
+    summary["stale_sources"] = stale_sources(summary["days"], enabled_sources)
     return summary
 
 

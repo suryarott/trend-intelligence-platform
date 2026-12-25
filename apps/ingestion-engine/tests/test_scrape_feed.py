@@ -217,6 +217,19 @@ def test_a_search_record_from_before_v5_is_no_amazon_listing():
     assert sf.amazon_listing_row(old) is None and sf.amazon_sponsored_row(old) is None
 
 
+def test_a_source_with_no_readable_day_in_the_whole_window_is_named(feed, monkeypatch):
+    """`feed` has 2026-11-02 for most sources; pinterest_trends has it without _SUCCESS, meta_ads not at all."""
+    monkeypatch.setattr(settings, "scrape_feed_sources", "youtube_search,pinterest_trends,meta_ads,signals")
+    monkeypatch.setattr(settings, "scrape_feed_lookback_days", 3)
+    everything = set(sf.STAGED_SOURCES)
+    assert asyncio.run(sf.collect(date(2026, 11, 4), everything))["stale_sources"] == ["pinterest_trends", "meta_ads"]
+    # switched off in Admin -> Sources: its silence is on purpose
+    assert asyncio.run(sf.collect(date(2026, 11, 4), everything - {"scrape_meta_ads"}))["stale_sources"] == ["pinterest_trends"]
+    assert asyncio.run(sf.collect(date(2026, 11, 5), everything))["stale_sources"] == ["youtube_search", "pinterest_trends", "meta_ads", "signals"]
+    monkeypatch.setattr(settings, "scrape_feed_lookback_days", 1)  # today alone is normally unfinished: too short to tell
+    assert asyncio.run(sf.collect(date(2026, 11, 5), everything))["stale_sources"] == []
+
+
 def test_a_part_that_does_not_match_its_sha256_is_not_read(tmp_path, monkeypatch):
     write_day(tmp_path, "youtube_search", [rec("youtube_search", "social", "post", "v", "q", "t")], corrupt=True)
     monkeypatch.setattr(settings, "scrape_feed_dir", str(tmp_path))
