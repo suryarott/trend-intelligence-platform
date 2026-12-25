@@ -78,12 +78,18 @@ jobs:
       #    source and the advisories concern untrusted model files and special tokenizers. Moving to 5.x can change the
       #    embeddings every score depends on, so upgrade only after checking that the vectors stay identical.
       #  - pytest: a test tool that is never deployed.
+      # Accepted 2026-12-25 (owner):
+      #  - CVE-2026-145808, transformers: a flaw in its model server (`transformers serve`), which nothing here runs. Fixed in 5.25.0,
+      #    held back for the same reason as above.
+      #  - CVE-2026-137940, pillow (medium): a crash in ImageMath, which this code does not use. No fixed version exists yet:
+      #    remove this line and upgrade once one does.
       - name: Dependency vulnerabilities (Python)
         run: >-
           pip install pip-audit && pip-audit --skip-editable
           --ignore-vuln PYSEC-2025-217 --ignore-vuln PYSEC-2026-2288 --ignore-vuln PYSEC-2026-2289
           --ignore-vuln PYSEC-2026-2290 --ignore-vuln PYSEC-2026-3929 --ignore-vuln PYSEC-2026-4174
           --ignore-vuln PYSEC-2026-4164 --ignore-vuln PYSEC-2026-1845
+          --ignore-vuln CVE-2026-145808 --ignore-vuln CVE-2026-137940
       - name: Migrations from an empty database
         run: python -m alembic upgrade head
       - name: Newest migrations downgrade and re-apply cleanly
