@@ -20,7 +20,11 @@ decision 2026-11-02, the scraper's UPSCALE_PLAN.md D4):
   Best Sellers product pages (`amazon_products`, feed v7) -> bestseller_product_snapshots (Best Sellers Rank, bought past month,
                                                MRP, seller), one row per ASIN per day; app/category_charts.py reads them
   Meta ad counts (`meta_ads`, feed v6)     -> meta_ad_counts (active ads per keyword, country and day); read before the paid
-                                               brand search, which skips a phrase counted at 0 (app/tasks.py run_meta_ads)
+                                               brand search, which skips a phrase counted at 0 (app/tasks.py run_meta_ads);
+                                               the top ads of the first keywords (feed v8) -> meta_top_ads
+  AliExpress and Alibaba results (feed v9)  -> their supplier facts stay on the marketplace_listing_snapshots row (`facts`)
+  social accounts (`social_profiles`, v10)  -> social_account_snapshots and social_post_snapshots, on both servers: the page is the
+                                               same everywhere and is read once. Never raw signals: a brand's own posts are not mentions
   competitor store products (`stores`)      -> competitor_product_snapshots, "New at <store>" signals (source firecrawl_store),
                                                and each store's read outcome onto its collector_scrape_targets row (Admin -> Stores)
 
@@ -54,12 +58,20 @@ CHART_PAGE_TYPES = {"new-releases": "new_arrivals", "bestsellers": "bestseller"}
 # stores through Firecrawl itself (moved to the scraper 2026-11-06), so their history and Admin -> Sources row carry on.
 NEW_AT_SOURCE = "firecrawl_store"
 STAGED_SOURCES = ("scrape_generic_product", "scrape_amazon_charts", "scrape_youtube_search", "scrape_pinterest_trends",
-                  "scrape_search", "scrape_amazon_products", "scrape_meta_ads", "scrape_site_bestsellers", NEW_AT_SOURCE)
+                  "scrape_search", "scrape_amazon_products", "scrape_meta_ads", "scrape_site_bestsellers", "scrape_social_profiles",
+                  NEW_AT_SOURCE)
 STORES = "stores"
 SEARCH = "search"
 SITE_BESTSELLERS = "site_bestsellers"
 AMAZON_PRODUCTS = "amazon_products"
 META_ADS = "meta_ads"
+SOCIAL_PROFILES = "social_profiles"
+# What an AliExpress or Alibaba result says beyond the columns every site shares (feed v9), kept as the row's `facts`.
+SUPPLIER_FACTS = ("sold_count", "discount_pct", "price_max", "min_order", "supplier_years", "supplier_level", "reorder_rate_pct",
+                  "response_hours", "store_reviews", "region_views", "page_rank", "organic_rank", "sponsored_page_rank", "order_unit",
+                  "supplier_country", "ship_from", "delivery", "first_available", "special_offers", "tags", "verified_supplier", "choice",
+                  "free_shipping")
+SUPPLIER_SITES = ("aliexpress", "alibaba")
 SEARCH_BADGES = (("best_seller", "Best Seller"), ("amazon_choice", "Amazon's Choice"))  # never "Sponsored": ad_pressure.py reads that label
 # Flipkart's product id (FSN) in a result's link, `pid=`: the id its category pages (connectors/flipkart.py) and its sellers use
 FLIPKART_PID = re.compile(r"[?&]pid=([A-Z0-9]{16})(?:&|$)")
@@ -197,6 +209,14 @@ def flipkart_fsn(url: str) -> str | None:
     return match.group(1) if match else None
 
 
+def supplier_facts(rec: dict) -> dict | None:
+    """The supplier facts of an AliExpress or Alibaba result that it gave a value for; None for another site or a result with none."""
+    if not rec["entity_id"].startswith(SUPPLIER_SITES):
+        return None
+    given = {**rec["metrics"], **(rec.get("attributes") or {})}
+    return {k: given[k] for k in SUPPLIER_FACTS if given.get(k) not in (None, "", [])} or None
+
+
 def search_row(rec: dict) -> dict | None:
     """A `search` result (one product on one site's results for a keyword; the scraper's adapters/search.py to_record) as a
     marketplace_listing_snapshots row, or None without a price. entity_id is `<site>:<id>`; the marketplace is the site's name
@@ -217,8 +237,8 @@ def search_row(rec: dict) -> dict | None:
             "product_id": product_id, "title": rec["title_or_snippet"][:300], "brand": (a.get("brand") or "")[:120] or None,
             "price": m["price"], "mrp": m.get("list_price"),
             "currency": m["currency"], "rating": m.get("rating"), "rating_count": m.get("review_count"), "in_stock": m.get("in_stock"),
-            "badges": [label for key, label in SEARCH_BADGES if a.get(key)], "seller": None, "url": rec["url"],
-            "image_url": image_link(a.get("image_url")), "source": "scraper"}
+            "badges": [label for key, label in SEARCH_BADGES if a.get(key)], "seller": a.get("seller"),
+            "url": rec["url"], "image_url": image_link(a.get("image_url")), "source": "scraper", "facts": supplier_facts(rec)}
 
 
 def site_bestseller_row(rec: dict) -> dict | None:
@@ -292,6 +312,38 @@ def meta_ad_count_row(rec: dict) -> dict | None:
     if not isinstance(count, int) or isinstance(count, bool) or count < 0 or not phrase:
         return None
     return {"captured_on": date.fromisoformat(rec["observed_at"][:10]), "country": market_of(rec), "phrase": phrase, "ad_count": count}
+
+
+def _day(stamp: str | None) -> date | None:
+    return date.fromisoformat(stamp[:10]) if stamp else None
+
+
+def meta_top_ad_row(rec: dict) -> dict | None:
+    """A `meta_ads` record of one ad (feed v8 `ad`) as a meta_top_ads row, without its text (migration 0104's rule); None without an
+    advertiser or a phrase."""
+    a, phrase = rec.get("attributes") or {}, (rec["query"] or "").partition(":")[2].strip().lower()
+    if not a.get("advertiser") or not phrase:
+        return None
+    return {"captured_on": _day(rec["observed_at"]), "country": market_of(rec), "phrase": phrase, "ad_id": rec["entity_id"],
+            "page_id": a.get("advertiser_page_id"), "page_name": a["advertiser"], "started_on": _day(rec["published_at"]),
+            "platforms": a.get("platforms") or [], "ad_variants": rec["metrics"].get("ad_variants"), "landing_domain": a.get("landing_domain")}
+
+
+def social_account_row(rec: dict) -> dict:
+    """A `social_profiles` account (the scraper's adapters/social_profiles.py) as a social_account_snapshots row."""
+    m, a = rec["metrics"], rec.get("attributes") or {}
+    platform, _, handle = rec["entity_id"].partition(":")
+    return {"captured_on": _day(rec["observed_at"]), "account": rec["entity_id"], "platform": a.get("platform") or platform,
+            "handle": a.get("handle") or handle, "title": rec["title_or_snippet"][:300], "url": rec["url"],
+            **{k: m.get(k) for k in ("followers", "following", "likes", "post_count")}, "verified": a.get("verified"),
+            "category": a.get("account_category"), "bio_link": a.get("bio_link"), "image_url": image_link(a.get("image_url"))}
+
+
+def social_post_row(rec: dict) -> dict:
+    """One of an account's posts as a social_post_snapshots row; its `query` is the account it was read from."""
+    return {"captured_on": _day(rec["observed_at"]), "post_id": rec["entity_id"], "account": rec["query"],
+            "title": rec["title_or_snippet"][:300], "url": rec["url"], "views": rec["metrics"].get("views"),
+            "posted_on": _day(rec["published_at"])}
 
 
 def _money(value) -> Decimal | None:
@@ -390,11 +442,14 @@ async def collect(today: date, enabled_sources: set[str], stores_on: bool = True
         insert_bestseller_products,
         insert_marketplace_listings,
         insert_meta_ad_counts,
+        insert_meta_top_ads,
         insert_raw_signals,
+        insert_social_accounts,
+        insert_social_posts,
     )
 
     summary = {"days": {}, "staged": 0, "snapshots": 0, "amazon_listings": 0, "amazon_sponsored": 0, "amazon_related": 0, "bestseller_products": 0,
-               "meta_ad_counts": 0, "skipped_rows": 0, "other_market": 0, "stores": {}}
+               "meta_ad_counts": 0, "meta_top_ads": 0, "social_accounts": 0, "social_posts": 0, "skipped_rows": 0, "other_market": 0, "stores": {}}
     for source in [s.strip() for s in settings.scrape_feed_sources.split(",") if s.strip()]:
         if source == STORES and not stores_on:
             continue
@@ -405,6 +460,11 @@ async def collect(today: date, enabled_sources: set[str], stores_on: bool = True
             if status != "ok":
                 continue
             staged, snapshots, amazon_listings, amazon_sponsored, amazon_related = [], [], [], [], []
+            if source == SOCIAL_PROFILES:  # every account, whichever market it was added to: the page is read once for both
+                if staged_source(source) in enabled_sources:
+                    summary["social_accounts"] += await insert_social_accounts([social_account_row(r) for r in records if r["entity_type"] == "account"])
+                    summary["social_posts"] += await insert_social_posts([social_post_row(r) for r in records if r["entity_type"] == "post"])
+                continue
             mine = [r for r in records if market_of(r) == settings.market]  # the other market's server reads the rest
             summary["other_market"] += len(records) - len(mine)
             if source == STORES:
@@ -417,9 +477,11 @@ async def collect(today: date, enabled_sources: set[str], stores_on: bool = True
                     summary["bestseller_products"] += await insert_bestseller_products([r for r in rows if r])
                 continue
             if source == META_ADS:
-                rows = [meta_ad_count_row(r) for r in mine]
-                summary["skipped_rows"] += rows.count(None)
+                rows = [meta_ad_count_row(r) for r in mine if r["entity_type"] != "ad"]
+                ads = [meta_top_ad_row(r) for r in mine if r["entity_type"] == "ad"]
+                summary["skipped_rows"] += rows.count(None) + ads.count(None)
                 if staged_source(source) in enabled_sources:
+                    summary["meta_top_ads"] += await insert_meta_top_ads([r for r in ads if r])
                     summary["meta_ad_counts"] += await insert_meta_ad_counts([r for r in rows if r])
                 continue
             for rec in mine:

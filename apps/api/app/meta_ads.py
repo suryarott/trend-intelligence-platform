@@ -11,7 +11,10 @@ ads ordered by reach (about 30), so the counts describe the biggest advertisers,
 of matching ads when it gives one. Shown beside the upside score, never part of it (the same rule as app/ad_pressure.py).
 
   active_ads       the product scraper's free count of active ads for the phrase (meta_ad_counts, migration 0107), newest in the window.
-                   A phrase the scraper counted but the paid search has not read yet comes back with brands_searched False and no brands.
+                   A phrase the scraper counted but nothing has read ads for comes back with brands_searched False and no brands.
+
+A phrase the paid search has not read in the window gets its brands from the scraper's own top ads instead (meta_top_ads, migration 0121):
+the first 10 active ads Meta shows for it, free.
 """
 
 from __future__ import annotations
@@ -88,6 +91,16 @@ _NEWEST = text(
 ).bindparams(bindparam("phrases", type_=ARRAY(String)))
 
 
+# Per phrase (lower case): the scraper's top ads on its newest day in the country since `since`.
+_TOP_ADS = text(
+    """
+    SELECT a.phrase, a.captured_on, a.page_id, a.page_name, a.started_on FROM meta_top_ads a
+    WHERE a.country = :country AND a.phrase = ANY(:phrases) AND a.captured_on >= :since
+      AND a.captured_on = (SELECT max(n.captured_on) FROM meta_top_ads n WHERE n.country = a.country AND n.phrase = a.phrase)
+    """
+).bindparams(bindparam("phrases", type_=ARRAY(String)))
+
+
 # Per phrase (lower case, as the scraper searched it): its newest count of active ads in the country since `since`.
 _COUNTS = text(
     """
@@ -114,6 +127,7 @@ async def meta_ads(db, phrases: set[str], country: str, since: date) -> dict[str
     if not phrases:
         return {}
     found = await _searched(db, phrases, country, since)
+    found |= await _scraped(db, phrases - found.keys(), country, since)
     counts = {p: (day, n) for p, day, n in (await db.execute(_COUNTS, {"phrases": sorted({p.lower() for p in phrases}), "country": country,
                                                                        "since": since})).all()}
     out = {p: with_count(found.get(p), p, country, counts.get(p.lower())) for p in phrases}
@@ -129,3 +143,13 @@ async def _searched(db, phrases: set[str], country: str, since: date) -> dict[st
         if name is not None:
             ads[phrase].append((page_id, name, started))
     return {phrase: summarise(phrase, country, day, total, ads[phrase]) for phrase, (day, total) in searches.items()}
+
+
+async def _scraped(db, phrases: set[str], country: str, since: date) -> dict[str, MetaAds]:
+    """MetaAds from the scraper's top ads for each phrase it read ads for in `country` since `since`."""
+    ads: dict[str, list] = defaultdict(list)
+    days: dict[str, date] = {}
+    for phrase, day, page_id, name, started in (await db.execute(_TOP_ADS, {"phrases": sorted({p.lower() for p in phrases}), "country": country, "since": since})).all():
+        days[phrase] = day
+        ads[phrase].append((page_id, name, started))
+    return {p: summarise(p, country, days[p.lower()], None, ads[p.lower()]) for p in phrases if p.lower() in days}

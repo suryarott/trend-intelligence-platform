@@ -293,3 +293,32 @@ def test_the_listing_to_read_is_the_best_seller_of_the_newest_snapshot_and_a_phr
         _admin("DELETE FROM amazon_listing_snapshots WHERE phrase LIKE $1", f"% {tag}")
         _admin("DELETE FROM phrase_sentiment WHERE phrase LIKE $1", f"% {tag}")
         _admin("DELETE FROM amazon_review_samples WHERE phrase LIKE $1", f"% {tag}")
+
+
+def test_supplier_facts_top_ads_and_social_accounts_are_stored_once_per_day():
+    from datetime import date
+
+    tag, today = uuid.uuid4().hex[:8], date.today()
+    listing = {"marketplace": "alibaba", "country": "US", "captured_on": today, "page_type": "search", "query": tag, "city": "", "pincode": None,
+               "rank": 1, "product_id": tag, "title": "Air fryer", "brand": None, "price": 88, "mrp": None, "currency": "USD", "rating": None,
+               "rating_count": None, "in_stock": None, "badges": [], "seller": "Ningbo Appliance Co.", "url": "https://x.test", "image_url": None,
+               "source": "scraper", "facts": {"min_order": 2}}
+    ad = {"captured_on": today, "country": "US", "phrase": tag, "ad_id": "1", "page_id": "p1", "page_name": "Brand A", "started_on": today,
+          "platforms": ["facebook"], "ad_variants": 6, "landing_domain": "brand-a.com"}
+    account = {"captured_on": today, "account": f"tiktok:@{tag}", "platform": "tiktok", "handle": f"@{tag}", "title": "Nike", "url": "https://x.test",
+               "followers": 9_490_297, "following": 1, "likes": 3_000_000_000, "post_count": 5, "verified": True, "category": None, "bio_link": None,
+               "image_url": None}
+    post = {"captured_on": today, "post_id": f"youtube:{tag}", "account": f"youtube:@{tag}", "title": "New shoe", "url": "https://x.test",
+            "views": 5_000_000_000, "posted_on": today}
+    try:
+        for insert, row in ((db.insert_meta_top_ads, ad), (db.insert_social_accounts, account), (db.insert_social_posts, post)):
+            assert asyncio.run(insert([row])) == 1
+            assert asyncio.run(insert([row])) == 0  # a re-read of the day adds nothing
+        assert asyncio.run(db.insert_marketplace_listings([listing, {**listing, "product_id": f"{tag}-2", "facts": None}])) == 2
+        assert _admin_val("SELECT (facts->>'min_order')::int FROM marketplace_listing_snapshots WHERE product_id = $1", tag) == 2
+        assert _admin_val("SELECT facts IS NULL FROM marketplace_listing_snapshots WHERE product_id = $1", f"{tag}-2") is True  # not a JSON null
+    finally:
+        _admin("DELETE FROM marketplace_listing_snapshots WHERE query = $1", tag)
+        _admin("DELETE FROM meta_top_ads WHERE phrase = $1", tag)
+        _admin("DELETE FROM social_account_snapshots WHERE handle = $1", f"@{tag}")
+        _admin("DELETE FROM social_post_snapshots WHERE post_id = $1", f"youtube:{tag}")
