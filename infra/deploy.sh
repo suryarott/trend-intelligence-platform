@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy the latest main on the app server. Run ON the server, detached (a build takes minutes and an
+# Deploy the latest main on the app server, or go back to an earlier commit: deploy.sh [commit]. Run ON the server, detached (a build takes minutes and an
 # SSM command times out), see infra/DEPLOY.md for the one-line trigger from your own machine.
 #
 #   1. pull        fast-forward only, so a deploy can never create a merge on the server
@@ -11,8 +11,11 @@
 #                  30 GB disk fills in weeks (each deploy leaves ~1 GB; seen: 8 GB of unused images).
 #
 # Exits non-zero (and says so) on a failed migration, an unhealthy API or a restarting container. It never rolls back by
-# itself: a half-applied migration is not something to guess about. The previous commit is printed
-# so a code rollback is `git checkout <that commit>` and run this script again.
+# itself: a half-applied migration is not something to guess about. The previous commit is printed,
+# so a code rollback is `deploy.sh <that commit>`. It stays on the main branch, so the next plain run
+# goes forward to the newest main again. Going back past a migration is refused: the older code does not
+# know the database's version, so its migrate step would fail and leave the API down. Downgrade the
+# database first (infra/DEPLOY.md), then run it with MIGRATIONS_DOWNGRADED=1.
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/home/ec2-user/app}"
@@ -29,8 +32,26 @@ fi
 cd "$APP_DIR/infra"
 
 before="$(sudo -u ec2-user git -C "$APP_DIR" rev-parse --short HEAD)"
-echo "== pull (currently at $before)"
-sudo -u ec2-user git -C "$APP_DIR" pull --ff-only
+target="${1:-}"
+if [ -z "$target" ]; then
+  echo "== pull (currently at $before)"
+  sudo -u ec2-user git -C "$APP_DIR" pull --ff-only
+else
+  echo "== go back to $target (currently at $before)"
+  sudo -u ec2-user git -C "$APP_DIR" fetch origin
+  if ! sudo -u ec2-user git -C "$APP_DIR" merge-base --is-ancestor "$target" origin/main; then
+    echo "$target is not a commit on main. Nothing was changed."
+    exit 1
+  fi
+  newer="$(sudo -u ec2-user git -C "$APP_DIR" diff --name-only --diff-filter=A "$target" HEAD -- apps/api/migrations/versions)"
+  if [ -n "$newer" ] && [ "${MIGRATIONS_DOWNGRADED:-}" != "1" ]; then
+    echo "These migrations are newer than $target:"
+    echo "$newer"
+    echo "Downgrade the database first, then run this again with MIGRATIONS_DOWNGRADED=1. Nothing was changed."
+    exit 1
+  fi
+  sudo -u ec2-user git -C "$APP_DIR" checkout -q -B main "$target"
+fi
 after="$(sudo -u ec2-user git -C "$APP_DIR" rev-parse --short HEAD)"
 echo "now at $after"
 
