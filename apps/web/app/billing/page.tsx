@@ -48,6 +48,10 @@ function StatusNotice({ billing }: { billing: Billing }) {
     );
   }
   if (billing.plan === "pilot" && billing.trial_ends_at) {
+    // Past its end but not lapsed: this server cannot take payments yet, so the pilot carries on (apps/api/app/plans.py).
+    if (new Date(billing.trial_ends_at) <= new Date()) {
+      return <GlassCard className="p-4 text-sm text-white/70">Your pilot is still running. We&apos;ll contact you before anything changes.</GlassCard>;
+    }
     return <GlassCard className="p-4 text-sm text-white/70">Your pilot runs until {day(billing.trial_ends_at)}. Choose a plan before then to keep everything running.</GlassCard>;
   }
   return null;

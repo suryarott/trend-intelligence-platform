@@ -70,6 +70,26 @@ def test_the_summary_counts_runs_failures_and_the_cost_each_job_reports_and_leav
     assert "9 job runs, 2 failed, $0.05" in text and "Upload analyses: 2 run, $0.40" in text
 
 
+def test_the_summary_names_the_pilots_that_end_soon_and_those_already_past_their_end():
+    pilots = [("Acme <b>", NOW + timedelta(days=3)), ("Old Co", NOW - timedelta(days=2))]
+    text = rules.pilots_text(pilots, NOW)
+    assert "Acme <b> ends 2026-10-11" in text and "Old Co ended 2026-10-06" in text
+    page = rules.render_summary_email(rules.summarize([]), None, 0, pilots=text)
+    assert "Acme &lt;b&gt; ends 2026-10-11" in page
+    assert rules.pilots_text([], NOW) == "" and "Pilots" not in rules.render_summary_email(rules.summarize([]), None, 0)
+
+
+async def test_the_pilots_read_for_the_summary_end_within_a_week_and_are_not_paying(admin_conn, make_org):
+    names = {k: f"pilot-{k}-{uuid.uuid4().hex[:6]}" for k in ("soon", "ended", "later", "paying", "suspended")}
+    ids = {k: await make_org(n) for k, n in names.items()}
+    for key, days in (("soon", 3), ("ended", -2), ("later", 20), ("paying", 3), ("suspended", 3)):
+        await admin_conn.execute("UPDATE organizations SET trial_ends_at = now() + make_interval(days => $2) WHERE id = $1", ids[key], days)
+    await admin_conn.execute("UPDATE organizations SET plan = 'growth', billing_status = 'active' WHERE id = $1", ids["paying"])
+    await admin_conn.execute("UPDATE organizations SET status = 'suspended' WHERE id = $1", ids["suspended"])
+    found = {name for name, _ in await tasks._ending_pilots(datetime.now(timezone.utc))}
+    assert found & set(names.values()) == {names["soon"], names["ended"]}
+
+
 def test_emails_escape_what_the_jobs_say():
     out = rules.render_alerts_email([{"kind": "job_failed", "job_name": "a<b>", "message": "<script>alert(1)</script>", "count": 3}])
     assert "<script>" not in out and "&lt;script&gt;" in out and "(3 runs)" in out and "1 new batch job alert<" in out

@@ -25,13 +25,14 @@ from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.batch_alerts import classify_run, missed_message, overdue_jobs, render_alerts_email, render_summary_email, summarize, summary_text
+from app.batch_alerts import classify_run, missed_message, overdue_jobs, pilots_text, render_alerts_email, render_summary_email, summarize, summary_text
 from app.batch_schedule import SCHEDULE
 from app.config import settings
 from app.db import fresh_worker_session
 from app.email import EmailDeliveryError, EmailNotConfiguredError, app_url, send_email
 from app.jobs import track_job
-from app.models import AdminAlert, JobRun
+from app.models import AdminAlert, JobRun, Organization
+from app.org_status import SUSPENDED
 from app.worker import celery_app
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,7 @@ logger = logging.getLogger(__name__)
 WINDOW_HOURS = 24  # how far back runs are read each check; every alert key remembers what it has already counted
 HISTORY_DAYS = 7  # alerts this old still stop the same runs from being reported again
 EMAIL_RETRY_HOURS = 6
+PILOT_NOTICE_DAYS = 7  # the daily summary names a pilot from this many days before its end
 REMIND_HOURS = 24  # an open, unacknowledged alert is emailed again this long after its last email
 # An alert that has not happened again for this long, or twice its job's cadence if that is longer, closes by itself. Some never see
 # the "ok" run that closes the others: llm_daily_limit is not a job, a job taken off the schedule never runs, and a job switched off
@@ -88,6 +90,21 @@ async def _analysis_spend() -> dict | None:
     except Exception:  # noqa: BLE001 - the summary is still worth sending without it
         logger.exception("could not read the upload analyses' spend for the daily summary")
         return None
+
+
+async def _ending_pilots(now: datetime) -> list[tuple[str, datetime]]:
+    """(name, end) of each running pilot that ends within PILOT_NOTICE_DAYS or is already past its end. Empty when it cannot be read."""
+    try:
+        async with _platform_session() as db:
+            rows = await db.execute(
+                select(Organization.name, Organization.trial_ends_at).where(
+                    Organization.plan == "pilot", Organization.billing_status == "none", Organization.status.notin_((SUSPENDED, "platform")),
+                    Organization.trial_ends_at <= now + timedelta(days=PILOT_NOTICE_DAYS),
+                ).order_by(Organization.trial_ends_at))
+            return [(name, end) for name, end in rows]
+    except Exception:  # noqa: BLE001 - the summary is still worth sending without it
+        logger.exception("could not read the ending pilots for the daily summary")
+        return []
 
 
 async def _send(subject: str, html: str) -> bool:
@@ -238,7 +255,8 @@ async def _summary() -> dict:
         ) or 0
         summary = summarize([(r[0], r[1], r[2]) for r in runs])
         analyses = await _analysis_spend()
-        sent = await _send("[Nexsys] Batch jobs: the last 24 hours", render_summary_email(summary, analyses, open_count, app_url("/admin/monitoring")))
+        sent = await _send("[Nexsys] Batch jobs: the last 24 hours", render_summary_email(summary, analyses, open_count, app_url("/admin/monitoring"),
+                           pilots=pilots_text(await _ending_pilots(now), now)))
         db.add(AdminAlert(
             kind="daily_summary", alert_key=key, message=summary_text(summary, analyses), details={"summary": summary, "analyses": analyses, "open_alerts": open_count},
             first_seen_at=now, last_seen_at=now, acknowledged_at=now, emailed_at=now if sent else None,

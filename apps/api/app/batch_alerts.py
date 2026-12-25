@@ -96,6 +96,13 @@ def summary_text(summary: dict, analyses: dict | None = None) -> str:
     return text
 
 
+def pilots_text(pilots: list[tuple[str, datetime]], now: datetime) -> str:
+    """One sentence naming the pilots near or past their end: [(organisation, end)]."""
+    if not pilots:
+        return ""
+    return "Pilots: " + "; ".join(f"{name} {'ended' if end <= now else 'ends'} {end:%Y-%m-%d}" for name, end in pilots) + ". Change a plan or an end date in Admin, Clients."
+
+
 def _open_link(url: str | None) -> str:
     return f'<p><a href="{html.escape(url, quote=True)}">Open Admin &rarr; Monitoring</a></p>' if url else ""
 
@@ -113,7 +120,7 @@ def render_alerts_email(alerts: list[dict], monitoring_url: str | None = None) -
     )
 
 
-def render_summary_email(summary: dict, analyses: dict | None, open_alerts: int, monitoring_url: str | None = None) -> str:
+def render_summary_email(summary: dict, analyses: dict | None, open_alerts: int, monitoring_url: str | None = None, pilots: str = "") -> str:
     rows = "".join(
         f"<tr><td>{html.escape(name)}</td><td>{r['ok']}</td><td>{r['failed']}</td><td>${r['cost_usd']:.4f}</td></tr>"
         for name, r in summary["jobs"].items()
@@ -121,6 +128,7 @@ def render_summary_email(summary: dict, analyses: dict | None, open_alerts: int,
     return (
         "<h1>Batch jobs: the last 24 hours</h1>"
         f"<p>{html.escape(summary_text(summary, analyses))}</p>"
+        f"{f'<p>{html.escape(pilots)}</p>' if pilots else ''}"
         f"<p>{open_alerts} open alert{'s' if open_alerts != 1 else ''} in Admin &rarr; Monitoring.</p>"
         "<table border='1' cellpadding='4' cellspacing='0'><tr><th>Job</th><th>Ran ok</th><th>Failed</th><th>Paid</th></tr>"
         f"{rows}</table>"

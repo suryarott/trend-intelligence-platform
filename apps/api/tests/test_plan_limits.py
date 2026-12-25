@@ -10,6 +10,7 @@ import pytest
 
 from app import plans
 from app.auth.session import issue_app_token
+from app.config import settings
 from app.db import fresh_worker_session
 from app.org_status import active_organization_ids
 from app.plans import ACTIVE, GRACE, LAPSED, access_state, get_plan
@@ -32,6 +33,15 @@ def no_side_effects(monkeypatch):
 
     monkeypatch.setattr(products_router, "get_llm_client", lambda: _NoLLM())
     monkeypatch.setattr(client_graph.build_client_graph_task, "delay", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
+def payments_connected(monkeypatch):
+    """Clients can pay here, so a pilot does end; the tests of a server without payments undo it."""
+    monkeypatch.setattr(settings, "market", "US")
+    monkeypatch.setattr(settings, "billing_plan_prices", "growth=price_1")
+    monkeypatch.setattr(settings, "stripe_secret_key", "sk_unit")
+    monkeypatch.setattr(settings, "stripe_webhook_secret", "whsec_unit")
 
 
 def _tiny_pilot(monkeypatch, **limits):
@@ -64,6 +74,32 @@ def test_access_follows_the_subscription_and_the_pilot_end():
     assert access_state("enterprise", "none", yesterday, NOW) == ACTIVE  # granted by an admin, invoiced by hand
     with pytest.raises(ValueError):
         get_plan("platinum")
+
+
+@pytest.mark.parametrize("missing", ["billing_plan_prices", "stripe_secret_key", "stripe_webhook_secret"])
+def test_a_pilot_does_not_end_while_clients_have_no_way_to_pay(monkeypatch, missing):
+    monkeypatch.setattr(settings, missing, "")
+    yesterday = NOW - timedelta(days=1)
+    assert access_state("pilot", "none", yesterday, NOW) == ACTIVE
+    assert access_state("growth", "canceled", None, NOW) == LAPSED  # a real cancellation still counts
+
+
+def test_each_market_needs_its_own_providers_keys(monkeypatch):
+    monkeypatch.setattr(settings, "market", "IN")
+    assert not plans.payments_connected()  # Stripe's keys do not help India
+    for key in ("razorpay_key_id", "razorpay_key_secret", "razorpay_webhook_secret"):
+        monkeypatch.setattr(settings, key, "x")
+    assert plans.payments_connected()
+
+
+async def test_job_loops_keep_an_ended_pilot_while_clients_have_no_way_to_pay(make_org, admin_conn, monkeypatch):
+    monkeypatch.setattr(settings, "stripe_secret_key", "")
+    ended, canceled = await make_org(), await make_org()
+    await _lapse(admin_conn, ended)
+    await admin_conn.execute("UPDATE organizations SET plan = 'growth', billing_status = 'canceled' WHERE id = $1", canceled)
+    async with fresh_worker_session() as db:
+        active = set((await db.execute(active_organization_ids())).scalars().all())
+    assert ended in active and canceled not in active
 
 
 async def test_job_loops_skip_lapsed_organisations_and_agree_with_access_state(make_org, admin_conn):
