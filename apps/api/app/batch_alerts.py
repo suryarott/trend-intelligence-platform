@@ -6,6 +6,7 @@ A run of a job (a `job_runs` row, written by the API's track_job and by the two 
   failed, a reason    paid_skipped when the reason is about a budget, a switch or a missing key (the engines record "enabled but cannot run"
                       as a failed run with the reason as its error); otherwise job_failed with the text
   ok with a reason    paid_skipped (a task that returned skipped_disabled with a reason)
+  ok, stale_sources   job_failed: the scraper feed was read, but these sources have had no complete day for days
 A job that has not started at all for longer than its cadence allows (app/batch_schedule.py) is job_missed.
 
 The wording of the reasons the engines and tasks use is matched by SKIP_WORDS; a reason that does not match is reported as a failure, which
@@ -45,6 +46,9 @@ def classify_run(status: str, error: str | None, result: dict | None) -> tuple[s
         return "job_failed", text[:300] or "failed without a message"
     if status == "ok" and isinstance(result, dict) and result.get("skipped_disabled") and result.get("reason"):
         return "paid_skipped", str(result["reason"])[:300]
+    if status == "ok" and isinstance(result, dict) and result.get("stale_sources"):  # collect_scrape_feed (ingestion engine)
+        return "job_failed", (f"no complete day in the last 3 days from the product scraper for: {', '.join(result['stale_sources'])}. "
+                              "Check the scraper and the S3 read permission, or switch the source off in Admin, Sources.")[:300]
     return None
 
 

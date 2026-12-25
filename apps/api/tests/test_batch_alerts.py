@@ -41,6 +41,12 @@ def test_a_crash_is_a_failure_and_a_budget_or_switch_or_missing_key_is_a_skipped
     assert rules.classify_run("failed", "x" * 900, None)[1] == "x" * 300  # a message is an excerpt
 
 
+def test_a_feed_read_that_ran_but_found_sources_with_no_complete_day_is_a_failure():
+    kind, message = rules.classify_run("ok", None, {"staged": 4, "stale_sources": ["search", "meta_ads"]})
+    assert kind == "job_failed" and "search, meta_ads" in message and "Admin" in message
+    assert rules.classify_run("ok", None, {"staged": 4, "stale_sources": []}) is None  # so the alert closes by itself
+
+
 def test_a_scheduled_job_is_missed_only_after_its_cadence_and_only_if_it_has_run_before():
     last = {"detect_trends": NOW - timedelta(hours=1), "classify_news": NOW - timedelta(hours=4), "compute_lifecycle": NOW - timedelta(hours=30),
             "snapshot_forecasts": NOW - timedelta(days=7), "not_a_scheduled_job": NOW - timedelta(days=9)}
