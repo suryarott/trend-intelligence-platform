@@ -41,6 +41,12 @@ def test_a_crash_is_a_failure_and_a_budget_or_switch_or_missing_key_is_a_skipped
     assert rules.classify_run("failed", "x" * 900, None)[1] == "x" * 300  # a message is an excerpt
 
 
+def test_a_feed_read_that_ran_but_found_sources_with_no_complete_day_is_a_failure():
+    kind, message = rules.classify_run("ok", None, {"staged": 4, "stale_sources": ["search", "meta_ads"]})
+    assert kind == "job_failed" and "search, meta_ads" in message and "Admin" in message
+    assert rules.classify_run("ok", None, {"staged": 4, "stale_sources": []}) is None  # so the alert closes by itself
+
+
 def test_a_scheduled_job_is_missed_only_after_its_cadence_and_only_if_it_has_run_before():
     last = {"detect_trends": NOW - timedelta(hours=1), "classify_news": NOW - timedelta(hours=4), "compute_lifecycle": NOW - timedelta(hours=30),
             "snapshot_forecasts": NOW - timedelta(days=7), "not_a_scheduled_job": NOW - timedelta(days=9)}
@@ -68,6 +74,26 @@ def test_the_summary_counts_runs_failures_and_the_cost_each_job_reports_and_leav
     assert summary["runs"] == 9 and summary["failed"] == 2 and summary["cost_usd"] == 0.05
     text = rules.summary_text(summary, {"runs": 2, "spent_usd": 0.4})
     assert "9 job runs, 2 failed, $0.05" in text and "Upload analyses: 2 run, $0.40" in text
+
+
+def test_the_summary_names_the_pilots_that_end_soon_and_those_already_past_their_end():
+    pilots = [("Acme <b>", NOW + timedelta(days=3)), ("Old Co", NOW - timedelta(days=2))]
+    text = rules.pilots_text(pilots, NOW)
+    assert "Acme <b> ends 2026-10-11" in text and "Old Co ended 2026-10-06" in text
+    page = rules.render_summary_email(rules.summarize([]), None, 0, pilots=text)
+    assert "Acme &lt;b&gt; ends 2026-10-11" in page
+    assert rules.pilots_text([], NOW) == "" and "Pilots" not in rules.render_summary_email(rules.summarize([]), None, 0)
+
+
+async def test_the_pilots_read_for_the_summary_end_within_a_week_and_are_not_paying(admin_conn, make_org):
+    names = {k: f"pilot-{k}-{uuid.uuid4().hex[:6]}" for k in ("soon", "ended", "later", "paying", "suspended")}
+    ids = {k: await make_org(n) for k, n in names.items()}
+    for key, days in (("soon", 3), ("ended", -2), ("later", 20), ("paying", 3), ("suspended", 3)):
+        await admin_conn.execute("UPDATE organizations SET trial_ends_at = now() + make_interval(days => $2) WHERE id = $1", ids[key], days)
+    await admin_conn.execute("UPDATE organizations SET plan = 'growth', billing_status = 'active' WHERE id = $1", ids["paying"])
+    await admin_conn.execute("UPDATE organizations SET status = 'suspended' WHERE id = $1", ids["suspended"])
+    found = {name for name, _ in await tasks._ending_pilots(datetime.now(timezone.utc))}
+    assert found & set(names.values()) == {names["soon"], names["ended"]}
 
 
 def test_emails_escape_what_the_jobs_say():

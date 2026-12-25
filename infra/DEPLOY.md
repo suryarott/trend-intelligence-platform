@@ -50,9 +50,13 @@ shorter run leaves the end of the previous deploy's log below its own and `tail`
   Celery worker while the API stayed healthy);
 - old images are removed (`docker image prune`) and the build cache is capped at 3 GB (`docker buildx prune --keep-storage 3gb`); a full rebuild adds about 2.3 GB of cache, so an age-based rule filled the disk.
 
-It never rolls back by itself. To go back: `git checkout <previous commit>` on the server (the script
-prints it) and run the script again. A migration that already ran is not undone automatically: use
-`alembic downgrade` deliberately, after reading what that migration does.
+It never rolls back by itself. To go back, run it with the previous commit (the script prints it): the command above with
+`bash /home/ec2-user/app/infra/deploy.sh <previous commit>`. The next deploy goes forward to the newest `main` again, so revert
+the bad change on `main` before anything else is merged.
+
+If a migration was added since that commit, the script refuses and lists it. A migration that already ran is not undone
+automatically: read what it does, run `alembic downgrade` deliberately in each market's API container while the newer code is
+still there, then run the script again with `MIGRATIONS_DOWNGRADED=1`.
 
 ## Settings that need a container recreate
 

@@ -6,6 +6,7 @@ A run of a job (a `job_runs` row, written by the API's track_job and by the two 
   failed, a reason    paid_skipped when the reason is about a budget, a switch or a missing key (the engines record "enabled but cannot run"
                       as a failed run with the reason as its error); otherwise job_failed with the text
   ok with a reason    paid_skipped (a task that returned skipped_disabled with a reason)
+  ok, stale_sources   job_failed: the scraper feed was read, but these sources have had no complete day for days
 A job that has not started at all for longer than its cadence allows (app/batch_schedule.py) is job_missed.
 
 The wording of the reasons the engines and tasks use is matched by SKIP_WORDS; a reason that does not match is reported as a failure, which
@@ -45,6 +46,9 @@ def classify_run(status: str, error: str | None, result: dict | None) -> tuple[s
         return "job_failed", text[:300] or "failed without a message"
     if status == "ok" and isinstance(result, dict) and result.get("skipped_disabled") and result.get("reason"):
         return "paid_skipped", str(result["reason"])[:300]
+    if status == "ok" and isinstance(result, dict) and result.get("stale_sources"):  # collect_scrape_feed (ingestion engine)
+        return "job_failed", (f"no complete day in the last 3 days from the product scraper for: {', '.join(result['stale_sources'])}. "
+                              "Check the scraper and the S3 read permission, or switch the source off in Admin, Sources.")[:300]
     return None
 
 
@@ -96,6 +100,13 @@ def summary_text(summary: dict, analyses: dict | None = None) -> str:
     return text
 
 
+def pilots_text(pilots: list[tuple[str, datetime]], now: datetime) -> str:
+    """One sentence naming the pilots near or past their end: [(organisation, end)]."""
+    if not pilots:
+        return ""
+    return "Pilots: " + "; ".join(f"{name} {'ended' if end <= now else 'ends'} {end:%Y-%m-%d}" for name, end in pilots) + ". Change a plan or an end date in Admin, Clients."
+
+
 def _open_link(url: str | None) -> str:
     return f'<p><a href="{html.escape(url, quote=True)}">Open Admin &rarr; Monitoring</a></p>' if url else ""
 
@@ -113,7 +124,7 @@ def render_alerts_email(alerts: list[dict], monitoring_url: str | None = None) -
     )
 
 
-def render_summary_email(summary: dict, analyses: dict | None, open_alerts: int, monitoring_url: str | None = None) -> str:
+def render_summary_email(summary: dict, analyses: dict | None, open_alerts: int, monitoring_url: str | None = None, pilots: str = "") -> str:
     rows = "".join(
         f"<tr><td>{html.escape(name)}</td><td>{r['ok']}</td><td>{r['failed']}</td><td>${r['cost_usd']:.4f}</td></tr>"
         for name, r in summary["jobs"].items()
@@ -121,6 +132,7 @@ def render_summary_email(summary: dict, analyses: dict | None, open_alerts: int,
     return (
         "<h1>Batch jobs: the last 24 hours</h1>"
         f"<p>{html.escape(summary_text(summary, analyses))}</p>"
+        f"{f'<p>{html.escape(pilots)}</p>' if pilots else ''}"
         f"<p>{open_alerts} open alert{'s' if open_alerts != 1 else ''} in Admin &rarr; Monitoring.</p>"
         "<table border='1' cellpadding='4' cellspacing='0'><tr><th>Job</th><th>Ran ok</th><th>Failed</th><th>Paid</th></tr>"
         f"{rows}</table>"

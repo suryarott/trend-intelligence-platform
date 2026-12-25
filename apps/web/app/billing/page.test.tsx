@@ -25,7 +25,7 @@ const plans = [
 ];
 const billing = (over: Partial<Billing> = {}): Billing => ({
   plan: "pilot", plan_name: "Pilot", billing_status: "none", access: "active", provider: "stripe",
-  trial_ends_at: "2026-12-22T00:00:00Z", current_period_end: null, can_manage: false,
+  trial_ends_at: "2999-12-22T00:00:00Z", current_period_end: null, can_manage: false,
   products: { used: 14, limit: 15 }, price_tracked: { used: 3, limit: 15 }, users: { used: 2, limit: 5 }, plans, ...over,
 });
 
@@ -38,6 +38,13 @@ describe("the billing page", () => {
     expect(screen.getByRole("meter", { name: "Products tracked" }).getAttribute("aria-valuenow")).toBe("14");
     expect(screen.getByText(/Your pilot runs until/)).toBeTruthy();
     expect(screen.getByText("Contact us to subscribe")).toBeTruthy(); // Scale has no price on this server
+  });
+
+  it("does not tell a pilot past its end to choose a plan by a date gone by", async () => {
+    vi.mocked(getBilling).mockResolvedValue(billing({ trial_ends_at: "2020-01-01T00:00:00Z" }));
+    render(<BillingPage />);
+    expect(await screen.findByText(/Your pilot is still running/)).toBeTruthy();
+    expect(screen.queryByText(/before then/)).toBeNull();
   });
 
   it("starts a checkout for the chosen plan and shows the API's refusal", async () => {

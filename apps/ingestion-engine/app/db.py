@@ -197,6 +197,7 @@ marketplace_listing_snapshots = Table(
     Column("url", Text, nullable=False),
     Column("image_url", Text),
     Column("source", String, nullable=False),
+    Column("facts", JSONB(none_as_null=True)),  # migration 0121: AliExpress and Alibaba supplier facts
 )
 MARKETPLACE_KEY = ["marketplace", "country", "captured_on", "page_type", "query", "city", "product_id"]
 
@@ -281,6 +282,50 @@ meta_ad_counts = Table(
     Column("phrase", String, primary_key=True),
     Column("ad_count", Integer, nullable=False),
     Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
+)
+# SELECT, INSERT (migration 0121) — the scraper's top ads per keyword and its public social accounts and their posts (scrape_feed.py).
+meta_top_ads = Table(
+    "meta_top_ads",
+    metadata,
+    Column("captured_on", Date, primary_key=True),
+    Column("country", String(2), primary_key=True),
+    Column("phrase", String, primary_key=True),
+    Column("ad_id", String(64), primary_key=True),
+    Column("page_id", String(64)),
+    Column("page_name", String(200), nullable=False),
+    Column("started_on", Date),
+    Column("platforms", ARRAY(String), nullable=False),
+    Column("ad_variants", Integer),
+    Column("landing_domain", String(255)),
+)
+social_account_snapshots = Table(
+    "social_account_snapshots",
+    metadata,
+    Column("captured_on", Date, primary_key=True),
+    Column("account", String(200), primary_key=True),
+    Column("platform", String(40), nullable=False),
+    Column("handle", String(120), nullable=False),
+    Column("title", String(300), nullable=False),
+    Column("url", Text, nullable=False),
+    Column("followers", BigInteger),
+    Column("following", BigInteger),
+    Column("likes", BigInteger),
+    Column("post_count", BigInteger),
+    Column("verified", Boolean),
+    Column("category", String(120)),
+    Column("bio_link", Text),
+    Column("image_url", Text),
+)
+social_post_snapshots = Table(
+    "social_post_snapshots",
+    metadata,
+    Column("captured_on", Date, primary_key=True),
+    Column("post_id", String(200), primary_key=True),
+    Column("account", String(200), nullable=False),
+    Column("title", String(300), nullable=False),
+    Column("url", Text, nullable=False),
+    Column("views", BigInteger),
+    Column("posted_on", Date),
 )
 # INSERT-only (migration 0104) — the active ads of each Meta Ad Library search: advertiser and start day, never the ad's text or media.
 meta_ad_snapshots = Table(
@@ -617,6 +662,21 @@ async def insert_meta_ads(rows: list[dict]) -> int:
 async def insert_meta_ad_counts(rows: list[dict]) -> int:
     """rows from connectors/scrape_feed.meta_ad_count_row. Idempotent per (day, country, phrase)."""
     return await _insert_snapshot_rows(meta_ad_counts, rows, ["captured_on", "country", "phrase"])
+
+
+async def insert_meta_top_ads(rows: list[dict]) -> int:
+    """rows from connectors/scrape_feed.meta_top_ad_row. Idempotent per (day, country, phrase, ad)."""
+    return await _insert_snapshot_rows(meta_top_ads, rows, ["captured_on", "country", "phrase", "ad_id"])
+
+
+async def insert_social_accounts(rows: list[dict]) -> int:
+    """rows from connectors/scrape_feed.social_account_row. Idempotent per (day, account)."""
+    return await _insert_snapshot_rows(social_account_snapshots, rows, ["captured_on", "account"])
+
+
+async def insert_social_posts(rows: list[dict]) -> int:
+    """rows from connectors/scrape_feed.social_post_row. Idempotent per (day, post)."""
+    return await _insert_snapshot_rows(social_post_snapshots, rows, ["captured_on", "post_id"])
 
 
 async def phrases_without_meta_ads(phrases: list[str], country: str, since: date) -> set[str]:

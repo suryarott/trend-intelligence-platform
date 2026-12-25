@@ -8,7 +8,8 @@ Access (pure, tested in tests/test_plans.py):
   - active: a paid subscription, a running pilot, or a plan an admin granted without a subscription (invoiced by hand);
   - grace:  a payment failed and the provider is retrying the card; everything keeps working;
   - lapsed: the subscription was canceled, or a pilot passed its end date. The client can still sign in (to pay), but background
-            jobs skip the organisation (app/org_status.py::active_organization_ids) and nothing can be added.
+            jobs skip the organisation (app/org_status.py::active_organization_ids) and nothing can be added. A pilot does not lapse
+            on a server where clients cannot pay yet (payments_connected): they would be cut off with no way back.
 Suspend (Admin -> Organizations) stays a separate, manual switch that also refuses sign-in.
 """
 
@@ -17,8 +18,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, false, func, or_
 
+from app.config import settings
 from app.models import Organization
 
 
@@ -54,13 +56,22 @@ def get_plan(key: str) -> Plan:
     return plan
 
 
+def payments_connected() -> bool:
+    """True when this server's market can take a payment and hear about it: plan prices, the provider's keys and its webhook secret."""
+    keys = {
+        "US": (settings.stripe_secret_key, settings.stripe_webhook_secret),
+        "IN": (settings.razorpay_key_id, settings.razorpay_key_secret, settings.razorpay_webhook_secret),
+    }.get(settings.market, ("",))
+    return bool(settings.billing_plan_prices.strip()) and all(keys)
+
+
 def access_state(plan: str, billing_status: str, trial_ends_at: datetime | None, now: datetime) -> str:
     """active, grace or lapsed for an organisation's billing columns (see module docstring)."""
     if billing_status == "canceled":
         return LAPSED
     if billing_status == "past_due":
         return GRACE
-    if billing_status == "none" and plan == "pilot" and trial_ends_at is not None and trial_ends_at <= now:
+    if billing_status == "none" and plan == "pilot" and trial_ends_at is not None and trial_ends_at <= now and payments_connected():
         return LAPSED
     return ACTIVE
 
@@ -74,5 +85,5 @@ def lapsed_clause():
             Organization.plan == "pilot",
             Organization.trial_ends_at.is_not(None),
             Organization.trial_ends_at <= func.now(),
-        ),
+        ) if payments_connected() else false(),
     )
