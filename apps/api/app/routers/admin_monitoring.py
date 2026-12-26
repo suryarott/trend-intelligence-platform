@@ -40,7 +40,7 @@ from app.tasks.detection import (
     classify_trends_task,
     dedup_trends_task,
     detect_trends_task,
-    ingest_seed_signals_task,
+    ingest_signals_task,
 )
 from app.tasks.lifecycle import compute_lifecycle_task
 from app.tasks.mapping import map_products_to_trends_task
@@ -55,7 +55,7 @@ _ADMIN_ROLES = ("super_admin", "platform_admin")
 # One entrypoint per job_name track_job() actually records — see each
 # task module's @track_job(...) call for the canonical list.
 _RETRY_DISPATCH = {
-    "ingest_signals": ingest_seed_signals_task,
+    "ingest_signals": ingest_signals_task,
     "detect_trends": detect_trends_task,
     "classify_trends": classify_trends_task,
     "dedup_trends": dedup_trends_task,

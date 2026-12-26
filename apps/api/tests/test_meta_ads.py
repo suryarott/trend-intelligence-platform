@@ -130,26 +130,3 @@ async def test_market_discovery_categories_show_the_brands_advertising_them(admi
         assert (ads["country"], ads["advertisers"], ads["ads"], [b["name"] for b in ads["top"]]) == ("IN", 2, 3, ["Brand A", "Brand B"])
     finally:
         await clean(admin_conn, [phrase])
-
-
-async def test_the_scrapers_top_ads_name_the_brands_until_the_paid_search_has_read_the_phrase(admin_conn):
-    phrase, today = f"zzmeta Fryer {uuid.uuid4().hex[:6]}", await admin_conn.fetchval("SELECT current_date")
-    for day, country, ad, brand in ((1, "US", "1", "Brand A"), (1, "US", "2", "Brand A"), (1, "US", "3", "Brand B"), (3, "US", "4", "Old Brand"),
-                                    (1, "IN", "5", "Other Market")):
-        await admin_conn.execute("INSERT INTO meta_top_ads (captured_on, country, phrase, ad_id, page_id, page_name, started_on) "
-                                 "VALUES (current_date - $1::int, $2, $3, $4, $5, $5, current_date - 40)", day, country, phrase.lower(), ad, brand)
-    await admin_conn.execute("INSERT INTO meta_ad_counts (captured_on, country, phrase, ad_count) VALUES (current_date, 'US', $1, 87)", phrase.lower())
-
-    async def read():
-        async with fresh_worker_session() as db:
-            return (await meta_ads.meta_ads(db, {phrase}, "US", today - timedelta(days=14)))[phrase]
-    try:
-        ads = await read()
-        assert (ads.phrase, ads.brands_searched, ads.ads, ads.active_ads, ads.captured_on) == (phrase, True, 3, 87, today - timedelta(days=1))
-        assert [(b.name, b.ads) for b in ads.top] == [("Brand A", 2), ("Brand B", 1)]
-        await add_search(admin_conn, phrase, "US", 2, ["Paid Brand"])
-        assert [b.name for b in (await read()).top] == ["Paid Brand"]
-    finally:
-        await clean(admin_conn, [phrase])
-        await admin_conn.execute("DELETE FROM meta_top_ads WHERE phrase = $1", phrase.lower())
-        await admin_conn.execute("DELETE FROM meta_ad_counts WHERE phrase = $1", phrase.lower())

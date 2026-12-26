@@ -7,7 +7,7 @@ vocabulary) and hands the raw signals to the exact same app/ingestion/
 common.py::ingest_raw_signals() every other source already goes through
 — a staged row from google_trends/
 dataforseo_keywords/apify_* gets identical spam/language/dedup/embed
-treatment to seed_list's, regardless of which service produced it.
+treatment, regardless of which source produced it.
 
 NOTE — the web scraper and its staged_products output were removed 2026-10-08: nothing ever consumed those rows. The staged_products
 table is left in place (data kept), unread.

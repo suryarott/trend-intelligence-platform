@@ -1,6 +1,5 @@
 """Apify-backed social platform adapters — **Tier 2, vendor-mediated
-scraping** for Reddit, Instagram, TikTok, X, Facebook, YouTube, Pinterest,
-Threads and Snapchat, via public Apify Store Actors (start a run, poll
+scraping** for Instagram, TikTok and YouTube, via public Apify Store Actors (start a run, poll
 until it finishes, then read its dataset — see _run_actor for why not
 Apify's one-call `run-sync-get-dataset-items`).
 
@@ -33,10 +32,9 @@ misleading 0.
 
 Facebook and Snapchat were removed 2026-10-03: neither can do keyword/
 trend discovery logged-out (public page URLs / usernames only), so they
-produced brand monitoring at best. Recoverable from git history.
-
-Replaces apify_reddit.py (2026-09-26, same day) — Reddit folded in as
-one platform among many; its SOURCE_NAME (`apify_reddit`) is unchanged.
+produced brand monitoring at best. Reddit, X, Pinterest and Threads posts were
+removed 2026-12-25: no server had collected them since October. Recoverable
+from git history.
 """
 
 from __future__ import annotations
@@ -54,7 +52,7 @@ import httpx
 
 from app.config import MARKET, settings
 from app.db import enabled_in_admin
-from app.query_sets import QUERY_SET_VERSION, active_subreddits, client_keywords, social_hashtags, social_keywords
+from app.query_sets import QUERY_SET_VERSION, client_keywords, social_hashtags, social_keywords
 from app.quota import try_reserve
 
 API_BASE = "https://api.apify.com/v2"
@@ -196,30 +194,9 @@ class Platform:
     source: str
     actor_id: str
     seeds: Callable[[], list[str]]
-    # (seeds, item cap) -> one Actor input per run. Most platforms take
-    # every seed in one run; Threads' Actor takes a single query per run.
+    # (seeds, item cap) -> one Actor input per run.
     build_runs: Callable[[list[str], int], list[dict]]
     parse: Callable[[dict], Parsed]
-    # Some Actors refuse or bill a minimum per run (X: 50 tweets).
-    min_items: int = 1
-    # Cap on queries per pull, for Actors that bill per query as well as
-    # per item (X). None = as many as the item cap allows.
-    max_queries: int | None = None
-    # False for a platform that is searched by something other than the clients' products (Reddit: fixed subreddits).
-    client_linked: bool = True
-
-
-def _parse_reddit(item: dict) -> Parsed:
-    if item.get("dataType") != "post" or not item.get("id") or not item.get("title"):
-        return None
-    community = item.get("communityName") or "r/unknown"  # already "r/<name>"-shaped
-    return Item(
-        item["id"], f"{community}: {_snippet(item['title'])}",
-        _engagement(item.get("upVotes"), item.get("numberOfComments")),
-        url=item.get("url"), published_at=_ts(item.get("createdAt")),
-        query=community.removeprefix("r/") if item.get("communityName") else None,
-        metrics=_metrics(upvotes=item.get("upVotes"), comments=item.get("numberOfComments")),
-    )
 
 
 def _parse_instagram(item: dict) -> Parsed:
@@ -251,18 +228,6 @@ def _parse_tiktok(item: dict) -> Parsed:
     )
 
 
-def _parse_x(item: dict) -> Parsed:
-    if not item.get("id") or not item.get("text"):
-        return None
-    engagement = _engagement(item.get("likeCount"), item.get("retweetCount"), item.get("replyCount"))
-    return Item(
-        item["id"], f"X post: {_snippet(item['text'])}", engagement,
-        url=item.get("url"), published_at=_ts(item.get("createdAt")),
-        metrics=_metrics(likes=item.get("likeCount"), reposts=item.get("retweetCount"), replies=item.get("replyCount"),
-                         quotes=item.get("quoteCount"), views=item.get("viewCount"), bookmarks=item.get("bookmarkCount")),
-    )
-
-
 def _parse_youtube(item: dict) -> Parsed:
     if not item.get("id") or not item.get("title"):
         return None
@@ -273,29 +238,6 @@ def _parse_youtube(item: dict) -> Parsed:
         url=item.get("url"), published_at=_ts(item.get("date")), query=item.get("input"),
         metrics=_metrics(views=item.get("viewCount"), likes=item.get("likes"), comments=item.get("commentsCount"),
                          followers=item.get("numberOfSubscribers")),  # the channel's audience, to see reach beyond it
-    )
-
-
-def _parse_pinterest(item: dict) -> Parsed:
-    text = item.get("title") or item.get("description")
-    if not item.get("id") or not text:
-        return None
-    return Item(
-        item["id"], f"Pinterest pin: {_snippet(text)}", _engagement(item.get("repin_count")),
-        url=item.get("pin_url"), published_at=_ts(item.get("created_at")),
-        metrics=_metrics(repins=item.get("repin_count")),
-    )
-
-
-def _parse_threads(item: dict) -> Parsed:
-    if not item.get("post_id") or not item.get("text"):
-        return None
-    engagement = _engagement(item.get("like_count"), item.get("reply_count"), item.get("repost_count"))
-    return Item(
-        item["post_id"], f"Threads post: {_snippet(item['text'])}", engagement,
-        url=item.get("url"), published_at=_ts(item.get("posted_at")),
-        metrics=_metrics(likes=item.get("like_count"), replies=item.get("reply_count"),
-                         reposts=item.get("repost_count"), quotes=item.get("quote_count")),
     )
 
 
@@ -323,33 +265,6 @@ PLATFORMS: dict[str, Platform] = {
     p.key: p
     for p in (
         Platform(
-            key="reddit",
-            source="apify_reddit",
-            actor_id="trudax/reddit-scraper-lite",
-            seeds=active_subreddits,
-            client_linked=False,
-            # Field names from the Actor's own input schema (read live).
-            # `sort` only applies to its search mode, so "hot" goes in the
-            # URL instead. includeMediaLinks is what adds upVotes/
-            # numberOfComments; the skip* flags stop paid items being
-            # spent on community/comment/user records; NSFW off since
-            # this feeds client-facing trends.
-            build_runs=lambda seeds, cap: [
-                {
-                    "startUrls": [{"url": f"https://www.reddit.com/r/{name}/hot/"} for name in seeds],
-                    "maxItems": cap,
-                    "maxPostCount": _per_seed(cap, seeds),
-                    "skipComments": True,
-                    "skipCommunity": True,
-                    "skipUserPosts": True,
-                    "includeMediaLinks": True,
-                    "includeNSFW": False,
-                    "proxy": {"useApifyProxy": True},
-                }
-            ],
-            parse=_parse_reddit,
-        ),
-        Platform(
             key="instagram",
             source="apify_instagram",
             actor_id="apify/instagram-hashtag-scraper",
@@ -366,43 +281,12 @@ PLATFORMS: dict[str, Platform] = {
             parse=_parse_tiktok,
         ),
         Platform(
-            key="x",
-            source="apify_x",
-            actor_id="apidojo/tweet-scraper",
-            seeds=social_keywords,
-            build_runs=lambda seeds, cap: [{"searchTerms": seeds, "maxItems": cap, "sort": "Top", "tweetLanguage": "en"}],
-            parse=_parse_x,
-            min_items=50,
-            max_queries=5,
-        ),
-        Platform(
             key="youtube",
             source="apify_youtube",
             actor_id="streamers/youtube-scraper",
             seeds=social_keywords,
             build_runs=_youtube_runs,
             parse=_parse_youtube,
-        ),
-        Platform(
-            key="pinterest",
-            source="apify_pinterest",
-            actor_id="bovi/pinterest-scraper",
-            seeds=social_keywords,
-            # maxItems is per keyword, not total (live run: 58 items
-            # against a cap of 10) — split the cap like every other Actor.
-            build_runs=lambda seeds, cap: [{"keywords": seeds, "maxItems": _per_seed(cap, seeds)}],
-            parse=_parse_pinterest,
-        ),
-        Platform(
-            key="threads",
-            source="apify_threads",
-            actor_id="themineworks/threads-scraper",
-            seeds=social_keywords,
-            build_runs=lambda seeds, cap: [
-                {"mode": "search", "searchQuery": query, "maxPosts": _per_seed(cap, seeds), "resultType": "top"}
-                for query in seeds
-            ],
-            parse=_parse_threads,
         ),
     )
 }
@@ -524,8 +408,6 @@ class ApifySocialConnector:
         if unknown:
             raise RuntimeError(f"Unknown apify_platforms {unknown} — valid: {sorted(PLATFORMS)}")
         self.platforms = [PLATFORMS[key] for key in keys]
-        if settings.apify_client_keywords_only:
-            self.platforms = [p for p in self.platforms if p.client_linked]
         if not MARKET.tiktok:
             self.platforms = [p for p in self.platforms if p.key != "tiktok"]
         self.monthly_usage_usd: float | None = None
@@ -648,7 +530,7 @@ class ApifySocialConnector:
                     stopped = True
                     return None
                 single = dataclasses.replace(platform, seeds=lambda: [keyword])
-                outcome = await self._fetch_platform(client, inner, single, cap=max(items_per_keyword, platform.min_items))
+                outcome = await self._fetch_platform(client, inner, single, cap=items_per_keyword)
                 spent += outcome.cost_usd
                 return outcome
 
@@ -685,12 +567,12 @@ class ApifySocialConnector:
         if not seeds:
             return PlatformResult([], ["no seeds configured"])
 
-        cap = cap or max(settings.apify_max_items_per_platform, platform.min_items)
+        cap = cap or settings.apify_max_items_per_platform
         own = {k.lower() for k in client_keywords()}
         pinned = 0
         while pinned < len(seeds) and seeds[pinned].lower() in own:  # the clients' keywords lead the list
             pinned += 1
-        seeds = _fit_seeds(seeds, min(cap, platform.max_queries or cap), pinned=pinned)
+        seeds = _fit_seeds(seeds, cap, pinned=pinned)
         # Reserved before any call, sized to the worst case (every
         # requested item billed) — the real cost is only known after the
         # run finishes, too late to stop it. Costs differ across platforms
@@ -715,20 +597,17 @@ class ApifySocialConnector:
             result.cost_usd += outcome.cost_usd or 0.0
             if outcome.problem:
                 result.failed.append(outcome.problem)
-            result.signals.extend(self._parse_items(platform, outcome, run_input, result))
+            result.signals.extend(self._parse_items(platform, outcome, result))
         return result
 
     @staticmethod
-    def _parse_items(platform: Platform, outcome: RunOutcome, run_input: dict, result: PlatformResult) -> list[dict]:
+    def _parse_items(platform: Platform, outcome: RunOutcome, result: PlatformResult) -> list[dict]:
         """Per-item isolation: one malformed item (a non-dict, a
         non-numeric count) is skipped and reported instead of raising out
         of the platform, which used to throw away the whole platform's
         already-paid-for results (and, via gather, every other platform's)."""
         max_age = settings.apify_max_item_age_days
         cutoff = datetime.now(timezone.utc) - timedelta(days=max_age) if max_age > 0 else None
-        # A single-query run (Threads) knows its query even when the Actor
-        # doesn't echo it back per item.
-        run_query = run_input.get("searchQuery")
         signals, bad, first_error = [], 0, None
         for raw in outcome.items:
             try:
@@ -749,7 +628,7 @@ class ApifySocialConnector:
                     "engagement": item.engagement,
                     "url": item.url,
                     "published_at": item.published_at,
-                    "query": item.query or run_query,
+                    "query": item.query,
                     "metrics": item.metrics,
                     "collector": platform.actor_id,
                     "collector_run_id": outcome.run_id,

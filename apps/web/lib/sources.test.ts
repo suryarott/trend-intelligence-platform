@@ -57,7 +57,7 @@ describe("summarizeSources", () => {
 
 describe("labels and rates", () => {
   it("shows plain names, and a readable fallback for a source it does not know", () => {
-    expect(sourceInfo("apify_x").label).toBe("X");
+    expect(sourceInfo("apify_tiktok").label).toBe("TikTok");
     expect(sourceInfo("dataforseo_keywords").label).toBe("Search volume");
     expect(sourceInfo("some_new_source").label).toBe("Some new source");
   });

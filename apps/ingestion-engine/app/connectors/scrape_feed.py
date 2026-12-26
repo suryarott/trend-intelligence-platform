@@ -20,8 +20,7 @@ decision 2026-11-02, the scraper's UPSCALE_PLAN.md D4):
   Best Sellers product pages (`amazon_products`, feed v7) -> bestseller_product_snapshots (Best Sellers Rank, bought past month,
                                                MRP, seller), one row per ASIN per day; app/category_charts.py reads them
   Meta ad counts (`meta_ads`, feed v6)     -> meta_ad_counts (active ads per keyword, country and day); read before the paid
-                                               brand search, which skips a phrase counted at 0 (app/tasks.py run_meta_ads);
-                                               the top ads of the first keywords (feed v8) -> meta_top_ads
+                                               brand search, which skips a phrase counted at 0 (app/tasks.py run_meta_ads)
   AliExpress and Alibaba results (feed v9)  -> their supplier facts stay on the marketplace_listing_snapshots row (`facts`)
   social accounts (`social_profiles`, v10)  -> social_account_snapshots and social_post_snapshots, on both servers: the page is the
                                                same everywhere and is read once. Never raw signals: a brand's own posts are not mentions
@@ -318,17 +317,6 @@ def _day(stamp: str | None) -> date | None:
     return date.fromisoformat(stamp[:10]) if stamp else None
 
 
-def meta_top_ad_row(rec: dict) -> dict | None:
-    """A `meta_ads` record of one ad (feed v8 `ad`) as a meta_top_ads row, without its text (migration 0104's rule); None without an
-    advertiser or a phrase."""
-    a, phrase = rec.get("attributes") or {}, (rec["query"] or "").partition(":")[2].strip().lower()
-    if not a.get("advertiser") or not phrase:
-        return None
-    return {"captured_on": _day(rec["observed_at"]), "country": market_of(rec), "phrase": phrase, "ad_id": rec["entity_id"],
-            "page_id": a.get("advertiser_page_id"), "page_name": a["advertiser"], "started_on": _day(rec["published_at"]),
-            "platforms": a.get("platforms") or [], "ad_variants": rec["metrics"].get("ad_variants"), "landing_domain": a.get("landing_domain")}
-
-
 def social_account_row(rec: dict) -> dict:
     """A `social_profiles` account (the scraper's adapters/social_profiles.py) as a social_account_snapshots row."""
     m, a = rec["metrics"], rec.get("attributes") or {}
@@ -442,14 +430,13 @@ async def collect(today: date, enabled_sources: set[str], stores_on: bool = True
         insert_bestseller_products,
         insert_marketplace_listings,
         insert_meta_ad_counts,
-        insert_meta_top_ads,
         insert_raw_signals,
         insert_social_accounts,
         insert_social_posts,
     )
 
     summary = {"days": {}, "staged": 0, "snapshots": 0, "amazon_listings": 0, "amazon_sponsored": 0, "amazon_related": 0, "bestseller_products": 0,
-               "meta_ad_counts": 0, "meta_top_ads": 0, "social_accounts": 0, "social_posts": 0, "skipped_rows": 0, "other_market": 0, "stores": {}}
+               "meta_ad_counts": 0, "social_accounts": 0, "social_posts": 0, "skipped_rows": 0, "other_market": 0, "stores": {}}
     for source in [s.strip() for s in settings.scrape_feed_sources.split(",") if s.strip()]:
         if source == STORES and not stores_on:
             continue
@@ -477,11 +464,9 @@ async def collect(today: date, enabled_sources: set[str], stores_on: bool = True
                     summary["bestseller_products"] += await insert_bestseller_products([r for r in rows if r])
                 continue
             if source == META_ADS:
-                rows = [meta_ad_count_row(r) for r in mine if r["entity_type"] != "ad"]
-                ads = [meta_top_ad_row(r) for r in mine if r["entity_type"] == "ad"]
-                summary["skipped_rows"] += rows.count(None) + ads.count(None)
+                rows = [meta_ad_count_row(r) for r in mine]
+                summary["skipped_rows"] += rows.count(None)
                 if staged_source(source) in enabled_sources:
-                    summary["meta_top_ads"] += await insert_meta_top_ads([r for r in ads if r])
                     summary["meta_ad_counts"] += await insert_meta_ad_counts([r for r in rows if r])
                 continue
             for rec in mine:

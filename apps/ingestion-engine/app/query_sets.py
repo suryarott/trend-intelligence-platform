@@ -12,8 +12,7 @@ query that found it (migration 0037), so a result can be traced back to
 the exact set that produced it. Change the version whenever any set's
 contents change.
 
-Subreddits are real, public, SFW communities. Keywords are plain shopper
-phrasing; hashtags are derived from them (letters and digits only, as_hashtag), the same way
+Keywords are plain shopper phrasing; hashtags are derived from them (letters and digits only, as_hashtag), the same way
 apify_social.py always derived Instagram hashtags. Review and extend these
 with the pilot's design partners before relying on any one category.
 """
@@ -31,72 +30,58 @@ QUERY_SET_VERSION = "2026-10-28.1"  # India version 1 sets added
 @dataclass(frozen=True)
 class QuerySet:
     keywords: tuple[str, ...]
-    subreddits: tuple[str, ...]
 
 
 QUERY_SETS: dict[str, QuerySet] = {
-    # The pre-2026-09-27 seeds, unchanged (keyword_planner.SEED_KEYWORDS,
-    # reddit.SEED_SUBREDDITS).
+    # The pre-2026-09-27 seeds, unchanged.
     "generic": QuerySet(
         keywords=("running shoes", "recovery sandals", "skincare routine", "protein powder", "hiking gear", "wireless earbuds"),
-        subreddits=("streetwear", "sneakers", "Fitness", "SkincareAddiction", "BuyItForLife", "CampingGear", "gadgets"),
     ),
     "apparel": QuerySet(
         keywords=("streetwear outfit", "capsule wardrobe", "athleisure", "linen pants", "oversized hoodie", "workwear jacket"),
-        subreddits=("streetwear", "femalefashionadvice", "malefashionadvice"),
     ),
     "footwear": QuerySet(
         keywords=("running shoes", "recovery sandals", "trail running shoes", "retro sneakers", "barefoot shoes", "platform sneakers"),
-        subreddits=("Sneakers", "RunningShoeGeeks", "goodyearwelt"),
     ),
     "fitness_wellness": QuerySet(
         keywords=("protein powder", "creatine", "pilates at home", "walking pad", "recovery tools", "electrolyte drink"),
-        subreddits=("Fitness", "running", "xxfitness", "Supplements"),
     ),
     "beauty_personal_care": QuerySet(
         keywords=("skincare routine", "sunscreen", "retinol serum", "lip oil", "hair oil", "korean skincare"),
-        subreddits=("SkincareAddiction", "MakeupAddiction", "AsianBeauty", "HaircareScience"),
     ),
     "home": QuerySet(
         keywords=("home decor", "cozy bedroom", "storage organization", "linen bedding", "air purifier", "desk setup"),
-        subreddits=("HomeDecorating", "CozyPlaces", "malelivingspace", "BuyItForLife"),
     ),
     "food_beverage": QuerySet(
         keywords=("matcha", "cold brew", "high protein snacks", "hot sauce", "sourdough", "mocktails"),
-        subreddits=("Cooking", "Coffee", "EatCheapAndHealthy", "tea"),
     ),
     "accessories": QuerySet(
         keywords=("crossbody bag", "minimalist watch", "gold jewelry", "tote bag", "sunglasses", "claw clip"),
-        subreddits=("Watches", "handbags", "jewelry"),
     ),
     "outdoor": QuerySet(
         keywords=("hiking gear", "camping gear", "ultralight backpack", "trail running vest", "water bottle", "rain jacket"),
-        subreddits=("CampingGear", "Ultralight", "hiking", "CampingandHiking"),
     ),
     "tech_accessories": QuerySet(
         keywords=("wireless earbuds", "phone case", "mechanical keyboard", "portable charger", "smart ring", "desk gadgets"),
-        subreddits=("gadgets", "headphones", "MechanicalKeyboards"),
     ),
     "pet_supplies": QuerySet(
         keywords=("dog bed", "slow feeder dog bowl", "cat toys", "pet grooming brush", "dog harness", "automatic pet feeder"),
-        subreddits=("dogs", "cats", "dogtraining", "CatAdvice"),
     ),
 }
 
 
-# India version 1 (owner, 2026-10-27): the owner's India categories, in the phrases Indian shoppers type. No subreddits: Reddit is skipped in India.
+# India version 1 (owner, 2026-10-27): the owner's India categories, in the phrases Indian shoppers type.
 QUERY_SETS.update({
     "india_generic": QuerySet(
-        keywords=("kurti for women", "saree", "oversized t shirt men", "home decor items", "face serum", "lipstick combo"), subreddits=()),
+        keywords=("kurti for women", "saree", "oversized t shirt men", "home decor items", "face serum", "lipstick combo")),
     "india_ethnic_wear": QuerySet(
         keywords=("kurti for women", "cotton kurti", "anarkali kurta", "saree", "banarasi saree", "lehenga choli", "kurta set for women",
-                  "kurta for men"), subreddits=()),
-    "india_mens_tshirts": QuerySet(keywords=("oversized t shirt men", "polo t shirt men", "printed t shirt men", "cotton t shirt men"), subreddits=()),
+                  "kurta for men")),
+    "india_mens_tshirts": QuerySet(keywords=("oversized t shirt men", "polo t shirt men", "printed t shirt men", "cotton t shirt men")),
     "india_home_decor": QuerySet(
-        keywords=("home decor items", "wall decor", "diwali decoration items", "fairy lights", "bedsheet double bed", "curtains", "pooja items"),
-        subreddits=()),
+        keywords=("home decor items", "wall decor", "diwali decoration items", "fairy lights", "bedsheet double bed", "curtains", "pooja items")),
     "india_beauty": QuerySet(
-        keywords=("face serum", "sunscreen spf 50", "lipstick combo", "kajal", "onion hair oil", "face wash", "makeup kit"), subreddits=()),
+        keywords=("face serum", "sunscreen spf 50", "lipstick combo", "kajal", "onion hair oil", "face wash", "makeup kit")),
 })
 
 # Onboarding industries (apps/api app/market_ideas.py INDUSTRIES) -> the query sets that cover them. Industries with no set of their own
@@ -192,10 +177,6 @@ def as_hashtag(keyword: str) -> str:
 
 def social_hashtags() -> list[str]:
     return _dedupe(t for k in social_keywords() if (t := as_hashtag(k)))
-
-
-def active_subreddits() -> list[str]:
-    return _dedupe(s for qs in _active() for s in qs.subreddits)
 
 
 def active_hashtags() -> list[str]:

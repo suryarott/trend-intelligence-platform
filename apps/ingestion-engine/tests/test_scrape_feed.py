@@ -623,24 +623,6 @@ def test_aliexpress_and_alibaba_supplier_facts_are_kept_with_the_listing(tmp_pat
     assert rows["walmart"]["facts"] is None and rows["walmart"]["seller"] is None
 
 
-def meta_ad_rec(ad_id, keyword="Air Fryer", market="us", advertiser="Brand A"):
-    return {**rec("meta_ads", "social", "ad", ad_id, f"{market}:{keyword}", "Buy now, 50% off", ad_variants=6), "schema_version": 8,
-            "market": market, "published_at": "2026-10-20T07:00:00+00:00",
-            "attributes": {"advertiser": advertiser, "advertiser_page_id": "p1", "landing_domain": "brand-a.com", "platforms": ["facebook", "instagram"]}}
-
-
-def test_metas_top_ads_fill_their_table_without_the_ads_text(tmp_path, monkeypatch):
-    write_day(tmp_path, "meta_ads", [meta_rec("Air Fryer", 87), meta_ad_rec("901"), meta_ad_rec("902", advertiser=None), meta_ad_rec("903", market="in")])
-    names = ("insert_meta_ad_counts", "insert_meta_top_ads", "insert_raw_signals")
-    summary, written = read_one_source(monkeypatch, tmp_path, "meta_ads", names)
-    assert (summary["meta_ad_counts"], summary["meta_top_ads"], summary["skipped_rows"], summary["other_market"]) == (1, 1, 1, 1)
-    assert written["insert_meta_top_ads"] == [{
-        "captured_on": date(2026, 11, 2), "country": "US", "phrase": "air fryer", "ad_id": "901", "page_id": "p1", "page_name": "Brand A",
-        "started_on": date(2026, 10, 20), "platforms": ["facebook", "instagram"], "ad_variants": 6, "landing_domain": "brand-a.com"}]
-    _, written = read_one_source(monkeypatch, tmp_path, "meta_ads", names, off=["scrape_meta_ads"])
-    assert not any(written.values())
-
-
 def test_social_accounts_and_their_posts_fill_their_tables_on_both_servers(tmp_path, monkeypatch):
     """An account's page is the same everywhere and the scraper reads it once, for the first market it was added to: both servers keep it.
     Its posts are the brand's own, not mentions, so none is staged for trend clustering."""

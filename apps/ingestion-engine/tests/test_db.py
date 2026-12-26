@@ -81,14 +81,14 @@ def test_a_day_of_signals_over_postgres_32767_value_limit_is_written_in_batches(
 
 
 def test_admin_toggle_is_read_through_the_ingestion_role():
-    _admin("UPDATE trend_sources SET enabled = true WHERE name = 'apify_reddit'")
+    _admin("UPDATE trend_sources SET enabled = true WHERE name = 'apify_instagram'")
     _admin("UPDATE trend_sources SET enabled = false WHERE name = 'apify_tiktok'")
     try:
-        allowed = asyncio.run(db.enabled_in_admin(["apify_reddit", "apify_tiktok", "no_such_source"]))
-        assert allowed == {"apify_reddit", "no_such_source"}  # unknown sources fail open
+        allowed = asyncio.run(db.enabled_in_admin(["apify_instagram", "apify_tiktok", "no_such_source"]))
+        assert allowed == {"apify_instagram", "no_such_source"}  # unknown sources fail open
         assert asyncio.run(db.is_enabled_in_admin("apify_tiktok")) is False
     finally:
-        _admin("UPDATE trend_sources SET enabled = false WHERE name IN ('apify_reddit', 'apify_tiktok')")
+        _admin("UPDATE trend_sources SET enabled = false WHERE name IN ('apify_instagram', 'apify_tiktok')")
 
 
 def test_toggle_can_be_ignored_by_config(monkeypatch):
@@ -295,7 +295,7 @@ def test_the_listing_to_read_is_the_best_seller_of_the_newest_snapshot_and_a_phr
         _admin("DELETE FROM amazon_review_samples WHERE phrase LIKE $1", f"% {tag}")
 
 
-def test_supplier_facts_top_ads_and_social_accounts_are_stored_once_per_day():
+def test_supplier_facts_and_social_accounts_are_stored_once_per_day():
     from datetime import date
 
     tag, today = uuid.uuid4().hex[:8], date.today()
@@ -303,15 +303,13 @@ def test_supplier_facts_top_ads_and_social_accounts_are_stored_once_per_day():
                "rank": 1, "product_id": tag, "title": "Air fryer", "brand": None, "price": 88, "mrp": None, "currency": "USD", "rating": None,
                "rating_count": None, "in_stock": None, "badges": [], "seller": "Ningbo Appliance Co.", "url": "https://x.test", "image_url": None,
                "source": "scraper", "facts": {"min_order": 2}}
-    ad = {"captured_on": today, "country": "US", "phrase": tag, "ad_id": "1", "page_id": "p1", "page_name": "Brand A", "started_on": today,
-          "platforms": ["facebook"], "ad_variants": 6, "landing_domain": "brand-a.com"}
     account = {"captured_on": today, "account": f"tiktok:@{tag}", "platform": "tiktok", "handle": f"@{tag}", "title": "Nike", "url": "https://x.test",
                "followers": 9_490_297, "following": 1, "likes": 3_000_000_000, "post_count": 5, "verified": True, "category": None, "bio_link": None,
                "image_url": None}
     post = {"captured_on": today, "post_id": f"youtube:{tag}", "account": f"youtube:@{tag}", "title": "New shoe", "url": "https://x.test",
             "views": 5_000_000_000, "posted_on": today}
     try:
-        for insert, row in ((db.insert_meta_top_ads, ad), (db.insert_social_accounts, account), (db.insert_social_posts, post)):
+        for insert, row in ((db.insert_social_accounts, account), (db.insert_social_posts, post)):
             assert asyncio.run(insert([row])) == 1
             assert asyncio.run(insert([row])) == 0  # a re-read of the day adds nothing
         assert asyncio.run(db.insert_marketplace_listings([listing, {**listing, "product_id": f"{tag}-2", "facts": None}])) == 2
@@ -319,6 +317,5 @@ def test_supplier_facts_top_ads_and_social_accounts_are_stored_once_per_day():
         assert _admin_val("SELECT facts IS NULL FROM marketplace_listing_snapshots WHERE product_id = $1", f"{tag}-2") is True  # not a JSON null
     finally:
         _admin("DELETE FROM marketplace_listing_snapshots WHERE query = $1", tag)
-        _admin("DELETE FROM meta_top_ads WHERE phrase = $1", tag)
         _admin("DELETE FROM social_account_snapshots WHERE handle = $1", f"@{tag}")
         _admin("DELETE FROM social_post_snapshots WHERE post_id = $1", f"youtube:{tag}")

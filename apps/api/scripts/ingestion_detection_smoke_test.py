@@ -31,18 +31,23 @@ Run inside the compose stack:
 """
 
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import numpy as np
 from sqlalchemy import select
 
 from app.db import fresh_worker_session
-from app.ingestion.seed_list import ingest_seed_signals
+from app.ingestion.common import ingest_raw_signals
 from app.llm import get_embedding_client
 from app.models import RawSignal, Trend, TrendAlias, TrendMergeQueue
 from app.tasks.detection import _classify_trends, _dedup_trends, _detect_trends
 
 SYNTHETIC_TREND_NAME_PREFIX = "SMOKE TEST SYNTHETIC:"
+# Hand-written sample signals from two made-up feeds: enough for one real trend.
+SAMPLE_SIGNALS = [(i["source"], i["external_id"], i["raw_text"], i.get("engagement"))
+                  for i in json.loads((Path(__file__).parent / "smoke_signals.json").read_text(encoding="utf-8"))]
 
 
 def _vector_at_similarity(base: list[float], target_similarity: float, seed: int) -> list[float]:
@@ -103,13 +108,13 @@ async def main() -> None:
     # === Part 1: the real pipeline ==========================================
 
     async with fresh_worker_session() as db:
-        result = await ingest_seed_signals(db)
+        result = await ingest_raw_signals(db, SAMPLE_SIGNALS)
     assert result["filtered_spam"] == 0, f"FAIL: seed data unexpectedly flagged as spam: {result}"
     assert result["filtered_language"] == 0, f"FAIL: seed data unexpectedly filtered by language: {result}"
     print(f"PASS: seed list ingested — {result}")
 
     async with fresh_worker_session() as db:
-        reingest_result = await ingest_seed_signals(db)
+        reingest_result = await ingest_raw_signals(db, SAMPLE_SIGNALS)
     assert reingest_result["inserted"] == 0, f"FAIL: re-ingesting inserted new rows: {reingest_result}"
     print("PASS: re-ingesting the same seed list is a no-op (idempotent)")
 

@@ -149,7 +149,7 @@ the user explicitly chose to proceed after that precedent was explained.
    is disabled there (`RESPECT_ADMIN_SOURCE_TOGGLE`, default true).
 
 Each stored item carries its evidence (migration 0037): post URL,
-`published_at`, the query/hashtag/subreddit that found it, separate
+`published_at`, the query or hashtag that found it, separate
 metrics (likes, comments, shares, views…), the Actor and run id, and the
 query-set version. Items published more than `APIFY_MAX_ITEM_AGE_DAYS`
 (default 30) ago are dropped — "top" searches return years-old posts.
@@ -159,13 +159,9 @@ original six seeds).
 
 | Platform | Actor | Mode | ~$/1,000 results |
 |---|---|---|---|
-| Reddit | `trudax/reddit-scraper-lite` | subreddits from the active query sets | 3.40 |
 | Instagram | `apify/instagram-hashtag-scraper` | hashtags derived from the active query sets | 1.90–2.60 |
 | TikTok | `clockworks/tiktok-scraper` | keyword search | 1.70 |
-| X | `apidojo/tweet-scraper` | keyword search, 50-tweet minimum per run | 0.40 |
 | YouTube | `streamers/youtube-scraper` | keyword search | 2.40 |
-| Pinterest | `bovi/pinterest-scraper` | keyword search | 2.80–5.00 |
-| Threads | `themineworks/threads-scraper` | keyword search, one query per run | 2.00 |
 
 Every Actor was verified logged-out and pay-per-result (no monthly
 rental) against its own Store page before building. Things worth knowing:
@@ -173,11 +169,8 @@ rental) against its own Store page before building. Things worth knowing:
 - **Facebook and Snapchat were removed 2026-10-03**: neither Actor
   supports keyword search logged-out, so they could only monitor fixed
   pages and usernames, not discover trends.
-- **Pinterest's Actor is thinly used** — the only well-rated one is a
-  $35/month rental. Swap if it proves unreliable (its parser in
-  `apify_social.py` is coupled to its output schema).
-- **X needs a paid Apify plan in practice**: free users get 5 runs/month
-  of 10 items, against the Actor's own 50-tweet minimum.
+- **Reddit, X, Pinterest and Threads were removed 2026-12-25**: no server
+  had collected them since October. Pinterest Trends stays (the scraper reads it).
 - **Cost**: `APIFY_MAX_ITEMS_PER_PLATFORM` (50) × 7 platforms,
   once/day, is roughly $25/month worst case — beyond the $5 free credit.
   `APIFY_DAILY_ITEM_BUDGET` (500) caps items *requested* per day across
@@ -187,9 +180,6 @@ rental) against its own Store page before building. Things worth knowing:
   Small runs cost more per item than the headline rates (per-run start
   fees): the first live run's 10-item Reddit pull cost $0.08, not $0.034.
   Trim `APIFY_PLATFORMS` to run fewer.
-- **Free plan and X**: free users get 5 X runs/month capped at 10 items,
-  so the daily schedule exhausts that within a week. Drop `x` from
-  `APIFY_PLATFORMS` on the free plan, or upgrade.
 
 **Live-verified 2026-09-26** against a real free-plan account: 7 of 8
 seeded platforms returned real data on the first run, which also caught

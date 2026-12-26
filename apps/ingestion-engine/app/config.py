@@ -45,24 +45,21 @@ class Settings(BaseSettings):
     dataforseo_daily_keyword_budget: int = 500
 
     # Apify social (app/connectors/apify_social.py) — Tier 2, vendor-
-    # mediated scraping of Reddit/Instagram/TikTok/X/YouTube/
-    # Pinterest/Threads. The SAME risk category this codebase
+    # mediated scraping of Instagram/TikTok/YouTube. The SAME risk category this codebase
     # removed amazon.py/tiktok.py over on 2026-09-09 — read that module's
     # docstring and docs/DATA_ACQUISITION_TIERS.md before enabling.
     # Pay-per-result, not a free quota: at the defaults below (50 items x
-    # 7 platforms, once/day) worst case is roughly $25/month —
+    # 3 platforms, once/day) worst case is roughly $10/month —
     # beyond Apify's $5/month free credit.
     apify_connector_enabled: bool = False
     apify_api_token: str = ""  # from https://console.apify.com/settings/integrations
-    apify_platforms: str = "reddit,instagram,tiktok,x,youtube,pinterest,threads"
-    # Per platform per run. X's Actor enforces a 50-tweet minimum, so it
-    # uses max(this, 50) regardless.
+    apify_platforms: str = "instagram,tiktok,youtube"
+    # Per platform per run.
     apify_max_items_per_platform: int = 50
     # Shared across every platform — bounds items *requested* per day,
     # not actual spend (Apify's sync endpoint returns no billing data).
     apify_daily_item_budget: int = 1500  # items REQUESTED per day (not spend; apify_monthly_budget_usd is the spend stop). A 15-product upload asks for about 240
-    # Search only what the clients sell (not the fixed category keyword lists), and skip Reddit, whose search is by
-    # fixed subreddit and so never reaches a client's product.
+    # Search only what the clients sell (not the fixed category keyword lists).
     apify_client_keywords_only: bool = True
     # Actor runs in flight at once. The Starter account allows 32 jobs and 64 GB; the TikTok video Actor runs at 4 GB each, so 10 is
     # at most 40 GB. (4 made a 15-phrase upload take over 15 minutes, 2026-10-07; a free plan caps concurrent runs at 5.)
@@ -80,7 +77,7 @@ class Settings(BaseSettings):
     apify_youtube_date_filter: str = "week"
     apify_youtube_sorting: str = "views"
     # Hard dollar ceiling per Actor run, enforced by Apify (maxTotalChargeUsd).
-    # Live, 10 Reddit items cost $0.068, so $0.50 covers ~50 items on the
+    # $0.50 covers ~50 items on the
     # priciest Actor while still stopping a runaway run.
     apify_max_charge_usd_per_run: float = 0.50
 

@@ -247,3 +247,12 @@ async def test_the_model_check_on_rising_searches_runs_a_few_at_a_time_and_only_
         assert flagged == {f"{tag}-{i}" for i in (0, 2, 4, 6, 8)} | {f"{tag}-spam"}  # 0 was stored (and judged) first
     finally:
         await _cleanup(admin_conn, tag)
+
+
+async def test_the_removed_sources_are_gone_from_admin_and_no_longer_picked_up(admin_conn):
+    """2026-12-25 (migration 0122): nothing collects these any more, and Admin -> Sources offers no switch for them."""
+    from app.ingestion.sources import ENGINE_SOURCES
+    removed = ["apify_reddit", "apify_x", "apify_pinterest", "apify_threads", "seed_list_editorial", "seed_list_industry_newsletter"]
+    assert await admin_conn.fetchval("SELECT count(*) FROM trend_sources WHERE name = ANY($1)", removed) == 0
+    assert not set(removed) & set(ENGINE_SOURCES)
+    assert await admin_conn.fetchval("SELECT count(*) FROM trend_sources WHERE name = ANY($1)", ["apify_instagram", "apify_tiktok", "scrape_pinterest_trends"]) == 3
