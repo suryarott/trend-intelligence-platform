@@ -42,7 +42,6 @@ from sqlalchemy import select, update
 from app.category_classifier import classify_category_by_embedding
 from app.config import settings
 from app.db import fresh_worker_session
-from app.ingestion.seed_list import ingest_seed_signals
 from app.ingestion.sources import distinct_source_families
 from app.jobs import track_job
 from app.llm import CATEGORY_TAXONOMY, TREND_TYPE_TAXONOMY, get_llm_client
@@ -139,32 +138,20 @@ def _greedy_clusters(signals: list, threshold: float) -> list[list[int]]:
 # --- ingest --------------------------------------------------------------
 
 
-@celery_app.task(name="app.tasks.detection.ingest_seed_signals_task")
-def ingest_seed_signals_task() -> dict:
+@celery_app.task(name="app.tasks.detection.ingest_signals_task")
+def ingest_signals_task() -> dict:
     return asyncio.run(_ingest())
 
 
 @track_job("ingest_signals")
 async def _ingest() -> dict:
-    """§32's "ingest_signals" is one job per source adapter — kept as one
-    combined task here (matching this codebase's existing convention).
-    seed_list still fetches directly (it's hand-curated content living in
-    this app's own code, not an external source). google_trends/reddit/
-    web_scraping no longer do: as of the ingestion-engine split, this app
-    doesn't hold Reddit credentials or know how to reach Google Trends at
-    all — ingest_staged_signals() just picks up whatever the separate
-    apps/ingestion-engine/ service has already staged (migration 0017)
-    and runs it through the same app/ingestion/common.py logic every
-    other source uses.
+    """§32's "ingest_signals" as one combined task: every signal comes from the
+    separate apps/ingestion-engine/ service. ingest_staged_signals() picks up
+    whatever it has staged (migration 0017) and runs it through
+    app/ingestion/common.py.
     """
     async with fresh_worker_session() as db:
-        seed_list_result = await ingest_seed_signals(db)
-    async with fresh_worker_session() as db:
-        staged_result = await ingest_staged_signals(db)
-    return {
-        "seed_list": seed_list_result,
-        **staged_result,
-    }
+        return await ingest_staged_signals(db)
 
 
 # --- detect_trends ---------------------------------------------------------
@@ -546,7 +533,7 @@ def run_ingestion_pipeline() -> dict:
     in that order — see module docstring for why classify precedes dedup.
     """
     return {
-        "ingest": ingest_seed_signals_task.run(),
+        "ingest": ingest_signals_task.run(),
         "detect": detect_trends_task.run(),
         "classify": classify_trends_task.run(),
         "dedup": dedup_trends_task.run(),

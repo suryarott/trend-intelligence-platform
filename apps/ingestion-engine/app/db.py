@@ -283,21 +283,7 @@ meta_ad_counts = Table(
     Column("ad_count", Integer, nullable=False),
     Column("captured_at", TIMESTAMP(timezone=True), server_default=func.now()),
 )
-# SELECT, INSERT (migration 0121) — the scraper's top ads per keyword and its public social accounts and their posts (scrape_feed.py).
-meta_top_ads = Table(
-    "meta_top_ads",
-    metadata,
-    Column("captured_on", Date, primary_key=True),
-    Column("country", String(2), primary_key=True),
-    Column("phrase", String, primary_key=True),
-    Column("ad_id", String(64), primary_key=True),
-    Column("page_id", String(64)),
-    Column("page_name", String(200), nullable=False),
-    Column("started_on", Date),
-    Column("platforms", ARRAY(String), nullable=False),
-    Column("ad_variants", Integer),
-    Column("landing_domain", String(255)),
-)
+# SELECT, INSERT (migration 0121) — the scraper's public social accounts and their posts (scrape_feed.py).
 social_account_snapshots = Table(
     "social_account_snapshots",
     metadata,
@@ -662,11 +648,6 @@ async def insert_meta_ads(rows: list[dict]) -> int:
 async def insert_meta_ad_counts(rows: list[dict]) -> int:
     """rows from connectors/scrape_feed.meta_ad_count_row. Idempotent per (day, country, phrase)."""
     return await _insert_snapshot_rows(meta_ad_counts, rows, ["captured_on", "country", "phrase"])
-
-
-async def insert_meta_top_ads(rows: list[dict]) -> int:
-    """rows from connectors/scrape_feed.meta_top_ad_row. Idempotent per (day, country, phrase, ad)."""
-    return await _insert_snapshot_rows(meta_top_ads, rows, ["captured_on", "country", "phrase", "ad_id"])
 
 
 async def insert_social_accounts(rows: list[dict]) -> int:

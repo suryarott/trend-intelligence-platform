@@ -317,11 +317,11 @@ async def main() -> None:
         # settings.*_connector_enabled env flag (a ToS/licensing decision,
         # not overridable from this endpoint) before status can reach 'UP'
         # — see admin_sources.py's _status_for_enable().
-        assert sources["seed_list_editorial"]["toggleable"] is True
+        assert sources["apify_instagram"]["toggleable"] is True
         assert sources["google_trends"]["toggleable"] is True
 
         r = await client.put(
-            f"/admin/sources/{sources['seed_list_editorial']['id']}", json={"enabled": False}, headers=admin_headers
+            f"/admin/sources/{sources['apify_instagram']['id']}", json={"enabled": False}, headers=admin_headers
         )
         assert r.status_code == 200 and r.json()["status"] == "DISABLED", f"FAIL: disable -> {r.json()}"
 
@@ -337,8 +337,8 @@ async def main() -> None:
         )
         assert r.status_code == 404, f"FAIL: expected 404 toggling a nonexistent source, got {r.status_code}"
 
-        r = await client.post(f"/admin/sources/{sources['seed_list_editorial']['id']}/retry", headers=admin_headers)
-        assert r.status_code == 200 and r.json()["enabled"] is True and r.json()["status"] == "UP", f"FAIL: retry -> {r.json()}"
+        r = await client.post(f"/admin/sources/{sources['apify_instagram']['id']}/retry", headers=admin_headers)
+        assert r.status_code == 200 and r.json()["enabled"] is True and r.json()["status"] == "STUB", f"FAIL: retry -> {r.json()}"
     print("PASS: GET/PUT/retry /admin/sources — all four sources toggleable, google_trends respects its env-gated status")
 
     # === Admin Monitoring (§27.23) ================================================

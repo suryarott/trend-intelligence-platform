@@ -45,7 +45,7 @@ def _name_the_llm_job(task=None, **_kwargs) -> None:
 # (ingest hourly, detect hourly, dedup daily); scheduled at a pragmatic
 # middle ground rather than the spec's fastest-listed cadence, since a
 # full cycle now includes real network calls to Google Trends/Reddit
-# once those are enabled, not just an in-process seed list.
+# once those are enabled.
 #
 # The 2h-cadence chain (map -> relevance -> opportunity -> alerts) is
 # staggered 15 minutes apart within each even hour rather than fired

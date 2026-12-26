@@ -311,12 +311,9 @@ class RawSignal(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
     )
-    # 'seed_list_editorial' | 'seed_list_industry_newsletter' | 'google_trends' |
-    # 'reddit' | 'web_scraping' — the last three are produced by the separate
-    # ingestion-engine service and arrive via staged_raw_signals (migration
-    # 0017), not fetched directly by this app; see app/ingestion/sources.py.
-    # See app/ingestion/seed_list.py's module docstring for why the curated
-    # seed list is split into two named sources rather than one.
+    # Produced by the separate ingestion-engine service, arriving via
+    # staged_raw_signals (migration 0017); names in app/ingestion/sources.py.
+    # Old rows keep the names of removed sources (apify_reddit, seed_list_*).
     source: Mapped[str] = mapped_column(String, nullable=False)
     # Source's own id for this item, where it has one — lets re-ingesting the
     # same seed list (or a future scheduled scrape) skip items already seen,
@@ -937,11 +934,9 @@ class TrendSource(Base):
 
     `enabled` is the admin on/off switch (§27.21's [Disable]/[Retry]),
     real for all nine sources now (app/routers/admin_sources.py's
-    _TOGGLEABLE). For the two seed-list feeds it directly gates
-    ingestion (app/ingestion/seed_list.py). For google_trends/web_scraping/
-    dataforseo_keywords/apify_* — which run in the
-    separate ingestion-engine service (migrations 0017, 0019, 0020, 0021)
-    gates both sides: the engine reads it before collecting (migration
+    _TOGGLEABLE). The sources run in the
+    separate ingestion-engine service (migrations 0017, 0019, 0020, 0021) and
+    it gates both sides: the engine reads it before collecting (migration
     0037's SELECT grant; apps/ingestion-engine/app/db.py::enabled_in_admin),
     so a disabled source is neither fetched nor — for Apify — billed; and
     app/tasks/staged_ingestion.py checks it before picking up staged rows

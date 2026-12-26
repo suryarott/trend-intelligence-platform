@@ -6,24 +6,18 @@ import { formatRelativeTime } from "@/lib/utils";
 const SOURCE_INFO: Record<string, { label: string; purpose: string }> = {
   google_trends: { label: "Google Trends", purpose: "Search interest and rising searches for the clients' products" },
   dataforseo_keywords: { label: "Search volume", purpose: "Monthly search counts for trend keywords (DataForSEO)" },
-  apify_reddit: { label: "Reddit", purpose: "Top posts, collected through Apify" },
   apify_instagram: { label: "Instagram", purpose: "Hashtag posts, collected through Apify" },
   apify_tiktok: { label: "TikTok", purpose: "Video samples, collected through Apify" },
-  apify_x: { label: "X", purpose: "Posts, collected through Apify" },
   apify_youtube: { label: "YouTube", purpose: "Video search, collected through Apify" },
-  apify_pinterest: { label: "Pinterest", purpose: "Pins, collected through Apify" },
-  apify_threads: { label: "Threads", purpose: "Posts, collected through Apify" },
   scrape_generic_product: { label: "Product listings (our scraper)", purpose: "Price drops and stock-outs on the pages the team tracks" },
   scrape_amazon_charts: { label: "Amazon charts (our scraper)", purpose: "Rank climbs and new entries on Amazon New Releases" },
   scrape_youtube_search: { label: "YouTube (our scraper)", purpose: "This week's uploads for the tracked keywords" },
   scrape_pinterest_trends: { label: "Pinterest Trends (our scraper)", purpose: "Pinterest's top trending searches" },
   scrape_search: { label: "Shopping-site search (our scraper)", purpose: "Each keyword's results on Amazon, Walmart, eBay, Flipkart and other top sites" },
   scrape_amazon_products: { label: "Amazon best-seller pages (our scraper)", purpose: "Best Sellers Rank, bought in past month and MRP of each Best Sellers chart's top 10" },
-  scrape_meta_ads: { label: "Meta ads (our scraper)", purpose: "Active Facebook and Instagram ads per keyword and the brands behind the top ones, free; a phrase with none skips the paid brand search" },
+  scrape_meta_ads: { label: "Meta ads (our scraper)", purpose: "Active Facebook and Instagram ads per keyword, free; a phrase with none skips the paid brand search" },
   scrape_social_profiles: { label: "Social accounts (our scraper)", purpose: "Followers, likes and posts of the YouTube and TikTok accounts the team tracks, daily" },
   scrape_site_bestsellers: { label: "Site best sellers (our scraper)", purpose: "Each department's best-selling list on Flipkart, Myntra, Snapdeal, Target and Best Buy, weekly" },
-  seed_list_editorial: { label: "Editorial seed list", purpose: "Hand-picked trend observations kept in the app" },
-  seed_list_industry_newsletter: { label: "Industry newsletter seed list", purpose: "Hand-picked newsletter trends kept in the app" },
 };
 
 export function sourceInfo(name: string): { label: string; purpose: string } {

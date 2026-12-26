@@ -13,30 +13,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit import write_audit_log
 from app.auth.dependencies import CurrentUser, require_role
 from app.db import get_db
-from app.ingestion.seed_list import SOURCE_EDITORIAL, SOURCE_INDUSTRY_NEWSLETTER
 from app.ingestion.sources import ENGINE_SOURCES
 from app.models import TrendSource
 
 router = APIRouter(prefix="/admin/sources", tags=["admin"])
 _ADMIN_ROLES = ("super_admin", "platform_admin")
-# Every source is toggleable — the two seed-list feeds live in this
-# app's own code; google_trends/web_scraping/dataforseo_keywords/
-# apify_* run in the separate apps/ingestion-engine/
+# Every source is toggleable: they all run in the separate apps/ingestion-engine/
 # service (the ingestion-engine split) and this app never talks to any of
 # them directly. The toggle still reaches it through the database: the
 # engine reads trend_sources.enabled before collecting each source
 # (migration 0037), so disabling one here stops collection and spend, and
 # app/tasks/staged_ingestion.py leaves anything already staged paused.
-_TOGGLEABLE = {SOURCE_EDITORIAL, SOURCE_INDUSTRY_NEWSLETTER, *ENGINE_SOURCES}
-
-
-def _status_for_enable(source_name: str) -> str:
-    """What `enabled=True` should set `status` to, honestly — 'UP' only
-    for the seed-list feeds (real, deterministic, nothing else required);
-    'STUB' for the engine sources until staged_ingestion.py has
-    actually observed a real, successful pickup, so the admin screen
-    never claims one of those is live purely because it was opted in."""
-    return "UP" if source_name in {SOURCE_EDITORIAL, SOURCE_INDUSTRY_NEWSLETTER} else "STUB"
+_TOGGLEABLE = set(ENGINE_SOURCES)
+# Not 'UP' until staged_ingestion.py has observed a real pickup, so the admin
+# screen never claims a source is live purely because it was switched on.
+_STATUS_ON_ENABLE = "STUB"
 
 
 class SourceResponse(BaseModel):
@@ -97,10 +88,8 @@ async def update_source(
         )
     source.enabled = payload.enabled
     # Re-enabling reports the real status immediately rather than a stale
-    # 'DISABLED' badge until the next tick — 'UP' for the always-real
-    # seed-list feeds, 'UP' only if the credential flag is also on for
-    # the two env-gated sources, otherwise honestly 'STUB'.
-    source.status = "DISABLED" if not payload.enabled else _status_for_enable(source.name)
+    # 'DISABLED' badge until the next tick.
+    source.status = _STATUS_ON_ENABLE if payload.enabled else "DISABLED"
     await write_audit_log(
         db, current_user.user_id, action=f"source.{'enable' if payload.enabled else 'disable'}",
         entity_type="trend_source", entity_id=source.id, details={"name": source.name},
@@ -129,7 +118,7 @@ async def retry_source(
         )
     source.enabled = True
     source.consecutive_failures = 0
-    source.status = _status_for_enable(source.name)
+    source.status = _STATUS_ON_ENABLE
     await write_audit_log(
         db, current_user.user_id, action="source.retry", entity_type="trend_source", entity_id=source.id,
         details={"name": source.name},

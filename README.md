@@ -195,7 +195,7 @@ docs/DATA_ACQUISITION_TIERS.md) and
 Reddit (plan explicitly gates it on a licensing check) are both
 feature-flagged stubs (`app/connectors/google_trends.py`,
 `app/connectors/reddit.py`), same "fail loudly, no fake data" pattern as
-Shopify. The curated seed list (`app/ingestion/seed_list.py`) is the one
+Shopify. The curated seed list (`app/ingestion/seed_list.py`, removed 2026-12-25) was the one
 live source — split into two named feeds so ">=2 sources" is provable now
 rather than deferred; documented as a deliberate scope reading, not a
 shortcut taken quietly.

@@ -1,5 +1,4 @@
-"""The paid social pull searches only what the clients sell (not the fixed category lists), skips Reddit (searched by
-fixed subreddit), refuses to start once the month's Apify budget is reached, and can be run on demand for a client's new
+"""The paid social pull searches only what the clients sell (not the fixed category lists), refuses to start once the month's Apify budget is reached, and can be run on demand for a client's new
 products. Mocked Apify (httpx.MockTransport): no network, no token, no spend."""
 
 import asyncio
@@ -40,7 +39,7 @@ def apify(monkeypatch):
     monkeypatch.setattr(settings, "apify_api_token", "test-token")
     monkeypatch.setattr(settings, "apify_max_items_per_platform", 10)
     monkeypatch.setattr(settings, "apify_monthly_budget_usd", 18.0)
-    monkeypatch.setattr(settings, "apify_platforms", "reddit,instagram,tiktok,youtube")
+    monkeypatch.setattr(settings, "apify_platforms", "instagram,tiktok,youtube")
     monkeypatch.setattr(settings, "ingestion_query_categories", "footwear,outdoor")
     monkeypatch.setattr(settings, "apify_client_keywords_only", True)
     query_sets.set_client_keywords(["dog bed", "cricket bat"])
@@ -51,23 +50,21 @@ def apify(monkeypatch):
 # --- what is searched ---------------------------------------------------------------------------------------------
 
 
-def test_only_the_clients_products_are_searched_and_reddit_is_left_out(apify):
+def test_only_the_clients_products_are_searched(apify):
     api, _ = apify
     connector = mod.ApifySocialConnector()
-    assert [p.key for p in connector.platforms] == ["instagram", "tiktok", "youtube"]  # Reddit searches fixed subreddits
+    assert [p.key for p in connector.platforms] == ["instagram", "tiktok", "youtube"]
     asyncio.run(connector.fetch_all())
     runs = {actor: run_input for actor, _, run_input in api.starts}
     assert runs["apify~instagram-hashtag-scraper"]["hashtags"] == ["dogbed", "cricketbat"]
     assert runs["clockworks~tiktok-scraper"]["searchQueries"] == ["dog bed", "cricket bat"]
     assert runs["streamers~youtube-scraper"]["searchQueries"] == ["dog bed", "cricket bat"]
-    assert not any("reddit" in actor for actor, _, _ in api.starts)
 
 
 def test_the_old_behaviour_is_still_there_when_switched_back(apify, monkeypatch):
     api, _ = apify
     monkeypatch.setattr(settings, "apify_client_keywords_only", False)
     connector = mod.ApifySocialConnector()
-    assert "reddit" in [p.key for p in connector.platforms]
     asyncio.run(connector.fetch_all())
     searched = next(i for a, _, i in api.starts if a == "clockworks~tiktok-scraper")["searchQueries"]
     assert searched[:2] == ["dog bed", "cricket bat"]  # the clients' words first
@@ -312,7 +309,7 @@ class FakeSocial:
         self.calls = []
 
     async def drop_disabled_platforms(self):
-        return ["apify_x"]
+        return ["apify_instagram"]
 
     async def fetch_for_keywords(self, keywords, platforms, per_keyword, max_cost_usd):
         self.calls.append((keywords, platforms, per_keyword, max_cost_usd))
@@ -329,7 +326,7 @@ def test_the_social_task_takes_todays_counters_without_the_trending_feed_and_sam
     assert social["collect_calls"] == [(["dogbed", "cricketbat", "yogamat"], False)]  # the trending feed is extra money, not needed here
     # 8 of each per phrase; the videos get the budget minus what the counters may need (about a cent a phrase, 3 phrases), because both run at once
     assert fake.calls == [(["dog bed", "cricket bat"], ["tiktok", "youtube"], 8, pytest.approx(2.0 - 3 * 0.012))]
-    assert out["counters"]["inserted"] == 1 and out["videos"]["apify_tiktok"]["inserted"] == 1 and out["videos"]["switched_off"] == ["apify_x"]
+    assert out["counters"]["inserted"] == 1 and out["videos"]["apify_tiktok"]["inserted"] == 1 and out["videos"]["switched_off"] == ["apify_instagram"]
     assert out["cost_usd"] == pytest.approx(0.0083 + 0.15)
 
 

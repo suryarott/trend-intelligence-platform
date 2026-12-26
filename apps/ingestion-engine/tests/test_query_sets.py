@@ -16,8 +16,6 @@ def test_categories_merge_and_dedupe(monkeypatch):
     keywords = query_sets.active_keywords()
     assert len(keywords) == len({k.lower() for k in keywords})
     assert "trail running shoes" in keywords and keywords.count("running shoes") == 1
-    subs = query_sets.active_subreddits()
-    assert len(subs) == len({s.lower() for s in subs})  # "Sneakers" and "sneakers" are one subreddit
 
 
 def test_unknown_category_rejected(monkeypatch):
@@ -45,7 +43,6 @@ def test_an_india_server_searches_indian_phrases_for_the_owners_categories(monke
     query_sets.set_chosen_industries(["Apparel & Footwear", "Pet Supplies"])
     words = query_sets.active_keywords()
     assert "banarasi saree" in words and "oversized t shirt men" in words and "dog bed" not in words  # no India set for pets: market ideas only
-    assert query_sets.active_subreddits() == []  # Reddit is skipped in India
     monkeypatch.setattr(settings, "market", "US")
     query_sets.set_chosen_industries(["Apparel & Footwear"])
     assert "linen pants" in query_sets.active_keywords() and "kurti for women" not in query_sets.active_keywords()

@@ -15,13 +15,9 @@ live here once rather than as string literals duplicated in both places.
 
 SOURCE_GOOGLE_TRENDS = "google_trends"
 SOURCE_DATAFORSEO_KEYWORDS = "dataforseo_keywords"
-SOURCE_APIFY_REDDIT = "apify_reddit"
 SOURCE_APIFY_INSTAGRAM = "apify_instagram"
 SOURCE_APIFY_TIKTOK = "apify_tiktok"
-SOURCE_APIFY_X = "apify_x"
 SOURCE_APIFY_YOUTUBE = "apify_youtube"
-SOURCE_APIFY_PINTEREST = "apify_pinterest"
-SOURCE_APIFY_THREADS = "apify_threads"
 SOURCE_FIRECRAWL_STORE = "firecrawl_store"  # competitor stores read through Firecrawl Cloud (migration 0091): "new at <store>" signals
 # The product scraper's daily feed (repo product-scraper, read by the engine's app/connectors/scrape_feed.py, migration 0096):
 # its own direct reads of public pages, one name per scraper source.
@@ -31,15 +27,19 @@ SOURCE_SCRAPE_YOUTUBE_SEARCH = "scrape_youtube_search"  # this week's YouTube up
 SOURCE_SCRAPE_PINTEREST_TRENDS = "scrape_pinterest_trends"  # Pinterest's top trending searches
 SOURCE_SCRAPE_SEARCH = "scrape_search"  # the day's keywords on the top shopping sites of each market (migration 0100)
 SOURCE_SCRAPE_AMAZON_PRODUCTS = "scrape_amazon_products"  # product pages of the Best Sellers' top 10 (migration 0106): BSR, bought
-SOURCE_SCRAPE_META_ADS = "scrape_meta_ads"  # active Meta ads per keyword (migration 0107): fills meta_ad_counts and meta_top_ads, not raw signals
+SOURCE_SCRAPE_META_ADS = "scrape_meta_ads"  # active Meta ads per keyword (migration 0107): fills meta_ad_counts, not raw signals
 SOURCE_SCRAPE_SITE_BESTSELLERS = "scrape_site_bestsellers"  # other sites' best-selling lists per department (migration 0111)
 SOURCE_SCRAPE_SOCIAL_PROFILES = "scrape_social_profiles"  # tracked public accounts (migration 0121): fills social_account_snapshots, not raw signals
 SOURCE_PINTEREST = "pinterest"  # family label only (no collector has this name)
 
 # Collectors removed 2026-10-03 (migrations 0043, 0044): reddit (official
 # API, access rejected), youtube (Data API), keyword_planner, etsy, slack,
-# apify_facebook, apify_snapchat, ebay. The three names below stay only as the
-# family labels in SOURCE_FAMILIES.
+# apify_facebook, apify_snapchat, ebay. Removed 2026-12-25 (migration 0122):
+# apify_reddit, apify_x, apify_pinterest, apify_threads and the two seed_list
+# feeds. The names below stay only for SOURCE_FAMILIES: old raw_signals rows
+# still carry them.
+SOURCE_APIFY_REDDIT = "apify_reddit"
+SOURCE_APIFY_PINTEREST = "apify_pinterest"
 SOURCE_REDDIT = "reddit"
 SOURCE_YOUTUBE = "youtube"
 SOURCE_KEYWORD_PLANNER = "keyword_planner"
@@ -47,13 +47,9 @@ SOURCE_KEYWORD_PLANNER = "keyword_planner"
 ENGINE_SOURCES = (
     SOURCE_GOOGLE_TRENDS,
     SOURCE_DATAFORSEO_KEYWORDS,
-    SOURCE_APIFY_REDDIT,
     SOURCE_APIFY_INSTAGRAM,
     SOURCE_APIFY_TIKTOK,
-    SOURCE_APIFY_X,
     SOURCE_APIFY_YOUTUBE,
-    SOURCE_APIFY_PINTEREST,
-    SOURCE_APIFY_THREADS,
     SOURCE_FIRECRAWL_STORE,
     SOURCE_SCRAPE_GENERIC_PRODUCT,
     SOURCE_SCRAPE_AMAZON_CHARTS,
@@ -78,7 +74,7 @@ SOURCE_FAMILIES = {
     SOURCE_APIFY_REDDIT: SOURCE_REDDIT,
     SOURCE_APIFY_YOUTUBE: SOURCE_YOUTUBE,
     SOURCE_DATAFORSEO_KEYWORDS: SOURCE_KEYWORD_PLANNER,
-    # The scraper reads YouTube and Pinterest itself; Apify reads them too. One platform, one family.
+    # The scraper reads YouTube and Pinterest itself; Apify reads YouTube too (and read Pinterest until 2026-12-25). One platform, one family.
     SOURCE_SCRAPE_YOUTUBE_SEARCH: SOURCE_YOUTUBE,
     SOURCE_SCRAPE_PINTEREST_TRENDS: SOURCE_PINTEREST,
     SOURCE_APIFY_PINTEREST: SOURCE_PINTEREST,

@@ -1,6 +1,5 @@
 """Shared ingestion mechanics (§12) — schema validation, spam/language
-filtering, idempotent insert, embedding. Every source adapter (seed list,
-Google Trends, Reddit) funnels through `ingest_raw_signals()` so a signal
+filtering, idempotent insert, embedding. Every signal funnels through `ingest_raw_signals()` so a signal
 from any source gets exactly the same treatment; only *fetching* the raw
 items differs per source.
 
@@ -104,7 +103,7 @@ async def ingest_raw_signals(db: AsyncSession, items: list[tuple]) -> dict:
     `items` is (source, external_id, raw_text, engagement), optionally
     with a 5th element: a dict of EVIDENCE_FIELDS (migration 0037) —
     staged_ingestion passes the ingestion engine's URL/publish time/
-    metrics/provenance through this way; seed_list has none. Does NOT check trend_sources.enabled itself (callers do that per
+    metrics/provenance through this way. Does NOT check trend_sources.enabled itself (callers do that per
     source before building `items`, since "is this source enabled" is a
     per-source question, not a per-item one — see is_source_enabled()
     above and each source's own ingest_*() wrapper).
