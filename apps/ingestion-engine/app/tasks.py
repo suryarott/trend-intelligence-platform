@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.celery_app import celery_app
 from app.client_keywords import refresh_client_keywords, refresh_market_keywords
-from app.query_sets import client_keywords
+from app.query_sets import active_keywords, client_keywords
 from app.config import settings
 from app.db import (
     amazon_review_candidates,
@@ -103,12 +103,17 @@ async def _run_dataforseo_keywords() -> dict:
         return {"skipped_disabled": True, "reason": str(exc)}
 
     await refresh_client_keywords()
-    items, failed = await connector.fetch_signals()
+    keywords = active_keywords()
+    known = await keyword_volume_signals_known(keywords)  # one signal per phrase, ever: asking again is paid and inserts nothing
+    fresh = [k for k in keywords if k not in known]
+    if not fresh:
+        return {"inserted": 0, "already_known": len(known), "cost_usd": 0.0}
+    items, failed = await connector.fetch_signals(keywords=fresh)
     inserted = await insert_raw_signals(items)
     # Real dollar cost, not a free quota — logged every run so spend
     # stays visible (config.py's own comment on dataforseo_daily_keyword_budget).
     logger.info("dataforseo_keywords: cost $%s this run", connector.last_cost_usd)
-    return {"inserted": inserted, "failed": failed, "cost_usd": connector.last_cost_usd}
+    return {"inserted": inserted, "failed": failed, "already_known": len(known), "cost_usd": connector.last_cost_usd}
 
 
 def _clean_keywords(keywords) -> list[str]:

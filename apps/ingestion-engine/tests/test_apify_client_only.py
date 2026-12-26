@@ -225,6 +225,23 @@ def test_phrases_that_already_have_their_volume_signal_are_not_paid_for_again(si
     assert out["dataforseo_keywords"]["inserted"] == 1 and out["dataforseo_keywords"]["already_known"] == 1
 
 
+def test_the_scheduled_keyword_job_buys_only_phrases_it_does_not_have_yet(signals, monkeypatch):
+    inserted, _, keywords = signals
+
+    async def refresh():
+        return []
+
+    monkeypatch.setattr(tasks, "refresh_client_keywords", refresh)
+    monkeypatch.setattr(tasks, "active_keywords", lambda: ["dog bed", "cat toys"], raising=False)
+    keywords.known.add("dog bed")
+    out = asyncio.run(tasks._run_dataforseo_keywords())
+    assert keywords.seen == [["cat toys"]] and out["inserted"] == 1 and out["cost_usd"] == 0.09
+    # Every phrase known: no paid call. (An empty list must never reach fetch_signals, which reads it as "all of them".)
+    keywords.known.add("cat toys")
+    out = asyncio.run(tasks._run_dataforseo_keywords())
+    assert len(keywords.seen) == 1 and out == {"inserted": 0, "already_known": 2, "cost_usd": 0.0}
+
+
 def test_when_every_phrase_is_known_the_paid_keyword_call_is_not_made_at_all(signals):
     _, trends, keywords = signals
     keywords.known.update({"dog bed", "cat toys"})
