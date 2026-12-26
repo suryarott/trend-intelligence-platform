@@ -46,6 +46,7 @@ from app.routers import (
     market_discovery,
     ask,
     rank_tracker,
+    suppliers,
     team,
     billing,
     reports,
@@ -92,6 +93,7 @@ app.include_router(news.router)
 app.include_router(discovery.router)
 app.include_router(upside.router)
 app.include_router(market_discovery.router)
+app.include_router(suppliers.router)
 app.include_router(deals.router)
 app.include_router(keywords.router)
 app.include_router(rank_tracker.router)

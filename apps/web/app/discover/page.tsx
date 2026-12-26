@@ -4,14 +4,15 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { GlassCard } from "@/components/GlassCard";
 import { MarketDiscovery } from "@/components/MarketDiscovery";
+import { BrandAccounts, SupplierOffers } from "@/components/MarketSources";
 import { ProductImage } from "@/components/ProductImage";
 import { ApiError, CreatorPost, CreatorProductLead, Discovery, followCreator, getCreatorDiscovery, getDiscovery, getViralProducts, unfollowCreator, ViralProduct } from "@/lib/api";
 import { useRequireSession } from "@/lib/session";
-import { Bookmark, BookmarkCheck, Compass, ExternalLink, Flame, Loader2, PackageSearch, Radio, ShoppingBag, Users, Video } from "lucide-react";
+import { AtSign, Bookmark, BookmarkCheck, Compass, ExternalLink, Factory, Flame, Loader2, PackageSearch, Radio, ShoppingBag, Users, Video } from "lucide-react";
 import { MARKET } from "@/lib/market";
 import { count, formatCurrency } from "@/lib/utils";
 
-type Section = "products" | "market" | "creators" | "following";
+type Section = "products" | "market" | "suppliers" | "accounts" | "creators" | "following";
 
 export default function DiscoverPage() {
   const { session, ready } = useRequireSession();
@@ -93,6 +94,8 @@ export default function DiscoverPage() {
             {([
               ["products", "Product leads", ShoppingBag],
               ["market", "Market discovery", Compass],
+              ["suppliers", "Suppliers", Factory],
+              ["accounts", "Brand accounts", AtSign],
               ["creators", "Creators", Users],
               ["following", "Your watch list", BookmarkCheck],
             ] as const).map(([id, label, Icon]) => <button key={id} type="button" aria-pressed={section === id} onClick={() => setSection(id)} className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-xs transition ${section === id ? "border-indigo-300/30 bg-indigo-400/15 text-indigo-100" : "border-white/[0.08] bg-white/[0.03] text-white/55 hover:text-white"}`}><Icon className="h-3.5 w-3.5" />{label}</button>)}
@@ -135,6 +138,9 @@ export default function DiscoverPage() {
         </div>}
 
         {section === "market" && token && <MarketDiscovery token={token} role={session?.role ?? ""} />}
+
+        {section === "suppliers" && token && <SupplierOffers token={token} />}
+        {section === "accounts" && token && <BrandAccounts token={token} />}
 
         {section === "creators" && <div className="space-y-3">
           <section className="space-y-3">
