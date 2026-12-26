@@ -214,6 +214,38 @@ async def test_staged_evidence_reaches_raw_signals(admin_conn, fake_embedder):
         await admin_conn.execute("DELETE FROM staged_raw_signals WHERE external_id = $1", ext)
 
 
+async def test_a_new_month_of_search_volume_replaces_the_phrases_figure_instead_of_adding_a_second(admin_conn, fake_embedder):
+    """The engine stages one row per phrase and month. A second live signal per phrase would add its searches to the trend's
+    total_engagement again every month."""
+    phrase = f"cork mat {uuid.uuid4().hex[:8]}"
+    trend_id = uuid.uuid4()
+    was = await admin_conn.fetchval("SELECT enabled FROM trend_sources WHERE name = 'dataforseo_keywords'")
+    await admin_conn.execute("UPDATE trend_sources SET enabled = true WHERE name = 'dataforseo_keywords'")
+
+    async def stage(external_id, searches):
+        await admin_conn.execute(
+            "INSERT INTO staged_raw_signals (source, external_id, raw_text, engagement) VALUES ('dataforseo_keywords', $1, $2, $3)",
+            external_id, f'"{phrase}" gets an estimated {searches}/mo searches on Google (US) via DataForSEO.', searches)
+        async with fresh_worker_session() as db:
+            await ingest_staged_signals(db)
+        return await admin_conn.fetch("SELECT * FROM raw_signals WHERE source = 'dataforseo_keywords' AND raw_text LIKE $1", f'"{phrase}"%')
+
+    try:
+        [first] = await stage(f"keyword-{phrase}", 1000)  # as stored before ids carried the month
+        await admin_conn.execute("INSERT INTO trends (id, name, total_engagement) VALUES ($1, $2, 1500)", trend_id, phrase)
+        await admin_conn.execute("UPDATE raw_signals SET trend_id = $1 WHERE id = $2", trend_id, first["id"])
+        for month, searches in (("2026-12", 1200), ("2027-01", 900)):
+            [row] = await stage(f"keyword-{phrase}-{month}", searches)
+            assert row["id"] == first["id"] and row["engagement"] == searches and f" {searches}/mo" in row["raw_text"]
+            assert row["observed_at"] > first["observed_at"] and row["ingested_at"] == first["ingested_at"]  # not a new mention
+            assert await admin_conn.fetchval("SELECT total_engagement FROM trends WHERE id = $1", trend_id) == 500 + searches
+    finally:
+        await admin_conn.execute("DELETE FROM raw_signals WHERE raw_text LIKE $1", f'"{phrase}"%')
+        await admin_conn.execute("DELETE FROM staged_raw_signals WHERE raw_text LIKE $1", f'"{phrase}"%')
+        await admin_conn.execute("DELETE FROM trends WHERE id = $1", trend_id)
+        await admin_conn.execute("UPDATE trend_sources SET enabled = $1 WHERE name = 'dataforseo_keywords'", was)
+
+
 async def test_the_model_check_on_rising_searches_runs_a_few_at_a_time_and_only_for_new_ones(admin_conn, fake_embedder, monkeypatch):
     """One model call per new rising search made a batch of a few hundred take over ten minutes one at a time (found on the
     first production upload). They now run up to 4 at once; items already stored, spam and plain signals are not asked about."""

@@ -15,12 +15,13 @@ import uuid
 
 import langdetect
 from langdetect import DetectorFactory
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.llm import get_embedding_client, get_llm_client
-from app.models import RawSignal, TrendSource
+from app.ingestion.sources import SOURCE_DATAFORSEO_KEYWORDS
+from app.models import RawSignal, Trend, TrendSource
 from app.query_relevance import is_unrelated, parse_rising_query
 from app.signal_text import topic_text
 
@@ -94,6 +95,16 @@ async def _judge_unrelated(db: AsyncSession, items: list[tuple]) -> dict[int, bo
     return dict(await asyncio.gather(*(judge(i) for i in new)))
 
 
+async def _refresh_volume(db: AsyncSession, signal: RawSignal, raw_text: str, engagement: int | None, observed_at) -> None:
+    """A phrase's newer monthly search volume replaces the old one, and its trend's total moves by the difference. The embedding
+    stays (it is of the phrase alone, app/signal_text.py) and so does ingested_at: a new figure is not a new mention."""
+    change = (engagement or 0) - (signal.engagement or 0)
+    if signal.trend_id is not None and change:
+        await db.execute(update(Trend).where(Trend.id == signal.trend_id).values(
+            total_engagement=func.greatest(Trend.total_engagement + change, 0)))
+    signal.raw_text, signal.engagement, signal.observed_at = raw_text, engagement, observed_at or signal.observed_at
+
+
 async def ingest_raw_signals(db: AsyncSession, items: list[tuple]) -> dict:
     """Schema validation, spam/language filter, then embedding — in that
     order, so a filtered-out signal never pays for an embedding call it'll
@@ -125,9 +136,11 @@ async def ingest_raw_signals(db: AsyncSession, items: list[tuple]) -> dict:
         source, external_id, raw_text, engagement = item[:4]
         evidence = {k: v for k, v in (item[4] if len(item) > 4 else {}).items() if k in EVIDENCE_FIELDS}
         existing = await db.scalar(
-            select(RawSignal.id).where(RawSignal.source == source, RawSignal.external_id == external_id)
+            select(RawSignal).where(RawSignal.source == source, RawSignal.external_id == external_id)
         )
         if existing is not None:
+            if source == SOURCE_DATAFORSEO_KEYWORDS:
+                await _refresh_volume(db, existing, raw_text, engagement, evidence.get("observed_at"))
             skipped_existing += 1
             continue
 

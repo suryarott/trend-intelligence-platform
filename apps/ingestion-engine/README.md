@@ -118,8 +118,8 @@ every request failing) shows up as a failed job in Admin → Monitoring.
   account login). Real (small) dollar cost per call, not a free quota —
   see `dataforseo_keywords.py`'s own docstring. It searches the keywords
   of the active query sets (`INGESTION_QUERY_CATEGORIES`, default
-  `generic`: six keywords, about $0.09 a call), and buys only those it
-  has no figure for yet: a run with nothing new makes no paid call.
+  `generic`: six keywords, about $0.09 a call), and buys each
+  keyword once a calendar month: a run with nothing due makes no paid call.
 - **Apify social** (Reddit, Instagram, TikTok, X, YouTube, Pinterest,
   Threads; production runs only `APIFY_PLATFORMS=instagram,tiktok,youtube`, on the clients' own phrases, checked 2026-10-25):
   see "Apify social setup" below — read it before flipping this

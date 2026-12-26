@@ -29,9 +29,9 @@ celery_app.conf.beat_schedule = {
     # product searched within 3 hours. Signals are keyed per day, so repeats add no duplicates.
     "run-google-trends": {"task": "app.tasks.run_google_trends", "schedule": crontab(minute=20, hour="*/3")},
     # DataForSEO Keywords (app/connectors/dataforseo_keywords.py) — every 6 hours (was
-    # once a day until 2026-10-04), 01:15/07:15/13:15/19:15 UTC. Its signals are
-    # keyed per keyword, not per day, so it buys only keywords it has no signal for (~$0.09
-    # a call) and calls nothing when there are none: a newly added product is picked up within 6 hours.
+    # once a day until 2026-10-04), 01:15/07:15/13:15/19:15 UTC. It buys each
+    # keyword once a calendar month (~$0.09 a call): the first run of a month refreshes them all, the
+    # others call nothing unless a product was added, which is picked up within 6 hours.
     "run-dataforseo-keywords": {"task": "app.tasks.run_dataforseo_keywords", "schedule": crontab(minute=15, hour="1,7,13,19")},
     # E-commerce news (app/connectors/news_rss.py): publishers' RSS feeds, free. Feeds change
     # a few times a day, so every 6 hours is plenty and polite (8 requests a run).

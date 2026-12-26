@@ -66,7 +66,7 @@ import httpx
 from app.config import MARKET, settings
 from app.raw_archive import archive
 from app.quota import try_reserve
-from app.query_sets import active_keywords
+from app.query_sets import active_keywords, volume_signal_id
 
 API_URL = "https://api.dataforseo.com/v3/keywords_data/google_ads/search_volume/live"
 SOURCE_NAME = "dataforseo_keywords"
@@ -163,7 +163,7 @@ def _result_to_signal(item: dict) -> dict | None:
 
     return {
         "source": SOURCE_NAME,
-        "external_id": f"keyword-{keyword}",
-        "raw_text": f"\"{keyword}\" gets an estimated {search_volume:,}/mo searches on Google (US) via DataForSEO{trend_note}.",
+        "external_id": volume_signal_id(keyword),
+        "raw_text": f"\"{keyword}\" gets an estimated {search_volume:,}/mo searches on Google ({MARKET.google_geo}) via DataForSEO{trend_note}.",
         "engagement": search_volume,
     }

@@ -20,13 +20,14 @@ how to read what's staged.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 
 from sqlalchemy import select, update
 
 from app.config import settings
 from app.ingestion.common import ingest_raw_signals, is_source_enabled
-from app.ingestion.sources import ENGINE_SOURCES
+from app.ingestion.sources import ENGINE_SOURCES, SOURCE_DATAFORSEO_KEYWORDS
 from app.models import StagedRawSignal, TrendSource
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +36,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 # so an unbounded backlog would rather show up as "still catching up next
 # cycle" than as one cycle trying to embed thousands of rows at once.
 _BATCH_LIMIT_PER_SOURCE = 500
+
+_MONTH = re.compile(r"-\d{4}-\d{2}$")
+
+
+def _live_id(source: str, external_id: str | None) -> str | None:
+    """The engine stages a phrase's search volume once a month (`keyword-<phrase>-2026-12`); the live signal is one per phrase,
+    refreshed in place, because a trend's total_engagement adds up its signals."""
+    return _MONTH.sub("", external_id) if source == SOURCE_DATAFORSEO_KEYWORDS and external_id else external_id
 
 
 async def ingest_staged_signals(db: AsyncSession) -> dict:
@@ -77,7 +86,7 @@ async def ingest_staged_signals(db: AsyncSession) -> dict:
             # read) would close this; nothing here should pretend to.
             continue
 
-        items = [(source, r.external_id, r.raw_text, r.engagement, _evidence(r)) for r in rows]
+        items = [(source, _live_id(source, r.external_id), r.raw_text, r.engagement, _evidence(r)) for r in rows]
         result = await ingest_raw_signals(db, items)
         result["skipped_disabled"] = False
         results[source] = result
