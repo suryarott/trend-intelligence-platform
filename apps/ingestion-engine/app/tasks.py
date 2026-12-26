@@ -104,7 +104,7 @@ async def _run_dataforseo_keywords() -> dict:
 
     await refresh_client_keywords()
     keywords = active_keywords()
-    known = await keyword_volume_signals_known(keywords)  # one signal per phrase, ever: asking again is paid and inserts nothing
+    known = await keyword_volume_signals_known(keywords)  # bought once a month: asking again is paid and inserts nothing
     fresh = [k for k in keywords if k not in known]
     if not fresh:
         return {"inserted": 0, "already_known": len(known), "cost_usd": 0.0}
@@ -163,7 +163,7 @@ async def _collect_for_keywords(keywords: list[str], max_cost_usd: float) -> dic
         from app.connectors.dataforseo_keywords import DataForSeoKeywordsConnector
 
         try:
-            known = await keyword_volume_signals_known(keywords)  # one signal per phrase, ever: asking again is paid and inserts nothing
+            known = await keyword_volume_signals_known(keywords)  # bought once a month: asking again is paid and inserts nothing
             fresh = [k for k in keywords if k not in known]
             if not fresh:
                 out["dataforseo_keywords"] = {"inserted": 0, "already_known": len(known), "cost_usd": 0.0}

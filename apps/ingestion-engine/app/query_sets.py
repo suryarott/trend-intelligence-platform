@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 
 from app.config import settings
 
@@ -157,6 +158,12 @@ def set_market_keywords(keywords: list[str]) -> None:
 def counter_keywords() -> list[str]:
     """What the hashtag counters count: the clients' keywords, then the chart products' phrases, then the fixed query sets."""
     return _dedupe([*_client_keywords, *_market_keywords, *(k for qs in _active() for k in qs.keywords)])
+
+
+def volume_signal_id(keyword: str, day: date | None = None) -> str:
+    """A phrase's search-volume signal: one per calendar month (UTC), so the figure is bought once a month. apps/api
+    (staged_ingestion.py) drops the month and refreshes the phrase's one live signal."""
+    return f"keyword-{keyword}-{day or datetime.now(timezone.utc):%Y-%m}"
 
 
 def active_keywords() -> list[str]:

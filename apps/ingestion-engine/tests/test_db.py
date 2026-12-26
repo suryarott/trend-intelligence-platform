@@ -5,6 +5,7 @@ it). The code under test connects as app_ingestion via DATABASE_URL."""
 import asyncio
 import os
 import uuid
+from datetime import date
 
 import asyncpg
 import pytest
@@ -96,19 +97,20 @@ def test_toggle_can_be_ignored_by_config(monkeypatch):
     assert asyncio.run(db.enabled_in_admin(["apify_tiktok"])) == {"apify_tiktok"}
 
 
-def test_keyword_volume_signals_known_finds_the_phrases_that_already_have_theirs():
+def test_keyword_volume_signals_known_finds_the_phrases_already_bought_this_month():
     tag = uuid.uuid4().hex[:6]
-    have, other_source, new = f"yoga mat {tag}", f"cork mat {tag}", f"dog bed {tag}"
+    have, other_source, old = f"yoga mat {tag}", f"cork mat {tag}", f"dog bed {tag}"
+    ids = [db.volume_signal_id(have), db.volume_signal_id(other_source), f"keyword-{old}", db.volume_signal_id(old, date(2026, 1, 5))]
     _admin(
-        "INSERT INTO staged_raw_signals (source, external_id, raw_text) VALUES ('dataforseo_keywords', $1, 'x'), ('google_trends', $2, 'y')",
-        f"keyword-{have}", f"keyword-{other_source}",
+        "INSERT INTO staged_raw_signals (source, external_id, raw_text) VALUES ('dataforseo_keywords', $1, 'x'), ('google_trends', $2, 'y'), "
+        "('dataforseo_keywords', $3, 'x'), ('dataforseo_keywords', $4, 'x')", *ids,
     )
     try:
-        # only a dataforseo_keywords signal counts (another source's id does not), and an unknown phrase is absent
-        assert asyncio.run(db.keyword_volume_signals_known([have, other_source, new])) == {have}
+        # only a dataforseo_keywords signal of this month counts: not another source's, not an earlier month's, not one from before ids had a month
+        assert asyncio.run(db.keyword_volume_signals_known([have, other_source, old])) == {have}
         assert asyncio.run(db.keyword_volume_signals_known([])) == set()
     finally:
-        _admin("DELETE FROM staged_raw_signals WHERE external_id = ANY($1)", [f"keyword-{have}", f"keyword-{other_source}"])
+        _admin("DELETE FROM staged_raw_signals WHERE external_id = ANY($1)", ids)
 
 
 def test_amazon_snapshots_are_stored_once_per_day_phrase_and_asin_and_the_newest_date_is_found():

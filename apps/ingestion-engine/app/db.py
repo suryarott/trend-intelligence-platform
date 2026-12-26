@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from app.config import settings
+from app.query_sets import volume_signal_id
 from app.raw_archive import archive
 
 metadata = MetaData()
@@ -781,18 +782,17 @@ async def switch_is_on(name: str) -> bool:
 
 
 async def keyword_volume_signals_known(keywords: list[str]) -> set[str]:
-    """Phrases that already have their keyword-volume signal. Its id is `keyword-<phrase>` with no date, so there is one per
-    phrase for good and a second paid call for it inserts nothing (run 5, 2026-10-07: $0.09 for 0 signals)."""
+    """Phrases whose search volume was already bought this month: a second paid call would insert nothing."""
     if not keywords:
         return set()
+    by_id = {volume_signal_id(k): k for k in keywords}
     async with session() as db:
         rows = await db.execute(
             select(staged_raw_signals.c.external_id).where(
-                staged_raw_signals.c.source == "dataforseo_keywords",
-                staged_raw_signals.c.external_id.in_([f"keyword-{k}" for k in keywords]),
+                staged_raw_signals.c.source == "dataforseo_keywords", staged_raw_signals.c.external_id.in_(by_id)
             )
         )
-        return {r[0].removeprefix("keyword-") for r in rows}
+        return {by_id[r[0]] for r in rows}
 
 
 async def insert_trending_hashtags(rows: list[dict]) -> int:

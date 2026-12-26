@@ -52,7 +52,8 @@ CHECKS = [
     _signal("YouTube posts", "apify_youtube", 3),
     _signal("Pinterest trends", "scrape_pinterest_trends", 3),
     _signal("YouTube videos per keyword", "scrape_youtube_search", 3),
-    _signal("Search volume signals (DataForSEO)", "dataforseo_keywords", 35),
+    # refreshed in place once a month, so observed_at (the latest figure) and not ingested_at (the first)
+    Check("Search volume signals (DataForSEO)", "raw_signals", "observed_at", 35, "source = 'dataforseo_keywords'"),
     Check("News", "news_articles", "fetched_at", 2),
     Check("Creators", "tracked_creators", "updated_at", 30),
     Check("Hashtag counts", "social_hashtag_counters", "captured_at", 3),
